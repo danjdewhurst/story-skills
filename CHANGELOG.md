@@ -8,6 +8,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-05
+
 ### Added
 
 - `story check --format github` puts each finding on its file and line in a GitHub pull request, and lists the findings on the run's summary page. See [Annotations in GitHub Actions](docs/automation.md#annotations-in-github-actions).
@@ -1634,7 +1636,8 @@ Added the release script. `rename` and `remove` no longer corrupt prose and unre
 
 First tagged release.
 
-[Unreleased]: https://github.com/danjdewhurst/story-skills/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/danjdewhurst/story-skills/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/danjdewhurst/story-skills/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/danjdewhurst/story-skills/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/danjdewhurst/story-skills/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/danjdewhurst/story-skills/compare/v0.23.2...v0.24.0
