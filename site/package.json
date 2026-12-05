@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "The Story Skills documentation website, built from ../docs with VitePress.",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
