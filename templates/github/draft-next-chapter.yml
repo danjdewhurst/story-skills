@@ -33,8 +33,9 @@
 #     or `pull_request_target`, so a fork cannot start a run with the secrets.
 #   - The draft job has a read-only token. The agent may run only the story
 #     CLI (installed outside the repository before it starts) and `git
-#     checkout -b draft/`, `git add`, and `git commit`, may not edit .git/,
-#     and cannot push or open pull requests. Its commits leave the job only as
+#     checkout -b draft/`, `git add`, and `git commit` (in default permission
+#     mode, so that list is strict), may not edit .git/, and cannot push or
+#     open pull requests. Its commits leave the job only as
 #     a git bundle. Treat the draft job as untrusted all the same: the API key
 #     is the one secret it holds.
 #   - The publish job runs on a fresh runner and never runs anything the agent
@@ -179,7 +180,7 @@ jobs:
       - name: Draft the next chapter
         id: draft
         if: steps.guard.outputs.skip != 'true'
-        uses: anthropics/claude-code-action@55f40d5a5f8e26ab89392273c9ba4aa91db07a19 # v1.0.295
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         env:
           # Overrides .git/config for the agent's git add and git commit, so a
           # config the agent wrote cannot run a command.
@@ -255,7 +256,11 @@ jobs:
           # Each story command is named: none of them takes --out or
           # --pdf-engine, so the agent cannot write outside the checkout or
           # run a program, such as a file it committed as executable.
+          # --permission-mode default keeps --allowedTools a strict list. The
+          # action starts the session in auto mode otherwise, where a safety
+          # review can let a call that no allow rule covers run.
           claude_args: |
+            --permission-mode default
             --max-turns ${{ env.MAX_TURNS }}
             --max-budget-usd ${{ env.MAX_BUDGET_USD }}
             --allowedTools "Bash(story next:*),Bash(story context:*),Bash(story reindex:*),Bash(story wordcount:*),Bash(story check:*),Bash(story validate:*),Bash(story links:*),Bash(story continuity:*),Bash(story knowledge:*),Bash(story timeline:*),Bash(story progress:*),Bash(story pacing:*),Bash(story clues:*),Bash(story list:*),Bash(story mentions:*),Bash(story names:*),Bash(story voices:*),Bash(story prose:*),Bash(story report:*),Bash(story doctor:*),Bash(story add:*),Bash(story rename:*),Bash(story move:*),Bash(story remove:*),Bash(story split:*),Bash(story merge:*),Bash(story migrate:*),Bash(story impact:*),Bash(git checkout -b draft/:*),Bash(git add:*),Bash(git commit:*),Read,Write,Edit,Glob,Grep"

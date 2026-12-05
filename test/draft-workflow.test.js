@@ -111,6 +111,11 @@ describe("draft-next-chapter guardrails (#294)", () => {
       expect(command.project).not.toBe("none");
     }
     expect(/--disallowedTools "([^"]+)"/.exec(draft)[1]).toBe("Edit(.git/**),Write(.git/**)");
+    // claude-code-action starts the session in auto mode unless claude_args
+    // sets a mode, and auto mode lets a safety review run a call that no
+    // allow rule covers. Only default mode keeps --allowedTools a strict list.
+    const args = draft.slice(draft.indexOf("claude_args: |"));
+    expect([...args.matchAll(/--permission-mode (\S+)/g)].map((match) => match[1])).toEqual(["default"]);
     expect(draft).toContain("GIT_CONFIG_PARAMETERS: \"'core.fsmonitor=false' 'core.hooksPath=/dev/null' 'commit.gpgsign=false'\"");
     // The agent's git reads no global or system config, which an absolute
     // --out could have written.

@@ -699,7 +699,9 @@ The pages are the files in `docs/`, read as they are, so they keep working on Gi
 - A link or image that leaves `docs/`, such as `../examples/the-last-ember/` or `../CHANGELOG.md`, points at the file on GitHub, and a link to `README.md` points at the home page, which `docs/README.md` becomes.
 - The build fails on a link in a page to a page that does not exist. It does not check anchors, or the sidebar and nav, so `test/docs-site.test.js` checks that the sidebar names every page in `docs/` once and that each nav link names a page.
 
-`vitepress-plugin-mermaid` 2.0.17 declares a peer range of Mermaid 10 or 11, but the site uses Mermaid 12 for its KaTeX fix. The `overrides` entry in `site/package.json` gives the plugin the site's own Mermaid. Remove it when a plugin release accepts Mermaid 12.
+`vitepress-plugin-mermaid` 2.0.17 declares a peer range of Mermaid 10 or 11, but the site uses Mermaid 12 for its KaTeX fix. The `overrides` entry in `site/package.json` gives the plugin the site's own Mermaid. Remove it when a plugin release accepts Mermaid 12. Because of the override, npm does not stop a Mermaid version that the plugin cannot use, and the diagrams render in the browser, so the `build` job does not catch a break. `.github/dependabot.yml` ignores major Mermaid releases for that reason. After any Mermaid bump, preview a page with a diagram, such as `concepts`, before you merge.
+
+Mermaid 12 needs Node 22.12 or later, so the site does too (`engines` in `site/package.json`). The CLI still runs on Node 18.
 
 To preview the site, install its own dependencies and start the dev server:
 
