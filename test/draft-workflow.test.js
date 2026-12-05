@@ -114,9 +114,17 @@ describe("draft-next-chapter guardrails (#294)", () => {
     // claude-code-action starts the session in auto mode unless claude_args
     // sets a mode, and auto mode lets a safety review run a call that no
     // allow rule covers. Only default mode keeps --allowedTools a strict list.
-    const args = draft.slice(draft.indexOf("claude_args: |"));
-    expect([...args.matchAll(/--permission-mode (\S+)/g)].map((match) => match[1])).toEqual(["default"]);
-    expect(draft).toContain("GIT_CONFIG_PARAMETERS: \"'core.fsmonitor=false' 'core.hooksPath=/dev/null' 'commit.gpgsign=false'\"");
+    // The action drops lines that start with # and reads --permission-mode=
+    // as well, and the last mode wins, so every live form is counted.
+    const argLines = [];
+    for (const line of draft.slice(draft.indexOf("claude_args: |") + "claude_args: |".length).split("\n").slice(1)) {
+      if (line.trim() && !line.startsWith("            ")) break;
+      if (!line.trim().startsWith("#")) argLines.push(line);
+    }
+    expect(argLines.length).toBeGreaterThan(3);
+    expect([...argLines.join("\n").matchAll(/--permission-mode(?:=|\s+)(\S+)/g)].map((match) => match[1])).toEqual(["default"]);
+    expect(draft).toContain("GIT_CONFIG_PARAMETERS: \"'core.fsmonitor=false' 'core.hooksPath=/dev/null' 'commit.gpgsign=false' 'safe.bareRepository=explicit'\"");
+    expect(draft).toContain("-c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit \"$@\"");
     // The agent's git reads no global or system config, which an absolute
     // --out could have written.
     const agentEnv = draft.slice(draft.indexOf("- name: Draft the next chapter"), draft.indexOf("        with:\n          anthropic_api_key"));
