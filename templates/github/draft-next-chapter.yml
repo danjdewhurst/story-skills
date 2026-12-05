@@ -184,7 +184,9 @@ jobs:
         env:
           # Overrides .git/config for the agent's git add and git commit, so a
           # config the agent wrote cannot run a command.
-          GIT_CONFIG_PARAMETERS: "'core.fsmonitor=false' 'core.hooksPath=/dev/null' 'commit.gpgsign=false'"
+          # safe.bareRepository=explicit stops git from using a bare
+          # repository the agent wrote into a story folder.
+          GIT_CONFIG_PARAMETERS: "'core.fsmonitor=false' 'core.hooksPath=/dev/null' 'commit.gpgsign=false' 'safe.bareRepository=explicit'"
           # A second guard: none of the agent's story commands writes outside
           # the checkout, and its git reads no global or system config at all
           # in case another way past the tool limits does.
@@ -281,8 +283,9 @@ jobs:
           BASE: ${{ github.sha }}
         run: |
           # No config the agent could have written runs a command here: no
-          # global or system config, and no fsmonitor or hooks from .git/config.
-          git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 command git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+          # global or system config, no fsmonitor or hooks from .git/config,
+          # and no bare repository found in a story folder.
+          git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 command git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.bareRepository=explicit "$@"; }
           if [ "$(git rev-parse HEAD)" = "$BASE" ]; then
             echo "The agent made no commit: there was nothing to draft."
             echo "drafted=false" >> "$GITHUB_OUTPUT"

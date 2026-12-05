@@ -87,13 +87,17 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A value such as `born: Lagos, 1968` gives `invalid-date`. Move place or other notes to a field of your own, such as `birthplace`, and keep `born` for the date.
   - A character progression can no longer change `born` (`progression-fixed-field`). Location and faction progressions are unchanged.
 
+- All GitHub workflow templates pin `actions/setup-node` v7.2.0. ([#913](https://github.com/danjdewhurst/story-skills/pull/913))
+  - Apart from the `draft-next-chapter.yml` changes under Security, the inputs the templates pass are unchanged.
+  - Previewing the documentation website now needs Node 22.12 or later, which Mermaid 12 requires. CodeQL and Scorecard use `github/codeql-action` v4.39.5.
+
 ### Security
 
 - The `draft-next-chapter.yml` template now sets `--permission-mode default`, so its tool list stays strict with newer `claude-code-action` releases. ([#913](https://github.com/danjdewhurst/story-skills/pull/913))
   - Recent `claude-code-action` releases, v1.0.290 among them, start the agent in auto mode unless `claude_args` sets a mode. In auto mode, a safety review can let a tool call that `--allowedTools` does not name run, so a hostile reader note gets more room.
-  - The template pins `claude-code-action` v1.0.290 and adds `--permission-mode default` to `claude_args`. If you copied the template, add that line before you bump the action. Each run logs a warning that the action could not set `safe.bareRepository`, which is expected; see [What the agent can and cannot do](docs/automation.md#what-the-agent-can-and-cannot-do).
-  - All templates pin `actions/setup-node` v7.2.0. The inputs the templates pass are unchanged.
-  - The documentation website moves to Mermaid 12, which fixes a KaTeX advisory ([GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7)), and its lockfile refresh fixes the DOMPurify advisories. Previewing the site now needs Node 22.12 or later. CodeQL and Scorecard use `github/codeql-action` v4.39.5.
+  - The template pins `claude-code-action` v1.0.290 and adds `--permission-mode default` to `claude_args`. If you copied the template, add that line before you bump the action.
+  - The agent's git and the bundle step's git now set `safe.bareRepository=explicit`, so git never uses a bare repository written into a story folder. Each run logs a warning that the action could not set `safe.bareRepository` itself, which is expected; see [What the agent can and cannot do](docs/automation.md#what-the-agent-can-and-cannot-do).
+- The documentation website moves to Mermaid 12, which fixes a KaTeX advisory ([GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7)), and its lockfile refresh fixes the DOMPurify advisories. ([#913](https://github.com/danjdewhurst/story-skills/pull/913))
 
 ## [0.25.0] - 2026-11-12
 
