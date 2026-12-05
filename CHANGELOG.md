@@ -87,6 +87,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A value such as `born: Lagos, 1968` gives `invalid-date`. Move place or other notes to a field of your own, such as `birthplace`, and keep `born` for the date.
   - A character progression can no longer change `born` (`progression-fixed-field`). Location and faction progressions are unchanged.
 
+- The GitHub workflow templates pin newer actions: `actions/setup-node` v7.2.0 and, in `draft-next-chapter.yml`, `anthropics/claude-code-action` v1.0.295. ([#913](https://github.com/danjdewhurst/story-skills/pull/913))
+  - Copy the new `uses:` lines into a workflow you copied before. The inputs the templates pass are unchanged.
+  - The documentation website moves to Mermaid 12, which fixes a KaTeX advisory ([GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7)), and CodeQL and Scorecard use `github/codeql-action` v4.39.5.
+
 ## [0.25.0] - 2026-11-12
 
 ### Added
