@@ -9,8 +9,13 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
-    "mermaid": "11.17.2",
+    "mermaid": "12.4.0",
     "vitepress": "1.6.4",
     "vitepress-plugin-mermaid": "2.0.17"
+  },
+  "overrides": {
+    "vitepress-plugin-mermaid": {
+      "mermaid": "$mermaid"
+    }
   }
 }
