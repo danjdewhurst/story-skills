@@ -693,11 +693,11 @@ node skills/story-maintenance/scripts/story.js --help
 
 The pages are the files in `docs/`, read as they are, so they keep working on GitHub and in the npm package. VitePress compiles each page as a Vue template, so `site/.vitepress/config.mjs` makes plain GitHub markdown build, link, and stay inert there:
 
-- Inline code and `{{` in prose are printed as written, so `${{ inputs.name }}` is not a Vue interpolation.
-- Raw HTML keeps only the elements and attributes GitHub would show. A tag-like word such as `<id>` is text, and so is a `<script>` or `<iframe>`. Event handlers, styles, Vue directives, and `javascript:` URLs are dropped. Mermaid diagrams render with `securityLevel: "strict"`.
+- Inline code and `{{` in prose and in raw HTML are printed as written, so `${{ inputs.name }}` is not a Vue interpolation.
+- Raw HTML keeps only the elements and attributes GitHub would show (`site/.vitepress/safe-html.mjs`). A tag-like word such as `<id>` is text, and so is a `<script>` or `<iframe>`. Event handlers, styles, and Vue directives are dropped. A link or image address is read as a browser reads it, with character references decoded, and is kept only when it is relative or uses `http`, `https`, or `mailto`, so `javascript:` is dropped however it is spelled. Mermaid diagrams render with `securityLevel: "strict"`.
 - Heading ids follow GitHub's rules, so an anchor such as `#previewing-changes-with---dry-run` works on both.
 - A link or image that leaves `docs/`, such as `../examples/the-last-ember/` or `../CHANGELOG.md`, points at the file on GitHub, and a link to `README.md` points at the home page, which `docs/README.md` becomes.
-- The build fails on a link in a page to a page that does not exist. It does not check anchors, or the sidebar and nav, so `test/docs-site.test.js` checks that the sidebar names every page in `docs/` once and that each nav link names a page.
+- The build fails on a link in a page to a page that does not exist. It does not check anchors, or the sidebar and nav, so `test/docs-site.test.js` checks that the sidebar names every page in `docs/` once and that each nav link names a page. It checks the raw HTML filter too.
 
 `vitepress-plugin-mermaid` 2.0.17 declares a peer range of Mermaid 10 or 11, but the site uses Mermaid 12 for its KaTeX fix. The `overrides` entry in `site/package.json` gives the plugin the site's own Mermaid. Remove it when a plugin release accepts Mermaid 12. Because of the override, npm does not stop a Mermaid version that the plugin cannot use, and the diagrams render in the browser, so the `build` job does not catch a break. `.github/dependabot.yml` ignores major Mermaid releases for that reason. After any Mermaid bump, preview a page with a diagram, such as `concepts`, before you merge.
 

@@ -10,59 +10,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import { withMermaid } from "vitepress-plugin-mermaid";
+import { safeHtml } from "./safe-html.mjs";
 
 const REPO = "https://github.com/danjdewhurst/story-skills";
 const siteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const docsRoot = path.resolve(siteRoot, "../docs");
 const repoRoot = path.resolve(siteRoot, "..");
-
-// HTML elements the docs may write. Anything else that looks like a tag,
-// such as `<id>` in a sentence or a `<script>`, is text, as GitHub shows it.
-const HTML_TAGS = new Set([
-  "a", "abbr", "b", "blockquote", "br", "caption", "cite", "code", "dd", "del", "details", "div", "dl", "dt",
-  "em", "figcaption", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd", "li",
-  "mark", "ol", "p", "picture", "pre", "q", "s", "samp", "small", "source", "span", "strong", "sub",
-  "summary", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul", "var"
-]);
-
-// The attributes an allowed element keeps. Event handlers, styles, and Vue
-// directives (`v-html`, `:href`, `@click`) are dropped, and a URL must not
-// run script.
-const ATTRIBUTES = new Set(["align", "alt", "class", "colspan", "dir", "height", "href", "id", "lang", "media", "name", "open", "rowspan", "src", "srcset", "start", "title", "type", "width"]);
-const SCRIPT_URL = /^\s*(?:javascript|vbscript|data):/i;
-
-function escapeHtml(text) {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-// Each tag in a run of raw HTML: an element the docs may use keeps its safe
-// attributes, and anything else is escaped as text. Comments stay.
-const RAW_TAG = /<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|</gi;
-const RAW_ATTRIBUTE = /([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
-
-function safeHtml(html) {
-  return html.replace(RAW_TAG, (tag, name, attributes = "", selfClosing) => {
-    if (tag.startsWith("<!--")) {
-      return tag;
-    }
-    if (name === undefined || !HTML_TAGS.has(name.toLowerCase())) {
-      return escapeHtml(tag);
-    }
-    if (tag.startsWith("</")) {
-      return `</${name.toLowerCase()}>`;
-    }
-    const kept = [];
-    for (const [, key, quoted] of attributes.matchAll(RAW_ATTRIBUTE)) {
-      const lower = key.toLowerCase();
-      const value = quoted === undefined ? "" : quoted.replace(/^["']|["']$/g, "");
-      if (!ATTRIBUTES.has(lower) || ((lower === "href" || lower === "src" || lower === "srcset") && SCRIPT_URL.test(value))) {
-        continue;
-      }
-      kept.push(quoted === undefined ? ` ${lower}` : ` ${lower}="${value.replace(/"/g, "&quot;").replace(/\{\{/g, "&#123;&#123;")}"`);
-    }
-    return `<${name.toLowerCase()}${kept.join("")}${selfClosing ? " /" : ""}>`;
-  });
-}
 
 // A link or image path that leaves docs/ (`../examples/the-last-ember/`,
 // `../CHANGELOG.md`) points at the file on GitHub instead, and a link to
