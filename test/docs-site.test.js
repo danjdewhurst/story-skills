@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { safeHtml, safeUrl } from "../site/.vitepress/safe-html.mjs";
 
 // The documentation website (site/) builds every page in docs/, but its
 // sidebar and nav are written by hand in site/.vitepress/config.mjs, and
@@ -46,5 +47,95 @@ describe("docs site", () => {
     const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "docs-site.yml"), "utf8");
     expect(workflow).toContain("path: site/.vitepress/dist");
     expect(workflow).toContain("npm ci --ignore-scripts");
+  });
+});
+
+// The raw HTML a page keeps on the site (site/.vitepress/safe-html.mjs).
+// VitePress compiles a page as a Vue template, which decodes character
+// references in an attribute, so `&#106;avascript:` reaches the page as a
+// javascript: URL: the check must read a value as a browser does.
+describe("docs site raw HTML", () => {
+  test("both raw HTML rules go through safeHtml", () => {
+    expect(config).toContain('import { safeHtml } from "./safe-html.mjs";');
+    expect(config).toContain("md.renderer.rules.html_inline = (tokens, index) => safeHtml(tokens[index].content);");
+    expect(config).toContain("md.renderer.rules.html_block = (tokens, index) => safeHtml(tokens[index].content);");
+  });
+
+  const scripted = [
+    "javascript:alert(1)",
+    "JavaScript:alert(1)",
+    "  javascript:alert(1)",
+    "\u0001javascript:alert(1)",
+    "vbscript:msgbox(1)",
+    "data:text/html,<script>alert(1)</script>",
+    // Character references a browser decodes before it reads the URL.
+    "&#106;avascript:alert(1)",
+    "&#106avascript:alert(1)",
+    "&#x6A;avascript:alert(1)",
+    "&#X6a;avascript:alert(1)",
+    "&#0000106;avascript:alert(1)",
+    "javascript&colon;alert(1)",
+    "javascript&#58;alert(1)",
+    "javascript&#x3a;alert(1)",
+    "&#32;javascript:alert(1)",
+    // Tabs and line breaks the URL parser drops, written or as references.
+    "java\tscript:alert(1)",
+    "java\nscript:alert(1)",
+    "java&#9;script:alert(1)",
+    "java&Tab;script:alert(1)",
+    "java&NewLine;script:alert(1)",
+    "java&#13;script:alert(1)"
+  ];
+
+  test("drops a URL attribute that names a scheme other than http, https, or mailto", () => {
+    for (const url of scripted) {
+      expect({ url, safe: safeUrl(url) }).toEqual({ url, safe: false });
+      for (const attribute of ["href", "src", "srcset"]) {
+        const element = attribute === "href" ? "a" : "img";
+        const html = safeHtml(`<${element} ${attribute}="${url}" title="t">`);
+        expect({ url, html }).toEqual({ url, html: `<${element} title="t">` });
+      }
+    }
+    expect(safeHtml("<a href=javascript:alert(1)>x</a>")).toBe("<a>x</a>");
+    expect(safeHtml("<a href='&#106;avascript:alert(1)'>x</a>")).toBe("<a>x</a>");
+  });
+
+  test("keeps web, mailto, and relative URLs as written", () => {
+    const kept = [
+      "https://github.com/danjdewhurst/story-skills",
+      "HTTP://example.com/",
+      "mailto:writer@example.com",
+      "https://example.com/?a=1&amp;b=2",
+      "../assets/logo.png",
+      "/story-skills/getting-started",
+      "#defaults-and-severity-from-storymd",
+      "?tab=readme",
+      "getting-started.md#1-download-the-skills",
+      "images/a.png 1x, images/b.png 2x",
+      ""
+    ];
+    for (const url of kept) {
+      expect({ url, safe: safeUrl(url) }).toEqual({ url, safe: true });
+    }
+    expect(safeHtml('<a href="https://example.com/?a=1&amp;b=2">x</a>')).toBe('<a href="https://example.com/?a=1&amp;b=2">x</a>');
+    expect(safeHtml('<img src="../assets/logo.png" alt="Logo" />')).toBe('<img src="../assets/logo.png" alt="Logo" />');
+  });
+
+  test("escapes elements it does not allow and drops handlers, styles, and Vue directives", () => {
+    expect(safeHtml("<script>alert(1)</script>")).toBe("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(safeHtml('<img src="a.png" onerror="alert(1)" style="x" v-html="y" :href="z" @click="w">')).toBe('<img src="a.png">');
+    expect(safeHtml('<span title="{{ secret }}">')).toBe('<span title="&#123;&#123; secret }}">');
+    expect(safeHtml("<!-- kept -->")).toBe("<!-- kept -->");
+  });
+
+  // An HTML block carries the text between its tags, which markdown's own
+  // text rule never sees; Vue would run it as an expression with the page's
+  // window in reach through $el.
+  test("writes every {{ in a raw HTML block as text, so Vue never runs it", () => {
+    const block = "<div>\nIt said {{ $el.ownerDocument.defaultView.alert(1) }} here\n</div>";
+    expect(safeHtml(block)).toBe("<div>\nIt said &#123;&#123; $el.ownerDocument.defaultView.alert(1) }} here\n</div>");
+    expect(safeHtml("<details>\n<summary>{{ 7 * 7 }}</summary>\n{{{ x }}}\n</details>")).toBe("<details>\n<summary>&#123;&#123; 7 * 7 }}</summary>\n&#123;&#123;{ x }}}\n</details>");
+    expect(safeHtml("<script>{{ x }}</script>")).toBe("&lt;script&gt;&#123;&#123; x }}&lt;/script&gt;");
+    expect(safeHtml("<div>\n{\n{ x }}\n</div>")).toBe("<div>\n{\n{ x }}\n</div>");
   });
 });

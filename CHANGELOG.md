@@ -8,6 +8,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Security
+
+- The documentation website's HTML filter closes two ways a docs page could run script on the site: encoded `javascript:` links, and `{{ }}` inside a raw HTML block.
+  - The filter tested a link's address as written, so `&#106;avascript:`, `javascript&colon;`, `java&Tab;script:`, a tab inside the scheme, or a control character before it got through. VitePress decodes the references, so the published page held a working `javascript:` link. An `href`, `src`, or `srcset` is now read as a browser reads it: references decoded, tabs and line breaks removed, and controls and spaces trimmed from each end. It is kept only when it is relative or uses `http`, `https`, or `mailto`.
+  - The text between the tags of a raw HTML block (`<div>` on one line, words on the next) kept its `{{`, which Vue ran as an expression with the page's window in reach. Every `{{` the filter passes on is now written as character references, so it shows as text, as GitHub shows it.
+  - The filter moves to `site/.vitepress/safe-html.mjs`, and `test/docs-site.test.js` now checks it. Every current docs page builds as before. The CLI, the skills, and the npm package do not change.
+
 ## [0.26.1] - 2026-12-10
 
 ### Changed
