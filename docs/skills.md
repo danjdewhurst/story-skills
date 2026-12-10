@@ -9,7 +9,7 @@ This page is for writers and agent operators who want to know what each of the 2
 - [How the skills fit together](#how-the-skills-fit-together)
 - [Skills at a glance](#skills-at-a-glance)
 - Skill details: [Setting up](#setting-up) · [Planning](#planning) · [Drafting](#drafting) · [Revising and reviewing](#revising-and-reviewing) · [Sending it out](#sending-it-out) · [Series](#series) · [Maintenance](#maintenance)
-- [Companion skill: better-writing](#companion-skill-better-writing)
+- [Companion skill: blue-pencil](#companion-skill-blue-pencil)
 - [Testing skill changes](#testing-skill-changes)
 
 ## How skills work
@@ -383,7 +383,7 @@ It never fixes an audit finding by adding a speech or narration that explains th
 
 **Triggers.** "Mystery", "fair play", "clue", "red herring", "romance beats", "HEA", "thriller", "ticking clock", "horror", "dread", "MG", "YA", "middle grade", "young adult", "science fiction", "sci-fi", "fantasy", "quest", "chosen one", "historical fiction", "period voice", "anachronism", "comedy", "humour", "humor", "romcom", "farce", "satire", "running gag", "serial", "episodic", "web serial", "genre conventions".
 
-**Not for.** A clue check as a revision pass ([revision-continuity](#revision-continuity)), genre voice at the sentence level (that is the `better-writing` skill's job), or literary fiction, whose conventions don't reduce to checkable rules.
+**Not for.** A clue check as a revision pass ([revision-continuity](#revision-continuity)), genre voice at the sentence level (that is the `blue-pencil` skill's job), or literary fiction, whose conventions don't reduce to checkable rules.
 
 **Workflow.**
 
@@ -472,7 +472,7 @@ When `story.md` links other books, reveals the series depends on get a stable `f
 
 **Reads.** `story context` for the chapter or scene, which packs the style rules, the POV character's knowledge and state at that point, cards for the cast and locations, open threads, and recent scene summaries. Later chapters are left out, except a fact the POV already knows from an unread flashback, marked `character-knowledge` and `do not reveal`. If context leaves items out to fit the budget, it reruns with a larger `--budget` or takes their filtered text from `--json`, rather than opening the listed files, which also hold later chapters. It opens no project file for background (the packed story essentials carry the book's `language`), so it does not open `story.md`, the synopsis, the notes, `continuity/state.md`, the timeline, the registries, the previous chapter, or active arc files.
 
-**Prose pass and companion skill.** The [line-editing](#line-editing) skill ships with Story Skills and owns the prose-quality pass; run it on a drafted chapter before marking it `revised`. The separate [`better-writing`](https://github.com/forjd/better-writing) skill is an optional complement: before drafting, chapter-writing checks for it and uses it for voice calibration and a final pass. If it is missing, the skill continues with its own `writing-guidelines.md`. It offers you the link once, when it drafts the project's first chapter, not every session, and asks before any install.
+**Prose pass and companion skill.** The [line-editing](#line-editing) skill ships with Story Skills and owns the prose-quality pass; run it on a drafted chapter before marking it `revised`. The separate [`blue-pencil`](https://github.com/danjdewhurst/blue-pencil) skill is an optional complement: before drafting, chapter-writing checks for it and uses it for voice calibration and a final pass. If it is missing, the skill continues with its own `writing-guidelines.md`. It offers you the link once, when it drafts the project's first chapter, not every session, and asks before any install.
 
 **Writes.** `chapters/chapter-NN.md`, `scenes/*.md` (whose `date` and `time` say when the chapter happens), the `Chapter` cells of planned events in `plot/timeline.md`, arc plot points, the one promise, clue, or question record (or, for a small hint, arc Foreshadowing row) that owns each setup the chapter planted or paid off, `continuity/state.md` after the draft (not as drafting context), and `progress.md` when you keep a log. Registry tables, including `chapters/_index.md`, are rebuilt by `story reindex` and are not edited by hand.
 
@@ -747,7 +747,7 @@ It also draws on the references of [scene-craft](#scene-craft), [theme-craft](#t
 
 **CLI.** `story passes`, `story prose .`, `story voices .`, `story build . --format narration`, `--format html`, and `--format print`, then `story reindex .`, `story wordcount . --write`, and `story check .`, `story prose .`, and `story voices .` after editing.
 
-**Companion skill.** [`better-writing`](#companion-skill-better-writing) is an optional complement for anti-generic checks; line-editing doesn't depend on it.
+**Companion skill.** [`blue-pencil`](#companion-skill-blue-pencil) is an optional complement for anti-generic checks; line-editing doesn't depend on it.
 
 **References.**
 
@@ -1031,12 +1031,12 @@ One `story.md` holds one edition's metadata. When the ebook and print ISBNs diff
 
 **Files.** [`scripts/story.js`](../skills/story-maintenance/scripts/story.js) is the bundled Node fallback of the CLI, generated from `src/` by `bun run build:fallback` (see the [Development guide](development.md#the-bundled-fallback)).
 
-## Companion skill: better-writing
+## Companion skill: blue-pencil
 
-[`better-writing`](https://github.com/forjd/better-writing) is a separate skill for prose quality: voice calibration, checks against generic writing, and a final pass before saving. It is optional: the in-repo [line-editing](#line-editing) skill owns the prose-quality pass and doesn't depend on it. `chapter-writing` looks for it before drafting, in `~/.claude/skills/better-writing`, `.claude/skills/better-writing`, `~/.agents/skills/better-writing`, `.agents/skills/better-writing`, and `skills/better-writing`. If it is installed somewhere else, tell the agent where. When it is missing, chapter-writing offers the link once, when it drafts the project's first chapter, and does not ask again after you decline. The `deep-pov.md` and `dialogue-subtext.md` references in scene-craft, and `genre-craft` with its `mg-ya.md` reference, leave voice calibration and sentence-level polish to it. Install it the same way as Story Skills:
+[`blue-pencil`](https://github.com/danjdewhurst/blue-pencil) is a separate skill for prose quality: voice calibration, checks against generic writing, and a final pass before saving. It is optional: the in-repo [line-editing](#line-editing) skill owns the prose-quality pass and doesn't depend on it. `chapter-writing` looks for it before drafting, in `~/.claude/skills/blue-pencil`, `.claude/skills/blue-pencil`, `~/.agents/skills/blue-pencil`, `.agents/skills/blue-pencil`, and `skills/blue-pencil`. If it is installed somewhere else, tell the agent where. When it is missing, chapter-writing offers the link once, when it drafts the project's first chapter, and does not ask again after you decline. The `deep-pov.md` and `dialogue-subtext.md` references in scene-craft, and `genre-craft` with its `mg-ya.md` reference, leave voice calibration and sentence-level polish to it. Install it the same way as Story Skills:
 
 ```shell
-npx skills add forjd/better-writing
+npx skills add danjdewhurst/blue-pencil
 ```
 
 ## Testing skill changes
