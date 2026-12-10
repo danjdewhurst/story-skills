@@ -150,8 +150,10 @@ export function safeHtml(html) {
 }
 
 // Whether a comment the RAW_TAG regex found is one comment to Vue and a
-// browser too. Both end a comment early at `<!-->`, `<!--->`, or `--!>`, so
-// the markup after that runs, unfiltered. Such a comment is escaped as text.
+// browser too. Both end a comment early at `<!-->` or `<!--->`, so the
+// markup after that would run, unfiltered. A browser also ends one at
+// `--!>`, so that is refused as a precaution. Such a comment is escaped as
+// text.
 // It is not dropped, because an empty string could join two `{` from the
 // text tokens on either side into a `{{`.
 function safeComment(comment) {

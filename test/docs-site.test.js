@@ -164,8 +164,9 @@ describe("docs site raw HTML", () => {
     expect(safeHtml("<!-- kept -->")).toBe("<!-- kept -->");
   });
 
-  // Vue and a browser end a comment at `<!-->`, `<!--->`, or `--!>`, so the
-  // markup after it would reach the page unfiltered.
+  // Vue and a browser end a comment at `<!-->` or `<!--->`, so the markup
+  // after it would reach the page unfiltered. A browser also ends one at
+  // `--!>`, which the filter refuses as a precaution.
   test("escapes a comment that Vue would end early", () => {
     const early = [
       "<!--><img src=x onerror=alert(1)>-->",
