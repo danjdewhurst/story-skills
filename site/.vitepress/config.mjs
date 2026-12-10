@@ -120,6 +120,10 @@ export default withMermaid(defineConfig({
   head: [["link", { rel: "icon", href: "https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/logo.png" }]],
   markdown: {
     anchor: { slugify: githubSlug },
+    // markdown-it-attrs would read `{onerror="..."}` after an image, link,
+    // or heading as attributes that no filter checks. GitHub shows the
+    // braces as text, so the site does too.
+    attrs: { disable: true },
     config: githubMarkdown
   },
   // A diagram's links and labels cannot run script.

@@ -10,9 +10,11 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Security
 
-- The documentation website's HTML filter closes two ways a docs page could run script on the site: encoded `javascript:` links, and `{{ }}` inside a raw HTML block.
+- The documentation website closes four ways a docs page could run script: encoded `javascript:` links, `{{ }}` in a raw HTML block, a comment that ends early, and `{attribute}` after markdown.
   - The filter tested a link's address as written, so `&#106;avascript:`, `javascript&colon;`, `java&Tab;script:`, a tab inside the scheme, or a control character before it got through. VitePress decodes the references, so the published page held a working `javascript:` link. An `href`, `src`, or `srcset` is now read as a browser reads it: references decoded, tabs and line breaks removed, and controls and spaces skipped at the start. It is kept only when it is relative or uses `http`, `https`, or `mailto`, and in a `srcset` each image address must pass.
   - The text between the tags of a raw HTML block (`<div>` on one line, words on the next) kept its `{{`, which Vue ran as an expression with the page's window in reach. Every `{{` the filter passes on is now written as character references, so it shows as text, as GitHub shows it.
+  - A raw HTML comment that Vue ends early, at `<!-->`, `<!--->`, or `--!>`, passed the markup after it through unfiltered. Such a comment is now shown as text.
+  - VitePress's markdown-it-attrs plugin read `{onerror="..."}` after an image, link, or heading as attributes that no filter checked. The site now turns the plugin off, so the braces show as text, as GitHub shows them.
   - The filter moves to `site/.vitepress/safe-html.mjs`, and `test/docs-site.test.js` now checks it. Every current docs page builds as before. The CLI, the skills, and the npm package do not change.
 
 ## [0.26.1] - 2026-12-10

@@ -105,10 +105,12 @@ function srcsetUrls(text) {
     while (index < text.length && !SRCSET_SPACE.has(text[index])) {
       index += 1;
     }
-    const url = text.slice(start, index);
-    const trimmed = url.replace(/,+$/, "");
-    urls.push(trimmed);
-    if (trimmed !== url) {
+    let end = index;
+    while (end > start && text[end - 1] === ",") {
+      end -= 1;
+    }
+    urls.push(text.slice(start, end));
+    if (end < index) {
       continue;
     }
     let inParentheses = false;
@@ -132,7 +134,8 @@ function escapeHtml(text) {
 }
 
 // Each tag in a run of raw HTML: an element the docs may use keeps its safe
-// attributes, and anything else is escaped as text. Comments stay.
+// attributes, and anything else is escaped as text. A comment stays when
+// safeComment passes it.
 const RAW_TAG = /<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|</gi;
 const RAW_ATTRIBUTE = /([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
 
@@ -146,10 +149,20 @@ export function safeHtml(html) {
   return safeTags(html).replace(/\{\{/g, "&#123;&#123;");
 }
 
+// Whether a comment the RAW_TAG regex found is one comment to Vue and a
+// browser too. Both end a comment early at `<!-->`, `<!--->`, or `--!>`, so
+// the markup after that runs, unfiltered. Such a comment is escaped as text.
+// It is not dropped, because an empty string could join two `{` from the
+// text tokens on either side into a `{{`.
+function safeComment(comment) {
+  const body = comment.slice(4, -3);
+  return !body.startsWith(">") && !body.startsWith("->") && !body.includes("--!>");
+}
+
 function safeTags(html) {
   return html.replace(RAW_TAG, (tag, name, attributes = "", selfClosing) => {
     if (tag.startsWith("<!--")) {
-      return tag;
+      return safeComment(tag) ? tag : escapeHtml(tag);
     }
     if (name === undefined || !HTML_TAGS.has(name.toLowerCase())) {
       return escapeHtml(tag);
