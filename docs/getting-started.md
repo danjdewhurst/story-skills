@@ -530,7 +530,7 @@ The skill also added `hook: question`, because the chapter ends on a question (w
 
 The scene file, `scenes/chapter-01-scene-01.md`, holds the scene's machine-readable record: POV, location, cast, `state-changes`, and continuity notes. The skill set its `outcome` to `yes-but`: Ines finds what she dived for, but it is locked. Later sessions and the continuity and pacing checks read these records to learn where the story stands.
 
-If you would rather write without an outline, ask for discovery drafting instead. The [`discovery-drafting`](../skills/discovery-drafting/SKILL.md) skill drafts first and reconciles the bible afterwards. Once a chapter's structure is settled, the [`line-editing`](../skills/line-editing/SKILL.md) skill polishes its sentences; the separate [better-writing](https://github.com/forjd/better-writing) skill is an optional extra. [Writing workflows](writing-workflows.md) covers all of these.
+If you would rather write without an outline, ask for discovery drafting instead. The [`discovery-drafting`](../skills/discovery-drafting/SKILL.md) skill drafts first and reconciles the bible afterwards. Once a chapter's structure is settled, the [`line-editing`](../skills/line-editing/SKILL.md) skill polishes its sentences; the separate [blue-pencil](https://github.com/danjdewhurst/blue-pencil) skill is an optional extra. [Writing workflows](writing-workflows.md) covers all of these.
 
 ### 4. Run the maintenance loop
 
