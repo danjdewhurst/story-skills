@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { safeHtml, safeUrl } from "../site/.vitepress/safe-html.mjs";
+import { safeHtml, safeSrcset, safeUrl } from "../site/.vitepress/safe-html.mjs";
 
 // The documentation website (site/) builds every page in docs/, but its
 // sidebar and nav are written by hand in site/.vitepress/config.mjs, and
@@ -119,6 +119,41 @@ describe("docs site raw HTML", () => {
     }
     expect(safeHtml('<a href="https://example.com/?a=1&amp;b=2">x</a>')).toBe('<a href="https://example.com/?a=1&amp;b=2">x</a>');
     expect(safeHtml('<img src="../assets/logo.png" alt="Logo" />')).toBe('<img src="../assets/logo.png" alt="Logo" />');
+  });
+
+  test("checks each image address in a srcset, not only the first", () => {
+    const scriptedLists = [
+      "a.png 1x, javascript:alert(1) 2x",
+      "a.png 1x,javascript:alert(1) 2x",
+      "a.png, javascript:alert(1)",
+      "a.png 1x, &#106;avascript:alert(1) 2x",
+      "a.png 1x&comma; javascript:alert(1) 2x",
+      "https://example.com/a.png 1x,\n  data:image/svg+xml,x 2x",
+      "a.png 1x, b.png 2x, vbscript:x 3x"
+    ];
+    for (const list of scriptedLists) {
+      expect({ list, safe: safeSrcset(list) }).toEqual({ list, safe: false });
+      expect({ list, html: safeHtml(`<img srcset="${list}" alt="a">`) }).toEqual({ list, html: '<img alt="a">' });
+    }
+    const keptLists = [
+      "images/a.png 1x, images/b.png 2x",
+      "https://example.com/a.png 480w, /b.png 800w",
+      "a.png,b.png 2x",
+      "a.png 1x (javascript:x), b.png 2x",
+      ""
+    ];
+    for (const list of keptLists) {
+      expect({ list, safe: safeSrcset(list) }).toEqual({ list, safe: true });
+    }
+    expect(safeHtml('<source srcset="a.png 1x, b.png 2x" media="(min-width: 40em)">')).toBe('<source srcset="a.png 1x, b.png 2x" media="(min-width: 40em)">');
+  });
+
+  test("reads a long run of spaces inside a URL in linear time", () => {
+    const url = `https://example.com/${" ".repeat(200_000)}x`;
+    const start = performance.now();
+    expect(safeUrl(url)).toBe(true);
+    expect(safeSrcset(url)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   test("escapes elements it does not allow and drops handlers, styles, and Vue directives", () => {
