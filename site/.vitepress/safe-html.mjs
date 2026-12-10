@@ -14,9 +14,8 @@ const HTML_TAGS = new Set([
 
 // The attributes an allowed element keeps. Event handlers, styles, and Vue
 // directives (`v-html`, `:href`, `@click`) are dropped, and a URL must pass
-// safeUrl.
+// safeUrl (or safeSrcset, for each address in a srcset).
 const ATTRIBUTES = new Set(["align", "alt", "class", "colspan", "dir", "height", "href", "id", "lang", "media", "name", "open", "rowspan", "src", "srcset", "start", "title", "type", "width"]);
-const URL_ATTRIBUTES = new Set(["href", "src", "srcset"]);
 
 // The schemes a URL attribute may name. Any other scheme, such as
 // javascript:, vbscript:, or data:, drops the attribute. A URL with no
@@ -56,14 +55,76 @@ function decodeReferences(value) {
 
 // Whether a URL attribute's value is safe to keep, read as a browser reads
 // it: character references decoded, then each tab and line break removed
-// and the C0 controls and spaces at either end trimmed, as the URL parser
+// and the C0 controls and spaces at its start skipped, as the URL parser
 // does. Its scheme must be one ALLOWED_SCHEMES names, or it must have none.
 // A test of the value as written would miss `&#106;avascript:` and
 // `java&Tab;script:`, which a browser runs as javascript: URLs.
 export function safeUrl(value) {
-  const url = decodeReferences(value).replace(/[\t\n\r]/g, "").replace(/^[\u0000- ]+|[\u0000- ]+$/g, "");
-  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(url);
+  return allowedUrl(decodeReferences(value));
+}
+
+// Whether every image address in a srcset value is safe to keep. A browser
+// reads each candidate's address on its own, so a check of the whole value
+// as one URL would see only the first. The whole value must pass as one URL
+// too, so the check does not rest on this split alone.
+export function safeSrcset(value) {
+  const decoded = decodeReferences(value);
+  return allowedUrl(decoded) && srcsetUrls(decoded).every(allowedUrl);
+}
+
+// The skip is a loop, not a regex: a regex trim of the end, `[\u0000- ]+$`,
+// retries from each character of a long run of spaces inside a URL. The
+// end does not change the scheme, so it is not trimmed.
+function allowedUrl(decoded) {
+  const url = decoded.replace(/[\t\n\r]/g, "");
+  let start = 0;
+  while (start < url.length && url.charCodeAt(start) <= 0x20) {
+    start += 1;
+  }
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(url.slice(start));
   return scheme === null || ALLOWED_SCHEMES.has(scheme[1].toLowerCase());
+}
+
+// The address of each image candidate in a decoded srcset value, split as
+// the HTML standard's srcset parser splits it: an address runs to the next
+// whitespace and loses any commas at its end, and its descriptors run to the
+// next comma that is not inside parentheses.
+const SRCSET_SPACE = new Set(["\t", "\n", "\f", "\r", " "]);
+
+function srcsetUrls(text) {
+  const urls = [];
+  let index = 0;
+  while (index < text.length) {
+    while (index < text.length && (SRCSET_SPACE.has(text[index]) || text[index] === ",")) {
+      index += 1;
+    }
+    if (index >= text.length) {
+      break;
+    }
+    const start = index;
+    while (index < text.length && !SRCSET_SPACE.has(text[index])) {
+      index += 1;
+    }
+    const url = text.slice(start, index);
+    const trimmed = url.replace(/,+$/, "");
+    urls.push(trimmed);
+    if (trimmed !== url) {
+      continue;
+    }
+    let inParentheses = false;
+    while (index < text.length) {
+      const character = text[index];
+      index += 1;
+      if (inParentheses) {
+        inParentheses = character !== ")";
+      } else if (character === "(") {
+        inParentheses = true;
+      } else if (character === ",") {
+        break;
+      }
+    }
+  }
+  return urls;
 }
 
 function escapeHtml(text) {
@@ -100,7 +161,7 @@ function safeTags(html) {
     for (const [, key, quoted] of attributes.matchAll(RAW_ATTRIBUTE)) {
       const lower = key.toLowerCase();
       const value = quoted === undefined ? "" : quoted.replace(/^["']|["']$/g, "");
-      if (!ATTRIBUTES.has(lower) || (URL_ATTRIBUTES.has(lower) && !safeUrl(value))) {
+      if (!ATTRIBUTES.has(lower) || ((lower === "href" || lower === "src") && !safeUrl(value)) || (lower === "srcset" && !safeSrcset(value))) {
         continue;
       }
       kept.push(quoted === undefined ? ` ${lower}` : ` ${lower}="${value.replace(/"/g, "&quot;")}"`);
