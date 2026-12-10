@@ -26,8 +26,9 @@ The external `blue-pencil` skill is an optional complement for general prose qua
 ls -d ~/.claude/skills/blue-pencil .claude/skills/blue-pencil ~/.agents/skills/blue-pencil .agents/skills/blue-pencil skills/blue-pencil 2>/dev/null
 ```
 
-- If a `blue-pencil` directory exists (containing `SKILL.md`), use it for prose quality, voice calibration, anti-generic writing checks, and the final pre-flight pass before saving the chapter.
-- If `blue-pencil` is not installed, continue with this skill's built-in writing guidelines (`references/writing-guidelines.md`). Do not ask about it every session: offer it once, when you draft the project's first chapter, by pointing the user at [danjdewhurst/blue-pencil](https://github.com/danjdewhurst/blue-pencil) and asking whether they want to install it. After that, mention it only if the user asks about prose-quality tools, and never again once they decline. Do not run any installer without explicit approval.
+- If a `blue-pencil` directory exists (containing `SKILL.md`), or your agent lists `blue-pencil` among its available skills (for example, a plugin install), use it for pattern checks against generic prose, voice matching, and its completion check before saving the chapter. Its checks run a Python script that ships with it (`scripts/bluepencil.py`); run it under your normal command approval.
+- If no `blue-pencil` is found, run the same `ls -d` check with `better-writing` in place of `blue-pencil`. That is the skill's earlier name. If it is installed, use it the same way, and tell the user once that [danjdewhurst/blue-pencil](https://github.com/danjdewhurst/blue-pencil) replaces it. Do not offer the install again after that, and do not remove the old skill.
+- If neither is installed, continue with this skill's built-in writing guidelines (`references/writing-guidelines.md`). Do not ask about it every session: offer it once, when you draft the project's first chapter, by pointing the user at [danjdewhurst/blue-pencil](https://github.com/danjdewhurst/blue-pencil) and asking whether they want to install it. After that, mention it only if the user asks about prose-quality tools, and never again once they decline. Do not run any installer without explicit approval.
 
 ## Outline-First Workflow
 

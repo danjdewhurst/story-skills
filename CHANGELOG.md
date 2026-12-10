@@ -10,8 +10,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
-- The optional prose companion skill is now [blue-pencil](https://github.com/danjdewhurst/blue-pencil), the renamed better-writing skill. Install it with `npx skills add danjdewhurst/blue-pencil`.
-  - chapter-writing looks for a `blue-pencil` skill directory instead of `better-writing`, and offers the `danjdewhurst/blue-pencil` link.
+- The optional prose companion skill is now [blue-pencil](https://github.com/danjdewhurst/blue-pencil), the successor to better-writing by the same author.
+  - Install it with `npx skills add danjdewhurst/blue-pencil`. An existing `better-writing` install does not change into blue-pencil; install blue-pencil to replace it.
+  - chapter-writing looks for a `blue-pencil` skill directory, or a `blue-pencil` skill that the agent lists, and offers the `danjdewhurst/blue-pencil` link. If it finds only `better-writing`, it still uses it and tells you once that blue-pencil replaces it.
+  - chapter-writing now names blue-pencil's own steps: pattern checks, voice matching, and a completion check that runs its bundled Python script under the agent's normal command approval.
   - line-editing, scene-craft, genre-craft, the README, and the docs name blue-pencil. The `docs/skills.md` anchor is now `#companion-skill-blue-pencil`.
 
 ## [0.26.0] - 2026-12-05
