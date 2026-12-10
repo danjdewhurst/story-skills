@@ -148,11 +148,12 @@ describe("docs site raw HTML", () => {
     expect(safeHtml('<source srcset="a.png 1x, b.png 2x" media="(min-width: 40em)">')).toBe('<source srcset="a.png 1x, b.png 2x" media="(min-width: 40em)">');
   });
 
-  test("reads a long run of spaces inside a URL in linear time", () => {
+  test("reads a long run of spaces or commas inside a URL in linear time", () => {
     const url = `https://example.com/${" ".repeat(200_000)}x`;
     const start = performance.now();
     expect(safeUrl(url)).toBe(true);
     expect(safeSrcset(url)).toBe(true);
+    expect(safeSrcset(`a${",".repeat(200_000)}x`)).toBe(true);
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
@@ -161,6 +162,28 @@ describe("docs site raw HTML", () => {
     expect(safeHtml('<img src="a.png" onerror="alert(1)" style="x" v-html="y" :href="z" @click="w">')).toBe('<img src="a.png">');
     expect(safeHtml('<span title="{{ secret }}">')).toBe('<span title="&#123;&#123; secret }}">');
     expect(safeHtml("<!-- kept -->")).toBe("<!-- kept -->");
+  });
+
+  // Vue and a browser end a comment at `<!-->`, `<!--->`, or `--!>`, so the
+  // markup after it would reach the page unfiltered.
+  test("escapes a comment that Vue would end early", () => {
+    const early = [
+      "<!--><img src=x onerror=alert(1)>-->",
+      "<!---><img src=x onerror=alert(1)>-->",
+      "<!-- a --!><img src=x onerror=alert(1)>-->",
+      '<!--><a href="javascript:alert(1)">x</a>-->'
+    ];
+    for (const comment of early) {
+      const html = safeHtml(comment);
+      expect({ comment, html }).toEqual({ comment, html: html.replace(/</g, "") });
+      expect(html.startsWith("&lt;!--")).toBe(true);
+    }
+    expect(safeHtml("<!-- a -> b --- c -->")).toBe("<!-- a -> b --- c -->");
+    expect(safeHtml("<!-- {{ x }} -->")).toBe("<!-- &#123;&#123; x }} -->");
+  });
+
+  test("the site turns off markdown-it-attrs", () => {
+    expect(config).toContain("attrs: { disable: true }");
   });
 
   // An HTML block carries the text between its tags, which markdown's own
