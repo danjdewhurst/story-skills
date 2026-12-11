@@ -65,10 +65,12 @@ npx skills add danjdewhurst/story-skills
 
 ## The continuity engine
 
-Try [The Unraveled Thread](examples/the-unraveled-thread/), a mystery with deliberate mistakes. From the repository root, run this command with Node 18 or later.
+Try [The Unraveled Thread](examples/the-unraveled-thread/), a mystery with deliberate mistakes. Watch the demo below, or clone the repository and run the check with Node 18 or later. The command exits with status 1 because the story has continuity errors.
 
 ```shell
-npx story-skills continuity examples/the-unraveled-thread
+git clone https://github.com/danjdewhurst/story-skills.git
+cd story-skills
+node bin/story.js continuity examples/the-unraveled-thread
 ```
 
 <div align="center">
@@ -97,7 +99,7 @@ warning: continuity/state.md object-state[0] status active conflicts with worldb
 
 </details>
 
-For a memory or a posthumous reference, put the character in `mentions` instead of the cast. Record intentional exceptions in `continuity/exemptions.md`. Run `story next` for a suggested repair.
+For a memory or a posthumous reference, put the character in `mentions` instead of the cast. Record intentional exceptions in `continuity/exemptions.md`.
 
 [How the checker works](https://ddewhurst.com/blog/story-skills-continuity-compiler-for-ai-fiction/) · [Project files](#how-it-works)
 
@@ -173,11 +175,11 @@ The [CLI reference](docs/cli-reference.md) covers all commands and flags. See [i
 story import draft.md --title "The Lost Coast" --genre mystery
 ```
 
-Import Markdown, plain text, Word, OpenDocument, EPUB, or a folder of chapter files. The CLI splits the draft at chapter headings and builds chapter indexes with word counts. See [import options](docs/manuscripts.md#import-an-existing-manuscript).
+Import Markdown, plain text, Word, OpenDocument, EPUB, or a folder of chapter files. The CLI splits the draft at chapter headings and creates a story project with a chapter registry and word counts. See [import options](docs/manuscripts.md#import-an-existing-manuscript).
 
 ## How it works
 
-Each skill reads the story bible in `story.md`. Chapters link to character, location, and scene files by ID. The files in `continuity/` track who knows what, who owns each object, and which promises still need a payoff. The next session starts from those same files.
+Each skill reads the story bible in `story.md`. Chapters identify characters and locations by ID. Each scene names its chapter. The files in `continuity/` track who knows what, who owns each object, and which promises still need a payoff. The next session starts from those same files.
 
 <details>
 <summary><b>The project layout that <code>story-init</code> creates</b></summary>
