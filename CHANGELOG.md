@@ -8,6 +8,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Changed
+
+- The README now demonstrates a continuity error with two chapters from a sample mystery and groups setup instructions by tool.
+
 ### Security
 
 - The documentation website closes four ways a docs page could run script: encoded `javascript:` links, `{{ }}` in a raw HTML block, a comment that ends early, and `{attribute}` after markdown.
