@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
@@ -486,7 +485,7 @@ describe("builds", () => {
     const root = bookProject("Bell\u0001 rang￾.");
     for (const format of ["epub", "docx"]) {
       const outFile = buildBook(root, { format }).outFile;
-      const listing = execFileSync("unzip", ["-p", outFile], { encoding: "utf8" });
+      const listing = readArchiveText(outFile);
       expect(listing).toContain("Bell rang.");
       expect(listing).not.toContain("\u0001");
     }
