@@ -243,7 +243,7 @@ jobs:
         with:
           subject-path: dist/binaries/*
 
-      # `bun run release` creates the GitHub release right after pushing the
+      # `bun run release --finish X.Y.Z` creates the GitHub release right after pushing the
       # tag, so give it a few minutes to appear. The release is found by its
       # tag, so check just before the upload that the tag still names the
       # commit this run built; a failed lookup fails the step.

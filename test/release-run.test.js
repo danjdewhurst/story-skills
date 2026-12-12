@@ -49,8 +49,8 @@ const throws = (error) => () => {
 const BRANCH = "release/v0.5.1";
 const REF = `refs/heads/${BRANCH}`;
 const PUSH_TARGETS = `git ls-remote origin ${REF} ${REF}/HEAD`;
-const MERGED = `gh pr list --state merged --base main --head ${BRANCH} --json mergeCommit,isCrossRepository`;
-const merged = (oid) => JSON.stringify([{ mergeCommit: { oid }, isCrossRepository: false }]);
+const MERGED = `gh pr list --state merged --base main --head ${BRANCH} --json mergeCommit,isCrossRepository,commits`;
+const merged = (oid) => JSON.stringify([{ mergeCommit: { oid }, isCrossRepository: false, commits: [{}] }]);
 const ci = (sha) => `gh run list --workflow ci.yml --branch main --event push --commit ${sha} --json headSha,status,conclusion`;
 const GH_RELEASE = "gh release create v0.5.1 --title v0.5.1 --generate-notes --verify-tag";
 
@@ -61,14 +61,15 @@ const GH_RELEASE = "gh release create v0.5.1 --title v0.5.1 --generate-notes --v
 function stubRun(overrides = {}, git = null) {
   const calls = [];
   let committed = false;
+  let switched = false;
   const stubGit = {
     "git rev-parse --abbrev-ref HEAD": "main\n",
-    "git symbolic-ref -q HEAD": () => committed ? REF : "refs/heads/main",
+    "git symbolic-ref -q HEAD": () => switched ? REF : "refs/heads/main",
     "git status --porcelain": "",
-    "git fetch origin main --tags": "",
+    "git fetch origin main --no-tags": "",
     "git rev-parse HEAD": () => (committed ? "rel456\n" : "abc123\n"),
     "git rev-parse origin/main": "abc123\n",
-    "git rev-parse refs/tags/v0.5.1": "tag789\n",
+    "git show abc123:package.json": '{"version":"0.5.0"}',
     [PUSH_TARGETS]: "",
     [`git ls-remote origin ${REF}`]: () => committed ? `rel456\t${REF}` : "",
     "git ls-remote origin refs/heads/release/v0.6.0": "",
@@ -78,6 +79,9 @@ function stubRun(overrides = {}, git = null) {
   };
   const replies = {
     ...(git ? {} : stubGit),
+    "git remote get-url --all origin": "git@github.com:danjdewhurst/story-skills.git",
+    "git remote get-url --push --all origin": "https://github.com/danjdewhurst/story-skills",
+    "git ls-remote origin refs/tags/v0.5.0": "abc123\trefs/tags/v0.5.0",
     "gh auth status": "",
     "gh release view v0.5.1": throws(commandError("release not found")),
     "npm view story-skills@0.5.1 version": throws(commandError("npm error code E404")),
@@ -86,7 +90,13 @@ function stubRun(overrides = {}, git = null) {
     ...overrides
   };
   const run = (command, args, options = {}) => {
+    if (command === "gh" && args[0] !== "auth") {
+      expect(args.slice(-2)).toEqual(["--repo", "github.com/danjdewhurst/story-skills"]);
+      args = args.slice(0, -2);
+    }
     const key = [command, ...args].join(" ");
+    if (!git && key.startsWith("git switch -c ")) switched = true;
+    if (!git && key.startsWith("git commit ")) committed = true;
     calls.push({ key, inherit: Boolean(options.inherit) });
     if (key in replies) {
       const reply = replies[key];
@@ -97,8 +107,7 @@ function stubRun(overrides = {}, git = null) {
     if (key.startsWith("gh pr create ")) return "PR URL";
     if (key.startsWith("git branch --list ") || key.startsWith("git switch ")) return "";
     if (key.startsWith("git tag --list ")) return "";
-    if (key.startsWith("git commit ")) committed = true;
-    if (/^git (add|commit|tag -a|tag -d|push|update-ref|checkout) /.test(key)) return "";
+    if (/^git (add|commit|push|update-ref|checkout) /.test(key)) return "";
     if (key.startsWith("gh release create ")) return "https://github.com/danjdewhurst/story-skills/releases/tag/v0.5.1\n";
     throw new Error(`unexpected command in test: ${key}`);
   };
@@ -211,7 +220,7 @@ describe("release run with stubbed commands", () => {
     expect(process.listenerCount("SIGTERM")).toBe(listeners);
   });
 
-  test("a SIGTERM during the commit rolls back before the tag is made (#684)", async () => {
+  test("a SIGTERM during the commit rolls back before the branch push (#684)", async () => {
     const result = await releaseWith(["patch"], {
       replies: {
         "git commit -m chore: release 0.5.1": () => {
@@ -222,6 +231,7 @@ describe("release run with stubbed commands", () => {
     });
     expect(result.status).toBe(1);
     expect(result.err).toContain("interrupted by SIGTERM");
+    expect(result.err).toContain("Rolled back");
     expect(result.stub.keys().filter((key) => /^(git tag -a|git push|gh release create)/.test(key))).toEqual([]);
   });
 
@@ -270,7 +280,7 @@ describe("release run with stubbed commands", () => {
     expect(keys).toContain("git commit -m chore: release 0.5.1");
     expect(keys.at(-1)).toStartWith(`gh pr create --base main --head ${BRANCH} `);
     expect(result.out).toContain("bun run release --finish 0.5.1");
-    expect(keys.filter((key) => /^git push/.test(key))).toEqual([`git push --no-follow-tags origin rel456:${REF}`]);
+    expect(keys.filter((key) => /^git push/.test(key))).toEqual([`git push --no-follow-tags --force-with-lease=${REF}: origin rel456:${REF}`]);
     expect(keys.some((key) => /^(git tag -a|gh release create)/.test(key))).toBe(false);
   });
 
@@ -288,6 +298,9 @@ describe("release run with stubbed commands", () => {
     ["a dirty working tree", { "git status --porcelain": " M README.md\n" }, "working tree is not clean. Commit or stash your changes first."],
     ["main out of step with origin", { "git rev-parse origin/main": "def456\n" }, "local main does not match origin/main. Update local main first."],
     ["an existing tag", { "git tag --list v0.5.1": "v0.5.1\n" }, "tag v0.5.1 already exists."],
+    ["a different push target", { "git remote get-url --push --all origin": "git@github.com:fork/story-skills.git" }, "Use a single HTTPS or SSH origin for github.com/danjdewhurst/story-skills for both fetch and push."],
+    ["a missing previous tag", { "git ls-remote origin refs/tags/v0.5.0": "" }, "Origin has no v0.5.0 tag. Finish the previous release or revert its unpublished bump before preparing another."],
+    ["an existing local branch", { [`git branch --list ${BRANCH}`]: BRANCH }, `${BRANCH} already exists. Inspect that branch and its PR before continuing.`],
     ["an existing branch", { [`git ls-remote origin ${REF}`]: `abc123\t${REF}` }, `${BRANCH} already exists. Inspect that branch and its PR before continuing.`],
     ["gh logged out", { "gh auth status": throws(commandError("not logged in")) }, "gh is not installed or not logged in. Run `gh auth login`."],
     ["an existing GitHub release", { "gh release view v0.5.1": "v0.5.1\n" }, "GitHub release v0.5.1 already exists."],
@@ -443,6 +456,7 @@ async function gitRelease(repo, { replies, fail = [] } = {}) {
 function expectUntouched(repo) {
   expect(repo.git("rev-parse", "HEAD").trim()).toBe(repo.head);
   expect(repo.git("symbolic-ref", "HEAD").trim()).toBe("refs/heads/main");
+  expect(repo.git("branch", "--list", "release/*")).toBe("");
   expect(repo.git("status", "--porcelain")).toBe("");
   expect(repo.git("tag", "--list")).toBe("");
   for (const [file, text] of Object.entries(repo.files)) {
@@ -539,6 +553,8 @@ describe("release run against a throwaway git origin", () => {
     const repo = gitFixture();
     const result = await gitRelease(repo, { fail: ["push"] });
     expect(result.status).toBe(1);
+    expect(result.err).toContain("Could not confirm the push");
+    expect(repo.git("rev-parse", REF)).toBe(repo.git("rev-parse", "HEAD"));
     expect(result.err).toContain(`Kept ${BRANCH}`);
     expect(result.sleeps).toEqual([5000, 5000]);
     expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
@@ -556,9 +572,75 @@ describe("release run against a throwaway git origin", () => {
         return stub.run(command, args, options);
       } }
     });
+    expect(result.status).toBe(1);
+    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
     expect(result.err).toContain(`gh pr create --base main --head ${BRANCH}`);
     expect(gitIn(repo.origin, "rev-parse", REF)).toBe(repo.git("rev-parse", REF));
     expect(gitIn(repo.origin, "tag", "--list")).toBe("");
+  });
+
+  for (const change of ["edit", "commit"]) {
+    test(`a concurrent ${change} during preflight prevents preparation`, async () => {
+      const repo = gitFixture();
+      const result = await gitRelease(repo, { replies: { "bun run test:coverage": () => {
+        if (change === "edit") fs.appendFileSync(path.join(repo.root, "README.md"), "edit");
+        else repo.git("commit", "--allow-empty", "-m", "other");
+      } } });
+      expect(result.err).toContain("checkout changed during preflight");
+      expect(result.stub.keys().some((key) => /^git (switch|push)/.test(key))).toBe(false);
+    });
+  }
+
+  test("a post-checkout failure restores the original branch and files", async () => {
+    const repo = gitFixture();
+    const result = await releaseWith(["patch"], { root: repo.root, git: (...args) => {
+      const output = repo.git(...args);
+      if (args[0] === "switch" && args[1] === "-c") throw commandError("post-checkout failed");
+      return output;
+    } });
+    expect(result.err).toContain("Rolled back");
+    expectUntouched(repo);
+  });
+
+  test("rollback leaves the release branch alone if another commit moved it", async () => {
+    const repo = gitFixture();
+    const result = await gitRelease(repo, { replies: { [PUSH_TARGETS]: () => {
+      repo.git("commit", "--allow-empty", "-m", "concurrent edit");
+      throw commandError("check failed");
+    } } });
+    expect(result.err).toContain(`HEAD is no longer ${BRANCH} at`);
+    expect(repo.git("log", "-1", "--format=%s", REF).trim()).toBe("concurrent edit");
+    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
+  });
+
+  test("a failed rollback lists only the outstanding branch deletion", async () => {
+    const repo = gitFixture();
+    const result = await gitRelease(repo, { fail: ["ls-remote origin " + REF + " ", "update-ref"] });
+    expect(result.err).toContain("The rollback failed too");
+    expect(result.err).toContain(`Finish it by hand with \`git update-ref -d ${REF} ${repo.git("rev-parse", REF).trim()}\``);
+    expect(repo.git("rev-parse", "HEAD").trim()).toBe(repo.head);
+  });
+
+  test("a concurrent branch at the parent cannot be fast-forwarded by preparation", async () => {
+    const repo = gitFixture();
+    const result = await releaseWith(["patch"], { root: repo.root, git: (...args) => {
+      if (args[0] === "push") gitIn(repo.origin, "update-ref", REF, repo.head);
+      return repo.git(...args);
+    } });
+    expect(result.err).toContain(`Origin has ${repo.head}`);
+    expect(gitIn(repo.origin, "rev-parse", REF).trim()).toBe(repo.head);
+    expect(result.stub.keys().some((key) => key.startsWith("gh pr create"))).toBe(false);
+  });
+
+  test("a lost branch push reply still opens the PR after confirmation", async () => {
+    const repo = gitFixture();
+    const result = await releaseWith(["patch"], { root: repo.root, git: (...args) => {
+      const output = repo.git(...args);
+      if (args[0] === "push") throw commandError("lost reply");
+      return output;
+    } });
+    expect(result.status).toBe(0);
+    expect(result.stub.keys().at(-1)).toContain("Rebase and merge");
   });
 
   test("a shadow ref stops the branch push and rolls back", async () => {
@@ -571,7 +653,7 @@ describe("release run against a throwaway git origin", () => {
   });
 });
 
-// Simulate GitHub squashing the PR, then accepting unrelated work on main.
+// Simulate GitHub rebasing the PR, then accepting unrelated work on main.
 async function mergedFixture() {
   const repo = gitFixture();
   const prepared = await gitRelease(repo);
@@ -580,8 +662,8 @@ async function mergedFixture() {
   expect(gitIn(repo.origin, "tag", "--list")).toBe("");
   const candidate = repo.git("rev-parse", BRANCH).trim();
   repo.git("switch", "main");
-  repo.git("merge", "--squash", BRANCH);
-  repo.git("commit", "-m", "squashed release");
+  repo.git("commit", "--allow-empty", "-m", "concurrent");
+  repo.git("cherry-pick", candidate);
   const sha = repo.git("rev-parse", "HEAD").trim();
   repo.git("commit", "--allow-empty", "-m", "later");
   repo.git("push", "origin", "main");
@@ -599,7 +681,7 @@ async function mergedFixture() {
 }
 
 describe("finish a checked release", () => {
-  test("a dry run changes no refs and a real finish tags only the squash commit", async () => {
+  test("a dry run changes no refs and a real finish tags only the rebased commit", async () => {
     const { repo, sha, head, finish } = await mergedFixture();
     const preview = await finish({}, true);
     expect(preview.err).toBe("");
@@ -615,20 +697,70 @@ describe("finish a checked release", () => {
 
   test("refuses an unmerged PR, wrong commit, missing CI and conflicting tags", async () => {
     const { repo, sha, candidate, head, finish } = await mergedFixture();
-    for (const replies of [
-      { [MERGED]: "[]" }, { [MERGED]: merged(candidate) }, { [MERGED]: merged(head) },
-      { [ci(sha)]: "[]" },
-      { [ci(sha)]: JSON.stringify([{ headSha: head, status: "completed", conclusion: "success" }]) },
-      { [ci(sha)]: JSON.stringify([{ headSha: sha, status: "completed", conclusion: "failure" }]) },
-      { "gh release view v0.5.1": "exists" }, { "npm view story-skills@0.5.1 version": "0.5.1" }
+    const pr = JSON.parse(merged(sha))[0];
+    const fork = { ...pr, isCrossRepository: true };
+    expect((await finish({ [MERGED]: JSON.stringify([fork, pr]) }, true)).status).toBe(0);
+    for (const [replies, message] of [
+      ...[[], [fork], [pr, pr], [{ ...pr, isCrossRepository: undefined }]].map((prs) =>
+        [{ [MERGED]: JSON.stringify(prs) }, "Expected one merged"]),
+      [{ [MERGED]: merged("abc") }, "Expected one merged"],
+      [{ [MERGED]: JSON.stringify([{ ...pr, commits: [{}, {}] }]) }, "single release commit"],
+      [{ [MERGED]: merged(candidate) }, "not on the first-parent history"],
+      [{ [MERGED]: merged(head) }, "did not introduce"],
+      [{ [`git show ${sha}^1:package.json`]: '{"version":"0.6.0"}' }, "did not introduce"],
+      [{ [`git show ${head}:package.json`]: '{"version":"0.6.0"}' }, "main is not at version"],
+      [{ [`git diff --no-renames --name-only -z ${sha}^1 ${sha}`]: "src/cli.js\0" }, "unexpected files"],
+      [{ "git status --porcelain": " M README.md" }, "not clean"],
+      [{ "git rev-parse --abbrev-ref HEAD": BRANCH }, "cut from main"],
+      [{ [ci(sha)]: "[]" }, "CI has not passed"],
+      [{ [ci(sha)]: JSON.stringify([{ headSha: head, status: "completed", conclusion: "success" }]) }, "CI has not passed"],
+      [{ [ci(sha)]: JSON.stringify([{ headSha: sha, status: "completed", conclusion: "failure" }]) }, "CI has not passed"],
+      [{ "gh release view v0.5.1": "exists" }, "GitHub release v0.5.1 already exists"],
+      [{ "npm view story-skills@0.5.1 version": "0.5.1" }, "already published on npm"]
     ]) {
       const result = await finish(replies);
       expect(result.status).toBe(1);
+      expect(result.err).toContain(message);
       expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
     }
     repo.git("tag", "-a", "v0.5.1", "-m", "wrong", head);
     expect((await finish()).err).toContain("not an annotated tag for");
     expect(gitIn(repo.origin, "tag", "--list")).toBe("");
+  });
+
+  test("a reachable release branch outside the first-parent line cannot supply the tag", async () => {
+    const { repo, candidate, finish } = await mergedFixture();
+    repo.git("merge", "--no-ff", "-m", "merge side branch", BRANCH);
+    repo.git("push", "origin", "main");
+    const result = await finish({ [MERGED]: merged(candidate) });
+    expect(result.err).toContain("not on the first-parent history");
+    expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
+  });
+
+  test("a dry run inspects remote tags without fetching or overwriting them", async () => {
+    const { repo, sha, head, finish } = await mergedFixture();
+    const tag = "v0.5.1";
+    const remote = (...args) => gitIn(repo.origin, ...args);
+    remote("tag", tag, sha);
+    expect((await finish({}, true)).err).toContain("no matching annotated");
+    remote("tag", "-f", "-a", tag, "-m", "wrong", head);
+    expect((await finish({}, true)).err).toContain("no matching annotated");
+    remote("tag", "-f", "-a", tag, "-m", "correct", sha);
+    expect((await finish({}, true)).out).toContain("would reuse");
+    expect(repo.git("tag", "--list")).toBe("");
+    repo.git("tag", "-a", tag, "-m", "different", sha);
+    expect((await finish()).err).toContain("Origin has a different");
+  });
+
+  test("a concurrent local tag change cannot replace the validated object", async () => {
+    const { repo, sha, head, finish } = await mergedFixture();
+    const result = await finish({}, false, (...args) => {
+      const output = repo.git(...args);
+      if (args[0] === "cat-file") repo.git("tag", "-f", "-a", "v0.5.1", "-m", "changed", head);
+      return output;
+    });
+    expect(result.status).toBe(0);
+    expect(gitIn(repo.origin, "rev-parse", "v0.5.1^{commit}").trim()).toBe(sha);
   });
 
   test("retries a rejected push, detects a lost reply and resumes after GitHub release failure", async () => {
@@ -637,6 +769,9 @@ describe("finish a checked release", () => {
       if (args[0] === "push") throw commandError("rejected");
       return repo.git(...args);
     });
+    expect(rejected.status).toBe(1);
+    expect(rejected.sleeps).toEqual([5000, 5000]);
+    expect(repo.git("cat-file", "-t", "refs/tags/v0.5.1").trim()).toBe("tag");
     expect(rejected.err).toContain("retry bun run release --finish 0.5.1");
     const interrupted = await finish({ [GH_RELEASE]: throws(commandError("HTTP 502")) }, false, (...args) => {
       const output = repo.git(...args);
@@ -670,6 +805,8 @@ process.exitCode = await runRelease(["patch"], {
   today: () => "2026-10-06",
   run: (command, args) => {
     if (command === "git") {
+      if (args[0] === "remote") return "https://github.com/danjdewhurst/story-skills";
+      if (args[2] === "refs/tags/v0.5.0") return "abc123\\trefs/tags/v0.5.0";
       if (pausedAt === "origin" && args[0] === "ls-remote" && args.includes("refs/heads/release/v0.5.1/HEAD")) pause();
       return git(root, ...args);
     }
