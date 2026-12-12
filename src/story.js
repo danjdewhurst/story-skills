@@ -26,7 +26,7 @@ import { checkNames, existingNames } from "./names.js";
 import { MENTION_KINDS, auditMentions, entityMentions, mentionNames } from "./mentions.js";
 import { labelledParagraphs, paragraphLabels } from "./html.js";
 import { htmlBook } from "./packaging.js";
-import { addedPassNotes, readPasses, updatePasses, validatePasses } from "./passes.js";
+import { PROSE_CONTINUITY, addedPassNotes, readPasses, updatePasses, validatePasses } from "./passes.js";
 import { buildPacing } from "./pacing.js";
 import { compareChapters, mapLabels, proseParagraphs } from "./compare.js";
 import { compareSimilarity, similarityOptions } from "./similarity.js";
@@ -140,7 +140,7 @@ export {
 export { writeFile };
 
 export function checkProjectContinuity(root, { proseReview = false } = {}) {
-  const project = scanProject(root);
+  const project = scanProject(root, { chapterHash: proseReview ? proseReviewHash : undefined });
   const coverage = continuityCoverage(project);
   const result = { ...checkContinuity(project), coverage };
   if (proseReview) result.proseReview = proseReviewQueue(project, coverage);
@@ -151,23 +151,26 @@ export function checkProjectContinuity(root, { proseReview = false } = {}) {
 // Return each supporting chapter once even when the whole cast overlaps.
 function proseReviewQueue(project, coverage) {
   const chapters = new Map(project.chapters.map(chapter => [chapter.id, chapter]));
-  const targets = [];
+  const changed = [];
+  const unreviewed = [];
   const current = [];
   const affected = new Set();
   for (const { id, cast } of coverage.chapters) {
     const chapter = chapters.get(id);
-    const reviews = asArray(chapter.frontmatter["revision-passes"]).filter(row => row?.pass === "prose-continuity");
+    const reviews = asArray(chapter.frontmatter["revision-passes"]).filter(row => row?.pass === PROSE_CONTINUITY);
     const review = reviews.length === 1 ? reviews[0] : null;
     const saved = review?.status === "done" && review["reviewed-hash"];
-    if (saved && saved === revisionHash(readMarkdown(chapter.file, project.root))) {
+    if (saved === chapter.reviewHash) {
       current.push({ id, cast });
       continue;
     }
-    targets.push({ id, reason: saved ? "changed" : "unreviewed" });
+    (saved ? changed : unreviewed).push({ id, hash: chapter.reviewHash, reason: saved ? "changed" : "unreviewed" });
     for (const character of cast) affected.add(character);
   }
-  const related = current.filter(row => row.cast.some(id => affected.has(id))).map(row => row.id);
-  return { targets, related };
+  const related = current.map(({ id, cast }) => ({ id, shared: cast.filter(character => affected.has(character)) }))
+    .filter(row => row.shared.length > 0)
+    .sort((a, b) => b.shared.length - a.shared.length);
+  return { targets: [...changed, ...unreviewed], related };
 }
 
 // Returns knowledge-state entries the character knows at a chapter, in file
@@ -943,6 +946,14 @@ export function projectPasses(root, change = {}) {
     });
     return { ...summary, passes: readPasses(data), ...(chapters.length ? { chapters } : {}) };
   };
+  if (change.expectHash !== undefined) {
+    if (!chapter || change.done !== PROSE_CONTINUITY || !/^[a-f0-9]{12}$/.test(change.expectHash)) {
+      throw usageError("--expect-hash needs a 12-digit lowercase hexadecimal hash and --chapter with --done prose-continuity");
+    }
+    if (change.expectHash !== proseReviewHash(document)) {
+      throw projectError(`${file} changed since review. Review it again before recording the pass.`);
+    }
+  }
   const wantsChange = Boolean(change.init) || change.start !== undefined || change.done !== undefined;
   if (!wantsChange) {
     return report(document.data, { changed: false });
@@ -960,7 +971,7 @@ export function projectPasses(root, change = {}) {
   if (chapter) {
     for (const entry of next) {
       if (entry.pass === change.start) delete entry["reviewed-hash"];
-      if (entry.pass === change.done) entry["reviewed-hash"] = revisionHash(document);
+      if (entry.pass === change.done) entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document);
     }
   }
   const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }));
@@ -974,12 +985,19 @@ export function projectPasses(root, change = {}) {
 }
 
 function chapterPasses(document, data) {
-  const hash = revisionHash(document);
+  let hash;
   const reviewed = new Map(asArray(data["revision-passes"]).map((row) => [row?.pass, row?.["reviewed-hash"]]));
   return readPasses(data).map((entry) => {
     const saved = reviewed.get(entry.pass);
-    return entry.status === "done" && saved && saved !== hash ? { ...entry, status: "stale" } : entry;
+    if (entry.status !== "done" || !saved) return entry;
+    const actual = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : (hash ??= revisionHash(document));
+    return saved !== actual ? { ...entry, status: "stale" } : entry;
   });
+}
+
+// Unlike paragraph comparison, preserve scene breaks and fenced messages.
+function proseReviewHash(document) {
+  return sourceHash(document.data.title, [chapterProse(document.body).replace(/\r\n?/g, "\n")]);
 }
 
 function revisionHash(document) {

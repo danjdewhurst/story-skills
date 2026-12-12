@@ -158,8 +158,37 @@
     },
     "data-continuity": {
       "type": "object",
-      "required": ["coverage", "errors", "warnings", "dismissed"],
+      "required": ["coverage", "errors", "warnings", "dismissed", "proseReview"],
       "properties": {
+        "proseReview": {
+          "type": "object",
+          "required": ["targets", "related"],
+          "properties": {
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "reason", "hash"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "reason": { "enum": ["changed", "unreviewed"] },
+                  "hash": { "type": "string", "pattern": "^[a-f0-9]{12}$" }
+                }
+              }
+            },
+            "related": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "shared"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "shared": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
         "coverage": { "$ref": "#/$defs/continuity-coverage" },
         "errors": { "$ref": "#/$defs/count" },
         "warnings": { "$ref": "#/$defs/count" },

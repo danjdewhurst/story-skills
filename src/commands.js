@@ -347,7 +347,8 @@ export const COMMANDS = [
       "(complete-with-open-promise), plus the story.md",
       "checks (custom-<id>).",
       "Findings matching continuity/exemptions.md are",
-      "reported as dismissed"
+      "reported as dismissed. --json includes the prose",
+      "review queue"
     ],
     project: "positional",
     options: ["json"],
@@ -926,10 +927,10 @@ export const COMMANDS = [
       "mark a pass. Use --chapter for a chapter review"
     ],
     project: "positional",
-    options: ["init", "start", "done", "chapter", ...WRITE_OPTIONS],
+    options: ["init", "start", "done", "chapter", "expect-hash", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.init) || options.start !== undefined || options.done !== undefined,
     run({ parsed, io, root }) {
-      const change = { chapter: parsed.options.chapter, init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
+      const change = { chapter: parsed.options.chapter, expectHash: parsed.options["expect-hash"], init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
       const dryRun = isTruthy(parsed.options["dry-run"]);
       if (dryRun && !change.init && change.start === undefined && change.done === undefined) {
         throw usageError("--dry-run previews passes --init, --start, or --done: add one", "init");

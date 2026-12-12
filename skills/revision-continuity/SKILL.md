@@ -182,6 +182,7 @@ When the user asks for an audit rather than direct edits, return findings ordere
 
 ## Reference Files
 
+- **`references/prose-continuity.md`** covers manuscript evidence and review records.
 - **`references/pass-checklists.md`** - One checklist per revision pass (run, read, check, update), mapped to the named passes that `story passes` tracks
 
 ## Shared Conventions
