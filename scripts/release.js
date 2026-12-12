@@ -14,6 +14,8 @@ const VERSION_MODULE = "src/version.js";
 const FALLBACK_FILE = "skills/story-maintenance/scripts/story.js";
 const STORY_VERSION_FILES = ["templates/github/story-checks.yml", "templates/github/draft-next-chapter.yml", "templates/github/review-copy.yml"];
 const RELEASE_BRANCH = "main";
+const REPOSITORY = "github.com/danjdewhurst/story-skills";
+const REPO_ARGS = ["--repo", REPOSITORY];
 // A signal that arrives during the local phase rolls the release back instead
 // of ending the process with the bumped files in place. SIGHUP is the signal a
 // dropped terminal session sends.
@@ -35,7 +37,7 @@ export function isAbsentNpmVersion(error) {
 }
 
 function githubReleaseArgs(tag) {
-  return ["release", "create", tag, "--title", tag, "--generate-notes", "--verify-tag"];
+  return ["release", "create", tag, "--title", tag, "--generate-notes", "--verify-tag", ...REPO_ARGS];
 }
 
 // Semver forbids leading zeros: npm would publish 0.11.01 as 0.11.1 while the
@@ -180,14 +182,25 @@ function checkNpm(deps, name, nextVersion) {
   }
 }
 
-// What origin's main points at. A real run fetches main and the tags, so the
-// checks see origin's refs. A dry run only asks origin with ls-remote, which
-// moves no remote-tracking ref and fetches no tag.
+// Git and gh must act on the same repository even with GH_REPO, forks,
+// multiple remotes or pushurl overrides. Never print a remote URL.
+function checkOrigin(deps) {
+  for (const flags of [[], ["--push"]]) {
+    const url = git(deps, "remote", "get-url", ...flags, "--all", "origin");
+    const normalized = url.replace(/^git@github\.com:/i, "ssh://git@github.com/").replace(/\.git$/i, "").toLowerCase();
+    if (![`https://${REPOSITORY}`, `ssh://git@${REPOSITORY}`].includes(normalized)) {
+      fail(`Use a single HTTPS or SSH origin for ${REPOSITORY} for both fetch and push.`);
+    }
+  }
+}
+
+// Fetch only main. Inspect tags separately so a conflicting local tag
+// cannot block unrelated fetches or change the outcome of a dry run.
 function originMain(deps, dryRun) {
   if (dryRun) {
     return remoteSha(deps, `refs/heads/${RELEASE_BRANCH}`) ?? "";
   }
-  git(deps, "fetch", "origin", RELEASE_BRANCH, "--tags");
+  git(deps, "fetch", "origin", RELEASE_BRANCH, "--no-tags");
   return git(deps, "rev-parse", `origin/${RELEASE_BRANCH}`);
 }
 
@@ -206,6 +219,7 @@ function syncedMain(deps, dryRun) {
   if (git(deps, "status", "--porcelain") !== "") {
     fail("working tree is not clean. Commit or stash your changes first.");
   }
+  checkOrigin(deps);
   const originHead = originMain(deps, dryRun);
   const head = git(deps, "rev-parse", "HEAD");
   if (head !== originHead) {
@@ -220,8 +234,11 @@ function preflight(deps, nextVersion, tag, name, dryRun, branch) {
   if (changelogProblem) {
     fail(changelogProblem);
   }
-  // A dry run has not fetched the tags, so it asks origin for this one.
-  const tagTaken = git(deps, "tag", "--list", tag) !== "" || (dryRun && remoteSha(deps, `refs/tags/${tag}`) !== null);
+  const current = JSON.parse(git(deps, "show", `${head}:package.json`)).version;
+  if (!remoteSha(deps, `refs/tags/v${current}`)) {
+    fail(`Origin has no v${current} tag. Finish the previous release or revert its unpublished bump before preparing another.`);
+  }
+  const tagTaken = git(deps, "tag", "--list", tag) !== "" || remoteSha(deps, `refs/tags/${tag}`) !== null;
   if (tagTaken) {
     fail(`tag ${tag} already exists.`);
   }
@@ -248,7 +265,7 @@ function checkAvailability(deps, tag, name, nextVersion) {
   // swallow "already exists" and report it as a failed lookup.
   let releaseExists = true;
   try {
-    deps.run("gh", ["release", "view", tag]);
+    deps.run("gh", ["release", "view", tag, ...REPO_ARGS]);
   } catch (error) {
     if (!isAbsentGitHubRelease(error)) {
       fail(`could not check GitHub release ${tag}: ${error.stderr || error.message}`);
@@ -354,19 +371,15 @@ export async function runRelease(argv, overrides = {}) {
   }
   try {
     if (finish) {
-      try {
-        finishRelease(deps, finish, dryRun);
-      } catch (error) {
-        fail(reason(error));
-      }
+      finishRelease(deps, finish, dryRun);
     } else {
       await release(deps, bump, dryRun);
     }
   } catch (error) {
-    if (!(error instanceof ReleaseAbort)) {
+    if (!(error instanceof ReleaseAbort) && (!finish || error.stderr === undefined)) {
       throw error;
     }
-    deps.error(`Release aborted: ${error.message}`);
+    deps.error(`Release aborted: ${reason(error)}`);
     return 1;
   }
   return 0;
@@ -422,7 +435,13 @@ async function release(deps, bump, dryRun) {
   try {
     writeVersions(deps, packageJson.version, nextVersion, local.written);
     await stopIfInterrupted();
-    git(deps, "switch", "-c", branch, head);
+    // A post-checkout hook can fail after switch created the branch.
+    try {
+      git(deps, "switch", "-c", branch, head);
+    } catch (error) {
+      if (git(deps, "rev-parse", "--abbrev-ref", "HEAD") === branch) local.branch = branch;
+      throw error;
+    }
     local.branch = branch;
     git(deps, "add", ...local.written);
     git(deps, "commit", "-m", `chore: release ${nextVersion}`);
@@ -438,17 +457,17 @@ async function release(deps, bump, dryRun) {
     }
   }
   const title = `chore: release ${nextVersion}`;
-  const instructions = `After the required checks pass, merge this PR. Once CI passes on main, update local main and run bun run release --finish ${nextVersion}.`;
+  const instructions = `Keep this PR at one commit. Amend fixes and push with --force-with-lease. Rebase on current main, check the changelog and use Rebase and merge after the required checks pass. Once CI passes on main, update local main and run bun run release --finish ${nextVersion}.`;
   try {
     pushRef(deps, ref, local.commit);
   } catch (error) {
     fail(`${reason(error)}\nKept ${branch} at ${local.commit}. Check git ls-remote origin ${ref}. If absent, push only ${branch}, then open its PR into main. Never overwrite a different SHA.`);
   }
   try {
-    const url = deps.run("gh", ["pr", "create", "--base", RELEASE_BRANCH, "--head", branch, "--title", title, "--body", instructions]);
+    const url = deps.run("gh", ["pr", "create", "--base", RELEASE_BRANCH, "--head", branch, "--title", title, "--body", instructions, ...REPO_ARGS]);
     deps.log(`Opened ${url.trim()}`);
   } catch (error) {
-    fail(`Pushed ${branch}. Check for an existing PR before retrying gh pr create --base main --head ${branch} --fill. ${reason(error)}`);
+    fail(`Pushed ${branch}. Check for an existing PR before retrying gh pr create --base main --head ${branch} --fill --repo ${REPOSITORY}. ${reason(error)}`);
   }
   deps.log(instructions);
 }
@@ -463,41 +482,55 @@ function finishRelease(deps, nextVersion, dryRun) {
   const packageJson = manifest(head);
   if (packageJson.version !== nextVersion) fail(`main is not at version ${nextVersion}.`);
   const prs = JSON.parse(deps.run("gh", ["pr", "list", "--state", "merged", "--base", RELEASE_BRANCH,
-    "--head", branch, "--json", "mergeCommit,isCrossRepository"]));
+    "--head", branch, "--json", "mergeCommit,isCrossRepository,commits", ...REPO_ARGS])).filter((pr) => pr.isCrossRepository === false);
   const sha = prs[0]?.mergeCommit?.oid;
-  if (prs.length !== 1 || prs[0].isCrossRepository !== false || !/^[0-9a-f]{40}$/.test(sha)) {
+  if (prs.length !== 1 || !/^[0-9a-f]{40}$/.test(sha)) {
     fail(`Expected one merged ${branch} PR into main from this repository.`);
   }
+  if (prs[0].commits?.length !== 1) fail(`Expected a single release commit in ${branch}. See the recovery steps in docs/development.md.`);
   if (!git(deps, "rev-list", "--first-parent", `${sha}^1..${head}`).split("\n").includes(sha)) {
     fail(`${sha} is not on the first-parent history of main.`);
   }
-  if (manifest(sha).version !== nextVersion || manifest(`${sha}^1`).version === nextVersion) {
-    fail(`${sha} did not introduce ${nextVersion} on main.`);
+  const previous = manifest(`${sha}^1`).version;
+  if (manifest(sha).version !== nextVersion || !PLAIN_VERSION.test(previous) || compareVersions(nextVersion, previous) <= 0) {
+    fail(`${sha} did not introduce ${nextVersion} as a higher version on main.`);
   }
+  // Later commits may have moved a document. Check the release diff itself.
+  const allowed = new Set([...VERSION_FILES, VERSION_MODULE, ...STORY_VERSION_FILES, CHANGELOG_FILE, FALLBACK_FILE, "README.md"]);
+  const changed = deps.run("git", ["diff", "--no-renames", "--name-only", "-z", `${sha}^1`, sha]).split("\0");
+  const unexpected = changed.filter((file) => file && !allowed.has(file) && !/^docs\/[^/]+\.md$/.test(file));
+  if (unexpected.length) fail(`Release commit changed unexpected files: ${unexpected.join(", ")}.`);
   const runs = JSON.parse(deps.run("gh", ["run", "list", "--workflow", "ci.yml", "--branch", RELEASE_BRANCH,
-    "--event", "push", "--commit", sha, "--json", "headSha,status,conclusion"]));
+    "--event", "push", "--commit", sha, "--json", "headSha,status,conclusion", ...REPO_ARGS]));
   if (!runs.some((run) => run.headSha === sha && run.status === "completed" && run.conclusion === "success")) {
     fail(`CI has not passed on main for ${sha}. Retry bun run release --finish ${nextVersion} after it passes.`);
   }
   checkAvailability(deps, tag, packageJson.name, nextVersion);
   const ref = `refs/tags/${tag}`;
   checkPushTarget(deps, ref);
-  const remote = remoteSha(deps, ref);
+  // A remote-only tag is common after an interrupted finish in another
+  // clone. Read its object and peeled commit in one advertisement.
+  const refs = new Map(git(deps, "ls-remote", "origin", ref, `${ref}^{}`).split("\n")
+    .map((line) => line.split("\t").reverse()));
+  const remote = refs.get(ref);
+  if (remote && refs.get(`${ref}^{}`) !== sha) fail(`Origin has no matching annotated ${tag} for ${sha}.`);
+
   const local = git(deps, "tag", "--list", tag);
-  if (local && (git(deps, "cat-file", "-t", ref) !== "tag" || git(deps, "rev-parse", `${ref}^{commit}`) !== sha)) {
+  const create = !local && !remote && !dryRun;
+  if (create) git(deps, "tag", "-a", tag, "-m", tag, sha);
+  // Resolve once, then verify and push that immutable object.
+  const oid = local || create ? git(deps, "rev-parse", ref) : null;
+  if (oid && (git(deps, "cat-file", "-t", oid) !== "tag" || git(deps, "rev-parse", `${oid}^{commit}`) !== sha)) {
     fail(`Local ${tag} is not an annotated tag for ${sha}. Inspect it before continuing.`);
   }
-  if (remote && (!local || git(deps, "rev-parse", ref) !== remote)) {
-    fail(`Origin has a different ${tag}. Fetch and inspect the tags before continuing.`);
-  }
+  if (remote && oid && oid !== remote) fail(`Origin has a different ${tag}. Compare the tag objects before continuing.`);
   if (dryRun) {
     deps.log(`Dry run: would ${remote ? "reuse" : "push"} ${tag} at ${sha} and create the GitHub release.`);
     return;
   }
   if (!remote) {
-    if (!local) git(deps, "tag", "-a", tag, "-m", tag, sha);
     try {
-      pushRef(deps, ref, git(deps, "rev-parse", ref));
+      pushRef(deps, ref, oid);
     } catch (error) {
       fail(`${reason(error)}\nLeave ${tag} in place. Check origin and retry bun run release --finish ${nextVersion} as a repository admin.`);
     }
@@ -511,8 +544,8 @@ function finishRelease(deps, nextVersion, dryRun) {
   } catch (error) {
     fail(
       `${tag} is on origin, but \`gh release create\` failed: ${reason(error)}\n` +
-        `Leave the tag in place. Check gh release view ${tag}. If absent, retry bun run release --finish ${nextVersion} or run gh ${githubReleaseArgs(tag).join(" ")}.\n` +
-        "If release-assets has already failed, re-run the failed jobs of that Publish run: `gh run list --workflow publish.yml` lists the runs, then `gh run rerun <run-id> --failed`."
+        `Leave the tag in place. Check gh release view ${tag} --repo ${REPOSITORY}. If absent, retry bun run release --finish ${nextVersion} or run gh ${githubReleaseArgs(tag).join(" ")}.\n` +
+        "If release-assets has already failed, re-run the failed jobs of that Publish run: `gh run list --repo github.com/danjdewhurst/story-skills --workflow publish.yml` lists the runs, then `gh run rerun <run-id> --failed --repo github.com/danjdewhurst/story-skills`."
     );
   }
   deps.log(`Created GitHub release: ${releaseUrl}`);
@@ -592,7 +625,8 @@ function checkPushTarget(deps, target) {
 function pushRef(deps, ref, oid) {
   let problem = "";
   try {
-    git(deps, "push", "--no-follow-tags", "origin", `${oid}:${ref}`);
+    const lease = ref.startsWith("refs/heads/") ? [`--force-with-lease=${ref}:`] : [];
+    git(deps, "push", "--no-follow-tags", ...lease, "origin", `${oid}:${ref}`);
   } catch (error) {
     problem = reason(error);
   }
