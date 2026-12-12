@@ -1,9 +1,8 @@
 name: Docs site
 
-# Builds the documentation website from docs/ with VitePress (site/), and
-# publishes it to GitHub Pages from main. A pull request that changes the
-# docs or the site only builds it, so a page VitePress cannot compile fails
-# the pull request instead of the deploy.
+# Build the docs when pages, the site, its imported artwork or this
+# workflow change. Pull requests only build. Pushes to main also publish
+# the result to GitHub Pages.
 on:
   push:
     branches: [main]
