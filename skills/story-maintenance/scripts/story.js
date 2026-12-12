@@ -25740,10 +25740,13 @@ function updatePasses(passes, change) {
   }
   return next;
 }
-function addedPassNotes(before, after) {
-  const known = new Set([PROSE_CONTINUITY, ...before.map((entry) => entry.pass)]);
+function addedPassNotes(before, after, chapter = false) {
+  const known = new Set(before.map((entry) => entry.pass));
+  if (chapter)
+    known.add(PROSE_CONTINUITY);
+  const candidates = chapter ? [...DEFAULT_PASSES, { pass: PROSE_CONTINUITY }] : DEFAULT_PASSES;
   return after.filter((entry) => !known.has(entry.pass) && !DEFAULTS.has(entry.pass)).map((entry) => {
-    const closest = [...DEFAULT_PASSES, { pass: PROSE_CONTINUITY }].find((candidate) => editDistance(candidate.pass, entry.pass) <= 2);
+    const closest = candidates.find((candidate) => editDistance(candidate.pass, entry.pass) <= 2);
     return `Added custom pass ${entry.pass}, which is not in the default ladder${closest ? `; did you mean ${closest.pass}?` : ""}`;
   });
 }
@@ -35672,7 +35675,7 @@ function projectPasses(root, change = {}) {
         entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document);
     }
   }
-  const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }));
+  const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }), Boolean(chapter));
   const raw = document.rawMarkdown;
   const changed = JSON.stringify(next) !== JSON.stringify(current);
   if (changed) {
@@ -35692,8 +35695,8 @@ function chapterPasses(document, data) {
   });
 }
 function proseReviewHash(document) {
-  return sourceHash(document.data.title, [chapterProse(document.body).replace(/\r\n?/g, `
-`)]);
+  return sourceHash(document.data.title, [trimBlankLines(chapterProse(document.body).replace(/\r\n?/g, `
+`))]);
 }
 function revisionHash(document) {
   return sourceHash(String(document.data.title ?? ""), proseParagraphs2(chapterProse(document.body)));

@@ -195,6 +195,9 @@ describe("reports and views", () => {
     const result = projectPasses(root, { done: "strucutre" });
     expect(result.notes).toEqual(["Added custom pass strucutre, which is not in the default ladder; did you mean structure?"]);
     expect(projectPasses(root, { done: "structure" }).notes).toEqual([]);
+    expect(projectPasses(root, { done: "prose-continuity" }).notes).toEqual([
+      "Added custom pass prose-continuity, which is not in the default ladder"
+    ]);
     const cli = invoke(path.dirname(root), ["passes", root, "--start", "sensitivity-read"]);
     expect(cli.err).toContain("note: Added custom pass sensitivity-read, which is not in the default ladder\n");
   });
@@ -260,6 +263,8 @@ test("a prose review can only confirm the version the agent read", () => {
   expect(invoke(root, done).err).toBe("");
   expect(target()).toBeUndefined();
   const saved = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, saved + "\n\n");
+  expect(target()).toBeUndefined();
   for (const edit of [saved.replace("One", "Two"), saved.replace("7194", "7195"), saved.replace("\n---\n\n```", "\n\n```")]) {
     fs.writeFileSync(file, edit);
     expect(target().reason).toBe("changed");

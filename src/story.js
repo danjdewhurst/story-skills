@@ -15,7 +15,7 @@ import {
 import { buildContext, DEFAULT_CONTEXT_BUDGET, DEFAULT_CONTEXT_SCENES } from "./context.js";
 import { isPathInside, lstatIfExists, makeDirectories, projectPath, readTextFile, writeFile } from "./files.js";
 import { isTruthy } from "./options.js";
-import { chapterProse, characterCount, titleCaseSlug, wordCount } from "./markdown.js";
+import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
 import { buildGrid, chapterIndex } from "./grid.js";
@@ -974,7 +974,7 @@ export function projectPasses(root, change = {}) {
       if (entry.pass === change.done) entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document);
     }
   }
-  const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }));
+  const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }), Boolean(chapter));
   // Refuse an intervening edit to the document we reviewed.
   const raw = document.rawMarkdown;
   const changed = JSON.stringify(next) !== JSON.stringify(current);
@@ -997,7 +997,7 @@ function chapterPasses(document, data) {
 
 // Unlike paragraph comparison, preserve scene breaks and fenced messages.
 function proseReviewHash(document) {
-  return sourceHash(document.data.title, [chapterProse(document.body).replace(/\r\n?/g, "\n")]);
+  return sourceHash(document.data.title, [trimBlankLines(chapterProse(document.body).replace(/\r\n?/g, "\n"))]);
 }
 
 function revisionHash(document) {

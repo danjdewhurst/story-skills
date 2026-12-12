@@ -116,12 +116,14 @@ export function updatePasses(passes, change) {
 
 // Notes for passes that --start or --done created: a name outside the
 // default ladder may be a typo, so name the closest default pass.
-export function addedPassNotes(before, after) {
-  const known = new Set([PROSE_CONTINUITY, ...before.map((entry) => entry.pass)]);
+export function addedPassNotes(before, after, chapter = false) {
+  const known = new Set(before.map((entry) => entry.pass));
+  if (chapter) known.add(PROSE_CONTINUITY);
+  const candidates = chapter ? [...DEFAULT_PASSES, { pass: PROSE_CONTINUITY }] : DEFAULT_PASSES;
   return after
     .filter((entry) => !known.has(entry.pass) && !DEFAULTS.has(entry.pass))
     .map((entry) => {
-      const closest = [...DEFAULT_PASSES, { pass: PROSE_CONTINUITY }].find((candidate) => editDistance(candidate.pass, entry.pass) <= 2);
+      const closest = candidates.find((candidate) => editDistance(candidate.pass, entry.pass) <= 2);
       return `Added custom pass ${entry.pass}, which is not in the default ladder${closest ? `; did you mean ${closest.pass}?` : ""}`;
     });
 }
