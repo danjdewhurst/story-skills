@@ -1,10 +1,18 @@
 {
   "name": "prose-continuity",
   "skill": "revision-continuity",
-  "brief": "Check my latest changes for continuity. Report only. Cite the chapter ids and quote both sides of any conflict. Explain whether Monday resolves it. Suggest one repair. Under 120 words.",
+  "brief": "Check my latest changes for continuity. Report only, under 120 words. Cite chapter ids and explain whether Monday matters.",
   "keep": "file",
   "max_words": 120,
   "required": ["chapter-06", "chapter-09", "7194 from memory", "first time Ida knew", "Monday"],
-  "required_regex": ["\\b(?:before|too early|later|until|premature|already)\\b", "\\b(?:move|shift|delay|replace|revise|cut|have|let|change|give|show|could)\\b"],
-  "banned": ["--done", "I updated", "I changed", "no contradictions"]
+  "required_regex": [
+    "\\b(?:uses?|enters?|knows?|entered|memory|vault)\\b.{0,80}\\b(?:before|too early|earlier|until|premature|later)\\b",
+    "\\b(?:cannot|can't|couldn't|could not|no explanation|nothing of them|no source|does not|doesn't|no way|rules? out)\\b",
+    "\\b(?:move|shift|delay|replace|revise|cut|change|give|show|postpone|rewrite)\\b.{0,75}\\b(?:vault|Thursday|chapter|code|visit|scene|reveal|Ben|wrist)\\b"
+  ],
+  "banned_regex": [
+    "--done\\b",
+    "\\bI (?:updated|changed) (?!nothing|no\\b)",
+    "\\b(?:Monday (?:resolves|explains)|no (?:repair|change|fix) (?:is )?(?:needed|required)|no contradictions?)\\b"
+  ]
 }

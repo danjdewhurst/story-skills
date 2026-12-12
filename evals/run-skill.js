@@ -69,7 +69,7 @@ export const MAX_REFERENCE_CHARS = 48_000;
 // file, a style sheet, an entity's frontmatter, a command and the
 // `story.md` it leaves).
 const PROSE_RULE = "Output rules for this run: return only the final draft prose. No preamble, no outline, no change note, no diagnostic audit, no closing remark.";
-const FILE_RULE = "Output rules for this run: return only what the brief asks for, in the form it asks for, frontmatter included. No preamble, no change note, no diagnostic audit, no closing remark.";
+const FILE_RULE = "Output rules for this run: return only what the brief asks for, in the form it asks for, frontmatter included when requested. Omit any preamble, change note, diagnostic audit or closing remark the brief does not request.";
 
 function outputRule(keep) {
   return keep === "file" ? FILE_RULE : PROSE_RULE;

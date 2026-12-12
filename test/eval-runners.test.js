@@ -771,6 +771,15 @@ describe("skill-specific checks", () => {
       return draft.replace(from, to);
     }, example(name));
 
+  test("prose review needs a conflict, evidence against Monday and a concrete repair", () => {
+    const name = "prose-continuity";
+    const good = example(name);
+    expect(failed(name, good + " I changed nothing.")).toEqual([]);
+    expect(failed(name, good + " story passes --done prose-continuity").length).toBeGreaterThan(0);
+    expect(failed(name, good.replace(/Move the vault.*/, "We could investigate.")).length).toBeGreaterThan(0);
+    expect(failed(name, good.replace(/Monday.*lip-read\./, "Monday resolves it.")).length).toBeGreaterThan(0);
+  });
+
   test("revision-continuity needs the pass started first, the chapter marked revised, and the maintenance block", () => {
     const name = "revision-continuity";
     const { checks } = fixture(name);

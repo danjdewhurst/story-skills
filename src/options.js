@@ -74,6 +74,7 @@ export const OPTIONS = [
   { name: "scenes", value: "<n>", help: ["Earlier scenes to summarise for context", "(default 5)"] },
   { name: "init", help: ["Add the default revision passes for passes"] },
   { name: "start", value: "<pass>", help: ["Mark a revision pass in progress for passes"] },
+  { name: "expect-hash", value: "<hash>", help: ["Check the chapter hash for a prose review"] },
   { name: "done", value: "<pass>", help: ["Mark a revision pass done for passes"] },
   { name: "record", help: ["Record each source chapter's current source-hash", "in the translated chapter for translation"] },
   { name: "max-filter-words", value: "<n>", help: ["Warn above n filter words per 1,000 narration", "words for prose (default 10)"] },

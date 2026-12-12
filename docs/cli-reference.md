@@ -318,7 +318,7 @@ Every result has the same envelope:
 | `apiVersion` | `"story/v2"`. Fields may be added within a version; renaming, removing, or retyping one changes it. `story/v1`, in 0.16.0, put the check name in `code`; `story/v2` puts the rule code there and the check name in `check`. |
 | `command` | The command that ran, such as `"continuity"`. |
 | `ok` | `true` exactly when the command exits `0`. |
-| `data` | The command's result: counts for `validate`, `links`, `continuity` and `check`, plus `coverage` for the latter two. For `check` it also includes `strict` and a `checks` summary; the report, grid, or profile for the others. `null` when the command stopped before producing one. Fields a project does not set are `null`, not missing. |
+| `data` | The command's result: counts for `validate`, `links`, `continuity` and `check`, plus `coverage` for the latter two. `continuity` also includes `proseReview`. For `check` it also includes `strict` and a `checks` summary; the report, grid, or profile for the others. `null` when the command stopped before producing one. Fields a project does not set are `null`, not missing. |
 | `diagnostics` | One entry per finding, in the order the text output prints them: `severity` (`error`, `warning`, or `dismissed`), `file` (the project file the finding is about, `stdin` for a finding about a passage piped to `prose -` or `voices -`, or `null` when it is about no one file), `message` (the line the text output prints after `error:` or `warning:`, without the trailing `[code]`), `code` (the finding's rule, from [Finding codes](#finding-codes)), and `check` (the check that raised it: `validate`, `links`, `continuity`, or the command's own name). A dismissed finding also has `exemption`, the reason from `continuity/exemptions.md`, or `severity <code> is off in story.md`, and `exemptionIndex`, the position of the matching entry in the `exemptions` list (`0` for the first), or `null` for a `severity` entry. Every diagnostic has `chapter`, the chapter id for the `continuity` findings that [carry one](continuity.md#exemptions), else `null`. An `import` finding about the manuscript rather than a project file has `file` `null` and `source`, the manuscript file's absolute path, or `stdin` for one piped in. |
 | `writes` | Absolute paths of the files the command created or rewrote: the progress log for `progress --log`, the `--out` file for `diagram` and `synopsis`, `story.md` when `passes` changes it, every file a write command changed, the manuscript `export` wrote, the file `build` wrote (every page, for a codex, and both files of every episode it built and the folder's `.story-posts.json` manifest, for posts), and every file `init` or `import` wrote, a linked book's `story.md` included; a real `init` or `import` that fails partway lists the files it had already written. `passes`, `progress`, `diagram`, `synopsis`, `export`, `build`, `init`, and `import` also list these changes in `data.changes`, as the write commands do. Empty for a [`--dry-run`](#previewing-changes-with---dry-run), and for every other command. |
 
@@ -1043,7 +1043,7 @@ Runs the deterministic continuity engine over frontmatter: characters appearing 
 
 The coverage line counts non-outline, non-verse chapters that contain prose and have at least one known character in the chapter or a linked scene. A POV counts unless it appears only in `mentions`. The remaining counts describe character files, explicit `died-in` records and knowledge entries. They measure recorded data only. Even a full cast count can miss a death in the prose.
 
-`story continuity --json` also returns `data.proseReview` for the [agent's manuscript review](continuity.md#check-my-latest-changes). Its `targets` list gives each drafted prose chapter's `id` and `reason` if its chapter pass `prose-continuity` lacks a completed review with a hash (`unreviewed`) or the title or prose hash differs (`changed`). The `related` list gives ids of current chapters that share a known cast member with a target. These leads do not affect diagnostics or exit codes. After review, `story passes --chapter 3 --done prose-continuity` saves the current hash for chapter 3.
+`story continuity --json` also returns `data.proseReview` for the [agent's manuscript review](continuity.md#check-my-latest-changes). Its `targets` list gives each drafted prose chapter's `id`, current `hash` and `reason` if its chapter pass `prose-continuity` lacks a completed review with a hash (`unreviewed`) or the title or prose hash differs (`changed`). Changed targets precede unreviewed ones. Each `related` row gives a current chapter `id` and the `shared` cast ids it has in common with targets, most shared characters first. These leads do not affect diagnostics or exit codes. To confirm a review use `story passes --chapter 3 --done prose-continuity --expect-hash <hash>` with the hash from before the review.
 
 Both `story continuity --json` and `story check --json` return `data.coverage` with `chapters` (id and cast ids), `characters` (ids), `deaths` (character and chapter) and `knowledge` (character, fact id and learnedIn, with empty strings for absent values). Text output lists up to five chapters without a known cast. The combined check prints coverage only for those gaps. Coverage does not affect exit codes, even with `--strict`. These notices also appear for intentional gaps, such as an anthology without a cast. They are informational and have no severity or exemption code.
 
@@ -2567,7 +2567,7 @@ Mermaid's timeline syntax treats a colon as a separator, so colons in times, tit
 ### passes
 
 ```text
-story passes [path] [--chapter <id>] [--init] [--start <pass>] [--done <pass>] [--dry-run] [--json]
+story passes [path] [--chapter <id>] [--init] [--start <pass>] [--done <pass>] [--expect-hash <hash>] [--dry-run] [--json]
 ```
 
 Without `--chapter`, this command shows the named revision passes recorded in `revision-passes` in `story.md`, and with an option, updates them. Revising in separate passes, each looking for one kind of problem, works from the largest problems to the smallest. The default ladder is:
@@ -2589,6 +2589,7 @@ Use `story passes . --chapter 2 --done line` to record a chapter review. The cha
 |---|---|
 | `--init` | Add every default pass that is missing, as `pending`, after any passes already recorded |
 | `--start <pass>` | Mark a pass `in-progress`, adding it if it is new |
+| `--expect-hash <hash>` | With `--chapter` and `--done prose-continuity`, refuse to record a different title or prose (exit 3). Supply the 12 lowercase hexadecimal digits from the review target. |
 | `--done <pass>` | Mark a pass `done`, adding it if it is new |
 | `--dry-run` | With `--init`, `--start`, or `--done`, list the file it would change, print the passes as they would be, and change nothing (see [Previewing changes](#previewing-changes-with---dry-run)) |
 | `--json` | Print the passes as a JSON result (see below) |
@@ -4201,6 +4202,7 @@ Every option the CLI accepts, in the order `story --help` lists them. "Repeatabl
 | `--scenes` | `<n>` | `context` | `0` or more earlier scenes to summarise; default `5` |
 | `--init` | | `passes` | Boolean; adds the missing default passes |
 | `--start` | `<pass>` | `passes` | Kebab-case pass name; marks it `in-progress` |
+| `--expect-hash` | `<hash>` | `passes` | Check the prose review hash before marking the chapter done |
 | `--done` | `<pass>` | `passes` | Kebab-case pass name; marks it `done` |
 | `--record` | | `translation` | Boolean; records each source chapter's current `source-hash` in the translated chapter |
 | `--max-filter-words` | `<n>` | `prose` | Number 0 or more; default 10 per 1,000 narration words |

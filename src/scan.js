@@ -233,7 +233,7 @@ function fileFootnotes(markdown) {
   return { definitions: definitions.map(withLine), markers: markers.map(withLine) };
 }
 
-export function scanProject(root) {
+export function scanProject(root, { chapterHash } = {}) {
   const projectRoot = path.resolve(root);
   const scanErrors = [];
   const storyPath = requireStoryFile(projectRoot);
@@ -356,6 +356,7 @@ export function scanProject(root) {
       title: data.title ?? titleCaseSlug(id),
       // validate reports a number that is not a positive integer; views use
       // the file name's number instead of printing NaN, and builds refuse.
+      ...(chapterHash ? { reviewHash: chapterHash(markdown) } : {}),
       number: chapterNumber(data.number, file),
       numberValid: data.number === undefined || isPositiveIntegerValue(data.number),
       // False for an unnumbered chapter (a prologue), which takes no printed

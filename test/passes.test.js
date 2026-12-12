@@ -219,9 +219,10 @@ test("continuity queues changed prose and points to reviewed chapters with a sha
   writeMarkdown(file(3), "title: Three\nnumber: 3\nstatus: draft", "## Chapter Text\n\nRain fell.");
   writeMarkdown(file(4), "title: Four\nnumber: 4\nstatus: outline", "A plan.");
   const queue = () => JSON.parse(invoke(root, ["continuity", "--json"]).out).data.proseReview;
+  const hash = expect.stringMatching(/^[a-f0-9]{12}$/);
   projectPasses(root, { chapter: "1", done: "continuity" });
   expect(queue()).toEqual({
-    targets: [1, 2, 3].map(n => ({ id: `chapter-0${n}`, reason: "unreviewed" })),
+    targets: [1, 2, 3].map(n => ({ id: `chapter-0${n}`, hash, reason: "unreviewed" })),
     related: []
   });
   for (const chapter of ["1", "2", "3"]) projectPasses(root, { chapter, done: "prose-continuity" });
@@ -229,8 +230,42 @@ test("continuity queues changed prose and points to reviewed chapters with a sha
   const before = fs.readFileSync(file(2), "utf8");
   const changed = before.replace("clapped", "played piano");
   fs.writeFileSync(file(2), changed);
-  expect(queue()).toEqual({ targets: [{ id: "chapter-02", reason: "changed" }], related: ["chapter-01"] });
+  expect(queue()).toEqual({ targets: [{ id: "chapter-02", hash, reason: "changed" }], related: [{ id: "chapter-01", shared: ["mara"] }] });
   expect(fs.readFileSync(file(2), "utf8")).toBe(changed);
+  writeMarkdown(path.join(root, "characters", "ben.md"), "name: Ben", "# Ben");
+  for (const number of [2, 3]) {
+    const chapter = fs.readFileSync(file(number), "utf8");
+    fs.writeFileSync(file(number), chapter.replace("status: draft", "status: draft\ncharacters: [mara, ben]"));
+  }
+  expect(queue().related).toEqual([{ id: "chapter-03", shared: ["ben", "mara"] }, { id: "chapter-01", shared: ["mara"] }]);
+  projectPasses(root, { chapter: "1", start: "prose-continuity" });
+  expect(queue().targets.map(row => row.reason)).toEqual(["changed", "unreviewed"]);
+  projectPasses(root, { chapter: "1", done: "prose-continuity" });
+  const duplicate = before.replace("revision-passes:", "revision-passes:\n  - pass: prose-continuity\n    status: pending");
+  fs.writeFileSync(file(2), duplicate);
+  expect(queue().targets[0].reason).toBe("unreviewed");
   fs.writeFileSync(file(2), before.replace(/reviewed-hash: .*/, ""));
-  expect(queue().targets).toEqual([{ id: "chapter-02", reason: "unreviewed" }]);
+  expect(queue().targets).toEqual([{ id: "chapter-02", hash, reason: "unreviewed" }]);
+});
+
+test("a prose review can only confirm the version the agent read", () => {
+  const { root } = reviewProject();
+  const file = path.join(root, "chapters", "chapter-01.md");
+  writeMarkdown(file, "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n\n---\n\n```\n7194\n```\n");
+  const target = () => JSON.parse(invoke(root, ["continuity", "--json"]).out).data.proseReview.targets[0];
+  const { hash } = target();
+  const done = ["passes", "--chapter", "1", "--done", "prose-continuity", "--expect-hash", hash];
+  expect(invoke(root, ["passes", "--expect-hash", hash]).code).toBe(2);
+  expect(invoke(root, [...done.slice(0, -1), "invalid"]).code).toBe(2);
+  expect(invoke(root, done).err).toBe("");
+  expect(target()).toBeUndefined();
+  const saved = fs.readFileSync(file, "utf8");
+  for (const edit of [saved.replace("One", "Two"), saved.replace("7194", "7195"), saved.replace("\n---\n\n```", "\n\n```")]) {
+    fs.writeFileSync(file, edit);
+    expect(target().reason).toBe("changed");
+    expect(projectPasses(root, { chapter: "1" }).passes[0].status).toBe("stale");
+    expect(invoke(root, done).code).toBe(3);
+    expect(fs.readFileSync(file, "utf8")).toBe(edit);
+  }
+  expect(invoke(root, ["passes", "--chapter", "1", "--done", "prose-contiunity"]).err).toContain("did you mean prose-continuity");
 });

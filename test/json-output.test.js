@@ -114,6 +114,11 @@ describe("--json result envelope", () => {
     writeMarkdown(path.join(root, "continuity", "state.md"), "knowledge-state:\n  - character: ada\n    knows: The code is red\n    fact: code-colour\n    learned-in: chapter-04", "# State");
     const { envelope } = invokeJson(root, ["continuity", "--json"]);
     expect(envelope.data.coverage.chapters).toEqual([{ id: "chapter-03", cast: [] }, { id: "chapter-04", cast: ["ada"] }]);
+    expect(envelope.data.proseReview.targets.map(row => row.id)).toEqual(["chapter-03", "chapter-04"]);
+    delete envelope.data.proseReview.targets[0].reason;
+    expect(validateAgainstSchema(envelope, schema).length).toBeGreaterThan(0);
+    expect(invokeJson(root, ["check", "--json"]).envelope.data.proseReview).toBeUndefined();
+    expect(invoke(root, ["continuity"]).err).not.toContain("proseReview");
     expect(envelope.data.coverage.knowledge).toEqual([{ character: "ada", fact: "code-colour", learnedIn: "chapter-04" }]);
   });
 

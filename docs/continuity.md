@@ -39,7 +39,7 @@ For flags and exit codes of every command, see the [CLI reference](cli-reference
 
 Ask your agent **“Check my latest changes for continuity.”** The [revision-continuity skill](../skills/revision-continuity/SKILL.md) reads new and revised chapters against the story bible and related passages. For example, if you move a confession from chapter 3 to chapter 8, it can flag a witness who acts on it in chapter 5. You get both quotations and a proposed fix.
 
-The first review covers all drafted prose chapters. A report leaves your files alone. Ask the agent to **“Record completed prose reviews”** to save progress in each reviewed chapter. Later reviews focus on chapters whose title or prose changed and those still without a completed review. The agent also checks relevant passages in unchanged chapters. Ask for a full audit after deletions, reordering or changes to the bible alone. Chapter hashes cannot track those changes.
+Without prior reviews the agent uses a supplied snapshot, uncommitted edits or your choice of chapters to find the latest changes. The queue excludes outlines, empty drafts and verse. A report leaves your files alone. Ask the agent to **“Record completed prose reviews”** to save progress in approved chapters only. The agent uses the original review hash so a later edit stays pending. Later reviews focus on chapters whose title or prose changed and those still without a completed review. The agent also checks relevant passages in unchanged chapters. Ask for a full audit after deletions, reordering or changes to the bible alone. Chapter hashes cannot track those changes.
 
 ## At a glance
 
