@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { gitEnv, makeTempDir, treeDiff, treeSnapshot } from "./helpers.js";
+import { gitEnv, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
 
 // Replays the command samples in the docs that a replay comment marks, so a
 // change to what the CLI prints, or to its exit code, fails here until the
@@ -196,16 +196,9 @@ function commandLine(line, cwd, home) {
   return [storyBin, ...args];
 }
 
-// Use the same entry point as bin/story.js and one sink for both streams,
-// so messages keep their order. Scripts and git comparisons still need a
-// child process with the scratch cwd and an isolated git configuration.
+// Replay every published command with its real working directory, stdin
+// at EOF and isolated git config. One file keeps both streams in order.
 function run(argv, cwd, home) {
-  if (argv[0] === storyBin && argv[1] !== "compare" && argv[1] !== "similarity" && !argv.includes("-")) {
-    let output = "";
-    const stream = { write(value) { output += value; } };
-    const status = runCli(argv.slice(1), { cwd, stdout: stream, stderr: stream });
-    return { output: output.split(home).join("~"), status };
-  }
   const capture = path.join(home, "output.txt");
   const fd = fs.openSync(capture, "w");
   let status;
@@ -220,10 +213,12 @@ function run(argv, cwd, home) {
 }
 
 // A story command for a setup, which must succeed.
-function setupStory(home, cwd, ...args) {
-  const { output, status } = run([storyBin, ...args], cwd, home);
+function setupStory(cwd, ...args) {
+  // Only our fixed fixture builders bypass the executable.
+  const io = memoryIo(cwd);
+  const status = runCli(args, io);
   if (status !== 0) {
-    throw new Error(`setup: story ${args.join(" ")} exited ${status}: ${output}`);
+    throw new Error(`setup: story ${args.join(" ")} exited ${status}: ${io.output()}${io.error()}`);
   }
 }
 
@@ -245,12 +240,12 @@ const SETUPS = {
   // the post-write `story wordcount . --write` has run.
   "sunken-ledger-drafted": (home, stories) => {
     const root = path.join(stories, "the-sunken-ledger");
-    setupStory(home, stories, "init", "The Sunken Ledger", "--form", "novel", "--genre", "mystery", "--sub-genre", "coastal", "--setting-era", "near-future",
+    setupStory(stories, "init", "The Sunken Ledger", "--form", "novel", "--genre", "mystery", "--sub-genre", "coastal", "--setting-era", "near-future",
       "--pov", "third-person-limited", "--tense", "past", "--theme", "truth", "--theme", "memory", "--synopsis", "A salvage diver finds a sealed room under a storm-damaged harbor.");
-    setupStory(home, root, "add", "character", "Ines Calloway", "--role", "protagonist");
-    setupStory(home, root, "add", "location", "Grayling Shoal", "--type", "landmark", "--character", "ines-calloway");
-    setupStory(home, root, "add", "chapter", "The Door Under The Shoal", "--number", "1", "--pov", "ines-calloway", "--location", "grayling-shoal", "--character", "ines-calloway");
-    setupStory(home, root, "add", "scene", "Ines Finds The Door", "--chapter", "chapter-01", "--scene", "1", "--pov", "ines-calloway", "--location", "grayling-shoal", "--character", "ines-calloway");
+    setupStory(root, "add", "character", "Ines Calloway", "--role", "protagonist");
+    setupStory(root, "add", "location", "Grayling Shoal", "--type", "landmark", "--character", "ines-calloway");
+    setupStory(root, "add", "chapter", "The Door Under The Shoal", "--number", "1", "--pov", "ines-calloway", "--location", "grayling-shoal", "--character", "ines-calloway");
+    setupStory(root, "add", "scene", "Ines Finds The Door", "--chapter", "chapter-01", "--scene", "1", "--pov", "ines-calloway", "--location", "grayling-shoal", "--character", "ines-calloway");
     const chapter = path.join(root, "chapters", "chapter-01.md");
     edit(chapter, "status: outline\n", "status: draft\n");
     edit(chapter, "word-count: 0\n", "hook: question\nword-count: 0\n");
@@ -258,7 +253,7 @@ const SETUPS = {
       + "She went in at slack tide. Twenty metres down, where the shoal should have ended in sand, the current had scoured away a shelf of concrete and left a door.\n\n"
       + "It was steel, rimmed with rust, and it was locked from the inside.\n");
     edit(path.join(root, "scenes", "chapter-01-scene-01.md"), "sequel: false\n", "outcome: yes-but\nsequel: false\n");
-    setupStory(home, root, "wordcount", ".", "--write");
+    setupStory(root, "wordcount", ".", "--write");
     edit(path.join(root, "continuity", "state.md"), "current-chapter: 0\n", "current-chapter: 1\n");
   },
   // getting-started.md step 5: oskar-lind added by hand to chapter 1's cast,
@@ -271,7 +266,7 @@ const SETUPS = {
   },
   // cli-reference.md: a new Salt Road.
   "salt-road-new": (home, stories) => {
-    setupStory(home, stories, "init", "The Salt Road", "--genre", "fantasy", "--sub-genre", "coastal adventure", "--theme", "loyalty", "--theme", "memory");
+    setupStory(stories, "init", "The Salt Road", "--genre", "fantasy", "--sub-genre", "coastal adventure", "--theme", "loyalty", "--theme", "memory");
   },
   // cli-reference.md: The Salt Road filled with the commands under add.
   "salt-road-added": (home, stories) => {
@@ -289,7 +284,7 @@ const SETUPS = {
       ["research", "Tidal bore timing", "--source", "Admiralty Tide Tables, 2024 edition", "--used-in", "chapter-01", "--accuracy", "must-be-accurate", "--confidence", "medium", "--method", "reading", "--risk", "safety"],
       ["matter", "Acknowledgments", "--placement", "back"]
     ]) {
-      setupStory(home, root, "add", ...args);
+      setupStory(root, "add", ...args);
     }
   },
   // cli-reference.md: The Salt Road after the renames, the one-chapter
@@ -297,17 +292,17 @@ const SETUPS = {
   "salt-road": (home, stories) => {
     SETUPS["salt-road-added"](home, stories);
     const root = path.join(stories, "the-salt-road");
-    setupStory(home, root, "rename", "character", "ilse-marrow", "Ilse Varrow");
-    setupStory(home, root, "rename", "chapter", "chapter-01", "Slack Water");
+    setupStory(root, "rename", "character", "ilse-marrow", "Ilse Varrow");
+    setupStory(root, "rename", "chapter", "chapter-01", "Slack Water");
   },
   // cli-reference.md continuity: a saltmere location 30 hours from the
   // harbour, and a second scene that puts Ilse there the same evening.
   "salt-road-route": (home, stories) => {
     SETUPS["salt-road"](home, stories);
     const root = path.join(stories, "the-salt-road");
-    setupStory(home, root, "add", "location", "Saltmere", "--type", "town");
+    setupStory(root, "add", "location", "Saltmere", "--type", "town");
     edit(path.join(root, "worldbuilding", "locations", "gull-harbour.md"), "tags: []\n", "tags: []\nroutes:\n  - to: saltmere\n    hours: 30\n    mode: salt wagon\n");
-    setupStory(home, root, "add", "scene", "The Salt Gate", "--chapter", "chapter-01", "--pov", "ilse-varrow", "--location", "saltmere", "--character", "ilse-varrow", "--date", "1024-03-02", "--time", "evening");
+    setupStory(root, "add", "scene", "The Salt Gate", "--chapter", "chapter-01", "--pov", "ilse-varrow", "--location", "saltmere", "--character", "ilse-varrow", "--date", "1024-03-02", "--time", "evening");
   },
   // cli-reference.md next: the journey error fixed by moving the Saltmere
   // scene to the next day, then revising, with the structure pass done.
@@ -316,15 +311,15 @@ const SETUPS = {
     const root = path.join(stories, "the-salt-road");
     edit(path.join(root, "scenes", "chapter-01-scene-02.md"), "date: 1024-03-02\n", "date: 1024-03-03\n");
     edit(path.join(root, "story.md"), "status: planning\n", "status: revising\n");
-    setupStory(home, root, "passes", "--init");
-    setupStory(home, root, "passes", "--done", "structure");
+    setupStory(root, "passes", "--init");
+    setupStory(root, "passes", "--done", "structure");
   },
   // cli-reference.md passes: the default ladder recorded and structure done.
   "salt-road-passes": (home, stories) => {
     SETUPS["salt-road"](home, stories);
     const root = path.join(stories, "the-salt-road");
-    setupStory(home, root, "passes", "--init");
-    setupStory(home, root, "passes", "--done", "structure");
+    setupStory(root, "passes", "--init");
+    setupStory(root, "passes", "--done", "structure");
   },
   // cli-reference.md timeline: a second chapter with a flashback scene
   // twelve years earlier and a scene back on the quay.
@@ -332,9 +327,9 @@ const SETUPS = {
     SETUPS["salt-road"](home, stories);
     const root = path.join(stories, "the-salt-road");
     const scene = ["--chapter", "chapter-02", "--pov", "ilse-varrow", "--location", "gull-harbour", "--character", "ilse-varrow"];
-    setupStory(home, root, "add", "chapter", "The Old Harbour", "--pov", "ilse-varrow", "--character", "ilse-varrow", "--location", "gull-harbour");
-    setupStory(home, root, "add", "scene", "Twelve Years Earlier", ...scene, "--date", "1012-11-08", "--time", "night");
-    setupStory(home, root, "add", "scene", "Back on the Quay", ...scene, "--date", "1024-03-02", "--time", "evening");
+    setupStory(root, "add", "chapter", "The Old Harbour", "--pov", "ilse-varrow", "--character", "ilse-varrow", "--location", "gull-harbour");
+    setupStory(root, "add", "scene", "Twelve Years Earlier", ...scene, "--date", "1012-11-08", "--time", "night");
+    setupStory(root, "add", "scene", "Back on the Quay", ...scene, "--date", "1024-03-02", "--time", "evening");
   },
   // cli-reference.md doctor, "A worked repair": the unraveled thread with
   // glossary/_index.md deleted, chapter 1's word-count edited to 20, and
@@ -372,14 +367,14 @@ const SETUPS = {
   // thread, with structure done.
   "unraveled-passes": (home, stories) => {
     const root = path.join(stories, "the-unraveled-thread");
-    setupStory(home, root, "passes", ".", "--init");
-    setupStory(home, root, "passes", ".", "--done", "structure");
+    setupStory(root, "passes", ".", "--init");
+    setupStory(root, "passes", ".", "--done", "structure");
   },
   // continuity.md next: the same copy revising, with character in progress.
   "unraveled-revising": (home, stories) => {
     SETUPS["unraveled-passes"](home, stories);
     const root = path.join(stories, "the-unraveled-thread");
-    setupStory(home, root, "passes", ".", "--start", "character");
+    setupStory(root, "passes", ".", "--start", "character");
     edit(path.join(root, "story.md"), "status: drafting\n", "status: revising\n");
   },
   // cli-reference.md voices: reckon in Kael's voice-words and soldiers in
@@ -427,9 +422,9 @@ const SETUPS = {
   // and 132 words drafted.
   "gannet-point-light": (home, stories) => {
     const root = path.join(stories, "the-gannet-point-light");
-    setupStory(home, stories, "init", "The Gannet Point Light", "--form", "novel");
+    setupStory(stories, "init", "The Gannet Point Light", "--form", "novel");
     edit(path.join(root, "story.md"), "target-words: 80000\n", "target-words: 80000\ndeadline: 2027-03-31\n");
-    setupStory(home, root, "add", "chapter", "The Drowned Man", "--number", "1");
+    setupStory(root, "add", "chapter", "The Drowned Man", "--number", "1");
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), `\n${Array.from({ length: 132 }, () => "tide").join(" ")}\n`);
   }
 };
@@ -488,6 +483,13 @@ describe("doc sample markers", () => {
 // The samples show POSIX paths and a POSIX shell, so they run where those
 // hold.
 describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
+  test("a missing-project hint uses the sample directory", () => {
+    const { home, cwd } = scratchHome("the-last-ember");
+    const result = run([storyBin, "validate", "chapters"], cwd, home);
+    expect(result.status).toBe(3);
+    expect(result.output).toContain("project root looks like .");
+  });
+
   for (const sample of all) {
     const shown = sample.steps.flatMap((step) => step.commands).join("; ");
     test(`${sample.where} ${shown}`, () => {

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectLinearGrowthFresh } from "./helpers.js";
+import { canUseSharedMemory, startTimer, SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectLinearGrowthFresh } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
@@ -189,8 +189,58 @@ describe("reusable fixtures", () => {
 });
 
 test("growth compares work but the absolute limit still checks elapsed time", () => {
-  const measure = (size) => ({ work: size, wall: size ** 2 });
+  const measure = (size) => ({ work: size, wall: size * 100 });
+  expect(() => expectLinearGrowthFresh(() => 1, 100)).toThrow("startTimer");
+  expect(() => expectLinearGrowthFresh((size) => ({ work: size, wall: size ** 2 }), 100)).toThrow();
   expectLinearGrowthFresh(measure, 100, { limit: 11000 });
   expect(() => expectLinearGrowthFresh(measure, 100, { limit: 9000 })).toThrow();
   expect(() => expectLinearGrowthFresh((size) => ({ work: size ** 2, wall: size ** 2 }), 100)).toThrow();
+});
+
+test("the temp probe respects the environment, capacity and executable mounts", () => {
+  const root = makeTempDir();
+  const options = {
+    root, platform: "linux", env: {},
+    stat: () => ({ bavail: 512, bsize: 1024 ** 2 }),
+    spawn: (script) => ({ status: fs.existsSync(script) ? 0 : 1 })
+  };
+  expect(canUseSharedMemory(options)).toBe(true);
+  for (const key of ["TMPDIR", "TMP", "TEMP"]) {
+    expect(canUseSharedMemory({ ...options, env: { [key]: root } })).toBe(false);
+  }
+  expect(canUseSharedMemory({ ...options, platform: "darwin" })).toBe(false);
+  expect(canUseSharedMemory({ ...options, stat: () => ({ bavail: 1, bsize: 1024 }) })).toBe(false);
+  expect(canUseSharedMemory({ ...options, spawn: () => ({ status: null }) })).toBe(false);
+  expect(canUseSharedMemory({ ...options, root: path.join(root, "absent") })).toBe(false);
+  expect(fs.readdirSync(root)).toEqual([]);
+});
+
+test("the timer keeps time blocked on a wait in the elapsed sample", () => {
+  const stop = startTimer();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  const { wall, work } = stop();
+  expect(wall).toBeGreaterThan(40);
+  expect(work).toBeGreaterThanOrEqual(0);
+  if (process.platform === "win32") {
+    expect(work).toBe(wall);
+  } else {
+    expect(work).toBeLessThan(wall - 25);
+  }
+});
+
+describe("fixture setup failures", () => {
+  let attempts = 0;
+  let failed;
+  const build = reusableFixture("story-retry-", (dir) => {
+    if (++attempts === 1) {
+      failed = dir;
+      throw new Error("failed setup");
+    }
+    return attempts;
+  });
+  test("a failed build leaves no template and the next call retries", () => {
+    expect(build).toThrow("failed setup");
+    expect(fs.existsSync(failed)).toBe(false);
+    expect(build().value).toBe(2);
+  });
 });

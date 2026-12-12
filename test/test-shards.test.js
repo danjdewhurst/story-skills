@@ -117,13 +117,13 @@ describe("test shards", () => {
     ]);
   });
 
-  test("bun --shard with these timings runs every test file exactly once", () => {
+  test.each([2, 4])("bun --shard across %i jobs runs every test file exactly once", (count) => {
     const timingsPath = path.join(makeTempDir("shards-timings-"), "timings.json");
     const written = capture(["--write-timings", timingsPath]);
     expect(written.code).toBe(0);
     const keys = Object.keys(JSON.parse(fs.readFileSync(timingsPath, "utf8")).files);
     const files = testFiles(testDir);
-    const runs = [1, 2, 3, 4].map((shard) => bunShardTimings(shard, 4, timingsPath));
+    const runs = Array.from({ length: count }, (_, i) => bunShardTimings(i + 1, count, timingsPath));
     // Bun names each file the way the timings file does, so it finds the
     // weights. With no weights, it would split the files evenly by count.
     for (const run of runs) {
@@ -137,7 +137,7 @@ describe("test shards", () => {
     expect(auditAssignment(files, shards)).toEqual([]);
     const loads = shards.map((shard) => shard.reduce((sum, file) => sum + (FILE_WEIGHT_SECONDS[file] ?? DEFAULT_WEIGHT_SECONDS), 0));
     const total = loads.reduce((sum, load) => sum + load, 0);
-    expect(Math.max(...loads)).toBeLessThan(total * 0.4);
+    expect(Math.max(...loads)).toBeLessThan(total / count * 1.6);
   });
 
   test("the CLI writes timings for every test file", () => {
