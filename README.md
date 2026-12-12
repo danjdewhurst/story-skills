@@ -34,7 +34,7 @@ Agent Skills for Claude Code, Codex, and other agents, plus the optional <code>s
 
 ## Quick start
 
-Choose one install method, then ask your agent to **“Start a new story.”** The agent creates a story bible and separate Markdown files for your characters, scenes, and chapters. You can edit them in any text editor.
+Choose one install method, then ask your agent to **“Start a new story.”** The agent creates a story bible, folders, and indexes. As you add characters, scenes, and chapters, each gets a Markdown file you can edit in any text editor.
 
 **Claude Code** · Run these commands inside a Claude Code session.
 
