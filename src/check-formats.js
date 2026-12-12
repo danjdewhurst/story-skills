@@ -4,6 +4,7 @@ import { usageError } from "./exit-codes.js";
 import { contentHash, isPathInside, portablePath, projectPath, readTextFile } from "./files.js";
 import { findingMessage, findingRange, withoutLineNumbers } from "./finding-locations.js";
 import { outputText } from "./findings.js";
+import { codeSpan } from "./markdown.js";
 
 // GitHub Actions annotations and GitLab Code Quality reports use the same
 // file and line as the editor. The text report still goes to stderr.
@@ -38,18 +39,6 @@ function escapeProperty(text) {
 // frontmatter values cannot push the summary past the size GitHub accepts
 // for one step.
 export const SUMMARY_CELL_LIMIT = 500;
-
-// Text as a code span: GitHub reads no markdown, HTML, or bare web address
-// inside one. The fence is one backtick longer than any run of backticks in
-// the text, and a space pads each side, which the code span drops again.
-function codeSpan(text) {
-  if (text === "") {
-    return "";
-  }
-  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length));
-  const fence = "`".repeat(longest + 1);
-  return `${fence} ${text} ${fence}`;
-}
 
 // Text in a markdown table cell, as code spans, so a finding that quotes
 // project text cannot add a link, an image, a tag, or emphasis. Control

@@ -336,11 +336,26 @@ GitLab uses a fingerprint to identify a finding across commits. It depends on th
 
 On GitLab 17.10 or later, change `.story-review-copy:` to `story-review-copy:` in the template. The leading dot keeps the job disabled. On a push to the default branch, the job waits for `story-checks` to pass. It skips a book that has only a chapter registry. Merge requests never run the Pages job.
 
-The job builds a single `index.html` in a fresh `story-review-site` folder. Reserve that name for the job. The build leaves out matter marked `permission: pending`. [GitLab Pages](https://docs.gitlab.com/ci/yaml/#pagespublish) publishes that folder. Find the link under **Deploy > Pages**. Ask readers to quote the date, short commit and paragraph label (such as `ch03-p12`) so you can [locate their notes](#review-copy-workflow).
+The job builds a single `index.html` in a fresh `story-review-site` folder. Reserve that name for the job. The build leaves out matter marked `permission: pending`. [GitLab Pages](https://docs.gitlab.com/ci/yaml/#pagespublish) publishes that folder. Find the link under **Deploy > Pages**. Ask readers to quote the date, short commit and paragraph label (such as `ch03-p12`) so you can [locate their notes](#review-rounds-and-changing-labels).
 
 GitLab also stores a job archive of the review copy. The template sets [`artifacts:access: none`](https://docs.gitlab.com/ci/yaml/#artifactsaccess) to disable direct downloads from the GitLab interface and API. Pages access is separate. Other CI jobs can still use artifacts, so keep the project and its pipelines private for a private round.
 
 Restoring the leading dot stops future builds. It does not take down a published copy. To withdraw it, [delete the deployment](https://docs.gitlab.com/user/project/pages/#delete-a-deployment) under **Deploy > Pages**.
+
+### Reader notes on GitLab
+
+If readers can open issues, you can put a **Note** link beside each paragraph. Check who can see issues separately from Pages. The link itself contains a short quote and sends it to GitLab when a reader follows it.
+
+With a Story Skills release after 0.27.0, add `--note-url` to the Pages job's `story build` command. Use the path of the project's issue list, without filters, followed by `/new`.
+
+- For `/-/work_items`, use `--note-url "$CI_PROJECT_URL/-/work_items/new"`.
+- For `/-/issues`, as on GitLab 17.10, use `--note-url "$CI_PROJECT_URL/-/issues/new"`.
+
+For a local build, replace `$CI_PROJECT_URL` with the project's web address. Try one **Note** link before you share the book. You can check the prefilled form without submitting an issue.
+
+The link [prefills a GitLab issue](https://docs.gitlab.com/user/project/issues/create_issues/#using-a-url-with-prefilled-values). The title starts with the paragraph label. The description contains the label, the stamp if present and the first six words, in place of any default issue template. Readers add their comments and submit the issue themselves.
+
+After a revision, a label can refer to a different paragraph. In your local copy of the book, use the short commit from the build stamp and the label from the note, for example `story compare . --ref a1b2c3d4 --anchor ch03-p12`. The [comparison](cli-reference.md#compare) tells you where the paragraph moved or whether it disappeared.
 
 ## The GitHub Actions templates
 
@@ -634,6 +649,8 @@ The notes are raw reader reactions, not decisions. The [`feedback-triage`](../sk
 
 ## Customising the workflows
 
+The examples below use GitHub Actions. On [GitLab](#gitlab-ci), set `STORY_DIR` and `STORY_VERSION` under `variables` in `.gitlab-ci.yml`.
+
 ### Project location
 
 Set `STORY_DIR` at the top of each workflow file when the story project lives in a subdirectory:
@@ -724,11 +741,10 @@ A copied workflow keeps installing the release in its `STORY_VERSION` until you 
    npx --yes --package story-skills@0.27.0 story check .
    ```
 
-3. Change the pin in every workflow file you copied, such as `.github/workflows/story-checks.yml`, `draft-next-chapter.yml`, and `review-copy.yml`. On GitLab, change `STORY_VERSION` under `variables` in `.gitlab-ci.yml`. Each has one line to change, without a `v`:
+3. Change the pin under `env` in each GitHub workflow you copied, or under `variables` in GitLab's `.gitlab-ci.yml`. Keep the indentation and omit the `v` in the release tag.
 
    ```yaml
-   env:
-     STORY_VERSION: "0.27.0"
+   STORY_VERSION: "0.27.0"
    ```
 
 4. Compare each file with the template from the same release in [`templates/github/`](../templates/github/) or [`templates/gitlab/`](../templates/gitlab/). A release can change steps as well as the version.
@@ -840,16 +856,14 @@ repos:
 
 ## Other CI systems
 
-Nothing in the checks is specific to GitHub. Any CI system with Node 18 or newer can run them:
+Any CI system with Node 18 or newer can run the checks.
 
 ```shell
 npm install -g story-skills@0.27.0
-story validate .
-story links .
-story continuity .
+story check .
 ```
 
-Each command exits 1 on errors, and 2, 3, or 4 when it cannot run at all, so any failure fails the job. Add `story report . --actionable` at the end if you want a readable summary in the log.
+`story check` runs validation, link checks and continuity checks in one scan. It exits 1 on errors, and 2, 3 or 4 when it cannot run. Add `story report . --actionable` at the end for a readable summary in the log.
 
 ## See also
 

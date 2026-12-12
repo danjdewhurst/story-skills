@@ -10,6 +10,7 @@ import { usageError } from "./exit-codes.js";
 import { fillLabel } from "./languages/index.js";
 import { creditLines, leadNames } from "./publishing.js";
 import { wordSpans } from "./words.js";
+import { codeSpan } from "./markdown.js";
 
 // Trim sizes and how much text a typical page holds, for the page estimate.
 // charactersPerPage is for a book counted in characters (Chinese, Japanese)
@@ -66,19 +67,30 @@ export function openingWords(text, count = 6) {
   return words.length > count ? `${collapsed}\u2026` : collapsed;
 }
 
-// A prefilled link to the note form for one paragraph: the issue title and
-// the form's anchor, build, and quote fields.
-function noteHref(noteUrl, label, stamp, text) {
-  const params = [["title", `[${label}] `], ["anchor", label]];
-  if (stamp !== "") {
-    params.push(["build", stamp]);
+// GitLab's new issue and work item pages take a title and a Markdown
+// description. Match the route so self-managed GitLab works too. Other
+// forms, including GitHub's, take separate fields for each value.
+function noteFields(base, label, stamp, quote) {
+  const title = `[${label}] `;
+  if (/\/-\/(?:issues|work_items)\/new\/?$/.test(base.split("?", 1)[0])) {
+    const where = [label, stamp].filter(Boolean).map(codeSpan).join(" · ");
+    return [["issue[title]", title], ["issue[description]", `${where}\n\n> ${codeSpan(quote)}\n\n`]];
   }
-  params.push(["quote", openingWords(text)]);
-  const query = params.map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join("&");
+  const fields = [["title", title], ["anchor", label]];
+  if (stamp !== "") {
+    fields.push(["build", stamp]);
+  }
+  fields.push(["quote", quote]);
+  return fields;
+}
+
+function noteHref(noteUrl, label, stamp, text) {
   // The prefill belongs in the query string, before any #fragment.
   const hash = noteUrl.indexOf("#");
   const base = hash === -1 ? noteUrl : noteUrl.slice(0, hash);
   const fragment = hash === -1 ? "" : noteUrl.slice(hash);
+  const fields = noteFields(base, label, stamp, openingWords(text));
+  const query = fields.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&");
   return `${base}${base.includes("?") ? "&" : "?"}${query}${fragment}`;
 }
 

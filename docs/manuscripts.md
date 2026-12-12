@@ -1050,7 +1050,7 @@ That is *Harbor of Second Light* after one new paragraph near the start of chapt
 
 See [`compare`](cli-reference.md#mapping-review-copy-labels) for how paragraphs are matched. The [`editorial-review`](../skills/editorial-review/SKILL.md) skill runs review rounds this way, and [`line-editing`](../skills/line-editing/SKILL.md) cites its own notes with the same labels.
 
-`--note-url <url>` adds a faint **Note** link beside every label, to that address with the label, the `--stamp` build, and the paragraph's first six words as prefilled query parameters (`title`, `anchor`, `build`, `quote`). Pointed at a GitHub new-issue link for the `manuscript-note.yml` form, one click opens a note with those fields filled in. Builds without `--note-url` are unchanged.
+`--note-url <url>` adds a faint **Note** link beside every label. It sends the label, the `--stamp` build and the paragraph's first six words to the note form when the reader follows it. The GitHub `manuscript-note.yml` form and other forms get separate fields (`title`, `anchor`, `build`, `quote`). For [GitLab issues](automation.md#reader-notes-on-gitlab), the same details go in the title and description.
 
 For a project in a GitHub repository, the `review-copy.yml` workflow template rebuilds this file on every push, links every label to the `manuscript-note.yml` issue form with `--note-url`, and publishes it to GitHub Pages. Like every build, it leaves out a matter page whose `permission` is still `pending`. See [Automation and CI](automation.md#review-copy-workflow).
 
