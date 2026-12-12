@@ -7,13 +7,17 @@ import { VERSION } from "./version.js";
 // The GitHub Actions templates pin the CLI with an env line such as
 // `STORY_VERSION: "0.21.0"` (in templates from 0.21.0 and earlier,
 // `STORY_REF: "v0.21.0"`), which a non-empty `STORY_PACKAGE` line in the
-// same scope overrides. Dependabot cannot bump an env value, so story
-// doctor reads the workflows next to the project, and in the git repository
-// root above it, and notes a pin older or newer than the running CLI, or
-// the legacy name. It only matches the env lines and reads their scope from
+// same scope overrides. GitLab pins STORY_VERSION under variables and
+// has neither the override nor the legacy pin. Dependabot cannot bump
+// these values, so story doctor reads the workflows next to the project
+// and in the git root above it. It notes a pin older or newer than the CLI,
+// or the legacy name. It matches the pin lines and reads their scope from
 // indentation, never parses YAML, and a missing or unreadable file is
 // skipped, as is a symlink, a FIFO, or a file over the read limit.
-const ENV_LINE = /^\s*(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*["']?([^"'\s#]*)/;
+const ENV_LINE = /^(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*/;
+const GITLAB_CI = ".gitlab-ci.yml";
+const GITLAB_VARIABLES = /^variables\s*:\s*(?:&[^\s#]+\s*)?(?:#.*)?$/;
+const BLOCK_VALUE = /(?:^-[ \t]+|:[ \t]+)[|>][-+0-9]*[ \t]*(?:#.*)?$/;
 // One exact release, as semver writes it: X.Y.Z with an optional "v", an
 // optional prerelease (-rc.1), and optional build metadata (+build), which
 // does not count when comparing. Numbers have no leading zeros and must be
@@ -185,7 +189,7 @@ function workflowPins(projectRoot) {
     } catch {
       continue;
     }
-    const entries = envLines(text);
+    const entries = envLines(text, path.basename(file) === GITLAB_CI);
     const packages = entries.filter((entry) => entry.name === "STORY_PACKAGE" && entry.value !== "");
     for (const entry of entries) {
       if (entry.name !== "STORY_PACKAGE") {
@@ -197,31 +201,52 @@ function workflowPins(projectRoot) {
   return pins;
 }
 
+// Read the whole value so a range like "1.2.3 || 1.4.0" cannot pass for
+// one exact release. A hash inside quotes or a package spec is literal.
+function envValue(raw) {
+  const quoted = /^(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(raw);
+  return quoted ? quoted[1] ?? quoted[2] : raw.split(/(?:^|\s)#/, 1)[0].trim();
+}
+
 // The STORY_* env lines in a workflow, each with its scope: the lines that
 // open the mappings around its env block (a job, a step), outermost first,
 // found by indentation. A sequence item (`- name: ...`) opens the item and
-// then its first key, so a step's env block belongs to the step.
-function envLines(text) {
+// then its first key, so a step's env block belongs to the step. On
+// GitLab only a STORY_VERSION directly under variables is a template pin.
+function envLines(text, gitlab) {
   const entries = [];
   const open = [];
   const lines = text.split(/\r?\n/);
+  let blockIndent = null;
   for (let index = 0; index < lines.length; index += 1) {
     const content = lines[index];
     const indent = content.search(/\S/);
     if (indent === -1 || content[indent] === "#") {
       continue;
     }
+    if (blockIndent !== null && indent > blockIndent) {
+      continue;
+    }
+    const line = content.slice(indent);
+    const item = /^-\s+(?=\S)/.exec(line);
+    // A script can quote a whole template. A block in "- run: |" ends
+    // at run's indentation, while "- |" ends at the dash.
+    const block = BLOCK_VALUE.exec(line);
+    blockIndent = block ? indent : null;
+    if (block && item && block.index > 0) {
+      blockIndent += item[0].length;
+    }
     while (open.length > 0 && open[open.length - 1].indent >= indent) {
       open.pop();
     }
-    const match = ENV_LINE.exec(content);
-    if (match) {
+    const match = ENV_LINE.exec(line);
+    if (match && (!gitlab || (match[1] === "STORY_VERSION" && open.at(-1)?.variables))) {
       // Without the env block itself, so a STORY_PACKAGE in a job's env
       // reaches a STORY_VERSION in the env of a step in that job.
-      entries.push({ line: index + 1, name: match[1], value: match[2], scope: open.slice(0, -1).map((item) => item.id) });
+      const value = envValue(line.slice(match[0].length));
+      entries.push({ line: index + 1, name: match[1], value, scope: open.slice(0, -1).map((item) => item.id) });
     }
-    open.push({ indent, id: `${index}` });
-    const item = /^-\s+(?=\S)/.exec(content.slice(indent));
+    open.push({ indent, id: `${index}`, variables: gitlab && GITLAB_VARIABLES.test(line) });
     if (item) {
       open.push({ indent: indent + item[0].length, id: `${index}:key` });
     }
@@ -237,6 +262,10 @@ function workflowFiles(projectRoot) {
   }
   const files = [];
   for (const dir of dirs) {
+    const gitlab = path.join(dir, GITLAB_CI);
+    if (fs.existsSync(gitlab)) {
+      files.push(gitlab);
+    }
     const workflows = path.join(dir, ".github", "workflows");
     let names;
     try {

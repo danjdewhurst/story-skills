@@ -56,6 +56,84 @@ function copyCli(dir) {
 }
 
 describe("story doctor workflow pins", () => {
+  test("finds the copied GitLab template in the git root and never edits it", () => {
+    const { repo, root } = newRepo();
+    const template = fs.readFileSync(path.join(import.meta.dir, "..", "templates/gitlab/.gitlab-ci.yml"), "utf8");
+    const file = path.join(repo, ".gitlab-ci.yml");
+    fs.writeFileSync(file, template);
+    expect(invoke(root, ["doctor"]).out).not.toContain(".gitlab-ci.yml");
+    const stale = template.replace(`STORY_VERSION: "${VERSION}"`, `STORY_VERSION: "${older}"`);
+    fs.writeFileSync(file, stale);
+    const line = stale.split("\n").findIndex((text) => text.includes("STORY_VERSION:")) + 1;
+    expect(pinLines(invoke(repo, ["doctor", "book"]).out)).toEqual([
+      `- [P3] Update workflow CLI version: .gitlab-ci.yml:${line} installs story-skills ${older}, older than this CLI (${VERSION}); after story check passes locally, change the line to STORY_VERSION: "${VERSION}".`
+    ]);
+    const diagnosis = invoke(root, ["doctor", "--fix", "--json"]);
+    expect(diagnosis.code).toBe(0);
+    expect(JSON.parse(diagnosis.out).data.actions.at(-1).detail).toContain(`../.gitlab-ci.yml:${line} installs`);
+    expect(fs.readFileSync(file, "utf8")).toBe(stale);
+  });
+
+  test("reads GitLab variables only and groups newer GitLab and GitHub pins", () => {
+    const { repo, root } = newRepo();
+    fs.writeFileSync(path.join(root, ".gitlab-ci.yml"), [
+      "story-checks:",
+      "  variables: # job scope",
+      `    STORY_VERSION: '${newer}'`,
+      `    STORY_REF: ${older}`,
+      "    STORY_PACKAGE: something-else",
+      "  script: |",
+      `    STORY_VERSION: ${older}`,
+      "variables:",
+      `  # STORY_VERSION: ${older}`,
+      "  STORY_VERSION: $FROM_SETTINGS"
+    ].join("\r\n"));
+    writeWorkflow(repo, "checks.yml", `env:\n  STORY_VERSION: "${newest}"\n`);
+    const result = invoke(root, ["doctor"]);
+    expect(pinLines(result.out)).toHaveLength(1);
+    expect(result.out).toContain(`.gitlab-ci.yml:3 (${newer}) and ../.github/workflows/checks.yml:2 (${newest})`);
+    expect(result.out).not.toContain("STORY_REF");
+  });
+
+  test("reads an anchored GitLab variables block but skips shell examples and version ranges", () => {
+    const { repo, root } = newRepo();
+    fs.writeFileSync(path.join(repo, ".gitlab-ci.yml"), [
+      "variables: &story_defaults # shared by the jobs",
+      `  STORY_VERSION: '${older}' # pinned`,
+      "review:",
+      "  variables:",
+      `    STORY_VERSION: "${older} || ${newer}"`,
+      "  script:",
+      "    - | # example: old file",
+      "      cat > old-template.yml <<'EOF'",
+      "      variables:",
+      `        STORY_VERSION: "${newer}"`,
+      "      EOF",
+      "    - story check ."
+    ].join("\n"));
+    const lines = pinLines(invoke(root, ["doctor"]).out);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`.gitlab-ci.yml:2 installs story-skills ${older},`);
+  });
+
+  test("a GitHub run block ends before the step's env, and ranges are not exact pins", () => {
+    const { root } = newRepo();
+    writeWorkflow(root, "review.yml", [
+      "env:",
+      `  STORY_VERSION: ${older} - ${newer}`,
+      "jobs:",
+      "  review:",
+      "    steps:",
+      "      - run: >- # example",
+      `          STORY_VERSION: "${newer}"`,
+      "        env:",
+      `          STORY_VERSION: ${older} # pinned`
+    ].join("\n"));
+    const lines = pinLines(invoke(root, ["doctor"]).out);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`.github/workflows/review.yml:9 installs story-skills ${older},`);
+  });
+
   test("notes a STORY_VERSION older than the CLI, in the repository root above the project", () => {
     const { repo, root } = newRepo();
     writeWorkflow(repo, "story-checks.yml", `env:\n  STORY_DIR: "book"\n  STORY_VERSION: "${older}"\n  # STORY_VERSION: "0.1.0"\n`);
@@ -236,9 +314,10 @@ describe("story doctor workflow pins", () => {
   test.skipIf(process.platform === "win32")("skips a workflow that is a symlink or a FIFO rather than reading it (#548)", () => {
     const { repo, root } = newRepo();
     const outside = path.join(makeTempDir(), "pinned.yml");
-    fs.writeFileSync(outside, `env:\n  STORY_VERSION: "${older}"\n`);
+    fs.writeFileSync(outside, `variables:\n  STORY_VERSION: "${older}"\n`);
     writeWorkflow(repo, "story-checks.yml", `env:\n  STORY_VERSION: "${VERSION}"\n`);
     fs.symlinkSync(outside, path.join(repo, ".github", "workflows", "linked.yml"));
+    fs.symlinkSync(outside, path.join(repo, ".gitlab-ci.yml"));
     expect(pinLines(invoke(root, ["doctor"]).out)).toEqual([]);
     // /dev/zero, or a FIFO (where mkfifo exists), would hold doctor
     // forever if it were read. In a child, so a read that never ends fails

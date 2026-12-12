@@ -37914,7 +37914,10 @@ function markDeath(root, options) {
 import fs30 from "node:fs";
 import path44 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-var ENV_LINE = /^\s*(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*["']?([^"'\s#]*)/;
+var ENV_LINE = /^(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*/;
+var GITLAB_CI = ".gitlab-ci.yml";
+var GITLAB_VARIABLES = /^variables\s*:\s*(?:&[^\s#]+\s*)?(?:#.*)?$/;
+var BLOCK_VALUE = /(?:^-[ \t]+|:[ \t]+)[|>][-+0-9]*[ \t]*(?:#.*)?$/;
 var VERSION_PATTERN = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 var MAX_LABEL = 64;
 var SHOWN_REF = /^[\w./@+-]{1,100}$/;
@@ -38028,7 +38031,7 @@ function workflowPins(projectRoot) {
     } catch {
       continue;
     }
-    const entries = envLines(text);
+    const entries = envLines(text, path44.basename(file) === GITLAB_CI);
     const packages = entries.filter((entry) => entry.name === "STORY_PACKAGE" && entry.value !== "");
     for (const entry of entries) {
       if (entry.name !== "STORY_PACKAGE") {
@@ -38039,25 +38042,40 @@ function workflowPins(projectRoot) {
   }
   return pins;
 }
-function envLines(text) {
+function envValue2(raw) {
+  const quoted = /^(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/.exec(raw);
+  return quoted ? quoted[1] ?? quoted[2] : raw.split(/(?:^|\s)#/, 1)[0].trim();
+}
+function envLines(text, gitlab) {
   const entries = [];
   const open = [];
   const lines = text.split(/\r?\n/);
+  let blockIndent = null;
   for (let index = 0;index < lines.length; index += 1) {
     const content = lines[index];
     const indent = content.search(/\S/);
     if (indent === -1 || content[indent] === "#") {
       continue;
     }
+    if (blockIndent !== null && indent > blockIndent) {
+      continue;
+    }
+    const line = content.slice(indent);
+    const item = /^-\s+(?=\S)/.exec(line);
+    const block = BLOCK_VALUE.exec(line);
+    blockIndent = block ? indent : null;
+    if (block && item && block.index > 0) {
+      blockIndent += item[0].length;
+    }
     while (open.length > 0 && open[open.length - 1].indent >= indent) {
       open.pop();
     }
-    const match = ENV_LINE.exec(content);
-    if (match) {
-      entries.push({ line: index + 1, name: match[1], value: match[2], scope: open.slice(0, -1).map((item) => item.id) });
+    const match = ENV_LINE.exec(line);
+    if (match && (!gitlab || match[1] === "STORY_VERSION" && open.at(-1)?.variables)) {
+      const value = envValue2(line.slice(match[0].length));
+      entries.push({ line: index + 1, name: match[1], value, scope: open.slice(0, -1).map((item) => item.id) });
     }
-    open.push({ indent, id: `${index}` });
-    const item = /^-\s+(?=\S)/.exec(content.slice(indent));
+    open.push({ indent, id: `${index}`, variables: gitlab && GITLAB_VARIABLES.test(line) });
     if (item) {
       open.push({ indent: indent + item[0].length, id: `${index}:key` });
     }
@@ -38072,6 +38090,10 @@ function workflowFiles(projectRoot) {
   }
   const files = [];
   for (const dir of dirs) {
+    const gitlab = path44.join(dir, GITLAB_CI);
+    if (fs30.existsSync(gitlab)) {
+      files.push(gitlab);
+    }
     const workflows = path44.join(dir, ".github", "workflows");
     let names;
     try {
