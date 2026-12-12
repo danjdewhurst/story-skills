@@ -187,7 +187,7 @@ function checkNpm(deps, name, nextVersion) {
 function checkOrigin(deps) {
   for (const flags of [[], ["--push"]]) {
     const url = git(deps, "remote", "get-url", ...flags, "--all", "origin");
-    const normalized = url.replace(/^git@github\.com:/i, "ssh://git@github.com/").replace(/\.git$/i, "").toLowerCase();
+    const normalized = url.replace(/\/$/, "").replace(/^git@github\.com:/i, "ssh://git@github.com/").replace(/\.git$/i, "").toLowerCase();
     if (![`https://${REPOSITORY}`, `ssh://git@${REPOSITORY}`].includes(normalized)) {
       fail(`Use a single HTTPS or SSH origin for ${REPOSITORY} for both fetch and push.`);
     }
@@ -246,6 +246,14 @@ function preflight(deps, nextVersion, tag, name, dryRun, branch) {
     fail(`${branch} already exists. Inspect that branch and its PR before continuing.`);
   }
   checkAvailability(deps, tag, name, nextVersion);
+  if (!releaseExists(deps, `v${current}`)) {
+    fail(`GitHub release v${current} is missing. Finish that release before preparing another.`);
+  }
+  // GitHub deletes merged branches. A reverted, untagged release still
+  // has a merged PR that would make a second finish ambiguous.
+  if (mergedReleases(deps, branch).length) {
+    fail(`${branch} already merged. Choose a fresh higher version, for example bun run release ${bumpVersion(nextVersion, "patch")}.`);
+  }
 
   for (const script of PREFLIGHT) {
     deps.log(`\n> bun run ${script}`);
@@ -261,21 +269,37 @@ function checkAvailability(deps, tag, name, nextVersion) {
   } catch {
     fail("gh is not installed or not logged in. Run `gh auth login`.");
   }
-  // fail() throws, so it stays outside the try: inside, the catch would
-  // swallow "already exists" and report it as a failed lookup.
-  let releaseExists = true;
-  try {
-    deps.run("gh", ["release", "view", tag, ...REPO_ARGS]);
-  } catch (error) {
-    if (!isAbsentGitHubRelease(error)) {
-      fail(`could not check GitHub release ${tag}: ${error.stderr || error.message}`);
-    }
-    releaseExists = false;
-  }
-  if (releaseExists) {
+  if (releaseExists(deps, tag)) {
     fail(`GitHub release ${tag} already exists.`);
   }
   checkNpm(deps, name, nextVersion);
+}
+
+function releaseExists(deps, tag) {
+  try {
+    deps.run("gh", ["release", "view", tag, ...REPO_ARGS]);
+    return true;
+  } catch (error) {
+    if (isAbsentGitHubRelease(error)) return false;
+    fail(`could not check GitHub release ${tag}: ${error.stderr || error.message}`);
+  }
+}
+
+function githubList(deps, args) {
+  const output = deps.run("gh", [...args, ...REPO_ARGS]);
+  try {
+    const items = JSON.parse(output);
+    if (Array.isArray(items) && items.every((item) => item && typeof item === "object")) return items;
+  } catch {
+    // Report the command without echoing arbitrary output.
+  }
+  fail(`Invalid JSON response from gh ${args.slice(0, 2).join(" ")}. Check GitHub CLI and retry.`);
+}
+
+function mergedReleases(deps, branch) {
+  return githubList(deps, ["pr", "list", "--state", "merged", "--base", RELEASE_BRANCH,
+    "--head", branch, "--json", "mergeCommit,isCrossRepository,commits"])
+    .filter((pr) => pr.isCrossRepository === false);
 }
 
 // The two ways the changelog rewrite can refuse, checked before any slow
@@ -481,8 +505,7 @@ function finishRelease(deps, nextVersion, dryRun) {
   const manifest = (sha) => JSON.parse(git(deps, "show", `${sha}:package.json`));
   const packageJson = manifest(head);
   if (packageJson.version !== nextVersion) fail(`main is not at version ${nextVersion}.`);
-  const prs = JSON.parse(deps.run("gh", ["pr", "list", "--state", "merged", "--base", RELEASE_BRANCH,
-    "--head", branch, "--json", "mergeCommit,isCrossRepository,commits", ...REPO_ARGS])).filter((pr) => pr.isCrossRepository === false);
+  const prs = mergedReleases(deps, branch);
   const sha = prs[0]?.mergeCommit?.oid;
   if (prs.length !== 1 || !/^[0-9a-f]{40}$/.test(sha)) {
     fail(`Expected one merged ${branch} PR into main from this repository.`);
@@ -500,8 +523,8 @@ function finishRelease(deps, nextVersion, dryRun) {
   const changed = deps.run("git", ["diff", "--no-renames", "--name-only", "-z", `${sha}^1`, sha]).split("\0");
   const unexpected = changed.filter((file) => file && !allowed.has(file) && !/^docs\/[^/]+\.md$/.test(file));
   if (unexpected.length) fail(`Release commit changed unexpected files: ${unexpected.join(", ")}.`);
-  const runs = JSON.parse(deps.run("gh", ["run", "list", "--workflow", "ci.yml", "--branch", RELEASE_BRANCH,
-    "--event", "push", "--commit", sha, "--json", "headSha,status,conclusion", ...REPO_ARGS]));
+  const runs = githubList(deps, ["run", "list", "--workflow", "ci.yml", "--branch", RELEASE_BRANCH,
+    "--event", "push", "--commit", sha, "--json", "headSha,status,conclusion"]);
   if (!runs.some((run) => run.headSha === sha && run.status === "completed" && run.conclusion === "success")) {
     fail(`CI has not passed on main for ${sha}. Retry bun run release --finish ${nextVersion} after it passes.`);
   }
