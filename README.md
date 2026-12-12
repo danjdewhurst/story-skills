@@ -7,12 +7,14 @@
   <img src="https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/readme/hero-light.svg" alt="Story Skills — Agent skills and a continuity checker for fiction in Markdown" width="100%">
 </picture>
 
+<p><b>Write fiction in Markdown. Catch continuity errors across chapters.</b></p>
+
 <p>
   <a href="#quick-start"><b>Get started</b></a> &nbsp; · &nbsp;
-  <a href="#the-continuity-engine">See a check</a> &nbsp; · &nbsp;
+  <a href="#the-continuity-engine">Continuity check</a> &nbsp; · &nbsp;
   <a href="#skills">Skills</a> &nbsp; · &nbsp;
   <a href="#companion-cli">CLI</a> &nbsp; · &nbsp;
-  <a href="#examples">Bookshelf</a> &nbsp; · &nbsp;
+  <a href="#examples">Examples</a> &nbsp; · &nbsp;
   <a href="https://danjdewhurst.github.io/story-skills/">Docs</a>
 </p>
 
@@ -56,15 +58,11 @@ npx skills add danjdewhurst/story-skills
 
 > Start a new story. A lock keeper finds his own name in the register of the dead. Help me plan three scenes before we draft.
 
-The agent creates a story bible, folders, and indexes. [Follow a first session](docs/getting-started.md), [bring an existing manuscript](#import-an-existing-manuscript), or [try the hosted app](#prefer-an-app).
+The agent creates a story bible, folders, and indexes. [Follow a first session](docs/getting-started.md), [bring an existing manuscript](#import-an-existing-manuscript), or [try Plothold](#prefer-an-app), a paid app with a free trial.
 
 ## The continuity engine
 
-The checker compares YAML fields such as `died-in` and `characters`. It cannot infer a death from a sentence. In Edran’s case, it reports the exact file and suggests a fix.
-
-```text
-error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
-```
+The checker compares YAML fields such as `died-in` and `characters`. It cannot infer a death from a sentence. In Edran’s case, it points to `chapters/chapter-04.md` and suggests a fix.
 
 If Jonas only remembers Edran, move him to `mentions`. If Jonas really does meet a ghost, record the exception in `continuity/exemptions.md`.
 
@@ -114,7 +112,7 @@ Ask in your own words. Try *“What does Jonas know by chapter three?”* or *�
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/readme/skills-dark.svg">
-    <img src="https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/readme/skills-light.svg" alt="The skills in five stages: set up, plan, draft, revise, and publish. series-continuity loops back to start the next book, and story-maintenance runs the CLI checks under every stage." width="100%">
+    <img src="https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/readme/skills-light.svg" alt="Five stages: set up, plan, draft, revise, and send it out. The last two rows show story-maintenance for checks at every stage and series-continuity for the next book." width="100%">
   </picture>
 </p>
 

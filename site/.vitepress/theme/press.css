@@ -21,7 +21,10 @@
   --vp-c-text-2: #c0ceca;
   --vp-c-brand-1: #ff9073;
   --vp-c-brand-2: #ffaf8e;
-  --vp-c-brand-3: #ed573c;
+  --vp-c-brand-3: #ff785c;
+  --vp-button-brand-text: var(--vp-c-bg);
+  --vp-button-brand-hover-text: var(--vp-c-bg);
+  --vp-button-brand-active-text: var(--vp-c-bg);
   --vp-c-divider: #354e53;
 }
 

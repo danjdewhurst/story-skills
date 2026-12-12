@@ -10,11 +10,17 @@ on:
     paths:
       - "docs/**"
       - "site/**"
+      - "assets/logo.svg"
+      - "assets/readme/hero-light.svg"
+      - "assets/readme/hero-dark.svg"
       - ".github/workflows/docs-site.yml"
   pull_request:
     paths:
       - "docs/**"
       - "site/**"
+      - "assets/logo.svg"
+      - "assets/readme/hero-light.svg"
+      - "assets/readme/hero-dark.svg"
       - ".github/workflows/docs-site.yml"
   workflow_dispatch:
 

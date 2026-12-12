@@ -42,6 +42,24 @@ describe("docs site", () => {
     }
   });
 
+  test("both docs workflow triggers watch every SVG the theme imports", () => {
+    const theme = path.join(repoRoot, "site", ".vitepress", "theme");
+    const source = fs.readFileSync(path.join(theme, "index.js"), "utf8");
+    const imports = [...source.matchAll(/from "(\.\.?\/[^"]+\.svg)"/g)];
+    expect(imports.length).toBeGreaterThan(0);
+    const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "docs-site.yml"), "utf8");
+    const triggers = workflow.split("  workflow_dispatch:")[0].split("  pull_request:");
+    expect(triggers).toHaveLength(2);
+    for (const [, specifier] of imports) {
+      const file = path.resolve(theme, specifier);
+      expect(fs.statSync(file).isFile()).toBe(true);
+      const asset = path.relative(repoRoot, file).split(path.sep).join("/");
+      for (const trigger of triggers) {
+        expect(trigger).toContain(`- "${asset}"`);
+      }
+    }
+  });
+
   test("the site build reads docs/ and the workflow publishes what it builds", () => {
     expect(config).toContain('srcDir: "../docs"');
     const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "docs-site.yml"), "utf8");
