@@ -114,7 +114,7 @@ describe("check-metadata", () => {
     const copy = (relativePath, filter) =>
       fs.cpSync(path.join(repoRoot, relativePath), path.join(root, relativePath), { recursive: true, filter });
     for (const relativePath of [
-      "package.json", "CHANGELOG.md", "README.md", "src/version.js", "docs", "templates/github",
+      "package.json", "CHANGELOG.md", "README.md", "src/version.js", "docs", "templates",
       ".github/workflows", ".codex-plugin", ".claude-plugin", ".agents"
     ]) {
       copy(relativePath);
@@ -122,6 +122,14 @@ describe("check-metadata", () => {
     copy("skills", (source) => fs.statSync(source).isDirectory() || path.basename(source) === "SKILL.md");
     fs.mkdirSync(path.join(root, "plugins", "story-skills"), { recursive: true });
     expect(metadataFailures(root).failures).toEqual([]);
+
+    const gitlabPath = path.join(root, "templates", "gitlab", ".gitlab-ci.yml");
+    const gitlab = fs.readFileSync(gitlabPath, "utf8");
+    fs.writeFileSync(gitlabPath, gitlab.replace(`STORY_VERSION: "${VERSION}"`, 'STORY_VERSION: "0.1.0"'));
+    expect(metadataFailures(root).failures).toEqual([
+      `templates/gitlab/.gitlab-ci.yml STORY_VERSION mismatch: expected ${VERSION}, got 0.1.0`
+    ]);
+    fs.writeFileSync(gitlabPath, gitlab);
 
     const pinned = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).packageManager.replace("bun@", "");
     const publishPath = path.join(root, ".github", "workflows", "publish.yml");

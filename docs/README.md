@@ -59,7 +59,7 @@ Pick the route that matches what you came to do. Each one takes four pages; read
 | [Series](series.md) | Linking sequels and prequels, `story series`, carrying characters and facts between books, and laying out a short-story collection, anthology, or poetry collection |
 | [Import, export, and builds](manuscripts.md) | Importing an existing draft, front and back matter, publishing metadata, and building markdown, EPUB, DOCX, Shunn, HTML review copy, print interior, narration script, retailer metadata sheet, Fountain screenplay skeleton, Twine and ink stories, story bible site (codex), serial episodes to post, and synopsis output |
 | [Editor integration](editors.md) | `story lsp` in VS Code, Neovim, Helix, Emacs, and other editors: findings as you type, go to definition, references, hover, id completion, rename, and quick fixes |
-| [Automation and CI](automation.md) | The GitHub Actions templates (checks, scheduled drafting, and the review copy with its reader-note issue form), exit codes and output streams, and pre-commit hooks |
+| [Automation and CI](automation.md) | GitHub Actions and GitLab CI templates, review copies, exit codes, output streams, and pre-commit hooks |
 
 ### Reference
 
@@ -146,4 +146,5 @@ The repository includes twelve sample projects in [`examples/`](../examples/). T
 - [`schemas/story.schema.json`](../schemas/story.schema.json): the project format as a JSON schema.
 - [`schemas/result.schema.json`](../schemas/result.schema.json): the `--json` output of the CLI as a JSON schema.
 - [`templates/github/`](../templates/github/): the GitHub Actions workflows and the reader-note issue form to copy into a story repository.
+- [`templates/gitlab/.gitlab-ci.yml`](../templates/gitlab/.gitlab-ci.yml) runs the checks on GitLab and includes an optional Pages job.
 - [`AGENTS.md`](https://github.com/danjdewhurst/story-skills/blob/main/AGENTS.md): the short rules for coding agents working on this repository.

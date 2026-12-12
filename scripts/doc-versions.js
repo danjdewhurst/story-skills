@@ -1,6 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
+// Both the release writer and the metadata check use this list. Include
+// job-level pins as well as the shared one in env or variables.
+export const STORY_VERSION_FILES = [
+  "templates/github/story-checks.yml",
+  "templates/github/draft-next-chapter.yml",
+  "templates/github/review-copy.yml",
+  "templates/gitlab/.gitlab-ci.yml"
+];
+export const STORY_VERSION_LINE = /^([ \t]*STORY_VERSION:[ \t]*")([^"\r\n]+)"/gm;
+
 // Version examples in the docs that name the current release: `--version`
 // output lines, pinned npm and GitHub-tag installs, the STORY_VERSION sample, and
 // the `git checkout` tip. Other version mentions, such as history ("newer than

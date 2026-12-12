@@ -10,6 +10,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Added
 
+- Run story checks on GitLab merge requests and optionally publish a review copy to GitLab Pages. [#892](https://github.com/danjdewhurst/story-skills/issues/892)
+  - Copy [the template](templates/gitlab/.gitlab-ci.yml) to `.gitlab-ci.yml`. Only the checks run until you enable publication.
 - Ask your agent to check revised prose against the story bible and related passages, with quotations and suggested fixes.
   - `story continuity --json` lists review targets and related chapters. The optional `prose-continuity` chapter pass records progress. Use `--expect-hash` to reject edits since review.
 - Track revision passes per chapter and see when a completed review is stale.

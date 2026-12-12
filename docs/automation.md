@@ -1,11 +1,12 @@
 # Automation and CI
 
-This page is for writers and maintainers who keep a story project in a git repository and want its checks to run automatically. It covers the three GitHub Actions templates and the issue form that ship with Story Skills, how to run the `story` CLI from scripts and CI, and how to check a project before each commit.
+This page is for writers and maintainers who keep a story project in a git repository and want its checks to run automatically. It covers GitLab CI, GitHub Actions, the reader-note issue form, scripts and pre-commit hooks.
 
 **On this page**
 
 - [What you can automate](#what-you-can-automate)
 - [Running the CLI non-interactively](#running-the-cli-non-interactively)
+- [GitLab CI](#gitlab-ci)
 - [The GitHub Actions templates](#the-github-actions-templates)
 - [Story checks workflow](#story-checks-workflow)
 - [Draft the next chapter workflow](#draft-the-next-chapter-workflow)
@@ -22,7 +23,7 @@ The `story` CLI is deterministic: the same project always produces the same find
 
 | Goal | How |
 |---|---|
-| Stop a broken chapter from merging | Run `story check`, which runs `validate`, `links`, and `continuity`, on every push to `main` and every pull request. [`templates/github/story-checks.yml`](../templates/github/story-checks.yml) does this. |
+| Stop a broken chapter from merging | Run `story check`, which runs `validate`, `links`, and `continuity`, on every push to `main` and every pull request. Use [GitHub Actions](../templates/github/story-checks.yml) or [GitLab CI](#gitlab-ci) for merge requests and the default branch. |
 | Draft chapters on a schedule | Let Claude Code draft the next chapter and open a pull request for you to review. [`templates/github/draft-next-chapter.yml`](../templates/github/draft-next-chapter.yml) does this. |
 | Give reviewers a current, citable copy of the book | Build the HTML review copy on every push to `main` and publish it to GitHub Pages; readers file notes through an issue form. [`templates/github/review-copy.yml`](../templates/github/review-copy.yml) and [`templates/github/ISSUE_TEMPLATE/manuscript-note.yml`](../templates/github/ISSUE_TEMPLATE/manuscript-note.yml) do this. |
 | Catch problems before they are committed | Run the same checks from a git pre-commit hook. See [Checking before each commit](#checking-before-each-commit). |
@@ -290,6 +291,28 @@ git diff --exit-code
 ```
 
 `git diff --exit-code` exits 1 and shows the difference when either command changed a file. See [Core concepts](concepts.md#registries) for why registries are generated rather than edited by hand.
+
+## GitLab CI
+
+Copy [`templates/gitlab/.gitlab-ci.yml`](../templates/gitlab/.gitlab-ci.yml) to `.gitlab-ci.yml` at the root of the repository that holds your book. **Only the checks run by default.** You need a Linux runner that supports container images and can reach npm. No agent or API key is required.
+
+1. Leave `STORY_DIR` as `"."` if `story.md` sits next to `.gitlab-ci.yml`. For `books/first/story.md`, use `"books/first"` without a leading `./` or a final slash.
+2. Commit the file and open a merge request. The `story-checks` job installs the pinned CLI outside the checkout, runs `story check "$STORY_DIR"`, then prints `story report "$STORY_DIR" --actionable` if the check passes. Errors fail the job. Add `--strict` to the check to fail on warnings too.
+3. To block a merge on failure, enable [Pipelines must succeed](https://docs.gitlab.com/user/project/merge_requests/auto_merge/#require-a-successful-pipeline-for-merge) in the project's merge checks.
+
+The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
+
+### Review copies on GitLab Pages
+
+**Check [Pages access](https://docs.gitlab.com/user/project/pages/pages_access_control/) before you publish.** Even a private repository can have a public site. Choose **Only Project Members** for a private round. If you cannot restrict access, leave the job disabled and share a [local HTML build](manuscripts.md#html-review-copy) privately. If the project already hosts a Pages site, this job can replace it.
+
+On GitLab 17.10 or later, change `.story-review-copy:` to `story-review-copy:` in the template. The leading dot keeps the job disabled. On a push to the default branch, the job waits for `story-checks` to pass. It skips a book that has only a chapter registry. Merge requests never run the Pages job.
+
+The job builds a single `index.html` in a fresh `story-review-site` folder. Reserve that name for the job. The build leaves out matter marked `permission: pending`. [GitLab Pages](https://docs.gitlab.com/ci/yaml/#pagespublish) publishes that folder. Find the link under **Deploy > Pages**. Ask readers to quote the date, short commit and paragraph label (such as `ch03-p12`) so you can [locate their notes](#review-copy-workflow).
+
+GitLab also stores a job archive of the review copy. The template sets [`artifacts:access: none`](https://docs.gitlab.com/ci/yaml/#artifactsaccess) to disable direct downloads from the GitLab interface and API. Pages access is separate. Other CI jobs can still use artifacts, so keep the project and its pipelines private for a private round.
+
+Restoring the leading dot stops future builds. It does not take down a published copy. To withdraw it, [delete the deployment](https://docs.gitlab.com/user/project/pages/#delete-a-deployment) under **Deploy > Pages**.
 
 ## The GitHub Actions templates
 
@@ -662,7 +685,7 @@ updates:
 
 ## Upgrading the workflows
 
-A copied workflow keeps installing the release in its `STORY_VERSION` until you change it. Dependabot updates the `uses:` action pins (see [Action pins](#action-pins)) but not an `env` value, so nothing reminds you when a newer Story Skills release is out. Behaviour the workflows rely on can change between releases, such as the review copy's `compare --anchor` labels, so upgrade deliberately.
+A copied workflow keeps installing the release in its `STORY_VERSION` until you change it. On GitHub, Dependabot updates the `uses:` action pins (see [Action pins](#action-pins)). It leaves `STORY_VERSION` in GitHub’s `env` or GitLab’s `variables` unchanged. Behaviour the workflows rely on can change between releases, such as the review copy's `compare --anchor` labels, so upgrade deliberately.
 
 ### Bumping STORY_VERSION
 
@@ -673,14 +696,14 @@ A copied workflow keeps installing the release in its `STORY_VERSION` until you 
    npx --yes --package story-skills@0.27.0 story check .
    ```
 
-3. Change the pin in every workflow file you copied, such as `.github/workflows/story-checks.yml`, `draft-next-chapter.yml`, and `review-copy.yml`. Each has one line to change, without a `v`:
+3. Change the pin in every workflow file you copied, such as `.github/workflows/story-checks.yml`, `draft-next-chapter.yml`, and `review-copy.yml`. On GitLab, change `STORY_VERSION` under `variables` in `.gitlab-ci.yml`. Each has one line to change, without a `v`:
 
    ```yaml
    env:
      STORY_VERSION: "0.27.0"
    ```
 
-4. Compare each file with the template from the same release in [`templates/github/`](../templates/github/). A release can change steps as well as the version.
+4. Compare each file with the template from the same release in [`templates/github/`](../templates/github/) or [`templates/gitlab/`](../templates/gitlab/). A release can change steps as well as the version.
 
 ### Migrating from STORY_REF
 
