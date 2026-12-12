@@ -290,8 +290,8 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
     expect(exampleValues(dir)).toEqual({ title: ["Real"] });
   });
 
-  // Each run takes a few milliseconds (more on slower CI runners), so a deep
-  // search needs more time.
+  // Keep the suite’s 60s allowance even for the default 800 cases. Parallel
+  // Windows workers can take over 40s. Larger searches get extra time.
   test(`on ${RUNS} generated documents (seed ${SEED})`, () => {
     if (process.env.STORY_PROPERTY_SEED === "random") {
       console.log(`validate-schema property seed: ${SEED}`);
@@ -368,7 +368,7 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
       fs.writeFileSync(process.env.STORY_PROPERTY_REPORT, `${JSON.stringify(unique, null, 2)}\n`);
     }
     expect(unique).toEqual([]);
-  }, Math.max(5000, RUNS * 50));
+  }, Math.max(60000, RUNS * 50));
 
   // A generated document seldom adds a key to a query or empties its where,
   // so these cases run the queries exception every time, and check that it
