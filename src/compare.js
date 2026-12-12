@@ -54,33 +54,44 @@ export function compareChapters(previous, current, diff = false) {
   };
 }
 
-// Match equal paragraphs in occurrence order, then retain a longest
-// increasing subsequence of positions. Repeated lines use linear space.
-// Unmatched runs pair up as replacements, then additions or removals.
+// Hunt–Szymanski: visit matching positions in descending order so a
+// paragraph can extend the common subsequence only once. Bound work on
+// very repetitive chapters by considering nearby copies for common lines.
 export function paragraphEdits(before, after) {
+  let first = 0;
+  while (first < before.length && before[first] === after[first]) first++;
+  let end = before.length;
+  let last = after.length;
+  while (end > first && last > first && before[end - 1] === after[last - 1]) {
+    end--;
+    last--;
+  }
   const positions = new Map();
-  for (let i = before.length - 1; i >= 0; i--) {
-    if (!positions.has(before[i])) positions.set(before[i], []);
-    positions.get(before[i]).push(i);
+  for (let i = first; i < end; i++) {
+    const text = before[i];
+    if (!positions.has(text)) positions.set(text, []);
+    positions.get(text).push(i);
   }
   const tails = [];
-  after.forEach((text, j) => {
-    const i = positions.get(text)?.pop();
-    if (i === undefined) return;
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (tails[mid].i < i) lo = mid + 1;
-      else hi = mid;
+  for (let j = first; j < last; j++) {
+    const indexes = nearest(positions.get(after[j]) ?? [], j);
+    for (let k = indexes.length - 1; k >= 0; k--) {
+      const i = indexes[k];
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (tails[mid].i < i) lo = mid + 1;
+        else hi = mid;
+      }
+      if (tails[lo]?.i !== i) tails[lo] = { i, j, previous: tails[lo - 1] };
     }
-    tails[lo] = { i, j, previous: tails[lo - 1] };
-  });
-  const anchors = [{ i: before.length, j: after.length }];
+  }
+  const anchors = [{ i: end, j: last }];
   for (let pair = tails.at(-1); pair; pair = pair.previous) anchors.push(pair);
   const edits = [];
-  let i = 0;
-  let j = 0;
+  let i = first;
+  let j = first;
   for (const stop of anchors.reverse()) {
     while (i < stop.i || j < stop.j) {
       const from = i < stop.i ? { paragraph: i + 1, text: before[i++] } : null;

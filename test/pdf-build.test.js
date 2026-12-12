@@ -98,6 +98,25 @@ describe.skipIf(!posix)("build --pdf with a stub engine", () => {
     expect(fs.existsSync(path.join(root, "dist", "paper-lanterns.print.html"))).toBe(false);
   });
 
+  test("PDF samples preserve the full Shunn word count and ordinary print matter", () => {
+    const root = pdfProject();
+    writeMarkdown(path.join(root, "matter", "dedication.md"), "title: Dedication\nplacement: front\norder: 1", "For Ruth.");
+    const bin = makeTempDir();
+    fakeEngine(bin, "prince");
+    const log = path.join(makeTempDir(), "log.jsonl");
+    for (const format of ["print", "shunn"]) {
+      const result = runWith({ PATH: bin, FAKE_PDF_LOG: log, FAKE_PDF_MODE: "" },
+        ["build", root, "--format", format, "--pdf", "--max-words", "6"], root);
+      expect(result.code).toBe(0);
+      expect(result.out).toContain("paper-lanterns.sample.");
+      const { html } = readLog(log).at(-1);
+      expect(html).toContain("The lanterns rose");
+      expect(html).not.toContain("Nobody counted them.");
+      if (format === "shunn") expect(html).toContain("Approximately 9 words");
+      else expect(html).toContain("For Ruth.");
+    }
+  });
+
   test("renders a Shunn manuscript to .shunn.pdf, with Prince ahead of everything else", () => {
     const root = pdfProject();
     const bin = makeTempDir();

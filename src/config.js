@@ -39,7 +39,7 @@ export { severityCodes };
 const TARGETED_COMMANDS = new Set(["knowledge", "add", "rename", "move", "remove", "split", "merge", "impact"]);
 
 // Flags that name one target or one moment rather than a habit.
-const TARGETED_FLAGS = { passes: ["start", "done"], progress: ["date"], next: ["date"], submissions: ["date"], translation: ["chapter"], build: ["chapter", "from", "to"] };
+const TARGETED_FLAGS = { passes: ["start", "done", "chapter"], progress: ["date"], next: ["date"], submissions: ["date"], translation: ["chapter"], build: ["chapter", "from", "to"] };
 
 // Flags that change what one run does rather than set a habit: a default
 // --force would replace every snapshot whose name is taken, a default
@@ -51,7 +51,7 @@ const TARGETED_FLAGS = { passes: ["start", "done"], progress: ["date"], next: ["
 // would record every source change as translated before the check saw it,
 // and a default check --format would let a project's own story.md choose
 // what a CI job prints and adds to the run's summary page.
-const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore"], export: ["include-pending"], build: ["include-pending", "anonymous"], list: ["query"], translation: ["record"], check: ["format"] };
+const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format"] };
 
 // Flags that only make sense together. When the command line gives any of a
 // group, the defaults for the whole group are dropped: `story build --format
@@ -59,7 +59,7 @@ const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore"], export: ["
 // `story compare --against` must not pick up a default --ref.
 const LINKED_FLAGS = {
   build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
-  compare: [["ref", "against", "snapshot"]],
+  compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
   similarity: [["against", "snapshot"]]
 };
 

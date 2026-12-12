@@ -305,7 +305,7 @@ Only `migrate` exits `3` for a newer `schema-version`. `validate` and `check` re
 
 Findings keep `1`, so `story validate || exit 1` fails on errors as it always has. Before these codes were split, every failure exited `1`; a script that tested for `1` to catch a usage error, a missing project, or a refused write should test for `2`, `3`, or `4` instead, or for any non-zero code. The codes are exported as `EXIT_CODES` from `src/exit-codes.js`.
 
-`report`, `next`, and `doctor` summarise check results but always exit 0 on a readable project. `doctor --fix` is the exception: after its repairs it exits 1 while any check still reports an error. `prose`, `pacing`, `clues`, and `voices` report every craft finding as a warning, so they exit 1 only when a file they read fails to read or parse, or when a [`severity`](#defaults-and-severity-from-storymd) entry in `story.md` promotes one of their warnings to an error. With `prose -` or `voices -`, a broken chapter or scene file does not count, since the passage stands in for those files. They exit `2` for a usage error, such as an unknown option, `prose --baseline` with no `samples`, or empty stdin to `prose -` or `voices -`. They exit `3` when the folder is not a story project, or when `story.md` has an invalid `severity` or `cli-defaults` entry, since they then refuse to run. The one exception is `prose -` with no `--path` in a folder without `story.md`: it runs with the default rules and does not exit `3`. `passes` exits 0 unless it refuses a change: `2` for a bad pass name, `3` for a `story.md` it cannot safely rewrite, `4` when the write fails. `names` exits 1 when a candidate clashes with an existing name. Use `check` (or `validate`, `links`, and `continuity` one at a time) when you need a failing exit code, for example in CI (see [Automation and CI](automation.md)).
+`report`, `next`, and `doctor` summarise check results but always exit 0 on a readable project. `doctor --fix` is the exception: after its repairs it exits 1 while any check still reports an error. `prose`, `pacing`, `clues`, and `voices` report every craft finding as a warning, so they exit 1 only when a file they read fails to read or parse, or when a [`severity`](#defaults-and-severity-from-storymd) entry in `story.md` promotes one of their warnings to an error. With `prose -` or `voices -`, a broken chapter or scene file does not count, since the passage stands in for those files. They exit `2` for a usage error, such as an unknown option, `prose --baseline` with no `samples`, or empty stdin to `prose -` or `voices -`. They exit `3` when the folder is not a story project, or when `story.md` has an invalid `severity` or `cli-defaults` entry, since they then refuse to run. The one exception is `prose -` with no `--path` in a folder without `story.md`: it runs with the default rules and does not exit `3`. `passes` exits 0 unless it refuses a change: `2` for a bad pass name, `3` for a book or chapter file it cannot safely rewrite, `4` when the write fails. `names` exits 1 when a candidate clashes with an existing name. Use `check` (or `validate`, `links`, and `continuity` one at a time) when you need a failing exit code, for example in CI (see [Automation and CI](automation.md)).
 
 ### JSON output
 
@@ -1288,15 +1288,16 @@ It exits 2 with `Unknown chapter or scene <id>` for an id that is neither, with 
 story compare [path] (--ref <git-ref> | --against <path> | --snapshot <name>) [--anchor <label>... | --diff] [--json]
 ```
 
-Use `story compare . --snapshot sent --diff` to see the old (`-`) and new (`+`) text with paragraph numbers on each side. The comparison ignores rewrapping. It matches repeated paragraphs in occurrence order, so moves can appear as removals and additions. JSON adds `edits` to each chapter. Each edit has `from` and `to` with a one-based `paragraph` and `text`. A missing side is null. Use `--anchor` separately.
-
 Compares the current chapters with an earlier draft and reports word changes per chapter, chapters added and removed, and the share of each changed chapter's paragraphs that are unchanged. With `--anchor`, it instead finds where paragraphs a reader cited in an earlier review copy are now. You must give exactly one source for the earlier draft.
+
+Use `story compare . --snapshot sent --diff` to see the old (`-`) and new (`+`) text with paragraph numbers on each side. The comparison ignores rewrapping. Moves can appear as removals and additions. For frequently repeated lines the comparison considers nearby matches to bound memory use. JSON adds `edits` to each chapter. Each edit has `from` and `to` with a one-based `paragraph` and `text`. A missing side is null. Use `--anchor` separately.
 
 | Option | Effect |
 |---|---|
 | `--ref <git-ref>` | Read the earlier chapters from a git branch, tag, or commit (with `~` and `^` suffixes); any name git accepts works, except one starting with `-`. The project must be inside a git repository, and its folder must exist at the ref. It reads with `git show` and never writes to the repository |
 | `--against <path>` | Read the earlier chapters from another copy of the project on disk, resolved against the current directory; set in `story.md` [`cli-defaults`](#defaults-and-severity-from-storymd), against the project folder. It must be a story project with a `story.md` |
 | `--snapshot <name>` | Read the earlier chapters from a snapshot saved with [`snapshot`](#snapshot), in the project's `.snapshots/` folder. It matches the name the snapshot was taken with, its id, or a name with that id, so `"Draft 1"` and `draft-1` find the same snapshot. `--ref` is always a git ref and `--snapshot` always a snapshot, so a tag and a snapshot that share a name are never confused |
+| `--diff` | Show paragraph numbers and text for additions, removals and replacements. Incompatible with `--anchor`. |
 | `--anchor <label>` | A paragraph label from a review copy of the earlier draft, such as `ch03-p12` (repeatable). Prints where each paragraph is in the current text instead of the chapter comparison |
 | `--json` | Print the comparison as a JSON result (see below) |
 
@@ -1467,6 +1468,8 @@ Writes the text of an editor's returned Word file back into the chapters, paragr
 - the two ends of a move, with what goes with each end.
 
 When one edit of them cannot be written, none is: the chapter's text for it stays as it is, and the report lists each edit, the one that could not be written with its reason and the others with the edit they go with (`with` in `--json`). With a base, the edits that go together are a conflict whole when the author changed, cut, or moved one of their paragraphs since sending, or put paragraphs between the paragraphs they edit or go beside.
+
+**Samples.** Use only a full DOCX manuscript with `apply`. A partial chapter can look like an editor's cut. The CLI refuses a DOCX with the `StorySkillsSample` custom property. Do not rely on that marker after a file conversion or removal of metadata.
 
 **Tracked changes.** Accept or reject each change in Word first. While the file still has insertions, deletions, or moves, `apply` stops with exit `2` and says how many. Pass `--tracked accept` or `--tracked reject` only when the author has decided for all of them. A change of formatting alone does not stop it.
 
@@ -2565,9 +2568,9 @@ Mermaid's timeline syntax treats a colon as a separator, so colons in times, tit
 story passes [path] [--chapter <id>] [--init] [--start <pass>] [--done <pass>] [--dry-run] [--json]
 ```
 
-Use `story passes . --chapter 2 --done line` to record a chapter review. The chapter id works too. The chapter has its own list, independent of the book. The same `--init`, `--start` and `--done` options apply. When the title or prose changes, a completed review with a recorded hash appears as `[!]` (stale) until you mark it done again. The book view lists chapters with review records. JSON includes these rows in `data.chapters`.
-
 Without `--chapter`, this command shows the named revision passes recorded in `revision-passes` in `story.md`, and with an option, updates them. Revising in separate passes, each looking for one kind of problem, works from the largest problems to the smallest. The default ladder is:
+
+Use `story passes . --chapter 2 --done line` to record a chapter review. The chapter id works too. The chapter has its own list, independent of the book. The same `--init`, `--start` and `--done` options apply. When the title or prose changes, a completed review with a recorded hash appears as `[!]` (stale) in the chapter view and as `stale` in the book view until you mark it done again. The book view lists chapters with review records. JSON includes these rows in `data.chapters`.
 
 | Pass | Focus | Commands that help |
 |---|---|---|
@@ -2596,7 +2599,7 @@ note: Added custom pass charcter, which is not in the default ladder; did you me
 Updated revision-passes in story.md
 ```
 
-When a change is made, `passes` prints `Updated revision-passes in story.md` before the list. It rewrites only the `revision-passes` entry and refuses to change a `story.md` that fails to parse or has malformed passes. Without options it only reads. The next pass is the one in progress, or else the first one not done; `story next` suggests it when `story.md` has `status: revising` (see [next](#next)).
+After a change, `passes` names the updated file before the list. It rewrites only the `revision-passes` entry and refuses to change a `story.md` that fails to parse or has malformed passes. Without options it only reads. The next pass is the one in progress, or else the first one not done; `story next` suggests it when `story.md` has `status: revising` (see [next](#next)).
 
 With `--json`, `data.passes` lists each recorded pass as `pass`, `status`, and, for a default pass, its `focus` and `checks` (the helping commands, pointed at the path you typed); both are `null` for a custom pass. `data.done` counts the passes done, `data.next` names the next pass or is `null`, `data.changed` says whether `story.md` was rewritten (it is then in `writes`), `data.notes` holds the notes the text output prints on stderr, and `data.dryRun` and `data.changes` are as for the [write commands](#previewing-changes-with---dry-run). With no passes recorded, `data.passes` is empty.
 
@@ -2697,7 +2700,9 @@ The snapshots that `--restore` and `import --force` take keep a file that does n
 
 #### Restoring a snapshot
 
-To recover one file, use `story snapshot --restore sent --only chapters/chapter-02.md --dry-run`. Specify the exact project-relative path in the snapshot, with forward slashes. Omit `--dry-run` to proceed. This still saves a safety snapshot and rebuilds registries when the project parses. It deletes no files. Check links after recovery because related files keep their current contents.
+A restore can recover one saved file or return the entire project to a previous draft.
+
+To recover one file, use `story snapshot --restore sent --only chapters/chapter-02.md --dry-run`. Use the saved project-relative path. An initial `./` and Windows separators also work. Omit `--dry-run` to proceed. This still saves a safety snapshot and rebuilds registries when the project parses. It deletes no files. Check links after recovery because related files keep their current contents.
 
 Without `--only`, `story snapshot --restore <name>` makes the project's markdown match the snapshot again:
 
@@ -3408,8 +3413,8 @@ Builds a disposable book file in `dist/`. Builds are deterministic: the same sou
 | `--pdf` | With `--format print` or `--format shunn`, render the HTML to PDF with an installed engine and write the PDF instead: `dist/<story-id>.pdf` for print, `dist/<story-id>.shunn.pdf` for Shunn. An error with any other format. See [PDF output](#pdf-output) | Off |
 | `--pdf-engine <name\|path>` | With `--pdf`, the engine to run: `prince`, `weasyprint`, `pagedjs-cli`, or `chrome`, or the command name or path of an engine's executable, such as `chromium` or `msedge`. An error without `--pdf`, unless it comes from `cli-defaults`, where it must be one of the four names | The first engine found |
 | `--spoilers` | With `--format codex`, include what gives the story away: entity notes, statuses, deaths, progressions, knowledge, clues, chapter beats, hooks, and outcomes, and how questions and promises resolve. An error with any other format | Off |
-| `--chapter <chapter>` | Build one chapter by id or number with `post`, `markdown`, `docx`, `epub`, `print` or `shunn`. Omit `--from` and `--to`. | Every chapter |
-| `--from <chapter>`, `--to <chapter>` | Build an inclusive range in the same formats. Use ids or chapter numbers. Omit either end to include the first or last chapter. | Every chapter |
+| `--chapter <chapter>` | Build one chapter by id or number with `post`, `markdown`, `docx`, `epub`, `print` or `shunn`. Use the frontmatter `number`, which can differ from the printed number after an unnumbered prologue. Combining `--chapter` with a range or selecting an unknown chapter gives an error. | Every chapter |
+| `--from <chapter>`, `--to <chapter>` | Build an inclusive range in the same formats. Use ids or chapter numbers. Omit either end to include the first or last chapter. A reversed range gives an error. | Every chapter |
 | `--max-words <n>` | Limit a manuscript sample to complete paragraphs within a positive word count. Unavailable for `post`. | No limit |
 | `--include-pending` | With a build that prints matter pages (`markdown`, `epub`, `docx` without `--shunn`, `html`, `print`, and `narration`), keep the pages whose `permission` is `pending`. An error with any other build. `cli-defaults` cannot set it. See [Pending permissions](#pending-permissions) | Off |
 | `--out <file>` | Output path, relative to the project root. For `codex` and `post`, a folder | `dist/<story-id>.<ext>`, `dist/codex` for `codex`, or `dist/posts` for `post` |

@@ -2,9 +2,15 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { paragraphEdits } from "../src/compare.js";
+import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
+import { xmlText, zipEntries } from "../src/docx.js";
+import { writeZip } from "../src/packaging.js";
+import { samplePrefix } from "../src/markdown.js";
+import { compareChapters, paragraphEdits } from "../src/compare.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
 import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+
+const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
 function draft() {
   const { root } = createStoryProject({ cwd: makeTempDir(), title: "The Crossing" });
@@ -37,14 +43,20 @@ test("chapter reviews track prose changes independently of the book and other pa
   fs.appendFileSync(first, "\nI waited.\n");
   expect(run("passes").out).toContain("line stale");
   const report = JSON.parse(run("passes", "--chapter", "chapter-01", "--json").out);
+  expect(validateAgainstSchema(report, schema)).toEqual([]);
   expect(report.data.done).toBe(0);
   expect(report.data.next).toBe("line");
-  expect(run(...args).out).toContain("line done");
-  expect(run("passes", "--chapter", "1", "--start", "line").out).toContain("line in-progress");
+  const previous = read(first).match(/reviewed-hash: (.*)/)[1];
+  expect(run(...args).out).toContain("[x] line");
+  expect(run("passes").out).toContain("chapter-01: line done");
+  expect(read(first)).not.toContain(previous);
+  expect(run("passes", "--chapter", "1", "--start", "line").out).toContain("[~] line");
   expect(read(first)).not.toContain("reviewed-hash");
   fs.writeFileSync(first, read(first).replace("status: in-progress", "status: done\n    reviewed-hash: invalid"));
   expect(validateProject(root).errors.some((error) => error.message.includes("reviewed-hash"))).toBe(true);
-  expect(run(...args).code).not.toBe(0);
+  const rejected = run(...args);
+  expect(rejected.code).toBe(3);
+  expect(rejected.err).toContain("Fix revision-passes in chapters/chapter-01.md");
   expect(read(book)).toBe(before);
   expect(run("passes", "--chapter", "9").code).toBe(2);
 });
@@ -57,12 +69,20 @@ test("restore previews and recovers just the requested file with no deletions", 
   fs.appendFileSync(second, "\nKeep this.\n");
   fs.writeFileSync(path.join(root, "notes.md"), "New notes.");
   const args = ["snapshot", "--restore", "sent", "--only"];
-  expect(run(...args, "../story.md").code).toBe(2);
+  const bad = run(...args, "../story.md");
+  expect(bad.code).toBe(2);
+  expect(bad.err).toContain("has no file ../story.md");
   expect(run("snapshot", "other", "--only", file).code).toBe(2);
-  expect(run(...args, file, "--dry-run").code).toBe(0);
+  const preview = run(...args, file, "--dry-run");
+  expect(preview.code).toBe(0);
+  expect(preview.out).toContain(`Restoring ${file} from snapshot sent`);
+  expect(preview.out).not.toContain("would delete");
   expect(read(first)).toContain("Changed.");
   const result = run(...args, file);
-  expect(result.out).toContain("before-restore-sent");
+  expect(result.out).toContain(`Undo it: story snapshot --restore before-restore-sent-1 --only ${file}`);
+  expect(read(path.join(root, ".snapshots", "before-restore-sent-1", file))).toContain("Changed.");
+  expect(run(...args, "./" + file).out).toContain(`${file} already matches snapshot`);
+  expect(run(...args, file, "--dry-run").out).toContain(`${file} already matches snapshot`);
   expect(read(first)).toBe(original);
   expect(read(second)).toContain("Keep this.");
   expect(read(path.join(root, "notes.md"))).toBe("New notes.");
@@ -80,7 +100,9 @@ test("paragraph edits keep repeated lines aligned and show both sides of a repla
   expect(report.out).toContain("+ p3: I waited.");
   expect(report.out).toContain("- p1: Silence fell.");
   expect(report.out).not.toContain("Nobody followed me.");
-  expect(JSON.parse(run(...args, "--json").out).data.chapters[1].edits[0].to).toBeNull();
+  const json = JSON.parse(run(...args, "--json").out);
+  expect(validateAgainstSchema(json, schema)).toEqual([]);
+  expect(json.data.chapters[1].edits[0].to).toBeNull();
   expect(run(...args, "--anchor", "ch01-p1").code).toBe(2);
   expect(paragraphEdits(["a", "b", "a"], ["a", "a"])).toEqual([{ from: { paragraph: 2, text: "b" }, to: null }]);
 });
@@ -103,8 +125,105 @@ test("sample builds preserve chapter numbers and stop at a paragraph within the 
   expect(buildBook(root, { maxWords: "6" }).chapters).toBe(1);
   expect(buildBook(root, { maxWords: "7" }).chapters).toBe(2);
   writeMarkdown(path.join(root, "chapters", "chapter-03.md"), "title: Three\nnumber: 3\nstatus: draft", "## Chapter Text\n");
+  expect(buildBook(root).warnings.some((warning) => warning.code === "empty-chapter")).toBe(true);
   expect(buildBook(root, { to: "2" }).warnings.some((warning) => warning.code === "empty-chapter")).toBe(false);
   expect(run("build", "--max-words", "1").code).toBe(2);
   expect(run("build", "--max-words", "0").code).toBe(2);
   expect(run("build", "--format", "post", "--max-words", "10").code).toBe(2);
+});
+
+test("reviews ignore bookkeeping, but retitling a chapter invalidates its completed passes", () => {
+  const { first, run } = draft();
+  const args = ["passes", "--chapter", "1"];
+  expect(run(...args, "--init").code).toBe(0);
+  for (const pass of ["line", "proof"]) expect(run(...args, "--done", pass).code).toBe(0);
+  expect(run("wordcount", "--write").code).toBe(0);
+  const saved = read(first).replace("status: draft", "status: final");
+  fs.writeFileSync(first, saved);
+  expect(run("passes").out).toContain("line done");
+  fs.writeFileSync(first, saved.replace("title: One", "title: Arrival"));
+  expect(run(...args).out).toContain("[!] line (stale)");
+  expect(run("passes").out).toContain("proof stale");
+  expect(run(...args, "--done", "line").code).toBe(0);
+  expect(run("passes").out).toContain("line done");
+  expect(run("passes").out).toContain("proof stale");
+  fs.writeFileSync(first, read(first).replace(/    reviewed-hash: .*\n/g, ""));
+  expect(run("passes").out).toContain("proof done");
+});
+
+test("restore recreates a deleted chapter, but defers reindex if another chapter is broken", () => {
+  const { root, file, first, second, run } = draft();
+  expect(run("snapshot", "sent").code).toBe(0);
+  const args = ["snapshot", "--restore", "sent", "--only", file.replace("/", "\\")];
+  fs.unlinkSync(first);
+  const result = run(...args);
+  expect(result.out).toContain("remove the recovered file");
+  expect(read(first)).toContain("I ran.");
+  expect(read(path.join(root, "chapters", "_index.md"))).toContain("chapter-01");
+  fs.appendFileSync(first, "New.\n");
+  fs.writeFileSync(second, "---\ntitle: [broken\n---\n");
+  const partial = run(...args);
+  expect(partial.out).toContain("Registries not rebuilt");
+  expect(partial.out).toContain("chapter-02.md");
+  expect(read(first)).not.toContain("New.");
+});
+
+test("repeated dialogue aligns around deletions, insertions and moved chapters", () => {
+  expect(paragraphEdits(["start", "one", "two", "three", "end"], ["start", "three", "one", "two", "end"])).toEqual([
+    { from: null, to: { paragraph: 2, text: "three" } },
+    { from: { paragraph: 4, text: "three" }, to: null }
+  ]);
+  const old = ["No.", "She left.", "No.", "He stayed."];
+  const current = old.slice(1);
+  expect(paragraphEdits(old, current)).toEqual([{ from: { paragraph: 1, text: "No." }, to: null }]);
+  expect(paragraphEdits(current, old)).toEqual([{ from: null, to: { paragraph: 1, text: "No." } }]);
+  const moved = compareChapters([{ id: "chapter-01", paragraphs: old, words: 6 }],
+    [{ id: "chapter-02", paragraphs: current, words: 5 }], true);
+  expect(moved.chapters[0].movedFrom).toBe("chapter-01");
+  expect(moved.chapters[0].edits).toHaveLength(1);
+});
+
+test("word limits preserve used notes and complete blocks without dangling scene breaks", () => {
+  expect(samplePrefix("He left.[^1]\n\n* * *\n\nShe stayed.[^2]\n\n[^1]: A note.\n[^2]: Omit.", 2))
+    .toBe("He left.[^1]\n\n[^1]: A note.");
+  expect(samplePrefix("Start.\n\n```\none\n\ntwo three\n```\n\nEnd.", 2)).toBe("Start.");
+  expect(samplePrefix("Start.\n\n<pre>\none\n\ntwo three\n</pre>\n\nEnd.", 2)).toBe("Start.");
+  const { root, second } = draft();
+  fs.writeFileSync(second, read(second).replace("Silence fell.", ""));
+  expect(buildBook(root, { maxWords: "20" }).chapters).toBe(1);
+});
+
+test("apply refuses sample DOCX files even after a rename, with or without a base", () => {
+  const { root, first, run } = draft();
+  const original = read(first);
+  expect(run("snapshot", "sent").code).toBe(0);
+  for (const shunn of [true, false]) {
+    const doc = buildBook(root, { format: "docx", shunn, from: "1", maxWords: "2" });
+    const returned = path.join(root, "returned.docx");
+    fs.copyFileSync(doc.outFile, returned);
+    const bytes = fs.readFileSync(returned);
+    const entries = zipEntries(bytes);
+    const xml = xmlText(bytes, entries.get("word/document.xml"));
+    expect(xml).toContain("I ran.");
+    expect(xml).not.toContain("Nobody followed me.");
+    expect(xml).not.toContain("Silence fell.");
+    expect(xmlText(bytes, entries.get("docProps/custom.xml"))).toContain("StorySkillsSample");
+    for (const extra of [[], ["--snapshot", "sent"], ["--snapshot", "sent", "--dry-run"]]) {
+      const result = run("apply", returned, ...extra);
+      expect(result.code).toBe(2);
+      expect(result.err).toContain("manuscript sample");
+      expect(read(first)).toBe(original);
+    }
+  }
+});
+
+test("a full document with other custom properties still accepts edits", () => {
+  const { root, run } = draft();
+  const doc = buildBook(root, { format: "docx" });
+  const bytes = fs.readFileSync(doc.outFile);
+  const entries = [...zipEntries(bytes).values()].map((entry) => ({ name: entry.name, content: xmlText(bytes, entry) }));
+  entries.push({ name: "docProps/custom.xml", content: '<Properties><property name="Title">StorySkillsSample</property></Properties>' });
+  const returned = path.join(root, "full.docx");
+  writeZip(returned, entries);
+  expect(run("apply", returned, "--dry-run").code).toBe(0);
 });

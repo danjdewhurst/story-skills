@@ -3,6 +3,7 @@ import path from "node:path";
 import { assertSafeProjectDirectory, assertWriteAllowed, currentText, forgetChanges, lstatIfExists, projectPath, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { formatNumber } from "./compare.js";
+import { shellWord } from "./report.js";
 import { plural } from "./plural.js";
 import { EXIT_CODES, exitCodeFor, refusedError, usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
@@ -301,17 +302,9 @@ export function restoreSnapshot(root, options = {}) {
   const { directory, id } = existingSnapshot(projectRoot, options.name);
   const manifest = listSnapshots(projectRoot).snapshots.find((snapshot) => snapshot.id === id);
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
-  // A safety snapshot keeps a chapter that did not parse, so a snapshot
-  // with one is still restored, and its undo works; only the reindex,
-  // which needs every file to parse, is left for after the fix.
-  let parses = true;
-  try {
-    if (options.only === undefined) assertProjectParses(scanProject(directory), "rebuild the registries");
-  } catch {
-    parses = false;
-  }
-
   const restored = { name: manifest?.name ?? id, id };
+  if (options.only !== undefined) restored.only = options.only;
+  let parses = true;
   if (plan.writes.length === 0 && plan.deletes.length === 0) {
     return { restored, safety: null, created: [], updated: [], deleted: [], removedFolders: [], reindexed: false, warnings: [] };
   }
@@ -331,9 +324,13 @@ export function restoreSnapshot(root, options = {}) {
       done.deleted.push(file.path);
     }
     done.removedFolders = removeEmptiedFolders(projectRoot, plan.folders, warnings);
-    if (options.only !== undefined) {
-      // The restored file and the rest of the current project must parse together.
-      parses = scanProject(projectRoot).fileErrors.length === 0;
+    // A safety snapshot may contain an unparseable chapter. For a
+    // partial restore check the combined project, not the saved book.
+    try {
+      assertProjectParses(scanProject(restored.only ? projectRoot : directory), "rebuild the registries");
+    } catch (error) {
+      parses = false;
+      if (restored.only) restored.reindexError = error.message;
     }
     if (parses) {
       reindexProject(projectRoot);
@@ -342,7 +339,7 @@ export function restoreSnapshot(root, options = {}) {
     const changed = done.created.length + done.updated.length + done.deleted.length;
     const state = changed === 0 ? "no file was restored" : `the project is part restored (${changed} of ${plan.writes.length + plan.deletes.length} files changed)`;
     const code = exitCodeFor(error);
-    throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}\n${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before: story snapshot --restore ${safetyId} puts it back`), {
+    throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}\n${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`), {
       exitCode: code === EXIT_CODES.findings ? EXIT_CODES.refused : code
     });
   }
@@ -551,19 +548,26 @@ function nextSafetyId(projectRoot, id) {
   return nextSnapshotId(projectRoot, `before-restore-${id}-`);
 }
 
+// A file created by a partial restore did not exist in the safety
+// snapshot. A whole-book undo would also revert unrelated later edits.
+function restoreUndo(id, restored, created) {
+  if (restored.only && created) return `remove the recovered file ${restored.only} and run story reindex`;
+  return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}`;
+}
+
 export function formatRestore(result) {
   if (result.safety === null) {
-    return `The project already matches snapshot ${result.restored.id}: nothing to restore\n`;
+    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore\n`;
   }
   const lines = [
     `Saved the project as it was in snapshot ${result.safety.id} (${result.safety.dir}/)`,
-    `Restored snapshot ${result.restored.id}: ${result.updated.length} updated, ${result.created.length} created, ${result.deleted.length} deleted (not in the snapshot)${result.removedFolders.length === 0 ? "" : `, ${plural(result.removedFolders.length, "folder")} removed (left empty)`}`,
+    `Restored ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id}: ${result.updated.length} updated, ${result.created.length} created, ${result.deleted.length} deleted (not in the snapshot)${result.removedFolders.length === 0 ? "" : `, ${plural(result.removedFolders.length, "folder")} removed (left empty)`}`,
     ...result.updated.map((file) => `  update  ${file}`),
     ...result.created.map((file) => `  create  ${file}`),
     ...result.deleted.map((file) => `  delete  ${file}`),
     ...result.removedFolders.map((folder) => `  rmdir   ${folder}`),
-    ...(result.reindexed ? [] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"]),
-    `Undo it: story snapshot --restore ${result.safety.id}`
+    ...(result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"]),
+    `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length)}`
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -571,10 +575,10 @@ export function formatRestore(result) {
 // What a --dry-run restore says above its list of changes.
 export function formatRestorePreview(result) {
   if (result.safety === null) {
-    return `The project already matches snapshot ${result.restored.id}: nothing to restore\n`;
+    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore\n`;
   }
   const deleted = result.deleted.length === 0 ? "" : `; it would delete ${result.deleted.length === 1 ? "1 markdown file" : `${result.deleted.length} markdown files`} the snapshot does not have${result.removedFolders.length === 0 ? "" : `, and ${plural(result.removedFolders.length, "folder")} they leave empty`}`;
-  return `Restoring snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}\n`;
+  return `Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}\n`;
 }
 
 export function formatSnapshot(result) {

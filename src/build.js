@@ -24,6 +24,7 @@ import {
   proseImages,
   scanComments,
   splitFootnotes,
+  samplePrefix,
   titleCaseSlug,
   trimBlankLines,
   wordCount
@@ -1198,6 +1199,7 @@ export function manuscriptParts(project, action = "build", { includePending = fa
     unit: project.unit.name,
     front,
     chapters,
+    sample: Boolean(selection),
     back,
     warnings,
     matterPages,
@@ -1490,19 +1492,12 @@ function sampleChapters(project, all, selection) {
       if (!remaining) break;
       continue;
     }
-    const breaks = Array.from(chapter.body.matchAll(/\n[ \t]*\n/g), (match) => match.index);
-    let lo = 0;
-    let hi = breaks.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (wordCount(chapter.body.slice(0, breaks[mid])) <= remaining) lo = mid + 1;
-      else hi = mid;
-    }
-    const body = lo ? chapter.body.slice(0, breaks[lo - 1]) : "";
+    const body = samplePrefix(chapter.body, remaining);
     if (wordCount(body)) sample.push({ ...chapter, body });
     break;
   }
-  if (!sample.some((chapter) => wordCount(chapter.body))) {
+  while (sample.length && !wordCount(sample.at(-1).body)) sample.pop();
+  if (!sample.length) {
     throw usageError("--max-words leaves no complete prose paragraph in this sample", "max-words");
   }
   return sample;
