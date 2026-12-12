@@ -110,14 +110,17 @@ const reference = [
 
 export default withMermaid(defineConfig({
   title: "Story Skills",
-  description: "Plan, track, and draft fiction in markdown, with a continuity checker that catches mistakes before readers do.",
+  description: "Write fiction in Markdown and catch continuity errors across chapters with Story Skills and the story CLI.",
   lang: "en",
   base: process.env.DOCS_BASE ?? "/story-skills/",
   srcDir: "../docs",
   rewrites: { "README.md": "index.md" },
   cleanUrls: true,
   lastUpdated: true,
-  head: [["link", { rel: "icon", href: "https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/logo.png" }]],
+  head: [
+    ["link", { rel: "icon", href: "https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/logo.png" }],
+    ["meta", { property: "og:image", content: "https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/social-preview.png" }]
+  ],
   markdown: {
     anchor: { slugify: githubSlug },
     // markdown-it-attrs would read `{onerror="..."}` after an image, link,

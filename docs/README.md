@@ -1,12 +1,12 @@
 # Story Skills documentation
 
-This is the documentation for Story Skills: Agent Skills for writing fiction, plus the `story` CLI that checks and maintains the project files. Use this page to find the right guide, whether you are writing a book, looking up a command or field, or changing Story Skills itself.
+**Start a book** with the [first chapter guide](getting-started.md), [import your draft](manuscripts.md#import-an-existing-manuscript), or [use Claude without a terminal](writers-start-here.md).
 
-If you have not used Story Skills before, start with [Getting started](getting-started.md). If you write in claude.ai and don't use a terminal, start with [Writers: start here](writers-start-here.md) instead.
+**Find a reference** in the [skills catalogue](skills.md), [CLI commands](cli-reference.md), or [project format](project-format.md).
 
 ## How the pieces fit
 
-A story project is a folder of markdown files with YAML frontmatter. The skills do the creative work, such as outlining, drafting, and revising, and write those files. The `story` CLI does the mechanical work: it validates the files, rebuilds registries, counts words, checks links and continuity, and builds the finished book. It never composes or revises prose. [Core concepts](concepts.md) explains the model in full.
+Your book is a folder of Markdown files. Each chapter starts with a short YAML record of its cast, locations, and other facts. The skills help your agent plan and revise the prose. The `story` CLI checks those records against the rest of the book, counts words, and builds editions for readers. [Explore a story project](concepts.md).
 
 ```mermaid
 flowchart LR
