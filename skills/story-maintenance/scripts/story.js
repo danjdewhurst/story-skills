@@ -11944,6 +11944,17 @@ function fenceCloser(text) {
     return closers[index].end;
   };
 }
+function codeSpan(text) {
+  if (text === "") {
+    return "";
+  }
+  let longest = 0;
+  for (const [run] of text.matchAll(/`+/g)) {
+    longest = Math.max(longest, run.length);
+  }
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${text} ${fence}`;
+}
 function codeSpanCloser(text, limit = text.length) {
   const last = new Map;
   let scanned = false;
@@ -13602,7 +13613,7 @@ var OPTIONS = [
   { name: "trim", value: "<size>", help: ["Trim size for build --format print (5x8,", "5.25x8, 5.5x8.5, 6x9, a5; default 5.5x8.5)"] },
   { name: "paper", value: "<letter|a4>", help: ["Paper for build --format shunn --pdf and", "--format docx --shunn (letter, a4; default letter)"] },
   { name: "stamp", value: "<label>", help: ["Build label printed in build --format html (a", "date, commit, or review round)"] },
-  { name: "note-url", value: "<url>", help: ["Note form linked, prefilled, from every label in", "build --format html (a GitHub new-issue link)"] },
+  { name: "note-url", value: "<url>", help: ["Note form linked, prefilled, from every label in", "build --format html (GitHub or GitLab issues)"] },
   { name: "shunn", help: ["Apply Shunn manuscript formatting (with --format", "docx)"] },
   { name: "anonymous", help: ["Leave every name out of build --format shunn and", "--format docx --shunn, for a market that reads", "blind: byline, editor, contact lines, running head"] },
   { name: "pdf", help: ["Render build --format print or shunn to PDF with an", "installed engine (Prince, WeasyPrint, pagedjs-cli,", "or Chrome/Chromium, found on PATH in that order)"] },
@@ -15897,16 +15908,29 @@ function openingWords(text, count = 6) {
   const collapsed = opening.split(/\s+/).filter((word) => word !== "").join(" ");
   return words.length > count ? `${collapsed}…` : collapsed;
 }
-function noteHref(noteUrl, label, stamp, text) {
-  const params = [["title", `[${label}] `], ["anchor", label]];
-  if (stamp !== "") {
-    params.push(["build", stamp]);
+function noteFields(base, label, stamp, quote) {
+  const title = `[${label}] `;
+  if (/\/-\/(?:issues|work_items)\/new\/?$/.test(base.split("?", 1)[0])) {
+    const where = [label, stamp].filter(Boolean).map(codeSpan).join(" · ");
+    return [["issue[title]", title], ["issue[description]", `${where}
+
+> ${codeSpan(quote)}
+
+`]];
   }
-  params.push(["quote", openingWords(text)]);
-  const query = params.map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join("&");
+  const fields = [["title", title], ["anchor", label]];
+  if (stamp !== "") {
+    fields.push(["build", stamp]);
+  }
+  fields.push(["quote", quote]);
+  return fields;
+}
+function noteHref(noteUrl, label, stamp, text) {
   const hash = noteUrl.indexOf("#");
   const base = hash === -1 ? noteUrl : noteUrl.slice(0, hash);
   const fragment = hash === -1 ? "" : noteUrl.slice(hash);
+  const fields = noteFields(base, label, stamp, openingWords(text));
+  const query = fields.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&");
   return `${base}${base.includes("?") ? "&" : "?"}${query}${fragment}`;
 }
 function indentsFirstLines(format, style = CLASSIC_STYLE) {
@@ -22056,14 +22080,6 @@ function escapeProperty(text) {
   return escapeData(text).replace(/:/g, "%3A").replace(/,/g, "%2C");
 }
 var SUMMARY_CELL_LIMIT = 500;
-function codeSpan(text) {
-  if (text === "") {
-    return "";
-  }
-  const longest = Math.max(0, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length));
-  const fence = "`".repeat(longest + 1);
-  return `${fence} ${text} ${fence}`;
-}
 function codeCell(text) {
   const characters = Array.from(String(text));
   const cut = characters.length > SUMMARY_CELL_LIMIT ? `${characters.slice(0, SUMMARY_CELL_LIMIT).join("")}…` : characters.join("");

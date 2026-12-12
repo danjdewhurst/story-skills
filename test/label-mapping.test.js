@@ -249,6 +249,40 @@ describe("build --format html --note-url", () => {
     expect(reviewHtml(book, { noteUrl: "https://example.com/new?t=1#form" })).toContain(`href="https://example.com/new?t=1&amp;title=%5Bch01-p1%5D%20&amp;anchor=ch01-p1&amp;quote=Hi#form"`);
   });
 
+  test("GitLab note links prefill the issue title and description on project and subgroup routes", () => {
+    const root = project();
+    for (const noteUrl of [
+      "https://gitlab.com/group/book/-/work_items/new",
+      "https://forge.example.org/gitlab/group/subgroup/book/-/issues/new/?issue[confidential]=true#form"
+    ]) {
+      const result = invoke(root, ["build", "--format", "html", "--stamp", "beta 1 & 2", "--note-url", noteUrl]);
+      expect(result.code, result.err).toBe(0);
+      const html = fs.readFileSync(path.join(root, "dist", "label-story.html"), "utf8");
+      const links = [...html.matchAll(/<a class="note-link" href="([^"]+)"/g)].map((match) => new URL(match[1].replaceAll("&amp;", "&")));
+      const { pathname, searchParams, hash } = links[1];
+      expect(pathname).toBe(new URL(noteUrl).pathname);
+      expect(hash).toBe(new URL(noteUrl).hash);
+      expect(searchParams.get("issue[confidential]")).toBe(new URL(noteUrl).searchParams.get("issue[confidential]"));
+      expect(searchParams.get("issue[title]")).toBe("[ch01-p2] ");
+      expect(searchParams.get("issue[description]")).toBe("` ch01-p2 ` · ` beta 1 & 2 `\n\n> ` Mara heard it through thirty feet… `\n\n");
+      expect(searchParams.has("anchor")).toBe(false);
+      expect(links.at(-1).searchParams.get("issue[title]")).toBe("[ch02-p1] ");
+    }
+  });
+
+  test("GitLab quotes are literal, and a route inside a query or fragment does not change a custom form", () => {
+    const paragraph = { html: "Hi", text: "Été `word` & @reader\n/next", quote: false };
+    const book = { title: "T", authors: [], language: "fr", parts: [{ key: "ch01", kind: "chapter", title: "One", heading: true, paragraphs: [paragraph] }] };
+    const html = reviewHtml(book, { noteUrl: "https://example.com/group/book/-/issues/new" });
+    const link = new URL(/class="note-link" href="([^"]+)"/.exec(html)[1].replaceAll("&amp;", "&"));
+    expect(link.searchParams.get("issue[description]")).toBe("` ch01-p1 `\n\n> `` Été `word` & @reader /next ``\n\n");
+    for (const noteUrl of ["https://example.com/new?next=/-/issues/new", "https://example.com/new#/-/work_items/new"]) {
+      const custom = reviewHtml(book, { noteUrl });
+      expect(custom).toContain("title=%5Bch01-p1%5D%20&amp;anchor=ch01-p1&amp;quote=");
+      expect(custom).not.toContain("issue%5B");
+    }
+  });
+
   test("--note-url is refused with other formats or a non-web address", () => {
     const { dir, root } = revisedPair();
     expect(() => buildBook(root, { format: "epub", noteUrl: FORM })).toThrow("--note-url applies only to --format html");

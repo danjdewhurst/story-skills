@@ -1764,6 +1764,21 @@ function fenceCloser(text) {
   };
 }
 
+// Show a value literally in a GitHub summary or GitLab issue. Make the
+// fence longer than every run of backticks in the value, and pad each side
+// so a backtick at either edge never joins the fence.
+export function codeSpan(text) {
+  if (text === "") {
+    return "";
+  }
+  let longest = 0;
+  for (const [run] of text.matchAll(/`+/g)) {
+    longest = Math.max(longest, run.length);
+  }
+  const fence = "`".repeat(longest + 1);
+  return `${fence} ${text} ${fence}`;
+}
+
 // Finds the backtick run that closes a code span in `text` before `limit`:
 // called with the start and length of the run that opens the span, it
 // returns the end of the next run of the same length, or -1 when none
