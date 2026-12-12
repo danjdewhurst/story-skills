@@ -759,6 +759,22 @@ describe("finish a checked release", () => {
     expect((await finish()).err).toContain("Origin has a different");
   });
 
+  test("finish refuses to push if main reverts after the initial fetch", async () => {
+    const { repo, sha, finish } = await mergedFixture();
+    const result = await finish({}, false, (...args) => {
+      const output = repo.git(...args);
+      if (args[0] === "tag" && args[1] === "-a") {
+        repo.git("revert", "--no-edit", sha);
+        repo.git("push", "origin", "main");
+      }
+      return output;
+    });
+    expect(result.status).toBe(1);
+    expect(result.err).toContain("Origin main changed during finish");
+    expect(result.stub.keys().some((key) => /^(git push|gh release create)/.test(key))).toBe(false);
+    expect(gitIn(repo.origin, "tag", "--list")).toBe("");
+  });
+
   test("a concurrent local tag change cannot replace the validated object", async () => {
     const { repo, sha, head, finish } = await mergedFixture();
     const result = await finish({}, false, (...args) => {
