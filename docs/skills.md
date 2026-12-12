@@ -681,7 +681,7 @@ It also uses line-editing's [`language-conventions.md`](../skills/line-editing/r
 
 **Purpose.** Revises existing chapters without breaking continuity: targeted edits, audits, developmental and structural passes, and checks before the next chapter. It also tracks a full revision as a ladder of named passes. See [Continuity and analysis](continuity.md) for the checks it relies on.
 
-**Triggers.** "Revise a chapter", "continuity check", "find inconsistencies", "audit character state", "check timeline consistency", "developmental edit", "structural revision", "reverse outline", "cut a subplot", "revision passes", "what pass next", "pacing check" (as a revision pass), "clue check", "cut to a word count", "length pass", or a request to prepare existing material for the next revision pass.
+**Triggers.** "Revise a chapter", "continuity check", "check my latest changes", "check the prose against the story bible", "find inconsistencies", "audit character state", "check timeline consistency", "developmental edit", "structural revision", "reverse outline", "cut a subplot", "revision passes", "what pass next", "pacing check" (as a revision pass), "clue check", "cut to a word count", "length pass", or a request to prepare existing material for the next revision pass.
 
 **Not for.** Planning book structure ([plot-structure](#plot-structure)), scene-level craft ([scene-craft](#scene-craft)), voice consistency ([voice-style](#voice-style)), or reconciling a chapter drafted by discovery ([discovery-drafting](#discovery-drafting)). It runs the sentence-level line edit, copyedit, and proof passes by handing them to [line-editing](#line-editing), which owns the "line edit" and "polish this chapter" triggers.
 
@@ -734,6 +734,7 @@ story compare . --against ../the-tide-room-draft-1
 
 **References.**
 
+- [`prose-continuity.md`](../skills/revision-continuity/references/prose-continuity.md) covers new and changed prose, evidence from related passages and optional chapter review records.
 - [`pass-checklists.md`](../skills/revision-continuity/references/pass-checklists.md): one checklist per pass type (what to run, read, check, and update), mapped to the named passes, with a section template for adding a pass.
 
 It also draws on the references of [scene-craft](#scene-craft), [theme-craft](#theme-craft), [voice-style](#voice-style), [genre-craft](#genre-craft), and [line-editing](#line-editing).

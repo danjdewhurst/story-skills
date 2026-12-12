@@ -1,0 +1,10 @@
+{
+  "name": "prose-continuity",
+  "skill": "revision-continuity",
+  "brief": "Check my latest changes for continuity. Report only. Cite the chapter ids and quote both sides of any conflict. Explain whether Monday resolves it. Suggest one repair. Under 120 words.",
+  "keep": "file",
+  "max_words": 120,
+  "required": ["chapter-06", "chapter-09", "7194 from memory", "first time Ida knew", "Monday"],
+  "required_regex": ["\\b(?:before|too early|later|until|premature|already)\\b", "\\b(?:move|shift|delay|replace|revise|cut|have|let|change|give|show|could)\\b"],
+  "banned": ["--done", "I updated", "I changed", "no contradictions"]
+}

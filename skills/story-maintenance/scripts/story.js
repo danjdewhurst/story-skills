@@ -35054,9 +35054,34 @@ function sampleChapters(project, all, selection) {
   return sample;
 }
 // src/story.js
-function checkProjectContinuity(root) {
+function checkProjectContinuity(root, { proseReview = false } = {}) {
   const project = scanProject(root);
-  return { ...checkContinuity(project), coverage: continuityCoverage(project) };
+  const coverage = continuityCoverage(project);
+  const result = { ...checkContinuity(project), coverage };
+  if (proseReview)
+    result.proseReview = proseReviewQueue(project, coverage);
+  return result;
+}
+function proseReviewQueue(project, coverage) {
+  const chapters = new Map(project.chapters.map((chapter) => [chapter.id, chapter]));
+  const targets = [];
+  const current = [];
+  const affected = new Set;
+  for (const { id, cast } of coverage.chapters) {
+    const chapter = chapters.get(id);
+    const reviews = asArray(chapter.frontmatter["revision-passes"]).filter((row) => row?.pass === "prose-continuity");
+    const review = reviews.length === 1 ? reviews[0] : null;
+    const saved = review?.status === "done" && review["reviewed-hash"];
+    if (saved && saved === revisionHash(readMarkdown(chapter.file, project.root))) {
+      current.push({ id, cast });
+      continue;
+    }
+    targets.push({ id, reason: saved ? "changed" : "unreviewed" });
+    for (const character of cast)
+      affected.add(character);
+  }
+  const related = current.filter((row) => row.cast.some((id) => affected.has(id))).map((row) => row.id);
+  return { targets, related };
 }
 function knowledgeAtChapter(root, characterId, atChapterId, project = scanProject(root)) {
   const characters = new Map(project.characters.map((character) => [character.id, character]));
@@ -41264,7 +41289,7 @@ var COMMANDS = [
     ],
     project: "positional",
     options: ["json"],
-    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root()), overrides), "No continuity errors in recorded data", "Continuity check failed")
+    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root(), { proseReview: wantsJson(parsed) }), overrides), "No continuity errors in recorded data", "Continuity check failed")
   },
   {
     name: "check",
@@ -42737,6 +42762,8 @@ function passesData(result, where) {
 }
 function checkCounts(result) {
   const counts = { errors: result.errors.length, warnings: result.warnings.length, dismissed: (result.dismissed ?? []).length };
+  if (result.proseReview)
+    counts.proseReview = result.proseReview;
   return result.coverage ? { ...counts, coverage: result.coverage } : counts;
 }
 function reportProjectJson(io, command, report, { ok = true, writes = [], diagnostics: own = [] } = {}) {

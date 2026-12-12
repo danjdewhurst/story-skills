@@ -1043,6 +1043,8 @@ Runs the deterministic continuity engine over frontmatter: characters appearing 
 
 The coverage line counts non-outline, non-verse chapters that contain prose and have at least one known character in the chapter or a linked scene. A POV counts unless it appears only in `mentions`. The remaining counts describe character files, explicit `died-in` records and knowledge entries. They measure recorded data only. Even a full cast count can miss a death in the prose.
 
+`story continuity --json` also returns `data.proseReview` for the [agent's manuscript review](continuity.md#check-my-latest-changes). Its `targets` list gives each drafted prose chapter's `id` and `reason` if its chapter pass `prose-continuity` lacks a completed review with a hash (`unreviewed`) or the title or prose hash differs (`changed`). The `related` list gives ids of current chapters that share a known cast member with a target. These leads do not affect diagnostics or exit codes. After review, `story passes --chapter 3 --done prose-continuity` saves the current hash for chapter 3.
+
 Both `story continuity --json` and `story check --json` return `data.coverage` with `chapters` (id and cast ids), `characters` (ids), `deaths` (character and chapter) and `knowledge` (character, fact id and learnedIn, with empty strings for absent values). Text output lists up to five chapters without a known cast. The combined check prints coverage only for those gaps. Coverage does not affect exit codes, even with `--strict`. These notices also appear for intentional gaps, such as an anthology without a cast. They are informational and have no severity or exemption code.
 
 Using a copy of [`examples/the-unraveled-thread`](../examples/the-unraveled-thread/), which is broken on purpose:
