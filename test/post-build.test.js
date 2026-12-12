@@ -155,9 +155,9 @@ Support me at https://example.com
     expect(() => buildBook(root, { format: "post", from: "2", to: "1" })).toThrow("--from 2 comes after --to 1: give the earlier chapter first");
     expect(() => buildBook(root, { format: "post", chapter: "1", to: "2" })).toThrow("--chapter builds one chapter");
     expect(() => buildBook(root, { format: "html", chapter: "1" })).toThrow("--chapter applies only to --format post");
-    expect(() => buildBook(root, { format: "epub", from: "1" })).toThrow("--from applies only to --format post");
+    expect(() => buildBook(root, { format: "ics", from: "1" })).toThrow("--from applies only to --format post");
     expect(() => buildBook(root, { format: "post", includePending: true })).toThrow("--include-pending applies only to builds that print matter pages");
-    const cli = invoke(root, ["build", "--format", "markdown", "--to", "2"]);
+    const cli = invoke(root, ["build", "--format", "metadata", "--to", "2"]);
     expect(cli.code).toBe(2);
     expect(cli.err).toContain("--to applies only to --format post");
     expect(fs.existsSync(path.join(root, "dist"))).toBe(false);

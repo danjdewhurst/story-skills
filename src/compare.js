@@ -13,7 +13,7 @@ import { formatPercent } from "./progress.js";
 // share of its paragraphs match.
 const MOVED_SHARE = 0.5;
 
-export function compareChapters(previous, current) {
+export function compareChapters(previous, current, diff = false) {
   const pairs = pairChapters(previous, current);
   const pairedOld = new Set(pairs.map(([old]) => old));
   const pairedNew = new Set(pairs.map(([, now]) => now));
@@ -34,6 +34,16 @@ export function compareChapters(previous, current) {
     ...previous.filter((old) => !pairedOld.has(old)).map((old) => ({ id: old.id, title: old.title, status: "removed", before: old.words, after: 0, unchanged: 0 }))
   ].sort((left, right) => left.id.localeCompare(right.id, "en", { numeric: true }) || (left.status === "removed") - (right.status === "removed"));
 
+  if (diff) {
+    const old = new Map(previous.map((chapter) => [chapter.id, chapter.paragraphs]));
+    const now = new Map(current.map((chapter) => [chapter.id, chapter.paragraphs]));
+    for (const chapter of chapters) {
+      chapter.edits = paragraphEdits(
+        chapter.status === "added" ? [] : old.get(chapter.movedFrom ?? chapter.id),
+        chapter.status === "removed" ? [] : now.get(chapter.id)
+      );
+    }
+  }
   const total = (list) => list.reduce((sum, chapter) => sum + chapter.words, 0);
   return {
     chapters,
@@ -42,6 +52,45 @@ export function compareChapters(previous, current) {
     beforeWords: total(previous),
     afterWords: total(current)
   };
+}
+
+// Match equal paragraphs in occurrence order, then retain a longest
+// increasing subsequence of positions. Repeated lines use linear space.
+// Unmatched runs pair up as replacements, then additions or removals.
+export function paragraphEdits(before, after) {
+  const positions = new Map();
+  for (let i = before.length - 1; i >= 0; i--) {
+    if (!positions.has(before[i])) positions.set(before[i], []);
+    positions.get(before[i]).push(i);
+  }
+  const tails = [];
+  after.forEach((text, j) => {
+    const i = positions.get(text)?.pop();
+    if (i === undefined) return;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tails[mid].i < i) lo = mid + 1;
+      else hi = mid;
+    }
+    tails[lo] = { i, j, previous: tails[lo - 1] };
+  });
+  const anchors = [{ i: before.length, j: after.length }];
+  for (let pair = tails.at(-1); pair; pair = pair.previous) anchors.push(pair);
+  const edits = [];
+  let i = 0;
+  let j = 0;
+  for (const stop of anchors.reverse()) {
+    while (i < stop.i || j < stop.j) {
+      const from = i < stop.i ? { paragraph: i + 1, text: before[i++] } : null;
+      const to = j < stop.j ? { paragraph: j + 1, text: after[j++] } : null;
+      edits.push({ from, to });
+    }
+    i++;
+    j++;
+  }
+  return edits;
 }
 
 // Prose paragraphs without code between closed fences or scene-break lines,
@@ -146,6 +195,10 @@ export function formatComparison(comparison, label) {
       lines.push(`- ${name}: unchanged (${formatNumber(chapter.after)} words)`);
     } else {
       lines.push(`- ${name}: ${formatNumber(chapter.before)} -> ${formatNumber(chapter.after)} words (${signed(chapter.after - chapter.before)}), ${formatPercent(chapter.unchanged * 100, 0)}% of paragraphs unchanged`);
+    }
+    for (const { from, to } of chapter.edits ?? []) {
+      if (from) lines.push(`  - p${from.paragraph}: ${from.text}`);
+      if (to) lines.push(`  + p${to.paragraph}: ${to.text}`);
     }
   }
   return `${lines.join("\n")}\n`;

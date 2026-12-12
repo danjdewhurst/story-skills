@@ -2309,7 +2309,7 @@ var FRONTMATTER_KEYS = {
   faction: ["pronunciation", "id", "name", "type", "status", "members", "locations", "tags", "progressions"],
   artifact: ["pronunciation", "id", "name", "type", "status", "owner", "location", "tags"],
   arc: ["id", "name", "type", "status", "characters", "themes", "acts", "mice-threads"],
-  chapter: ["id", "title", "number", "numbered", "verse", "author", "status", "pov", "word-count", "target-words", "character-count", "target-characters", "arcs-advanced", "characters", "mentions", "locations", "mode", "date", "time", "strand", "episode-question", "hook", "beat", "release-date", "time-skip", "source-hash", "collected-from", "collected-hash", "author-note", "choices"],
+  chapter: ["id", "title", "number", "numbered", "verse", "author", "status", "pov", "word-count", "target-words", "character-count", "target-characters", "arcs-advanced", "characters", "mentions", "locations", "mode", "date", "time", "strand", "episode-question", "hook", "beat", "release-date", "time-skip", "revision-passes", "source-hash", "collected-from", "collected-hash", "author-note", "choices"],
   scene: ["id", "title", "chapter", "scene", "status", "pov", "location", "characters", "mentions", "arcs-advanced", "state-changes", "date", "time", "travel-hours", "travel-mode", "sequel", "outcome", "dilemma", "flashback-to", "setting"],
   question: ["id", "title", "status", "introduced", "resolved", "characters"],
   promise: ["id", "title", "status", "planted", "payoff", "arcs", "characters"],
@@ -13541,6 +13541,9 @@ var OPTIONS = [
   { name: "against", value: "<path>", help: ["Earlier draft as another project folder for", "compare; text to check for similarity (a file,", "folder, or git ref)"] },
   { name: "snapshot", value: "<name>", help: ["Earlier draft as a snapshot saved by story", "snapshot, for compare or similarity; the version", "sent to the editor for apply"] },
   { name: "tracked", value: "<accept|reject>", help: ["For apply: write the text after the Word file's", "pending tracked changes (accept) or before them", "(reject)"] },
+  { name: "diff", help: ["Show paragraph edits in compare"] },
+  { name: "only", value: "<file>", help: ["Restore only this project-relative markdown file"] },
+  { name: "max-words", value: "<n>", help: ["Limit a manuscript sample to complete paragraphs", "within this many words"] },
   { name: "anchor", value: "<label>", repeatable: true, help: ["Review-copy paragraph label (ch03-p12) to find", "in the current text for compare; repeatable"] },
   { name: "list", help: ["List the saved snapshots for snapshot"] },
   { name: "restore", value: "<name>", help: ["Put a snapshot back over the project for", "snapshot, after saving the project as it is;", "deletes markdown files the snapshot lacks"] },
@@ -13557,8 +13560,8 @@ var OPTIONS = [
   { name: "pdf-engine", value: "<name|path>", help: ["PDF engine for build --pdf: prince, weasyprint,", "pagedjs-cli, chrome, or the path to one"] },
   { name: "spoilers", help: ["Include notes, statuses, deaths, knowledge,", "clues, and resolutions in build --format codex"] },
   { name: "include-pending", help: ["Keep matter pages whose permission is pending in", "export and build (left out by default)"] },
-  { name: "from", value: "<chapter>", help: ["First chapter (id or number) grid shows or build", "--format post builds"] },
-  { name: "to", value: "<chapter>", help: ["Last chapter (id or number) grid shows or build", "--format post builds"] },
+  { name: "from", value: "<chapter>", help: ["First chapter (id or number) grid shows or", "build includes in a sample or post"] },
+  { name: "to", value: "<chapter>", help: ["Last chapter (id or number) grid shows or", "build includes in a sample or post"] },
   { name: "where", value: "<filter>", repeatable: true, help: ["Filter for list: key=value (a list contains it),", "key!=value, key (set), or !key (unset);", "repeatable, and every filter must match"] },
   { name: "query", value: "<name>", help: ["Run a story.md query for list: its kind and", "filters, and any --where as well"] },
   { name: "at", value: "<chapter-id>", help: ["Chapter id for knowledge: what the character knew", "and how their progressions had changed them; for", "split, where to split: a scene break number, a", "heading, or a line of the text"] },
@@ -13583,7 +13586,7 @@ var OPTIONS = [
   { name: "id", value: "<kebab-id>", help: ["Explicit id for add, rename, or snapshot, for a", "name with letters an id cannot spell"] },
   { name: "prose", help: ["For rename: also replace the entity's name and", "given name in drafted chapter prose (not its", "aliases)"] },
   { name: "number", value: "<n>", help: ["Chapter number for add chapter or move chapter"] },
-  { name: "chapter", value: "<id>", help: ["Chapter id for add scene or move scene; the", "one chapter translation --record writes; the one", "chapter (id or number) build --format post builds"] },
+  { name: "chapter", value: "<id>", help: ["Chapter id for add scene or move scene; the", "one chapter translation --record writes; the one", "chapter build includes or passes tracks"] },
   { name: "scene", value: "<n>", help: ["Scene number for add scene or move scene"] },
   { name: "type", value: "<name>", help: ["Entity type for add"] },
   { name: "role", value: "<name>", help: ["Character role for add character"] },
@@ -22567,7 +22570,7 @@ function formatNumber3(value) {
 
 // src/compare.js
 var MOVED_SHARE = 0.5;
-function compareChapters(previous, current) {
+function compareChapters(previous, current, diff = false) {
   const pairs = pairChapters(previous, current);
   const pairedOld = new Set(pairs.map(([old]) => old));
   const pairedNew = new Set(pairs.map(([, now]) => now));
@@ -22586,6 +22589,13 @@ function compareChapters(previous, current) {
     ...current.filter((now) => !pairedNew.has(now)).map((now) => ({ id: now.id, title: now.title, status: "added", before: 0, after: now.words, unchanged: 0 })),
     ...previous.filter((old) => !pairedOld.has(old)).map((old) => ({ id: old.id, title: old.title, status: "removed", before: old.words, after: 0, unchanged: 0 }))
   ].sort((left, right) => left.id.localeCompare(right.id, "en", { numeric: true }) || (left.status === "removed") - (right.status === "removed"));
+  if (diff) {
+    const old = new Map(previous.map((chapter) => [chapter.id, chapter.paragraphs]));
+    const now = new Map(current.map((chapter) => [chapter.id, chapter.paragraphs]));
+    for (const chapter of chapters) {
+      chapter.edits = paragraphEdits(chapter.status === "added" ? [] : old.get(chapter.movedFrom ?? chapter.id), chapter.status === "removed" ? [] : now.get(chapter.id));
+    }
+  }
   const total = (list) => list.reduce((sum, chapter) => sum + chapter.words, 0);
   return {
     chapters,
@@ -22594,6 +22604,46 @@ function compareChapters(previous, current) {
     beforeWords: total(previous),
     afterWords: total(current)
   };
+}
+function paragraphEdits(before, after) {
+  const positions = new Map;
+  for (let i = before.length - 1;i >= 0; i--) {
+    if (!positions.has(before[i]))
+      positions.set(before[i], []);
+    positions.get(before[i]).push(i);
+  }
+  const tails = [];
+  after.forEach((text, j) => {
+    const i = positions.get(text)?.pop();
+    if (i === undefined)
+      return;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (tails[mid].i < i)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+    tails[lo] = { i, j, previous: tails[lo - 1] };
+  });
+  const anchors = [{ i: before.length, j: after.length }];
+  for (let pair = tails.at(-1);pair; pair = pair.previous)
+    anchors.push(pair);
+  const edits = [];
+  let i = 0;
+  let j = 0;
+  for (const stop of anchors.reverse()) {
+    while (i < stop.i || j < stop.j) {
+      const from = i < stop.i ? { paragraph: i + 1, text: before[i++] } : null;
+      const to = j < stop.j ? { paragraph: j + 1, text: after[j++] } : null;
+      edits.push({ from, to });
+    }
+    i++;
+    j++;
+  }
+  return edits;
 }
 function proseParagraphs2(prose) {
   return separateSceneBreaks(withoutFencedCode(String(prose))).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
@@ -22679,6 +22729,12 @@ function formatComparison(comparison, label) {
       lines.push(`- ${name}: unchanged (${formatNumber4(chapter.after)} words)`);
     } else {
       lines.push(`- ${name}: ${formatNumber4(chapter.before)} -> ${formatNumber4(chapter.after)} words (${signed(chapter.after - chapter.before)}), ${formatPercent(chapter.unchanged * 100, 0)}% of paragraphs unchanged`);
+    }
+    for (const { from, to } of chapter.edits ?? []) {
+      if (from)
+        lines.push(`  - p${from.paragraph}: ${from.text}`);
+      if (to)
+        lines.push(`  + p${to.paragraph}: ${to.text}`);
     }
   }
   return `${lines.join(`
@@ -25570,6 +25626,10 @@ function validatePasses(data, label, errors) {
       errors.push(err("duplicate-pass", `${label} lists revision pass ${entry.pass} more than once`, label));
     }
     seen.add(entry.pass);
+    const hash = entry["reviewed-hash"];
+    if (label !== "story.md" && hash !== undefined && (typeof hash !== "string" || !/^[a-f0-9]{12}$/.test(hash))) {
+      errors.push(err("unsupported-value", `${label} revision pass ${entry.pass} needs a 12-digit hexadecimal reviewed-hash`, label));
+    }
     if (entry.status !== undefined && !PASS_STATUSES.has(entry.status)) {
       errors.push(err("unsupported-value", `${label} revision pass ${entry.pass} has unsupported status ${entry.status}`, label));
     }
@@ -25624,7 +25684,7 @@ function formatPasses(passes, command = "story passes") {
   const done = passes.filter((entry) => entry.status === "done").length;
   lines.push(`Revision passes: ${done} of ${passes.length} done`, "");
   for (const entry of passes) {
-    const mark = entry.status === "done" ? "[x]" : entry.status === "in-progress" ? "[~]" : "[ ]";
+    const mark = entry.status === "stale" ? "[!]" : entry.status === "done" ? "[x]" : entry.status === "in-progress" ? "[~]" : "[ ]";
     const known = DEFAULTS.get(entry.pass);
     const detail = known ? ` - ${known.focus} (${known.checks.join(", ")})` : "";
     lines.push(`${mark} ${entry.pass}${detail}`);
@@ -26703,6 +26763,7 @@ function validateChapters(project, errors, warnings) {
     if (!data) {
       continue;
     }
+    validatePasses(data, label, errors);
     const filenameNumber = chapterNumberFromFile(chapter.file);
     validateEntityId(chapter.id, label, errors);
     requireFields(data, ["title", "number", "status"], label, errors);
@@ -31845,7 +31906,8 @@ function restoreSnapshot(root, options = {}) {
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
   let parses = true;
   try {
-    assertProjectParses(scanProject(directory), "rebuild the registries");
+    if (options.only === undefined)
+      assertProjectParses(scanProject(directory), "rebuild the registries");
   } catch {
     parses = false;
   }
@@ -31868,6 +31930,9 @@ function restoreSnapshot(root, options = {}) {
       done.deleted.push(file.path);
     }
     done.removedFolders = removeEmptiedFolders(projectRoot, plan.folders, warnings);
+    if (options.only !== undefined) {
+      parses = scanProject(projectRoot).fileErrors.length === 0;
+    }
     if (parses) {
       reindexProject(projectRoot);
     }
@@ -31882,9 +31947,9 @@ ${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the proje
   }
   return { restored, safety: { id: safety.id, dir: safety.dir }, ...done, reindexed: parses, warnings };
 }
-function planRestore(root, name, { identity = fileIdentity } = {}) {
+function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path38.resolve(root);
-  const { id, saved } = restoreSources(projectRoot, name);
+  const { id, saved } = restoreSources(projectRoot, name, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map;
@@ -31903,7 +31968,7 @@ function planRestore(root, name, { identity = fileIdentity } = {}) {
     }
     writes.push({ path: spelled, text, created: existing === null, original: current });
   }
-  const deletes = markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readTextFile(path38.join(projectRoot, ...file.split("/"))) }));
+  const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readTextFile(path38.join(projectRoot, ...file.split("/"))) }));
   return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity) };
 }
 function fileIdentity(file) {
@@ -31988,12 +32053,20 @@ function removeEmptiedFolders(projectRoot, folders, warnings) {
   }
   return removed;
 }
-function restoreSources(projectRoot, name) {
+function restoreSources(projectRoot, name, only) {
   const { directory, id } = existingSnapshot(projectRoot, name);
   if (lstatIfExists(path38.join(directory, "story.md"))?.isFile() !== true) {
     throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
   }
   const saved = new Map(markdownFiles(directory).map((file) => [projectPath(directory, file), file]));
+  if (only !== undefined) {
+    if (!saved.has(only)) {
+      throw usageError(`Snapshot ${id} has no file ${only}: give its exact project-relative path`, "only");
+    }
+    const file = saved.get(only);
+    saved.clear();
+    saved.set(only, file);
+  }
   const checked = new Set;
   for (const relative of saved.keys()) {
     for (const folder of foldersOf(relative)) {
@@ -33804,7 +33877,7 @@ var MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md";
 function exportManuscript(root, options = {}) {
   const project = scanProject(root);
   const action = options.generatedBy === undefined ? "export" : "build";
-  const manuscript = manuscriptParts(project, action, { includePending: Boolean(options.includePending) });
+  const manuscript = manuscriptParts(project, action, { selection: options.selection, includePending: Boolean(options.includePending) });
   assertMatterTitles(project, manuscript);
   const output = resolveOutputPath(project, options.out, EXPORT_FILE, options.enforceRoot);
   const generatedBy = options.generatedBy ?? "story export";
@@ -33823,7 +33896,7 @@ function exportManuscript(root, options = {}) {
   writeFile(output.outFile, `${lines.join(`
 `).trimEnd()}
 `, output.writeOptions);
-  return { outFile: output.outFile, chapters: project.chapters.length, warnings: [...manuscript.warnings, ...matterTodoWarnings(project, manuscript, { action })] };
+  return { outFile: output.outFile, chapters: manuscript.chapters.length, warnings: [...manuscript.warnings, ...matterTodoWarnings(project, manuscript, { action })] };
 }
 function buildBook(root, options = {}) {
   const format = normalizeBuildFormat(options.format ?? "markdown");
@@ -33869,9 +33942,14 @@ function buildBook(root, options = {}) {
   if (options.spoilers && format !== "codex") {
     throw usageError("--spoilers applies only to --format codex", ["spoilers", "format"]);
   }
+  const sample = options.maxWords !== undefined || format !== "post" && [options.chapter, options.from, options.to].some((value) => value !== undefined);
+  const manuscriptFormat = ["markdown", "docx", "epub", "shunn", "print"].includes(format);
+  if (options.maxWords !== undefined && (!manuscriptFormat || !/^[1-9]\d*$/.test(options.maxWords) || !Number.isSafeInteger(Number(options.maxWords)))) {
+    throw usageError("--max-words needs a positive integer and a markdown, docx, epub, shunn or print build", "max-words");
+  }
   for (const [flag, value] of [["chapter", options.chapter], ["from", options.from], ["to", options.to]]) {
-    if (value !== undefined && format !== "post") {
-      throw usageError(`--${flag} applies only to --format post`, [flag, "format"]);
+    if (value !== undefined && format !== "post" && !manuscriptFormat) {
+      throw usageError(`--${flag} applies only to --format post, markdown, docx, epub, shunn or print`, [flag, "format"]);
     }
   }
   if (options.chapter !== undefined && (options.from !== undefined || options.to !== undefined)) {
@@ -33881,7 +33959,7 @@ function buildBook(root, options = {}) {
   if (options.includePending && !printsMatter) {
     throw usageError(`--include-pending applies only to builds that print matter pages; --format ${format}${options.shunn ? " --shunn" : ""} prints none`, ["include-pending", "format", "shunn"]);
   }
-  const parts = { includePending: Boolean(options.includePending), warnLeftOut: printsMatter };
+  const parts = { selection: sample ? options : undefined, includePending: Boolean(options.includePending), warnLeftOut: printsMatter };
   if (options.anonymous && format !== "shunn" && !(format === "docx" && options.shunn)) {
     throw usageError("--anonymous applies only to --format shunn and --format docx --shunn", ["anonymous", "format", "shunn"]);
   }
@@ -33893,7 +33971,7 @@ function buildBook(root, options = {}) {
     return buildPosts(project, options.out, { chapter: options.chapter, from: options.from, to: options.to });
   }
   const extension = options.pdf ? PDF_EXTENSIONS[format] : options.shunn ? SHUNN_DOCX_EXTENSION : BUILD_EXTENSIONS[format];
-  const defaultOut = `dist/${fileStem(project.storyId)}.${extension}`;
+  const defaultOut = `dist/${fileStem(project.storyId)}${sample ? ".sample" : ""}.${extension}`;
   const output = resolveOutputPath(project, options.out, defaultOut === EXPORT_FILE ? MANUSCRIPT_BUILD_FILE : defaultOut);
   const withIdWarnings = (result) => ({ ...result, warnings: [...substituteStoryIdWarnings(project), ...result.warnings] });
   if (options.pdf) {
@@ -33904,6 +33982,7 @@ function buildBook(root, options = {}) {
       out: output.outFile,
       generatedBy: "story build",
       enforceRoot: output.enforceRoot,
+      selection: parts.selection,
       includePending: parts.includePending
     });
     return withIdWarnings({ ...result, format });
@@ -34116,7 +34195,7 @@ function removeStaleCodexPages(directory, written) {
 function buildPosts(project, out, selection) {
   const { meta, chapters, warnings } = bookChapters(project);
   const all = project.chapters;
-  const range = postRange(all, selection);
+  const range = chapterRange(all, selection);
   const width = Math.max(2, String(Math.max(...all.map((chapter) => chapter.number))).length);
   const name = (chapter) => `${String(chapter.number).padStart(width, "0")}-${chapter.id}`;
   const selected = all.slice(range.start, range.end + 1);
@@ -34160,7 +34239,7 @@ function buildPosts(project, out, selection) {
   const others = warnings.filter((finding) => finding.code !== "empty-chapter");
   return { outFile: output.directory, chapters: selected.length, format: "post", posts: selected.length, removed: removed.length, warnings: [...others, ...empty, ...leftOut] };
 }
-function postRange(chapters, { chapter, from, to }) {
+function chapterRange(chapters, { chapter, from, to }) {
   if (chapter !== undefined) {
     const index = chapterIndex2(chapters, chapter, "--chapter");
     return { start: index, end: index };
@@ -34642,8 +34721,11 @@ function withImages(project, manuscript, { limit = MAX_ARCHIVE_IMAGE_BYTES, perU
     entry.images = images;
   }
 }
-function manuscriptParts(project, action = "build", { includePending = false, warnLeftOut = true } = {}) {
-  const { meta, chapters, warnings } = bookChapters(project, action);
+function manuscriptParts(project, action = "build", { includePending = false, warnLeftOut = true, selection } = {}) {
+  const { meta, chapters: all, warnings: bookWarnings } = bookChapters(project, action);
+  const chapters = selection ? sampleChapters(project, all, selection) : all;
+  const included = new Set(chapters.map((chapter) => relative(project, chapter.file)));
+  const warnings = bookWarnings.filter((finding) => finding.code !== "empty-chapter" || included.has(finding.file));
   for (const entry of project.matter) {
     if (!isKebabId(entry.id)) {
       throw projectError(`${relative(project, entry.file)}: matter file names must be kebab-case to build`);
@@ -34859,6 +34941,42 @@ function normalizeBuildFormat(value) {
   }
   throw usageError(`Unsupported build format: ${value === "" ? "(empty)" : value}. Supported formats: ${Object.keys(BUILD_EXTENSIONS).join(", ")}`, "format");
 }
+function sampleChapters(project, all, selection) {
+  const { start, end } = chapterRange(project.chapters, selection);
+  const selected = all.slice(start, end + 1);
+  if (selection.maxWords === undefined)
+    return selected;
+  let remaining = Number(selection.maxWords);
+  const sample = [];
+  for (const chapter of selected) {
+    const count = wordCount(chapter.body);
+    if (count <= remaining) {
+      sample.push(chapter);
+      remaining -= count;
+      if (!remaining)
+        break;
+      continue;
+    }
+    const breaks = Array.from(chapter.body.matchAll(/\n[ \t]*\n/g), (match) => match.index);
+    let lo = 0;
+    let hi = breaks.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (wordCount(chapter.body.slice(0, breaks[mid])) <= remaining)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+    const body = lo ? chapter.body.slice(0, breaks[lo - 1]) : "";
+    if (wordCount(body))
+      sample.push({ ...chapter, body });
+    break;
+  }
+  if (!sample.some((chapter) => wordCount(chapter.body))) {
+    throw usageError("--max-words leaves no complete prose paragraph in this sample", "max-words");
+  }
+  return sample;
+}
 // src/story.js
 function checkProjectContinuity(root) {
   const project = scanProject(root);
@@ -34961,6 +35079,8 @@ function compareProject(root, options = {}) {
   const other = hasRef ? null : snapshot !== null ? { root: snapshot.directory, label: `snapshot ${snapshot.id}`, flag: "snapshot" } : { root: path40.resolve(againstBase, options.against), flag: "against" };
   const anchors = [].concat(options.anchors ?? []);
   if (anchors.length > 0) {
+    if (options.diff)
+      throw usageError("--diff cannot be combined with --anchor", ["diff", "anchor"]);
     return mapProjectLabels(project, anchors, { ...options, other });
   }
   const current = project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
@@ -34985,7 +35105,7 @@ function compareProject(root, options = {}) {
     errors: [...project.fileErrors],
     warnings,
     label,
-    ...compareChapters(previous, current)
+    ...compareChapters(previous, current, options.diff)
   };
 }
 function normaliseAnchor(value) {
@@ -35402,29 +35522,61 @@ function diagramProject(root, options = {}) {
 }
 function projectPasses(root, change = {}) {
   const project = scanProject(root);
-  const storyPath = path40.join(project.root, "story.md");
-  const passes = readPasses(project.story.data);
+  const chapter = change.chapter === undefined ? null : project.chapters[chapterIndex2(project.chapters, change.chapter, "--chapter")];
+  const file = chapter ? projectPath(project.root, chapter.file) : "story.md";
+  const target = chapter?.file ?? path40.join(project.root, file);
+  const document = chapter ? readMarkdown(target, project.root) : project.story;
+  const report = (data, summary) => {
+    if (chapter) {
+      const passes = chapterPasses(document, data);
+      return { ...summary, passes, file, chapter: chapter.id, chapters: [{ id: chapter.id, passes }] };
+    }
+    const chapters = project.chapters.filter((item) => item.frontmatter?.["revision-passes"]).map((item) => {
+      const doc = readMarkdown(item.file, project.root);
+      return { id: item.id, passes: chapterPasses(doc, doc.data) };
+    });
+    return { ...summary, passes: readPasses(data), ...chapters.length ? { chapters } : {} };
+  };
   const wantsChange = Boolean(change.init) || change.start !== undefined || change.done !== undefined;
   if (!wantsChange) {
-    return { passes, changed: false };
+    return report(document.data, { changed: false });
   }
-  if (project.fileErrors.some((error) => error.file === "story.md")) {
-    throw projectError("story.md cannot be parsed; fix it before recording revision passes");
+  if (project.fileErrors.some((error) => error.file === file)) {
+    throw projectError(`${file} cannot be parsed; fix it before recording revision passes`);
   }
   const passErrors = [];
-  validatePasses(project.story.data, "story.md", passErrors);
+  validatePasses(document.data, file, passErrors);
   if (passErrors.length > 0) {
-    throw projectError(`Fix revision-passes in story.md before changing it: ${passErrors.map((error) => error.message).join("; ")}`);
+    throw projectError(`Fix revision-passes in ${file} before changing it: ${passErrors.map((error) => error.message).join("; ")}`);
   }
-  const current = asArray(project.story.data["revision-passes"]);
+  const current = asArray(document.data["revision-passes"]);
   const next = updatePasses(current, change);
+  if (chapter) {
+    for (const entry of next) {
+      if (entry.pass === change.start)
+        delete entry["reviewed-hash"];
+      if (entry.pass === change.done)
+        entry["reviewed-hash"] = revisionHash(document);
+    }
+  }
   const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }));
-  const raw = project.story.rawMarkdown;
+  const raw = document.rawMarkdown;
   const changed = JSON.stringify(next) !== JSON.stringify(current);
   if (changed) {
-    writeFile(storyPath, replaceFrontmatter(raw, { ...parseFrontmatter(raw, storyPath).data, "revision-passes": next }), { root: project.root, unchangedFrom: raw });
+    writeFile(target, replaceFrontmatter(raw, { ...document.data, "revision-passes": next }), { root: project.root, unchangedFrom: raw });
   }
-  return { passes: readPasses({ "revision-passes": next }), changed, notes };
+  return report({ "revision-passes": next }, { changed, notes });
+}
+function chapterPasses(document, data) {
+  const hash = revisionHash(document);
+  const reviewed = new Map(asArray(data["revision-passes"]).map((row) => [row?.pass, row?.["reviewed-hash"]]));
+  return readPasses(data).map((entry) => {
+    const saved = reviewed.get(entry.pass);
+    return entry.status === "done" && saved && saved !== hash ? { ...entry, status: "stale" } : entry;
+  });
+}
+function revisionHash(document) {
+  return sourceHash(String(document.data.title ?? ""), proseParagraphs2(chapterProse(document.body)));
 }
 function namesReport(root, candidates) {
   const list = asArray(candidates).map((name) => String(name).trim()).filter(Boolean);
@@ -41124,16 +41276,17 @@ var COMMANDS = [
       "added and removed chapters, and unchanged paragraphs;",
       "requires --ref, --against, or --snapshot; --anchor",
       "maps old review-copy labels to the current",
-      "paragraphs"
+      "paragraphs. Use --diff to show paragraph edits"
     ],
     project: "positional",
-    options: ["ref", "against", "snapshot", "anchor", "json"],
+    options: ["ref", "against", "snapshot", "anchor", "diff", "json"],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const comparison = applySeverity(compareProject(root(), {
         ref: parsed.options.ref,
         against: parsed.options.against,
         snapshot: parsed.options.snapshot,
         anchors: parsed.options.anchor,
+        diff: isTruthy(parsed.options.diff),
         cwd,
         againstFromProject: defaulted.has("against")
       }), overrides);
@@ -41573,13 +41726,13 @@ var COMMANDS = [
     summary: [
       "Show the named revision passes in story.md;",
       "--init adds the default ladder, --start and --done",
-      "mark a pass"
+      "mark a pass. Use --chapter for a chapter review"
     ],
     project: "positional",
-    options: ["init", "start", "done", ...WRITE_OPTIONS],
+    options: ["init", "start", "done", "chapter", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.init) || options.start !== undefined || options.done !== undefined,
     run({ parsed, io, root }) {
-      const change = { init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
+      const change = { chapter: parsed.options.chapter, init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
       const dryRun = isTruthy(parsed.options["dry-run"]);
       if (dryRun && !change.init && change.start === undefined && change.done === undefined) {
         throw usageError("--dry-run previews passes --init, --start, or --done: add one", "init");
@@ -41602,10 +41755,15 @@ var COMMANDS = [
       if (dryRun) {
         io.stdout.write(formatPreview("passes", changes));
       } else if (result.changed) {
-        io.stdout.write(`Updated revision-passes in story.md
+        io.stdout.write(`Updated revision-passes in ${result.file ?? "story.md"}
 `);
       }
-      io.stdout.write(formatPasses(result.passes, where === "." ? "story passes" : `story passes ${where}`));
+      const command = where === "." ? "story passes" : `story passes ${where}`;
+      io.stdout.write(formatPasses(result.passes, command + (result.chapter ? ` --chapter ${result.chapter}` : "")));
+      for (const row of result.chapters ?? []) {
+        io.stdout.write(`${row.id}: ${row.passes.map((entry) => `${entry.pass} ${entry.status}`).join(", ")}
+`);
+      }
       return 0;
     }
   },
@@ -41616,17 +41774,21 @@ var COMMANDS = [
       "Save a named copy of the project's markdown in",
       ".snapshots/ to compare with later (compare",
       "--snapshot); --list shows the saved snapshots;",
-      "--restore puts one back, saving the project first"
+      "--restore puts one back, saving the project first.",
+      "Use --only to recover a single file"
     ],
     project: "flag",
     args: 1,
-    options: ["id", "list", "restore", "force", ...WRITE_OPTIONS],
+    options: ["id", "list", "restore", "only", "force", ...WRITE_OPTIONS],
     writes: (options) => !isTruthy(options.list),
     run(context) {
       const { parsed, io, root } = context;
       const name = parsed.positionals[1];
       if (parsed.options.restore !== undefined) {
         return runRestore(context, name);
+      }
+      if (parsed.options.only !== undefined) {
+        throw usageError("--only requires snapshot --restore", "only");
       }
       if (isTruthy(parsed.options.list)) {
         for (const flag of ["id", "force", "dry-run"]) {
@@ -41968,7 +42130,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       "episode to paste, HTML and text, in dist/posts/)"
     ],
     project: "positional",
-    options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", ...WRITE_OPTIONS],
+    options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", "max-words", ...WRITE_OPTIONS],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const pdf = isTruthy(parsed.options.pdf);
       const dryRun = isTruthy(parsed.options["dry-run"]);
@@ -41989,6 +42151,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
         cwd,
         spoilers: isTruthy(parsed.options.spoilers),
         includePending: isTruthy(parsed.options["include-pending"]),
+        maxWords: parsed.options["max-words"],
         chapter: parsed.options.chapter,
         from: parsed.options.from,
         to: parsed.options.to
@@ -42179,7 +42342,7 @@ function runRestore(context, name) {
     if (target === projectRoot) {
       return;
     }
-    const plan = planRestore(projectRoot, restore);
+    const plan = planRestore(projectRoot, restore, { only: parsed.options.only });
     const folder = path47.join(projectRoot, SNAPSHOTS_DIR);
     const { directory } = existingSnapshot(projectRoot, restore);
     for (const entry of fs33.readdirSync(folder, { withFileTypes: true })) {
@@ -42198,7 +42361,7 @@ function runRestore(context, name) {
     fs33.cpSync(directory, copy, { recursive: true });
     return plan;
   };
-  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, plan: seed(target) }), formatRestore, formatRestorePreview);
+  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only: parsed.options.only, plan: seed(target) }), formatRestore, formatRestorePreview);
 }
 function runWrite({ parsed, io, root, overrides }, command, write, describe, detail = () => "") {
   const projectRoot = root();
@@ -42469,6 +42632,7 @@ function passesData(result, where) {
     return { pass: entry.pass, status: entry.status, focus: known?.focus ?? null, checks: known ? passChecks(known, where) : null };
   });
   return {
+    ...result.chapters ? { chapters: result.chapters } : {},
     passes,
     done: result.passes.filter((entry) => entry.status === "done").length,
     next: nextPass(result.passes)?.pass ?? null,

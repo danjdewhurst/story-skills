@@ -1,3 +1,4 @@
+import { validatePasses } from "./passes.js";
 // Per-kind checks for story validate: each entity file's frontmatter
 // fields, and its values against the lists the schema allows.
 import path from "node:path";
@@ -306,6 +307,7 @@ export function validateChapters(project, errors, warnings) {
     if (!data) {
       continue;
     }
+    validatePasses(data, label, errors);
     const filenameNumber = chapterNumberFromFile(chapter.file);
 
     validateEntityId(chapter.id, label, errors);
