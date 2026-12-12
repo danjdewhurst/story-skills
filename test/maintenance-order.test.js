@@ -279,23 +279,24 @@ function sequenceProblem(sequence) {
 }
 
 // The `story` commands each job of a workflow template runs, in order, as
-// { line, commands }: its `run:` steps, its `run: |` blocks, and the lines
-// of a prompt that hold a command of their own. Comments are skipped, and
-// blank lines and step boundaries do not end the sequence; a new key two
-// spaces in (a job under `jobs:`) starts a new one. `line` is the first
-// command's line.
+// { line, commands }: GitHub run steps and prompt lines, or GitLab script
+// lists. Blank lines, comments and step boundaries do not end the sequence.
+// GitHub jobs sit under jobs:, GitLab jobs at the top level. `line` is
+// the first command's line.
 function templateSequences(text) {
   const sequences = [];
+  const gitlab = /^ {2}(?:before_|after_)?script:/m.test(text);
+  const job = gitlab ? /^[.\w-]+:/ : /^ {2}[\w-]+:\s*$/;
   let current = null;
   text.split("\n").forEach((line, index) => {
-    if (/^ {2}[\w-]+:\s*$/.test(line)) {
+    if (job.test(line)) {
       current = null;
       return;
     }
     if (line.trim().startsWith("#")) {
       return;
     }
-    const commands = storyCommands(line);
+    const commands = storyCommands(gitlab ? line.replace(/^\s*-\s+/, "") : line);
     if (commands.length === 0) {
       return;
     }
@@ -565,6 +566,16 @@ describe("maintenance block order", () => {
     // Each job is its own sequence.
     expect(templateProblems("jobs:\n  a:\n    steps:\n      - run: story wordcount . --write\n  b:\n    steps:\n      - run: story reindex .\n")).toEqual([]);
     expect(templateProblems("      - run: story check \"$STORY_DIR\"\n      - run: story report \"$STORY_DIR\" --actionable\n")).toEqual([]);
+  });
+
+  test("checks GitLab script lists as one sequence per job, including hidden jobs", () => {
+    const job = ".draft:\n  before_script:\n    - story wordcount . --write\n  script:\n    - story reindex .\n";
+    expect(templateProblems(job)).toEqual(["line 3: runs `story wordcount . --write`, `story reindex .`, not `story reindex .`, `story wordcount . --write`"]);
+    expect(templateProblems(job.replace("  script:", "next:\n  script:"))).toEqual([]);
+    const gitlab = fs.readFileSync(path.join(repoRoot, "templates/gitlab/.gitlab-ci.yml"), "utf8");
+    const jobs = templateSequences(gitlab).map(({ commands }) => commands);
+    expect(jobs[0]).toEqual(['story check "$STORY_DIR"', 'story report "$STORY_DIR" --actionable']);
+    expect(jobs[1][0]).toStartWith('story build "$STORY_DIR" --format html');
   });
 
   test("every maintenance run in docs/, the README, the contributor guides, and the eval answers keeps the block", () => {

@@ -28,6 +28,7 @@ function releaseFixture({ unreleased = "- Added a thing.\n" } = {}) {
   for (const name of ["story-checks.yml", "draft-next-chapter.yml", "review-copy.yml"]) {
     write(`templates/github/${name}`, 'env:\n  STORY_VERSION: "0.5.0"\n');
   }
+  write("templates/gitlab/.gitlab-ci.yml", 'variables:\n  STORY_VERSION: "0.5.0"\n');
   write("docs/install.md", "npm install -g story-skills@0.5.0\n");
   write(FALLBACK, 'const VERSION = "0.5.0";\n');
   write(
@@ -145,6 +146,7 @@ const WRITTEN = [
   "templates/github/story-checks.yml",
   "templates/github/draft-next-chapter.yml",
   "templates/github/review-copy.yml",
+  "templates/gitlab/.gitlab-ci.yml",
   "docs/install.md",
   FALLBACK
 ].join(" ");
@@ -273,6 +275,7 @@ describe("release run with stubbed commands", () => {
     for (const name of ["story-checks.yml", "draft-next-chapter.yml", "review-copy.yml"]) {
       expect(read(result.root, `templates/github/${name}`)).toContain('STORY_VERSION: "0.5.1"');
     }
+    expect(read(result.root, "templates/gitlab/.gitlab-ci.yml")).toContain('STORY_VERSION: "0.5.1"');
     expect(read(result.root, "docs/install.md")).toBe("npm install -g story-skills@0.5.1\n");
     const changelog = read(result.root, "CHANGELOG.md");
     expect(changelog).toContain("## [Unreleased]\n\n## [0.5.1] - 2026-10-06\n\n### Added\n\n- Added a thing.");

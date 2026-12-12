@@ -1891,7 +1891,7 @@ describe("github workflows", () => {
 
   test("story templates pin STORY_VERSION to the package version", () => {
     const packageJson = JSON.parse(readRepo("package.json"));
-    const failures = checkTemplateStoryVersion([], packageJson.version, path.join(repoRoot, "templates", "github"), (filePath) =>
+    const failures = checkTemplateStoryVersion([], packageJson.version, repoRoot, (filePath) =>
       fs.readFileSync(filePath, "utf8")
     );
     expect(failures).toEqual([]);
@@ -1914,10 +1914,20 @@ describe("github workflows", () => {
 
   test("checkTemplateStoryVersion flags missing and stale refs", () => {
     const readFile = (filePath) => (filePath.endsWith("story-checks.yml") ? 'STORY_VERSION: "9.9.9"\n' : "no ref here\n");
-    expect(checkTemplateStoryVersion([], "0.5.0", "/templates", readFile)).toEqual([
+    expect(checkTemplateStoryVersion([], "0.5.0", "/repo", readFile)).toEqual([
       "templates/github/story-checks.yml STORY_VERSION mismatch: expected 0.5.0, got 9.9.9",
       "templates/github/draft-next-chapter.yml is missing STORY_VERSION",
-      "templates/github/review-copy.yml is missing STORY_VERSION"
+      "templates/github/review-copy.yml is missing STORY_VERSION",
+      "templates/gitlab/.gitlab-ci.yml is missing STORY_VERSION"
+    ]);
+  });
+
+  test("a shared pin does not hide a stale job pin in a workflow template", () => {
+    const readFile = (file) => file.endsWith(".gitlab-ci.yml")
+      ? 'variables:\n  STORY_VERSION: "0.5.0"\nreview:\n  variables:\n    STORY_VERSION: "0.4.9"\n'
+      : 'env:\n  STORY_VERSION: "0.5.0"\n';
+    expect(checkTemplateStoryVersion([], "0.5.0", "/repo", readFile)).toEqual([
+      "templates/gitlab/.gitlab-ci.yml STORY_VERSION mismatch: expected 0.5.0, got 0.4.9"
     ]);
   });
 

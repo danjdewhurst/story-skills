@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { parsePinnedBunVersion } from "./bun-pin.js";
-import { docVersionFiles, staleDocVersions } from "./doc-versions.js";
+import { docVersionFiles, staleDocVersions, STORY_VERSION_FILES, STORY_VERSION_LINE } from "./doc-versions.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -47,15 +47,15 @@ export function checkSkillFrontmatter(failures, skillsDir, readFile) {
   return failures;
 }
 
-export function checkTemplateStoryVersion(failures, packageVersion, templatesDir, readFile) {
-  for (const name of ["story-checks.yml", "draft-next-chapter.yml", "review-copy.yml"]) {
-    const text = readFile(path.join(templatesDir, name));
-    const match = /^\s*STORY_VERSION:\s*"([^"]+)"/m.exec(text);
-    if (!match) {
-      failures.push(`templates/github/${name} is missing STORY_VERSION`);
-      continue;
+export function checkTemplateStoryVersion(failures, packageVersion, root, readFile) {
+  for (const name of STORY_VERSION_FILES) {
+    const pins = [...readFile(path.join(root, name)).matchAll(STORY_VERSION_LINE)];
+    if (pins.length === 0) {
+      failures.push(`${name} is missing STORY_VERSION`);
     }
-    expectEqual(failures, `templates/github/${name} STORY_VERSION`, packageVersion, match[1]);
+    for (const [, , version] of pins) {
+      expectEqual(failures, `${name} STORY_VERSION`, packageVersion, version);
+    }
   }
   return failures;
 }
@@ -489,7 +489,7 @@ export function metadataFailures(root = repoRoot) {
 
   checkSkillFrontmatter(failures, path.join(root, "skills"), (filePath) => fs.readFileSync(filePath, "utf8"));
 
-  checkTemplateStoryVersion(failures, packageJson.version, path.join(root, "templates", "github"), (filePath) =>
+  checkTemplateStoryVersion(failures, packageJson.version, root, (filePath) =>
     fs.readFileSync(filePath, "utf8")
   );
 

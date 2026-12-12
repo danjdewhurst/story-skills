@@ -49,6 +49,9 @@ describe("release script", () => {
     for (const name of ["story-checks.yml", "draft-next-chapter.yml", "review-copy.yml"]) {
       fs.writeFileSync(path.join(dir, "templates", "github", name), 'env:\n  STORY_VERSION: "0.5.0"\n', "utf8");
     }
+    fs.mkdirSync(path.join(dir, "templates", "gitlab"));
+    const gitlab = path.join(dir, "templates", "gitlab", ".gitlab-ci.yml");
+    fs.writeFileSync(gitlab, 'variables:\n  # STORY_VERSION: "0.4.0"\n  STORY_VERSION: "0.5.0" # pin\nreview:\n  variables:\n    STORY_VERSION: "0.5.0"\n');
     fs.mkdirSync(path.join(dir, "src"));
     fs.writeFileSync(path.join(dir, "src", "version.js"), '// note\nexport const VERSION = "0.5.0";\n', "utf8");
     fs.mkdirSync(path.join(dir, "docs"));
@@ -62,6 +65,7 @@ describe("release script", () => {
       "templates/github/story-checks.yml",
       "templates/github/draft-next-chapter.yml",
       "templates/github/review-copy.yml",
+      "templates/gitlab/.gitlab-ci.yml",
       "docs/install.md"
     ]);
     expect(fs.readFileSync(path.join(dir, "docs", "install.md"), "utf8")).toBe("npm install -g story-skills@0.6.0\n");
@@ -71,6 +75,7 @@ describe("release script", () => {
     for (const name of ["story-checks.yml", "draft-next-chapter.yml", "review-copy.yml"]) {
       expect(fs.readFileSync(path.join(dir, "templates", "github", name), "utf8")).toContain('STORY_VERSION: "0.6.0"');
     }
+    expect(fs.readFileSync(gitlab, "utf8")).toBe('variables:\n  # STORY_VERSION: "0.4.0"\n  STORY_VERSION: "0.6.0" # pin\nreview:\n  variables:\n    STORY_VERSION: "0.6.0"\n');
     fs.writeFileSync(path.join(dir, "templates", "github", "story-checks.yml"), "env: {}\n", "utf8");
     expect(() => updateVersionFiles(dir, "0.6.1")).toThrow("No STORY_VERSION");
   });

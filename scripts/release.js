@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnCommand } from "./spawn-command.js";
-import { bumpDocVersions, docVersionFiles } from "./doc-versions.js";
+import { bumpDocVersions, docVersionFiles, STORY_VERSION_FILES, STORY_VERSION_LINE } from "./doc-versions.js";
 import { missingBunMessage } from "./bun-missing.js";
 import { CHANGELOG_FILE, hasVersionSection, promoteUnreleased, unreleasedEntries } from "./changelog.js";
 
@@ -12,7 +12,6 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 const VERSION_FILES = ["package.json", ".codex-plugin/plugin.json", ".claude-plugin/plugin.json"];
 const VERSION_MODULE = "src/version.js";
 const FALLBACK_FILE = "skills/story-maintenance/scripts/story.js";
-const STORY_VERSION_FILES = ["templates/github/story-checks.yml", "templates/github/draft-next-chapter.yml", "templates/github/review-copy.yml"];
 const RELEASE_BRANCH = "main";
 const REPOSITORY = "github.com/danjdewhurst/story-skills";
 const REPO_ARGS = ["--repo", REPOSITORY];
@@ -346,11 +345,10 @@ export function updateVersionFiles(root, nextVersion, written = []) {
   write(VERSION_MODULE, moduleSource.replace(versionPattern, `$1${nextVersion}$2`));
   for (const relativePath of STORY_VERSION_FILES) {
     const text = fs.readFileSync(path.join(root, relativePath), "utf8");
-    const pattern = /^(\s*STORY_VERSION:\s*")[^"]*(")/m;
-    if (!pattern.test(text)) {
+    if (!text.match(STORY_VERSION_LINE)) {
       throw new Error(`No STORY_VERSION found in ${relativePath}.`);
     }
-    write(relativePath, text.replace(pattern, `$1${nextVersion}$2`));
+    write(relativePath, text.replace(STORY_VERSION_LINE, (_, prefix) => `${prefix}${nextVersion}"`));
   }
   // Doc examples name the current release, so bump the ones that still do.
   for (const relativePath of docVersionFiles(root)) {
