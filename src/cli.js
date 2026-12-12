@@ -98,7 +98,7 @@ export const CONFIG_REPAIR_COMMANDS = new Set(["validate", "report", "next", "do
 // escaping already covers, so its streams are left as they are.
 // `workflowStdout` is stdout without that escaping, for `story check
 // --format github` alone: its workflow commands must start a line, and
-// src/github.js escapes every value it puts in one.
+// src/check-formats.js escapes every value it puts in one.
 function safeStream(stream) {
   return { write: (value) => stream.write(typeof value === "string" ? outputText(value, { lines: true }) : value) };
 }

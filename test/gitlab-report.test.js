@@ -1,0 +1,140 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { reportGitlab } from "../src/check-formats.js";
+import { runCli } from "../src/cli.js";
+import { err, warn } from "../src/findings.js";
+import { makeTempDir, memoryIo } from "./helpers.js";
+
+const examples = path.resolve(import.meta.dir, "..", "examples");
+const thread = path.join(examples, "the-unraveled-thread");
+
+function check(cwd, options = [], env = {}) {
+  const io = memoryIo(cwd);
+  io.env = env;
+  const code = runCli(["check", ...options], io);
+  return { code, out: io.output(), err: io.error() };
+}
+
+describe("story check --format gitlab", () => {
+  const format = ["--format", "gitlab"];
+
+  test("emits a Code Quality array on stdout even on failure, with the same text and exit code", () => {
+    const plain = check(thread);
+    const { code, err: stderr, out } = check(thread, format);
+    expect(code).toBe(1);
+    expect(code).toBe(plain.code);
+    expect(stderr).toBe(plain.err);
+    const report = JSON.parse(out);
+    expect(report).toHaveLength(7);
+    expect(report[0]).toEqual({
+      description: "lists edran-vale, who died in chapter-02; move posthumous appearances to mentions",
+      check_name: "posthumous-appearance",
+      fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      severity: "major",
+      location: { path: "chapters/chapter-04.md", lines: { begin: 9 } }
+    });
+    expect(report[4]).toMatchObject({
+      check_name: "pov-not-in-cast",
+      severity: "minor",
+      location: { path: "chapters/chapter-03.md", lines: { begin: 4 } }
+    });
+    expect(new Set(report.map((item) => item.fingerprint)).size).toBe(report.length);
+    expect(check(thread, format).out).toBe(out);
+  });
+
+  test("uses the checkout path even when invoked from a subdirectory, and ignores GitHub settings", () => {
+    const summary = path.join(makeTempDir(), "summary.md");
+    const { out } = check(thread, format, { CI_PROJECT_DIR: examples, GITHUB_WORKSPACE: thread, GITHUB_STEP_SUMMARY: summary });
+    expect(JSON.parse(out)[0].location.path).toBe("the-unraveled-thread/chapters/chapter-04.md");
+    expect(out).toBe(check(examples, ["the-unraveled-thread", ...format]).out);
+    expect(fs.existsSync(summary)).toBe(false);
+    // From an unrelated directory the project itself is the base.
+    expect(check(makeTempDir(), [thread, ...format]).out).toBe(check(thread, format).out);
+  });
+
+  test("an empty or entirely dismissed report is an empty array, and --json still wins", () => {
+    for (const name of ["tide-tables", "the-gull-rock-light"]) {
+      const root = path.join(examples, name);
+      const result = check(root, format);
+      expect(result).toEqual({ ...check(root), code: 0, out: "[]\n" });
+    }
+    expect(check(thread, [...format, "--json"])).toEqual(check(thread, ["--json"]));
+    const missing = check(makeTempDir(), format);
+    expect(missing.code).toBe(3);
+    expect(missing.out).toBe("");
+  });
+
+  test("fingerprints survive a moved line, a different runner and --strict, but distinguish books", () => {
+    const first = JSON.parse(check(thread, format).out);
+    const workspace = makeTempDir();
+    const root = path.join(workspace, "Another book");
+    fs.cpSync(thread, root, { recursive: true });
+    const file = path.join(root, "chapters/chapter-04.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("characters:", "\ncharacters:"));
+    const shifted = JSON.parse(check(root, [...format, "--strict"]).out);
+    expect(shifted[0].location.lines.begin).toBe(10);
+    expect(shifted.every((item) => item.severity === "major")).toBe(true);
+    const keys = (rows) => rows.map((item) => item.fingerprint).sort();
+    expect(keys(shifted)).toEqual(keys(first));
+    const other = JSON.parse(check(root, format, { CI_PROJECT_DIR: workspace }).out);
+    expect(other[0].location.path).toBe("Another book/chapters/chapter-04.md");
+    expect(other[0].fingerprint).not.toBe(first[0].fingerprint);
+  });
+
+  test("a blank line moves the report, without resolving and reopening its findings", () => {
+    const root = makeTempDir();
+    fs.cpSync(path.join(examples, "the-gull-rock-light"), root, { recursive: true });
+    const chapter = path.join(root, "chapters/chapter-01.md");
+    const source = fs.readFileSync(chapter, "utf8");
+    const prose = "One[^lost].\n\nTwo[^lost].\n\n![Chart](missing.png)\n\nThree[^map].\n\n[^map]: First\n[^map]: Second\n";
+    const report = (gap) => {
+      fs.writeFileSync(chapter, `${source}\n\n${gap}${prose}`);
+      return JSON.parse(check(root, format).out).filter((row) => ["missing-footnote", "unused-footnote", "invalid-image"].includes(row.check_name));
+    };
+    const before = report("");
+    const after = report("\n");
+    expect(before).toHaveLength(3);
+    expect(after).toHaveLength(3);
+    expect(before.find((row) => row.check_name === "missing-footnote").location.lines.begin).toBe(source.split("\n").length + 2);
+    for (const [index, row] of after.entries()) {
+      expect(row.location.lines.begin).toBe(before[index].location.lines.begin + 1);
+      expect(row.description).not.toBe(before[index].description);
+      expect(row.fingerprint).toBe(before[index].fingerprint);
+    }
+  });
+
+  test("GitLab can still tell apart two occurrences of the same problem on different lines", () => {
+    const root = makeTempDir();
+    fs.writeFileSync(path.join(root, "story.md"), "Title\nOne\nTwo\n");
+    const io = memoryIo(root);
+    const warnings = [2, 3].map((line) => warn("image-left-out", `story.md image map.png (line ${line}) is in footnote [^map]`, "story.md"));
+    reportGitlab(io, root, { errors: [], warnings });
+    const rows = JSON.parse(io.output());
+    expect(rows.map((row) => row.location.lines.begin)).toEqual([2, 3]);
+    expect(rows[0].fingerprint).not.toBe(rows[1].fingerprint);
+  });
+
+  test("places missing and project-wide findings on story.md without losing their labels", () => {
+    const workspace = makeTempDir();
+    const root = path.join(workspace, "book");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, "story.md"), "---\ntitle: Book\n---\n");
+    const io = memoryIo(root);
+    reportGitlab(io, root, {
+      errors: [
+        err("missing-file", "missing.md is missing", "missing.md"),
+        err("missing-file", "other.md is missing", "other.md"),
+        err("parse-error", "story.md: Invalid value (line 2)", "story.md")
+      ],
+      warnings: [warn("no-scene-records", "no records\nfor this \"book\"")]
+    }, { env: { CI_PROJECT_DIR: workspace } });
+    const rows = JSON.parse(io.output());
+    expect(rows.map((row) => row.description)).toEqual([
+      "missing.md is missing", "other.md is missing", "Invalid value (line 2)", 'no records\\u000afor this "book"'
+    ]);
+    expect(rows.map((row) => row.location.path)).toEqual(Array(4).fill("book/story.md"));
+    expect(rows.map((row) => row.location.lines.begin)).toEqual([1, 1, 2, 1]);
+    expect(rows[0].fingerprint).not.toBe(rows[1].fingerprint);
+  });
+});

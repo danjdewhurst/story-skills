@@ -13598,7 +13598,7 @@ var OPTIONS = [
   { name: "restore", value: "<name>", help: ["Put a snapshot back over the project for", "snapshot, after saving the project as it is;", "deletes markdown files the snapshot lacks"] },
   { name: "path", value: "<path>", help: ["Project root for every command except init,", "import, and lsp"] },
   { name: "out", value: "<file>", help: ["Output path for export/build/synopsis/diagram", "(a folder for build --format codex or post)"] },
-  { name: "format", value: "<name>", help: ["Output format for build (markdown, epub, docx,", "shunn, html, print, narration, metadata,", "fountain, twee, ink, ics, codex, post), grid", "(markdown, csv), or check (text, github)"] },
+  { name: "format", value: "<name>", help: ["Output format for build (markdown, epub, docx,", "shunn, html, print, narration, metadata,", "fountain, twee, ink, ics, codex, post), grid", "(markdown, csv), or check (text, github, gitlab)"] },
   { name: "trim", value: "<size>", help: ["Trim size for build --format print (5x8,", "5.25x8, 5.5x8.5, 6x9, a5; default 5.5x8.5)"] },
   { name: "paper", value: "<letter|a4>", help: ["Paper for build --format shunn --pdf and", "--format docx --shunn (letter, a4; default letter)"] },
   { name: "stamp", value: "<label>", help: ["Build label printed in build --format html (a", "date, commit, or review round)"] },
@@ -21797,7 +21797,7 @@ function csvCell(value) {
   return /[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-// src/github.js
+// src/check-formats.js
 import fs6 from "node:fs";
 import path15 from "node:path";
 
@@ -21944,7 +21944,7 @@ function positionAt(text, offset) {
 }
 
 // src/finding-locations.js
-var LINE_NUMBER = /\(line (\d+)\)/;
+var LINE_NUMBERS = /\(lines? (\d+)(?:, \d+)*(?:, and \d+ more)?\)/;
 var MESSAGE_TOKEN = /(?:(?<![.\\/])(?:\.{1,2}[\\/])+)?[\p{L}\p{N}][\p{L}\p{N}_./\\-]*(?:\[\d+\])?/gu;
 var TRAILING_PUNCTUATION = "./\\-";
 var MAX_MESSAGE_LENGTH = 2000;
@@ -21956,7 +21956,7 @@ var COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
 function findingRange(text, finding) {
   const lines = textLines(text);
   const message = findingMessage(finding);
-  const line = LINE_NUMBER.exec(message);
+  const line = LINE_NUMBERS.exec(message);
   if (line !== null) {
     return lineRange(lines, Number(line[1]) - 1);
   }
@@ -21979,6 +21979,10 @@ function findingRange(text, finding) {
     }
   }
   return lineRange(lines, 0);
+}
+function withoutLineNumbers(finding) {
+  const message = finding.message.replace(LINE_NUMBERS, "(line)");
+  return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;
 }
 function trimEnd(word) {
   let end = word.length;
@@ -22035,8 +22039,8 @@ function listItem2(lines, frontmatter, key, item) {
   return items[item] ?? null;
 }
 
-// src/github.js
-var CHECK_FORMATS = ["text", "github"];
+// src/check-formats.js
+var CHECK_FORMATS = ["text", "github", "gitlab"];
 var SUMMARY_ROW_LIMIT = 200;
 function checkFormat(value) {
   const format = value === undefined ? "text" : String(value);
@@ -22160,6 +22164,28 @@ function reportGithub(io, projectRoot, result, { env = process.env, cwd = proces
 `);
     }
   }
+}
+function reportGitlab(io, projectRoot, result, { env = process.env, cwd = process.cwd() } = {}) {
+  const root = realPath(projectRoot);
+  const base = realPath(env.CI_PROJECT_DIR || cwd);
+  const workspace = isPathInside(base, root) ? base : root;
+  const story = projectPath(workspace, path15.join(root, "story.md"));
+  const counts = new Map;
+  const fingerprint = (finding) => {
+    const key = JSON.stringify([story, finding.file, finding.code, withoutLineNumbers(finding)]);
+    const index = counts.get(key) ?? 0;
+    counts.set(key, index + 1);
+    return contentHash(`story-skills:${index}:${key}`);
+  };
+  const report = locate(root, workspace, levelled(result)).map(({ level, finding, file, line }) => ({
+    description: outputText(annotationMessage(finding, line)),
+    check_name: finding.code,
+    fingerprint: fingerprint(finding),
+    severity: level === "error" ? "major" : "minor",
+    location: { path: line === null ? story : file, lines: { begin: line ?? 1 } }
+  }));
+  io.stdout.write(`${JSON.stringify(report, null, 2)}
+`);
 }
 
 // src/release-schedule.js
@@ -41341,13 +41367,14 @@ var COMMANDS = [
     usage: "check [path]",
     summary: [
       "Run validate, links, and continuity over one scan",
-      "and report each finding once; --strict fails on",
-      "warnings too; --format github adds GitHub Actions",
-      "annotations and a step summary"
+      "and report each finding once. --strict fails on",
+      "warnings too. --format github adds GitHub Actions",
+      "annotations and a step summary. --format gitlab",
+      "prints a GitLab Code Quality report"
     ],
     project: "positional",
     options: ["strict", "format", "json"],
-    run({ parsed, io, root, overrides }) {
+    run({ parsed, io, cwd, root, overrides }) {
       const format = checkFormat(parsed.options.format);
       const projectRoot = root();
       const result = projectCheck(projectRoot, { overrides, strict: isTruthy(parsed.options.strict) });
@@ -41359,8 +41386,11 @@ var COMMANDS = [
           diagnostics: Object.entries(result.findings).flatMap(([name, check]) => diagnosticsFrom(check, name))
         });
       }
+      const env = io.env ?? process.env;
       if (format === "github") {
-        reportGithub(io, projectRoot, result, { env: io.env ?? process.env, cwd: io.cwd ?? process.cwd() });
+        reportGithub(io, projectRoot, result, { env, cwd });
+      } else if (format === "gitlab") {
+        reportGitlab(io, projectRoot, result, { env, cwd });
       }
       return reportResult(io, result, "Checks passed", "Checks failed", { gapsOnly: true });
     }

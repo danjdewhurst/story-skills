@@ -79,6 +79,35 @@ describe("GitLab CI template", () => {
     expect(broken.stdout).toBe("");
   });
 
+  test.skipIf(process.platform === "win32")("the Code Quality job uploads valid reports, even for a failed check", () => {
+    const guide = fs.readFileSync(path.join(repo, "docs/automation.md"), "utf8");
+    const snippet = /### GitLab Code Quality\n[^]*?```yaml\n([^`]+)```/.exec(guide)[1];
+    const job = Bun.YAML.parse(snippet);
+    const artifact = job.artifacts.reports.codequality;
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Clean" });
+    const clean = runJob(job, root);
+    expect(clean.status, clean.stderr).toBe(0);
+    expect(clean.stdout).toContain("Clean");
+    expect(fs.readFileSync(path.join(root, artifact), "utf8")).toBe("[]\n");
+
+    const cwd = makeTempDir();
+    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), path.join(cwd, "book"), { recursive: true });
+    const result = runJob(job, cwd, "book");
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("Checks failed: 4 errors, 3 warnings");
+    const report = JSON.parse(fs.readFileSync(path.join(cwd, artifact), "utf8"));
+    expect(report).toHaveLength(7);
+    expect(report[0].location).toEqual({ path: "book/chapters/chapter-04.md", lines: { begin: 9 } });
+
+    // GitLab tries to parse any file at the report path, even after a
+    // project error. An empty file is neither a report nor a passing check.
+    const empty = makeTempDir();
+    const missing = runJob(job, empty);
+    expect(missing.status).toBe(3);
+    expect(missing.stderr).toContain("missing story.md");
+    expect(fs.existsSync(path.join(empty, artifact))).toBe(false);
+  });
+
   test.skipIf(process.platform === "win32")("builds only the stamped HTML copy from a nested book, without pending matter", () => {
     const cwd = makeTempDir();
     const dir = "books/First draft";

@@ -4,7 +4,7 @@ import { formatClueMatrix } from "./clues.js";
 import { formatKnowledgeMark } from "./chronology.js";
 import { formatContext } from "./context.js";
 import { formatGrid, gridFormat } from "./grid.js";
-import { checkFormat, reportGithub } from "./github.js";
+import { checkFormat, reportGithub, reportGitlab } from "./check-formats.js";
 import { formatList } from "./list.js";
 import { formatComparison, formatLabelMapping } from "./compare.js";
 import { applySeverity, findingOverrides, readCliConfig } from "./config.js";
@@ -359,13 +359,14 @@ export const COMMANDS = [
     usage: "check [path]",
     summary: [
       "Run validate, links, and continuity over one scan",
-      "and report each finding once; --strict fails on",
-      "warnings too; --format github adds GitHub Actions",
-      "annotations and a step summary"
+      "and report each finding once. --strict fails on",
+      "warnings too. --format github adds GitHub Actions",
+      "annotations and a step summary. --format gitlab",
+      "prints a GitLab Code Quality report"
     ],
     project: "positional",
     options: ["strict", "format", "json"],
-    run({ parsed, io, root, overrides }) {
+    run({ parsed, io, cwd, root, overrides }) {
       const format = checkFormat(parsed.options.format);
       const projectRoot = root();
       const result = projectCheck(projectRoot, { overrides, strict: isTruthy(parsed.options.strict) });
@@ -377,8 +378,11 @@ export const COMMANDS = [
           diagnostics: Object.entries(result.findings).flatMap(([name, check]) => diagnosticsFrom(check, name))
         });
       }
+      const env = io.env ?? process.env;
       if (format === "github") {
-        reportGithub(io, projectRoot, result, { env: io.env ?? process.env, cwd: io.cwd ?? process.cwd() });
+        reportGithub(io, projectRoot, result, { env, cwd });
+      } else if (format === "gitlab") {
+        reportGitlab(io, projectRoot, result, { env, cwd });
       }
       return reportResult(io, result, "Checks passed", "Checks failed", { gapsOnly: true });
     }

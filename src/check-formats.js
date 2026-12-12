@@ -1,16 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { usageError } from "./exit-codes.js";
-import { portablePath, readTextFile } from "./files.js";
-import { findingMessage, findingRange } from "./finding-locations.js";
+import { contentHash, isPathInside, portablePath, projectPath, readTextFile } from "./files.js";
+import { findingMessage, findingRange, withoutLineNumbers } from "./finding-locations.js";
 import { outputText } from "./findings.js";
 
-// `story check --format github`: the findings as GitHub Actions workflow
-// commands, so a pull request shows each one on the file and line it is
-// about, and, when the job sets GITHUB_STEP_SUMMARY, as a table on the run's
-// summary page. The text report still goes to stderr as before.
+// GitHub Actions annotations and GitLab Code Quality reports use the same
+// file and line as the editor. The text report still goes to stderr.
 
-export const CHECK_FORMATS = ["text", "github"];
+export const CHECK_FORMATS = ["text", "github", "gitlab"];
 
 // The step summary lists this many findings; the rest are in the job log.
 export const SUMMARY_ROW_LIMIT = 200;
@@ -75,12 +73,10 @@ function realPath(filePath) {
   }
 }
 
-// Where each finding is, as the annotation names it: the file relative to
-// the repository (GITHUB_WORKSPACE, else the working directory), with `/`,
-// and the 1-based first and last line the language server would underline.
-// A finding about a file that cannot be read has no line. One about no
-// file, or about a file outside the workspace, which GitHub could not place,
-// has neither.
+// Locate each finding within the CI workspace, with a portable path and
+// the 1-based first and last lines the language server would underline.
+// An unreadable file has no line. A finding with no file or a file outside
+// the workspace has neither.
 function locate(projectRoot, workspace, findings) {
   const texts = new Map();
   const textOf = (file) => {
@@ -184,4 +180,33 @@ export function reportGithub(io, projectRoot, result, { env = process.env, cwd =
       io.stderr.write(`note: could not write the step summary: ${outputText(error.message)}\n`);
     }
   }
+}
+
+// GitLab requires a repository path and a positive line for every entry.
+// Put project-wide findings and unreadable files on the book's story.md,
+// keeping the original label in the description. A local check launched
+// from outside the book's tree can still use paths from the book itself.
+export function reportGitlab(io, projectRoot, result, { env = process.env, cwd = process.cwd() } = {}) {
+  const root = realPath(projectRoot);
+  const base = realPath(env.CI_PROJECT_DIR || cwd);
+  const workspace = isPathInside(base, root) ? base : root;
+  const story = projectPath(workspace, path.join(root, "story.md"));
+  // GitLab groups entries with the same fingerprint. Ignore severity and
+  // line numbers, even those in the message, but keep repeated occurrences
+  // distinct within a file and distinguish the same file in two books.
+  const counts = new Map();
+  const fingerprint = (finding) => {
+    const key = JSON.stringify([story, finding.file, finding.code, withoutLineNumbers(finding)]);
+    const index = counts.get(key) ?? 0;
+    counts.set(key, index + 1);
+    return contentHash(`story-skills:${index}:${key}`);
+  };
+  const report = locate(root, workspace, levelled(result)).map(({ level, finding, file, line }) => ({
+    description: outputText(annotationMessage(finding, line)),
+    check_name: finding.code,
+    fingerprint: fingerprint(finding),
+    severity: level === "error" ? "major" : "minor",
+    location: { path: line === null ? story : file, lines: { begin: line ?? 1 } }
+  }));
+  io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 }

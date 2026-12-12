@@ -219,6 +219,11 @@ describe("finding locations", () => {
     expect(at("has invalid frontmatter (line 3): bad")).toEqual(range(2, 0, 2, 11));
   });
 
+  test("a finding that lists several lines points at the first one", () => {
+    expect(at("has a missing footnote (lines 3, 12)")).toEqual(range(2, 0, 2, 11));
+    expect(at("has an image (lines 4, 7, 8, and 6 more)")).toEqual(range(3, 2, 3, 14));
+  });
+
   test("an id points where it is written, frontmatter before body", () => {
     expect(at("lists jonas-reed, who died")).toEqual(range(1, 5, 1, 15));
     expect(at("links to edran-vale")).toEqual(range(13, 26, 13, 36));
