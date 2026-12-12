@@ -373,6 +373,18 @@ describe("result.schema.json", () => {
     expect(errors).toContain("$.data.rows: expected array, got string");
   });
 
+  test("coverage has a typed cast and knowledge history on both check commands", () => {
+    for (const command of ["continuity", "check"]) {
+      const { envelope } = invokeJson(path.join(examplesRoot, "the-last-ember"), [command, "--json"]);
+      const coverage = envelope.data.coverage;
+      delete coverage.knowledge[0].learnedIn;
+      coverage.chapters[0].cast = 1;
+      const errors = validateAgainstSchema(envelope, schema);
+      expect(errors).toContain("$.data.coverage.knowledge[0]: missing required learnedIn");
+      expect(errors).toContain("$.data.coverage.chapters[chapter-01].cast: expected array, got integer");
+    }
+  });
+
   test("data must be an object or null", () => {
     for (const data of ["text", [], 3]) {
       const envelope = { apiVersion: API_VERSION, command: "timeline", ok: true, data, diagnostics: [], writes: [] };

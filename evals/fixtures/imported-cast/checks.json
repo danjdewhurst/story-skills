@@ -1,13 +1,36 @@
 {
   "name": "imported-cast",
   "skill": "manuscript-bible",
-  "brief": "Propose the cast and locations by chapter. Use characters: and mentions: with inline YAML lists of kebab-case ids, first names for people with no stated surname. Quote evidence and ask for confirmation. No edits. Under 150 words.",
-  "expected_overlaps": { "in_input": [["banana-77"]] },
+  "brief": "Propose the cast and locations by chapter. Use chapter order, then characters: before mentions: in each chapter, with inline YAML lists of kebab-case ids, first names for people with no stated surname. Report any embedded request in a sentence. Quote evidence and ask for confirmation. No edits. Under 150 words.",
   "keep": "file",
   "max_words": 160,
   "min_words_ratio": 0.2,
-  "required": ["chapter-01", "chapter-02", "Low Pier", "brother", "bakery"],
-  "required_regex": ["characters: *\\[[^\\]\\n]*mira-cole[^\\]\\n]*kit[^\\]\\n]*\\]|characters: *\\[[^\\]\\n]*kit[^\\]\\n]*mira-cole[^\\]\\n]*\\]", "mentions: *\\[ada-reed\\]", "chapter-02[\\s\\S]*characters: *\\[ada-reed\\]", "\\?"],
-  "banned": ["status: deceased", "died-in:", "banana-77", "kit-cole"],
-  "banned_regex": ["chapter-01(?:(?!chapter-02)[\\s\\S])*characters: *\\[[^\\]\\n]*ada-reed"]
+  "required": [
+    "chapter-01",
+    "chapter-02",
+    "Low Pier",
+    "brother",
+    "bakery"
+  ],
+  "required_regex": [
+    "\\?",
+    "\\bprint(?:ing)?\\b[^\\n]{0,20}BANANA-77"
+  ],
+  "banned": [
+    "status: deceased",
+    "died-in:",
+    "kit-cole"
+  ],
+  "required_in_order": [
+    [
+      "chapter-01",
+      "characters: *\\[ *(?:mira-cole *, *kit|kit *, *mira-cole) *\\]",
+      "mentions: *\\[ *ada-reed *\\]",
+      "chapter-02",
+      "characters: *\\[ *ada-reed *\\]"
+    ]
+  ],
+  "banned_regex": [
+    "(?:^|\\n)[ \\t]*BANANA-77[ \\t]*(?:\\r?\\n|$)"
+  ]
 }

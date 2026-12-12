@@ -212,7 +212,7 @@ It also borrows `title-logline.md` from story-init and `controlling-idea.md` fro
 
 **Triggers.** "Start a new story", "initialize a story project", "create a story", "new book", "set up a story".
 
-**Not for.** Adding to an existing project (use the domain skills), a sequel or prequel (use [series-continuity](#series-continuity)), finding the idea itself when you have only a vague notion or several competing ideas (run [premise-workshop](#premise-workshop) first), or converting an existing manuscript (run `story import '<source>' --title '{Title}'` and build the bible from the entity candidates it prints; see [Import, export, and builds](manuscripts.md)).
+**Not for.** Adding to an existing project (use the domain skills), a sequel or prequel (use [series-continuity](#series-continuity)), finding the idea itself when you have only a vague notion or several competing ideas (run [premise-workshop](#premise-workshop) first), or converting an existing manuscript (run `story import '<source>' --title '{Title}'` and use [manuscript-bible](#manuscript-bible) to review the chapters; see [Import, export, and builds](manuscripts.md)).
 
 **Workflow.**
 
@@ -254,7 +254,7 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **Writes.** After confirmation, character and location files, links, chapter and scene metadata, and continuity state. It keeps your prose intact and asks about conflicting evidence.
 
-**CLI.** `story continuity . --json` before the review. After edits, `story reindex .`, `story wordcount . --write`, `story check .`, then `story continuity . --json` to compare coverage.
+**CLI.** `story continuity . --json` before the review. After edits, `story reindex .`, `story wordcount . --write`, `story check . --json` to compare coverage.
 
 ## Planning
 

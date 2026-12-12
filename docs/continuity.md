@@ -543,6 +543,7 @@ From a copy of [`examples/harbor-of-second-light`](../examples/harbor-of-second-
 ```text
 $ story continuity .
 Continuity check failed: 1 errors, 0 warnings, 0 dismissed
+Coverage: 1/1 drafted prose chapters with a known cast, 3 characters, 0 died-in records, 1 knowledge entry
 error: scenes/chapter-01-scene-02.md puts mara-quill at port-kestrel 0.3h after scenes/chapter-01-scene-01.md at bellwether-reef, but the fastest route takes 0.5h
 ```
 
@@ -584,6 +585,7 @@ Nothing is checked until `story.md` lists at least one travel mode. Then `story 
 ```text
 $ story continuity .
 No continuity errors in recorded data: 0 errors, 1 warnings, 0 dismissed
+Coverage: 3/3 drafted prose chapters with a known cast, 5 characters, 0 died-in records, 3 knowledge entries
 warning: scenes/chapter-02-scene-01.md gives ines-achebe 0.5h to travel 2.5 miles from left-luggage-office to ashby-road, but the on foot mode (3 miles an hour) needs at least 0.9h [travel-too-far]
 ```
 
@@ -1695,16 +1697,17 @@ All three commands build the same action list. It is sorted by priority, P0 firs
 | P1 | Refresh word counts | A chapter's `word-count` differs from its prose |
 | P1 | Add scene records | A chapter has no scene files in `scenes/` |
 | P1 | Reconcile discovered chapters | A chapter has `mode: discovered` (or, in a `draft-mode: discovered` project, no `mode` and some prose) and no `## Chapter Notes (post-hoc)` heading above `## Chapter Text`. The detail reads `Run the discovery-drafting reconcile loop and add ## Chapter Notes (post-hoc) for <ids>.` |
+| P1 | Build the story bible | The book qualifies for a new chapter, has drafted prose and has no character files. Ask the manuscript-bible skill to review the cast. |
 | P1 | Plan revision passes | `story.md` has `status: revising` and no `revision-passes` |
 | P1 | Revision pass: `<name>` | `story.md` has `status: revising` and a pass that is not done. The check commands name the project path, like the rest of the list |
 | P2 | Track open questions | A question has `status: open` |
 | P2 | Review promises and payoffs | A promise is `planned` or `planted` |
 | P2 | Review open clues | A clue is `planned` or `planted` |
 | P2 | Draft chapter N | The chapter after the highest number, naming up to three unresolved arcs. Left out when `story.md` has `status: revising`, `status: complete`, or `status: abandoned`, or when every arc is `resolved` |
-| P2 | Create first character | The project has no characters |
+| P2 | Create first character | The project has no characters and no drafted prose |
 | P3 | Project is mechanically healthy | All three checks pass with no warnings, and no action above applies except drafting the next chapter or creating a first character |
 
-Work down from P0. P0 and P1 items are mechanical and have a command to run. P2 items are writing decisions.
+Work down from P0. P0 and P1 items cover maintenance and review. Some need a writer’s decision. P2 items are writing decisions.
 
 ## When to run what
 

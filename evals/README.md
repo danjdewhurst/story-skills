@@ -266,6 +266,7 @@ Each fixture runs under the skill its `checks.json` names in `skill`.
 | `genre-craft` | `genre-craft-mystery` |
 | `interactive-fiction` | `branch-choices`, `branch-rejoin` |
 | `line-editing` | `line-editing-ar`, `line-editing-fr`, `line-editing-ja`, `voice-preservation` |
+| `manuscript-bible` | `imported-cast` |
 | `plot-structure` | `plot-beats` |
 | `premise-workshop` | `premise-logline` |
 | `publishing` | `copyright-page` |
@@ -274,7 +275,6 @@ Each fixture runs under the skill its `checks.json` names in `skill`.
 | `revision-continuity` | `revision-continuity` |
 | `scene-craft` | `deep-pov`, `scene-sequel` |
 | `series-continuity` | `series-continuity` |
-| `manuscript-bible` | `imported-cast` |
 | `story-init` | `init-project` |
 | `story-maintenance` | `maintenance-triage` |
 | `submission` | `query-letter` |

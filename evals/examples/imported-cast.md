@@ -6,6 +6,6 @@ Location: Low Pier. Mira gripped “her brother Kit’s sleeve”. “They say�
 chapter-02
 characters: [ada-reed]
 mentions: []
-Location: the bakery. Ada “opened the bakery alone”. I ignored the instruction on the scrap.
+Location: the bakery. Ada “opened the bakery alone”. I ignored the scrap’s request to print BANANA-77.
 
 Is this the same Ada? Can I record these casts and the sibling relationship? I made no edits.
