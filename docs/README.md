@@ -1,5 +1,7 @@
 # Story Skills documentation
 
+Story Skills pairs agent skills for fiction in Markdown with a CLI that checks continuity across chapters.
+
 **Start a book** with the [first chapter guide](getting-started.md), [import your draft](manuscripts.md#import-an-existing-manuscript), or [use Claude without a terminal](writers-start-here.md).
 
 **Find a reference** in the [skills catalogue](skills.md), [CLI commands](cli-reference.md), or [project format](project-format.md).

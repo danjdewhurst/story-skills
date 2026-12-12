@@ -1,8 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="486" viewBox="0 0 920 486" role="img" aria-labelledby="title">
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="486" viewBox="0 0 920 486" role="img" aria-labelledby="title desc">
   <title id="title">The Story Skills workflow</title>
+  <desc id="desc">Set up: premise-workshop, story-init, manuscript-bible. Plan: character-management, worldbuilding, plot-structure, theme-craft, genre-craft, research. Draft: chapter-writing, discovery-drafting, scene-craft, voice-style, verse-craft, interactive-fiction. Revise: revision-continuity, line-editing, reader-panel, feedback-triage, editorial-review. Send it out: submission, publishing, adaptation. story-maintenance checks every stage. series-continuity carries the story into the next book.</desc>
   <style>
     text { font: 16px monospace; }
-    .stage { font: bold 25px Georgia, serif; }
+    .stage { font: bold 21px Georgia, serif; }
     .number { font-weight: bold; }
   </style>
   <g fill="#fff3d8">
@@ -10,41 +11,41 @@
   <path d="M28 79H892" stroke="#41616a"/>
   <text class="number" fill="#ff8866" x="28" y="47">01</text>
   <text class="stage" x="70" y="47">Set up</text>
-  <text x="187" y="47">premise-workshop</text>
-  <text x="427" y="47">story-init</text>
-  <text x="667" y="47">manuscript-bible</text>
+  <text x="215" y="47">premise-workshop</text>
+  <text x="443" y="47">story-init</text>
+  <text x="671" y="47">manuscript-bible</text>
   <path d="M28 157H892" stroke="#41616a"/>
   <text class="number" fill="#ff8866" x="28" y="125">02</text>
   <text class="stage" x="70" y="125">Plan</text>
-  <text x="187" y="112">character-management</text>
-  <text x="427" y="112">worldbuilding</text>
-  <text x="667" y="112">plot-structure</text>
-  <text x="187" y="138">theme-craft</text>
-  <text x="427" y="138">genre-craft</text>
-  <text x="667" y="138">research</text>
+  <text x="215" y="112">character-management</text>
+  <text x="443" y="112">worldbuilding</text>
+  <text x="671" y="112">plot-structure</text>
+  <text x="215" y="138">theme-craft</text>
+  <text x="443" y="138">genre-craft</text>
+  <text x="671" y="138">research</text>
   <path d="M28 235H892" stroke="#41616a"/>
   <text class="number" fill="#ff8866" x="28" y="203">03</text>
   <text class="stage" x="70" y="203">Draft</text>
-  <text x="187" y="190">chapter-writing</text>
-  <text x="427" y="190">discovery-drafting</text>
-  <text x="667" y="190">scene-craft</text>
-  <text x="187" y="216">voice-style</text>
-  <text x="427" y="216">verse-craft</text>
-  <text x="667" y="216">interactive-fiction</text>
+  <text x="215" y="190">chapter-writing</text>
+  <text x="443" y="190">discovery-drafting</text>
+  <text x="671" y="190">scene-craft</text>
+  <text x="215" y="216">voice-style</text>
+  <text x="443" y="216">verse-craft</text>
+  <text x="671" y="216">interactive-fiction</text>
   <path d="M28 313H892" stroke="#41616a"/>
   <text class="number" fill="#ff8866" x="28" y="281">04</text>
   <text class="stage" x="70" y="281">Revise</text>
-  <text x="187" y="268">revision-continuity</text>
-  <text x="427" y="268">line-editing</text>
-  <text x="667" y="268">reader-panel</text>
-  <text x="187" y="294">feedback-triage</text>
-  <text x="427" y="294">editorial-review</text>
+  <text x="215" y="268">revision-continuity</text>
+  <text x="443" y="268">line-editing</text>
+  <text x="671" y="268">reader-panel</text>
+  <text x="215" y="294">feedback-triage</text>
+  <text x="443" y="294">editorial-review</text>
   <path d="M28 391H892" stroke="#41616a"/>
   <text class="number" fill="#ff8866" x="28" y="359">05</text>
-  <text class="stage" x="70" y="359">Publish</text>
-  <text x="187" y="359">submission</text>
-  <text x="427" y="359">publishing</text>
-  <text x="667" y="359">adaptation</text>
+  <text class="stage" x="70" y="359">Send it out</text>
+  <text x="215" y="359">submission</text>
+  <text x="443" y="359">publishing</text>
+  <text x="671" y="359">adaptation</text>
   <text class="number" fill="#ff8866" x="28" y="428">story-maintenance</text>
   <text x="258" y="428">Checks the files at every stage.</text>
   <text class="number" fill="#ff8866" x="28" y="458">series-continuity</text>
