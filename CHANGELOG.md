@@ -21,6 +21,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- The README, documentation site, and Codex plugin now share a lighthouse emblem. The README opens with a continuity error you can reproduce.
 - The test suite now runs files in parallel, and CI splits the macOS suite across two runners.
   - Linux tests use shared memory for temporary projects when available. Set `TMPDIR` to select a different filesystem.
 
