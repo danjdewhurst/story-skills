@@ -83,6 +83,9 @@ function stubRun(overrides = {}, git = null) {
     "git remote get-url --push --all origin": "https://github.com/danjdewhurst/story-skills",
     "git ls-remote origin refs/tags/v0.5.0": "abc123\trefs/tags/v0.5.0",
     "gh auth status": "",
+    "gh release view v0.5.0": "published",
+    [MERGED]: "[]",
+    [MERGED.replace(BRANCH, "release/v0.6.0")]: "[]",
     "gh release view v0.5.1": throws(commandError("release not found")),
     "npm view story-skills@0.5.1 version": throws(commandError("npm error code E404")),
     "gh release view v0.6.0": throws(commandError("release not found")),
@@ -299,6 +302,8 @@ describe("release run with stubbed commands", () => {
     ["main out of step with origin", { "git rev-parse origin/main": "def456\n" }, "local main does not match origin/main. Update local main first."],
     ["an existing tag", { "git tag --list v0.5.1": "v0.5.1\n" }, "tag v0.5.1 already exists."],
     ["a different push target", { "git remote get-url --push --all origin": "git@github.com:fork/story-skills.git" }, "Use a single HTTPS or SSH origin for github.com/danjdewhurst/story-skills for both fetch and push."],
+    ["a missing previous release", { "gh release view v0.5.0": throws(commandError("release not found")) }, "GitHub release v0.5.0 is missing. Finish that release before preparing another."],
+    ["a reverted release PR", { [MERGED]: merged("a".repeat(40)) }, "release/v0.5.1 already merged. Choose a fresh higher version, for example bun run release 0.5.2."],
     ["a missing previous tag", { "git ls-remote origin refs/tags/v0.5.0": "" }, "Origin has no v0.5.0 tag. Finish the previous release or revert its unpublished bump before preparing another."],
     ["an existing local branch", { [`git branch --list ${BRANCH}`]: BRANCH }, `${BRANCH} already exists. Inspect that branch and its PR before continuing.`],
     ["an existing branch", { [`git ls-remote origin ${REF}`]: `abc123\t${REF}` }, `${BRANCH} already exists. Inspect that branch and its PR before continuing.`],
@@ -568,7 +573,7 @@ describe("release run against a throwaway git origin", () => {
     const result = await releaseWith(["patch"], {
       root: repo.root,
       deps: { run: (command, args, options) => {
-        if (command === "gh" && args[0] === "pr") throw commandError("HTTP 502");
+        if (command === "gh" && args[0] === "pr" && args[1] === "create") throw commandError("HTTP 502");
         return stub.run(command, args, options);
       } }
     });
@@ -703,6 +708,8 @@ describe("finish a checked release", () => {
     for (const [replies, message] of [
       ...[[], [fork], [pr, pr], [{ ...pr, isCrossRepository: undefined }]].map((prs) =>
         [{ [MERGED]: JSON.stringify(prs) }, "Expected one merged"]),
+      [{ [MERGED]: "invalid" }, "Invalid JSON response from gh pr list"],
+      [{ [ci(sha)]: "{}" }, "Invalid JSON response from gh run list"],
       [{ [MERGED]: merged("abc") }, "Expected one merged"],
       [{ [MERGED]: JSON.stringify([{ ...pr, commits: [{}, {}] }]) }, "single release commit"],
       [{ [MERGED]: merged(candidate) }, "not on the first-parent history"],
@@ -811,7 +818,8 @@ process.exitCode = await runRelease(["patch"], {
       return git(root, ...args);
     }
     if (command === "bun" && pausedAt === "build" && args.join(" ") === "run build:fallback") pause();
-    if (command === "gh" && args[0] === "release") throw refused("release not found");
+    if (command === "gh" && args[0] === "pr") return "[]";
+    if (command === "gh" && args[0] === "release" && args[2] !== "v0.5.0") throw refused("release not found");
     if (command === "npm") throw refused("npm error code E404");
     return "";
   }
