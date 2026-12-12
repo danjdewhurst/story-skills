@@ -11,11 +11,12 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 ### Added
 
 - `story continuity` shows which chapters have a known cast, and the new `manuscript-bible` skill builds records from an existing draft with your approval.
-  - The success message changes from “Continuity is consistent” to “No continuity errors in recorded data”. Scripts can use `--json` to read the result.
   - `story check` flags gaps in cast coverage without changing exit codes. Both commands include coverage in JSON. For drafts with no character files, `story next` suggests a bible review before another chapter.
 
 ### Changed
 
+- The `story continuity` success message changes from “Continuity is consistent” to “No continuity errors in recorded data”.
+  - Scripts can use `--json` to read the result.
 - The README now demonstrates a continuity error with two chapters from a sample mystery and groups setup instructions by tool.
 
 ### Security

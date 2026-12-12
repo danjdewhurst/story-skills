@@ -702,7 +702,17 @@ word-count: 0
     expect(check.code).toBe(0);
     expect(check.err).toContain("Coverage: 0/3");
     expect(invoke(root, ["next"]).out).not.toMatch(/Build the story bible|Create first character/);
-    expect(invoke(path.join(repoRoot, "examples", "the-last-ember"), ["next"]).out).not.toContain("Build the story bible");
+
+    const copy = path.join(makeTempDir(), "salt-and-lantern");
+    fs.cpSync(root, copy, { recursive: true });
+    const story = path.join(copy, "story.md");
+    const original = fs.readFileSync(story, "utf8");
+    fs.writeFileSync(story, original.replace("status: revising", "status: in-progress"));
+    const draft = invoke(copy, ["next"]).out;
+    expect(draft).toContain("[P2] Build the story bible");
+    expect(draft).toContain("[P3] Project is mechanically healthy");
+    fs.writeFileSync(story, original.replace("status: revising", "status: complete"));
+    expect(invoke(copy, ["next"]).out).not.toMatch(/Build the story bible|Create first character/);
   });
 
   test("coverage skips empty drafts and limits only the text list of gaps", () => {
