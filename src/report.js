@@ -430,11 +430,12 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   const storyStatus = project.story.data.status;
   const drafting = !["revising", "complete", "abandoned"].includes(storyStatus)
     && !(project.arcs.length > 0 && project.arcs.every((arc) => arc.status === "resolved"));
+  // A cast review is optional even for a draft without character files.
+  const maintenanceCount = actions.length;
   const unrecordedDraft = project.characters.length === 0 && project.chapters.some(isDraftedProse);
   if (drafting && unrecordedDraft) {
-    actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
+    actions.push(action("P2", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
   }
-  const maintenanceCount = actions.length;
   // A chapter that exists but has no prose yet (an outline) comes before a
   // new one.
   const undrafted = project.chapters.find((chapter) => chapter.wordCount === 0 && Number.isInteger(chapter.number) && chapter.number > 0);

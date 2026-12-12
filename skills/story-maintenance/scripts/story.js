@@ -28185,11 +28185,11 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   const nextLabel = activeArcNames.length > 0 ? `advance ${activeArcNames.join(", ")}` : "establish the next story beat";
   const storyStatus = project.story.data.status;
   const drafting = !["revising", "complete", "abandoned"].includes(storyStatus) && !(project.arcs.length > 0 && project.arcs.every((arc) => arc.status === "resolved"));
+  const maintenanceCount = actions.length;
   const unrecordedDraft = project.characters.length === 0 && project.chapters.some(isDraftedProse);
   if (drafting && unrecordedDraft) {
-    actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
+    actions.push(action("P2", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
   }
-  const maintenanceCount = actions.length;
   const undrafted = project.chapters.find((chapter) => chapter.wordCount === 0 && Number.isInteger(chapter.number) && chapter.number > 0);
   if (drafting && undrafted) {
     actions.push(action("P2", `Draft chapter ${undrafted.number}`, `${relative(project, undrafted.file)} has no prose yet${undrafted.status === "" ? "" : ` (status ${undrafted.status})`}: draft it under ## Chapter Text to ${nextLabel}, then run story wordcount ${where} --write.`));
