@@ -14,6 +14,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `story passes --chapter 3 --done line` records the title and prose hash. `story passes` shows chapter progress alongside book passes.
 - Inspect paragraph edits with `story compare --diff` and recover one file with `story snapshot --restore sent --only chapters/chapter-03.md`.
 - Build samples by chapter range or word limit in Markdown, DOCX, EPUB, print and Shunn formats.
+  - DOCX samples end with `[End of manuscript sample]`. `story apply` refuses marked samples to protect omitted prose.
   - `--max-words` stops at a complete paragraph. The default sample filename keeps the full build intact.
 
 ### Changed

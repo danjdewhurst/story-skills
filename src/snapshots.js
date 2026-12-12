@@ -339,7 +339,8 @@ export function restoreSnapshot(root, options = {}) {
     const changed = done.created.length + done.updated.length + done.deleted.length;
     const state = changed === 0 ? "no file was restored" : `the project is part restored (${changed} of ${plan.writes.length + plan.deletes.length} files changed)`;
     const code = exitCodeFor(error);
-    throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}\n${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`), {
+    const undo = changed === 0 ? "" : `: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`;
+    throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}\n${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before${undo}`), {
       exitCode: code === EXIT_CODES.findings ? EXIT_CODES.refused : code
     });
   }

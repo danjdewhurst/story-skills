@@ -739,7 +739,7 @@ warning: No setting (interior, exterior, or both) for whispering-vale: their sce
 
 For chapters numbered 1 to 3 in frontmatter, use `story build . --format docx --to 3`. For a sample of up to 10,000 words, use `story build . --format shunn --pdf --max-words 10000`. Combine the options to apply a word limit within a range.
 
-An unnumbered prologue with `number: 1` counts toward that range. A sample keeps the printed chapter numbers and the format's usual front and back matter. Check those pages before you send it. The limit counts chapter prose only. A Shunn title page still reports the length of the full manuscript. If no complete paragraph fits, the command stops. The default filename adds `.sample` before the format suffix, for example `dist/my-book.sample.docx`. An explicit `--out` still takes precedence.
+An unnumbered prologue with `number: 1` counts toward that range. DOCX samples include the closing line `[End of manuscript sample]`, also in Shunn format. A sample keeps the printed chapter numbers and the format's usual front and back matter. Check those pages before you send it. The limit counts chapter prose only. A Shunn title page still reports the length of the full manuscript. If no complete paragraph fits, the command stops. The default filename adds `.sample` before the format suffix, for example `dist/my-book.sample.docx`. An explicit `--out` still takes precedence.
 
 The confirmation counts chapters, even for the metadata sheet and the screenplay skeleton. A `codex` build counts its pages instead, an `ics` build its calendar events, and a `post` build its episodes.
 
@@ -872,7 +872,7 @@ A round with an editor in Word goes out as a build and comes back in four steps:
 1. **Send.** Tag the commit (or save a [snapshot](cli-reference.md#snapshot)) so you know which version the editor got, then build the file: `story build . --format docx`, or `--format docx --shunn` for manuscript format.
 2. **Read.** When the file comes back, [`story notes`](cli-reference.md#notes) lists each comment, reply, and tracked change on the paragraph's current review-copy label, such as `ch03-p12`. It still finds the paragraph after you edit the chapter, and it only reads the file.
 3. **Decide.** Accept or reject each tracked change in Word, and save the file.
-4. **Apply.** Use a full manuscript for an editorial round. Never apply a sample. Omitted paragraphs can look like cuts. The CLI refuses a DOCX with the `StorySkillsSample` property, but another editor can strip document properties.
+4. **Apply.** Use a full manuscript for an editorial round. Never apply a sample. Omitted paragraphs can look like cuts. The CLI refuses a DOCX with the `StorySkillsSample` property or the closing line `[End of manuscript sample]`. A conversion or edit can remove both markers.
 
     [`story apply`](cli-reference.md#apply) writes the document's text back into the chapters' prose, paragraph by paragraph. Pass the version sent with `--ref` or `--snapshot`, so an edit you made after sending is kept and a clash is reported, and run it with `--dry-run` first to see what it would change.
 

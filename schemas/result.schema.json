@@ -1081,6 +1081,8 @@
                 "required": ["name", "id"],
                 "description": "The snapshot put back: its name as taken and its id.",
                 "properties": {
+                  "only": { "type": "string", "description": "The selected project-relative path for a single-file restore." },
+                  "reindexError": { "type": "string", "description": "Why the combined project could not be reindexed after a single-file restore." },
                   "name": { "type": "string", "minLength": 1 },
                   "id": { "type": "string", "minLength": 1 }
                 }

@@ -1469,7 +1469,7 @@ Writes the text of an editor's returned Word file back into the chapters, paragr
 
 When one edit of them cannot be written, none is: the chapter's text for it stays as it is, and the report lists each edit, the one that could not be written with its reason and the others with the edit they go with (`with` in `--json`). With a base, the edits that go together are a conflict whole when the author changed, cut, or moved one of their paragraphs since sending, or put paragraphs between the paragraphs they edit or go beside.
 
-**Samples.** Use only a full DOCX manuscript with `apply`. A partial chapter can look like an editor's cut. The CLI refuses a DOCX with the `StorySkillsSample` custom property. Do not rely on that marker after a file conversion or removal of metadata.
+**Samples.** Use only a full DOCX manuscript with `apply`. A partial chapter can look like an editor's cut. The CLI refuses a DOCX with the `StorySkillsSample` custom property or the closing line `[End of manuscript sample]`. Do not rely on that marker after a file conversion or removal of metadata.
 
 **Tracked changes.** Accept or reject each change in Word first. While the file still has insertions, deletions, or moves, `apply` stops with exit `2` and says how many. Pass `--tracked accept` or `--tracked reject` only when the author has decided for all of them. A change of formatting alone does not stop it.
 
@@ -2702,7 +2702,7 @@ The snapshots that `--restore` and `import --force` take keep a file that does n
 
 A restore can recover one saved file or return the entire project to a previous draft.
 
-To recover one file, use `story snapshot --restore sent --only chapters/chapter-02.md --dry-run`. Use the saved project-relative path. An initial `./` and Windows separators also work. Omit `--dry-run` to proceed. This still saves a safety snapshot and rebuilds registries when the project parses. It deletes no files. Check links after recovery because related files keep their current contents.
+To recover one file, use `story snapshot --restore sent --only chapters/chapter-02.md --dry-run`. Use the saved project-relative path. An initial `./` and Windows separators also work. Omit `--dry-run` to proceed. This still saves a safety snapshot and rebuilds registries when the project parses. It deletes no files. Check links after recovery because related files keep their current contents. JSON reports the selected path as `data.restored.only` and any registry rebuild error as `data.restored.reindexError`.
 
 Without `--only`, `story snapshot --restore <name>` makes the project's markdown match the snapshot again:
 

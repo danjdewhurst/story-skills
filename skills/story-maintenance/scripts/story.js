@@ -16607,6 +16607,7 @@ function postBody(body, { key, verse = false } = {}) {
   }));
   return { paragraphs, notes };
 }
+var SAMPLE_END = "[End of manuscript sample]";
 function writeDocx(outFile, manuscript, writeOptions = {}) {
   writeZip(outFile, docxEntries(manuscript), writeOptions);
 }
@@ -16648,6 +16649,10 @@ function docxEntries(manuscript, trace = null) {
     pushSection(chapter.heading, chapter.body, chapter.byline ?? "", { placement: "body", chapter: chapterIndex }, chapter.images ?? null, chapter.verse);
   });
   manuscript.back.forEach(pushMatter("back"));
+  if (manuscript.sample) {
+    bodyParts.push(paragraphXml(script, SAMPLE_END, "Credit"));
+    note(traceEntry("sample-end", null));
+  }
   return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample);
 }
 function docxMedia(script) {
@@ -16940,6 +16945,10 @@ function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, trace = n
       }
     }
   });
+  if (manuscript.sample) {
+    paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, SAMPLE_END), true));
+    note(traceEntry("sample-end", null));
+  }
   const paper = shunnPaper(paperName);
   const page = `<w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`;
   return docxPackageEntries(script, paragraphs.join(""), page, shunnHeaders(script, meta), null, manuscript.sample);
@@ -32008,8 +32017,9 @@ function restoreSnapshot(root, options = {}) {
     const changed = done.created.length + done.updated.length + done.deleted.length;
     const state = changed === 0 ? "no file was restored" : `the project is part restored (${changed} of ${plan.writes.length + plan.deletes.length} files changed)`;
     const code = exitCodeFor(error);
+    const undo = changed === 0 ? "" : `: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`;
     throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}
-${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`), {
+${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before${undo}`), {
       exitCode: code === EXIT_CODES.findings ? EXIT_CODES.refused : code
     });
   }
@@ -38091,6 +38101,7 @@ function action2(title, detail) {
 import { createHash } from "node:crypto";
 import fs31 from "node:fs";
 import path45 from "node:path";
+var SAMPLE_REFUSAL = "this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose";
 var MAX_NOTES_FILE_BYTES = 64 * 1024 * 1024;
 var MAX_NOTES_PARAGRAPHS = 250000;
 var COMMENTS_PART = "word/comments.xml";
@@ -38151,11 +38162,17 @@ function readReview(bytes, applying = false) {
   const entries = zipEntries(bytes);
   const part = (name) => entries.has(name) ? xmlText(bytes, entries.get(name)) : null;
   if (applying && entries.has("docProps/custom.xml")) {
-    for (const token of xmlTokens(part("docProps/custom.xml"))) {
-      if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name)) {
-        throw new ArchiveError("this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose");
+    let sample = false;
+    try {
+      for (const token of xmlTokens(part("docProps/custom.xml"))) {
+        if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name))
+          sample = true;
       }
+    } catch (error) {
+      throw new ArchiveError(`cannot check docProps/custom.xml for a sample marker: ${error.message}`);
     }
+    if (sample)
+      throw new ArchiveError(SAMPLE_REFUSAL);
   }
   const document = part(DOCUMENT_PART);
   if (document === null) {
@@ -38169,7 +38186,11 @@ function readReview(bytes, applying = false) {
   if (extendedXml !== null) {
     threadComments(comments, extendedXml);
   }
-  return { ...documentParagraphs(document, styles, comments), comments, styles, footnoteTexts: footnoteTexts(part("word/footnotes.xml")) };
+  const review = documentParagraphs(document, styles, comments);
+  if (applying && review.paragraphs.some(({ segments }) => segments.map(({ text }) => text).join("").trim() === SAMPLE_END)) {
+    throw new ArchiveError(SAMPLE_REFUSAL);
+  }
+  return { ...review, comments, styles, footnoteTexts: footnoteTexts(part("word/footnotes.xml")) };
 }
 function footnoteTexts(xml) {
   if (xml === null || xml === undefined) {
