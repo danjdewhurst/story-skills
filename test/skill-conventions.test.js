@@ -662,8 +662,8 @@ describe("skill triggers", () => {
     }
   });
 
-  // The README lists the skills three times by hand: the count on a feature
-  // card, the skills table, and the light and dark diagrams in assets/readme/.
+  // Keep the count in the Skills section in sync with the table and both
+  // versions of the diagram in assets/readme/.
   test("the README skill count, table, and diagrams name every skill", () => {
     const readme = fs.readFileSync(path.join(repoRoot, "README.md"), "utf8");
     expect(readme).toContain(`<b>${skills.length} skills, premise to print</b>`);

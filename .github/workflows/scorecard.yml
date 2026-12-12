@@ -2,7 +2,7 @@ name: Scorecard
 
 # OpenSSF Scorecard checks the repository's supply-chain practices. Results go
 # to Security > Code scanning and, through publish_results, to the public
-# Scorecard API that backs the README badge.
+# Scorecard API.
 #
 # publish_results restricts this workflow: no workflow-level env or defaults,
 # and only the steps below. See
