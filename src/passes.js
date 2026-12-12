@@ -146,7 +146,7 @@ export function formatPasses(passes, command = "story passes") {
     const mark = entry.status === "stale" ? "[!]" : entry.status === "done" ? "[x]" : entry.status === "in-progress" ? "[~]" : "[ ]";
     const known = DEFAULTS.get(entry.pass);
     const detail = known ? ` - ${known.focus} (${known.checks.join(", ")})` : "";
-    lines.push(`${mark} ${entry.pass}${detail}`);
+    lines.push(`${mark} ${entry.pass}${entry.status === "stale" ? " (stale)" : ""}${detail}`);
   }
   const upcoming = nextPass(passes);
   lines.push("", upcoming === null ? "All passes done." : `Next: ${upcoming.pass}${upcoming.status === "in-progress" ? " (in progress)" : ""}; mark it with ${command} --done ${upcoming.pass}`);

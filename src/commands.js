@@ -955,7 +955,7 @@ export const COMMANDS = [
       }
       const command = where === "." ? "story passes" : `story passes ${where}`;
       io.stdout.write(formatPasses(result.passes, command + (result.chapter ? ` --chapter ${result.chapter}` : "")));
-      for (const row of result.chapters ?? []) {
+      for (const row of result.chapter ? [] : result.chapters ?? []) {
         io.stdout.write(`${row.id}: ${row.passes.map((entry) => `${entry.pass} ${entry.status}`).join(", ")}\n`);
       }
       return 0;
@@ -1601,6 +1601,7 @@ function runRestore(context, name) {
     }
   }
   const restore = String(parsed.options.restore);
+  const only = parsed.options.only?.replaceAll("\\", "/").replace(/^\.\//, "");
   const projectRoot = context.root();
   // The real run plans under its lock. A preview plans on the project
   // itself, read only, and runs that plan on its copy: the copy has no
@@ -1611,7 +1612,7 @@ function runRestore(context, name) {
     if (target === projectRoot) {
       return undefined;
     }
-    const plan = planRestore(projectRoot, restore, { only: parsed.options.only });
+    const plan = planRestore(projectRoot, restore, { only });
     const folder = path.join(projectRoot, SNAPSHOTS_DIR);
     const { directory } = existingSnapshot(projectRoot, restore);
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
@@ -1633,7 +1634,7 @@ function runRestore(context, name) {
     fs.cpSync(directory, copy, { recursive: true });
     return plan;
   };
-  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only: parsed.options.only, plan: seed(target) }), formatRestore, formatRestorePreview);
+  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target) }), formatRestore, formatRestorePreview);
 }
 
 // Runs a write command: `write(projectRoot)` makes the changes and

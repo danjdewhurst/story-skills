@@ -737,9 +737,9 @@ Built 1 chapters as fountain to ~/stories/the-last-ember/dist/the-last-ember.fou
 warning: No setting (interior, exterior, or both) for whispering-vale: their scene headings are forced without INT. or EXT. [scene-no-setting]
 ```
 
-To send the first three chapters, use `story build . --format docx --to 3`. For a sample of up to 10,000 words, use `story build . --format shunn --pdf --max-words 10000`. Combine the options to apply a word limit within a range.
+For chapters numbered 1 to 3 in frontmatter, use `story build . --format docx --to 3`. For a sample of up to 10,000 words, use `story build . --format shunn --pdf --max-words 10000`. Combine the options to apply a word limit within a range.
 
-A sample keeps the printed chapter numbers and the format's usual front and back matter. Check those pages before you send it. The limit counts chapter prose only. A Shunn title page still reports the length of the full manuscript. If no complete paragraph fits, the command stops. The default filename adds `.sample` before the format suffix, for example `dist/my-book.sample.docx`. An explicit `--out` still takes precedence.
+An unnumbered prologue with `number: 1` counts toward that range. A sample keeps the printed chapter numbers and the format's usual front and back matter. Check those pages before you send it. The limit counts chapter prose only. A Shunn title page still reports the length of the full manuscript. If no complete paragraph fits, the command stops. The default filename adds `.sample` before the format suffix, for example `dist/my-book.sample.docx`. An explicit `--out` still takes precedence.
 
 The confirmation counts chapters, even for the metadata sheet and the screenplay skeleton. A `codex` build counts its pages instead, an `ics` build its calendar events, and a `post` build its episodes.
 
@@ -754,8 +754,8 @@ The confirmation counts chapters, even for the metadata sheet and the screenplay
 | `--pdf-engine <name\|path>` | With `--pdf`, the engine to use: `prince`, `weasyprint`, `pagedjs-cli`, `chrome`, or the path to one. |
 | `--spoilers` | With `--format codex`, include notes, statuses, deaths, knowledge, clues, and resolutions. An error with every other format. |
 | `--include-pending` | With a build that includes matter, keep the pages whose `permission` is `pending` or cannot be read, which are otherwise left out. An error with every other build. See [Front and back matter](#front-and-back-matter). |
-| `--chapter <chapter>` | Build one chapter by id or number with `post`, `markdown`, `docx`, `epub`, `print` or `shunn`. Omit `--from` and `--to`. |
-| `--from <chapter>`, `--to <chapter>` | Build an inclusive range in the same formats. Use ids or chapter numbers. Omit either end to include the first or last chapter. |
+| `--chapter <chapter>` | Build one chapter by id or number with `post`, `markdown`, `docx`, `epub`, `print` or `shunn`. Use the frontmatter `number`, which can differ from the printed number after an unnumbered prologue. Combining `--chapter` with a range or selecting an unknown chapter gives an error. |
+| `--from <chapter>`, `--to <chapter>` | Build an inclusive range in the same formats. Use ids or chapter numbers. Omit either end to include the first or last chapter. A reversed range gives an error. |
 | `--max-words <n>` | Limit a manuscript sample to complete paragraphs within a positive word count. Unavailable for `post`. |
 | `--out <file>` | Output file instead of the default in `dist/`; for `codex` and `post`, a folder. |
 
@@ -872,7 +872,9 @@ A round with an editor in Word goes out as a build and comes back in four steps:
 1. **Send.** Tag the commit (or save a [snapshot](cli-reference.md#snapshot)) so you know which version the editor got, then build the file: `story build . --format docx`, or `--format docx --shunn` for manuscript format.
 2. **Read.** When the file comes back, [`story notes`](cli-reference.md#notes) lists each comment, reply, and tracked change on the paragraph's current review-copy label, such as `ch03-p12`. It still finds the paragraph after you edit the chapter, and it only reads the file.
 3. **Decide.** Accept or reject each tracked change in Word, and save the file.
-4. **Apply.** [`story apply`](cli-reference.md#apply) writes the document's text back into the chapters' prose, paragraph by paragraph. Pass the version sent with `--ref` or `--snapshot`, so an edit you made after sending is kept and a clash is reported, and run it with `--dry-run` first to see what it would change.
+4. **Apply.** Use a full manuscript for an editorial round. Never apply a sample. Omitted paragraphs can look like cuts. The CLI refuses a DOCX with the `StorySkillsSample` property, but another editor can strip document properties.
+
+    [`story apply`](cli-reference.md#apply) writes the document's text back into the chapters' prose, paragraph by paragraph. Pass the version sent with `--ref` or `--snapshot`, so an edit you made after sending is kept and a clash is reported, and run it with `--dry-run` first to see what it would change.
 
 ```shell
 git tag sent-to-editor-1

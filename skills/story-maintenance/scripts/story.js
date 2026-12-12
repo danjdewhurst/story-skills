@@ -12110,6 +12110,55 @@ function leadingHeadingLength(masked) {
   const match = /^(?:[ \t]*\r?\n)*(?:[ \t]{0,3}#(?!#)[ \t]+[^\r\n]*|[ \t]{0,3}\S[^\r\n]*\r?\n[ \t]{0,3}=+[ \t]*)(?:\r?\n|$)/.exec(masked);
   return match ? match[0].length : 0;
 }
+function samplePrefix(body, limit) {
+  const { text, notes } = splitFootnotes(body);
+  const lines = separateSceneBreaks(text).split(`
+`);
+  const code = fencedLineIndexes(lines);
+  const ends = [];
+  let html = null;
+  let start = 0;
+  for (const [index, line] of lines.entries()) {
+    if (code.has(index))
+      continue;
+    html ??= htmlBlock(line, index !== start);
+    if (html?.end) {
+      if (html.end.test(line))
+        html = null;
+      continue;
+    }
+    if (line.trim() !== "")
+      continue;
+    html = null;
+    if (index > start && wordCount(lines.slice(start, index).join(`
+`)))
+      ends.push(index);
+    start = index + 1;
+  }
+  const prefix = (end) => lines.slice(0, end).join(`
+`);
+  let lo = 0;
+  let hi = ends.length;
+  while (lo < hi) {
+    const mid = lo + hi >>> 1;
+    if (wordCount(prefix(ends[mid])) <= limit)
+      lo = mid + 1;
+    else
+      hi = mid;
+  }
+  if (!lo)
+    return "";
+  const kept = prefix(ends[lo - 1]);
+  const used = new Set(footnoteUses(kept).markers.map(({ label }) => footnoteLabel(label)));
+  const definitions = [];
+  for (const [key, note] of notes) {
+    if (used.has(key))
+      definitions.push(`[^${note.label}]: ${note.text}`);
+  }
+  return [kept, ...definitions].join(`
+
+`);
+}
 
 // src/names.js
 import path3 from "node:path";
@@ -16599,7 +16648,7 @@ function docxEntries(manuscript, trace = null) {
     pushSection(chapter.heading, chapter.body, chapter.byline ?? "", { placement: "body", chapter: chapterIndex }, chapter.images ?? null, chapter.verse);
   });
   manuscript.back.forEach(pushMatter("back"));
-  return docxPackageEntries(script, bodyParts.join(""), "", [], media);
+  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample);
 }
 function docxMedia(script) {
   const images = new Map;
@@ -16685,7 +16734,13 @@ function shunnPaper(name) {
   }
   return paper;
 }
-function docxPackageEntries(script, body, page = "", headers = [], media = null) {
+function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false) {
+  const sampleType = sample ? '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>' : "";
+  const sampleRelationship = sample ? '<Relationship Id="rIdSample" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>' : "";
+  const properties = sample ? [{
+    name: "docProps/custom.xml",
+    content: `<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="StorySkillsSample"><vt:bool>true</vt:bool></property></Properties>`
+  }] : [];
   const headerName = (index) => `header${index + 1}.xml`;
   const headerTypes = headers.map((header, index) => `<Override PartName="/word/${headerName(index)}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>`).join("");
   const headerRelationships = headers.map((header, index) => `<Relationship Id="${docxHeaderId(index)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${headerName(index)}"/>`).join("");
@@ -16702,8 +16757,9 @@ function docxPackageEntries(script, body, page = "", headers = [], media = null)
   const relationshipsNamespace = headers.length === 0 && images.length === 0 ? "" : ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`;
   const drawingNamespace = images.length === 0 ? "" : ` xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"`;
   return [
-    { name: "[Content_Types].xml", content: `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${imageTypes}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${headerTypes}${footnoteType}</Types>` },
-    { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>` },
+    { name: "[Content_Types].xml", content: `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${imageTypes}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${headerTypes}${footnoteType}${sampleType}</Types>` },
+    { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>${sampleRelationship}</Relationships>` },
+    ...properties,
     { name: "word/_rels/document.xml.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${headerRelationships}${imageRelationships}${footnoteRelationship}</Relationships>` },
     { name: "word/styles.xml", content: docxStyles(script, { figure: images.length > 0, footnotes: footnotes.length > 0 }) },
     ...headers.map((header, index) => ({ name: `word/${headerName(index)}`, content: `<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${header.content}</w:hdr>` })),
@@ -16886,7 +16942,7 @@ function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, trace = n
   });
   const paper = shunnPaper(paperName);
   const page = `<w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`;
-  return docxPackageEntries(script, paragraphs.join(""), page, shunnHeaders(script, meta));
+  return docxPackageEntries(script, paragraphs.join(""), page, shunnHeaders(script, meta), null, manuscript.sample);
 }
 function writeShunnMarkdown(outFile, manuscript, meta, writeOptions = {}) {
   const lines = [meta.title];
@@ -22606,34 +22662,46 @@ function compareChapters(previous, current, diff = false) {
   };
 }
 function paragraphEdits(before, after) {
+  let first = 0;
+  while (first < before.length && before[first] === after[first])
+    first++;
+  let end = before.length;
+  let last = after.length;
+  while (end > first && last > first && before[end - 1] === after[last - 1]) {
+    end--;
+    last--;
+  }
   const positions = new Map;
-  for (let i = before.length - 1;i >= 0; i--) {
-    if (!positions.has(before[i]))
-      positions.set(before[i], []);
-    positions.get(before[i]).push(i);
+  for (let i = first;i < end; i++) {
+    const text = before[i];
+    if (!positions.has(text))
+      positions.set(text, []);
+    positions.get(text).push(i);
   }
   const tails = [];
-  after.forEach((text, j) => {
-    const i = positions.get(text)?.pop();
-    if (i === undefined)
-      return;
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = lo + hi >>> 1;
-      if (tails[mid].i < i)
-        lo = mid + 1;
-      else
-        hi = mid;
+  for (let j = first;j < last; j++) {
+    const indexes = nearest(positions.get(after[j]) ?? [], j);
+    for (let k = indexes.length - 1;k >= 0; k--) {
+      const i = indexes[k];
+      let lo = 0;
+      let hi = tails.length;
+      while (lo < hi) {
+        const mid = lo + hi >>> 1;
+        if (tails[mid].i < i)
+          lo = mid + 1;
+        else
+          hi = mid;
+      }
+      if (tails[lo]?.i !== i)
+        tails[lo] = { i, j, previous: tails[lo - 1] };
     }
-    tails[lo] = { i, j, previous: tails[lo - 1] };
-  });
-  const anchors = [{ i: before.length, j: after.length }];
+  }
+  const anchors = [{ i: end, j: last }];
   for (let pair = tails.at(-1);pair; pair = pair.previous)
     anchors.push(pair);
   const edits = [];
-  let i = 0;
-  let j = 0;
+  let i = first;
+  let j = first;
   for (const stop of anchors.reverse()) {
     while (i < stop.i || j < stop.j) {
       const from = i < stop.i ? { paragraph: i + 1, text: before[i++] } : null;
@@ -23592,11 +23660,11 @@ function formatRow(row) {
 // src/config.js
 var SEVERITY_LEVELS = ["error", "warning", "off"];
 var TARGETED_COMMANDS = new Set(["knowledge", "add", "rename", "move", "remove", "split", "merge", "impact"]);
-var TARGETED_FLAGS = { passes: ["start", "done"], progress: ["date"], next: ["date"], submissions: ["date"], translation: ["chapter"], build: ["chapter", "from", "to"] };
-var ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore"], export: ["include-pending"], build: ["include-pending", "anonymous"], list: ["query"], translation: ["record"], check: ["format"] };
+var TARGETED_FLAGS = { passes: ["start", "done", "chapter"], progress: ["date"], next: ["date"], submissions: ["date"], translation: ["chapter"], build: ["chapter", "from", "to"] };
+var ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format"] };
 var LINKED_FLAGS = {
   build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
-  compare: [["ref", "against", "snapshot"]],
+  compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
   similarity: [["against", "snapshot"]]
 };
 var EMPTY_CONFIG = Object.freeze({ defaults: {}, severity: {}, exemptions: [], errors: [] });
@@ -25687,7 +25755,7 @@ function formatPasses(passes, command = "story passes") {
     const mark = entry.status === "stale" ? "[!]" : entry.status === "done" ? "[x]" : entry.status === "in-progress" ? "[~]" : "[ ]";
     const known = DEFAULTS.get(entry.pass);
     const detail = known ? ` - ${known.focus} (${known.checks.join(", ")})` : "";
-    lines.push(`${mark} ${entry.pass}${detail}`);
+    lines.push(`${mark} ${entry.pass}${entry.status === "stale" ? " (stale)" : ""}${detail}`);
   }
   const upcoming = nextPass(passes);
   lines.push("", upcoming === null ? "All passes done." : `Next: ${upcoming.pass}${upcoming.status === "in-progress" ? " (in progress)" : ""}; mark it with ${command} --done ${upcoming.pass}`);
@@ -31904,14 +31972,10 @@ function restoreSnapshot(root, options = {}) {
   const { directory, id } = existingSnapshot(projectRoot, options.name);
   const manifest = listSnapshots(projectRoot).snapshots.find((snapshot) => snapshot.id === id);
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
-  let parses = true;
-  try {
-    if (options.only === undefined)
-      assertProjectParses(scanProject(directory), "rebuild the registries");
-  } catch {
-    parses = false;
-  }
   const restored = { name: manifest?.name ?? id, id };
+  if (options.only !== undefined)
+    restored.only = options.only;
+  let parses = true;
   if (plan.writes.length === 0 && plan.deletes.length === 0) {
     return { restored, safety: null, created: [], updated: [], deleted: [], removedFolders: [], reindexed: false, warnings: [] };
   }
@@ -31930,8 +31994,12 @@ function restoreSnapshot(root, options = {}) {
       done.deleted.push(file.path);
     }
     done.removedFolders = removeEmptiedFolders(projectRoot, plan.folders, warnings);
-    if (options.only !== undefined) {
-      parses = scanProject(projectRoot).fileErrors.length === 0;
+    try {
+      assertProjectParses(scanProject(restored.only ? projectRoot : directory), "rebuild the registries");
+    } catch (error) {
+      parses = false;
+      if (restored.only)
+        restored.reindexError = error.message;
     }
     if (parses) {
       reindexProject(projectRoot);
@@ -31941,7 +32009,7 @@ function restoreSnapshot(root, options = {}) {
     const state = changed === 0 ? "no file was restored" : `the project is part restored (${changed} of ${plan.writes.length + plan.deletes.length} files changed)`;
     const code = exitCodeFor(error);
     throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}
-${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before: story snapshot --restore ${safetyId} puts it back`), {
+${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`), {
       exitCode: code === EXIT_CODES.findings ? EXIT_CODES.refused : code
     });
   }
@@ -32089,20 +32157,25 @@ function restoreSources(projectRoot, name, only) {
 function nextSafetyId(projectRoot, id) {
   return nextSnapshotId(projectRoot, `before-restore-${id}-`);
 }
+function restoreUndo(id, restored, created) {
+  if (restored.only && created)
+    return `remove the recovered file ${restored.only} and run story reindex`;
+  return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}`;
+}
 function formatRestore(result) {
   if (result.safety === null) {
-    return `The project already matches snapshot ${result.restored.id}: nothing to restore
+    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore
 `;
   }
   const lines = [
     `Saved the project as it was in snapshot ${result.safety.id} (${result.safety.dir}/)`,
-    `Restored snapshot ${result.restored.id}: ${result.updated.length} updated, ${result.created.length} created, ${result.deleted.length} deleted (not in the snapshot)${result.removedFolders.length === 0 ? "" : `, ${plural(result.removedFolders.length, "folder")} removed (left empty)`}`,
+    `Restored ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id}: ${result.updated.length} updated, ${result.created.length} created, ${result.deleted.length} deleted (not in the snapshot)${result.removedFolders.length === 0 ? "" : `, ${plural(result.removedFolders.length, "folder")} removed (left empty)`}`,
     ...result.updated.map((file) => `  update  ${file}`),
     ...result.created.map((file) => `  create  ${file}`),
     ...result.deleted.map((file) => `  delete  ${file}`),
     ...result.removedFolders.map((folder) => `  rmdir   ${folder}`),
-    ...result.reindexed ? [] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"],
-    `Undo it: story snapshot --restore ${result.safety.id}`
+    ...result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"],
+    `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length)}`
   ];
   return `${lines.join(`
 `)}
@@ -32110,11 +32183,11 @@ function formatRestore(result) {
 }
 function formatRestorePreview(result) {
   if (result.safety === null) {
-    return `The project already matches snapshot ${result.restored.id}: nothing to restore
+    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore
 `;
   }
   const deleted = result.deleted.length === 0 ? "" : `; it would delete ${result.deleted.length === 1 ? "1 markdown file" : `${result.deleted.length} markdown files`} the snapshot does not have${result.removedFolders.length === 0 ? "" : `, and ${plural(result.removedFolders.length, "folder")} they leave empty`}`;
-  return `Restoring snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}
+  return `Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}
 `;
 }
 function formatSnapshot(result) {
@@ -34766,6 +34839,7 @@ function manuscriptParts(project, action = "build", { includePending = false, wa
     unit: project.unit.name,
     front,
     chapters,
+    sample: Boolean(selection),
     back,
     warnings,
     matterPages,
@@ -34957,22 +35031,14 @@ function sampleChapters(project, all, selection) {
         break;
       continue;
     }
-    const breaks = Array.from(chapter.body.matchAll(/\n[ \t]*\n/g), (match) => match.index);
-    let lo = 0;
-    let hi = breaks.length;
-    while (lo < hi) {
-      const mid = lo + hi >>> 1;
-      if (wordCount(chapter.body.slice(0, breaks[mid])) <= remaining)
-        lo = mid + 1;
-      else
-        hi = mid;
-    }
-    const body = lo ? chapter.body.slice(0, breaks[lo - 1]) : "";
+    const body = samplePrefix(chapter.body, remaining);
     if (wordCount(body))
       sample.push({ ...chapter, body });
     break;
   }
-  if (!sample.some((chapter) => wordCount(chapter.body))) {
+  while (sample.length && !wordCount(sample.at(-1).body))
+    sample.pop();
+  if (!sample.length) {
     throw usageError("--max-words leaves no complete prose paragraph in this sample", "max-words");
   }
   return sample;
@@ -38073,7 +38139,7 @@ function readReturnedFile(file, { cwd, command, root }) {
   try {
     const bytes = readFileBytes(filePath, MAX_NOTES_FILE_BYTES);
     hash = createHash("sha256").update(bytes).digest("hex");
-    review = readReview(bytes);
+    review = readReview(bytes, command === "apply");
   } catch (error) {
     throw error instanceof ArchiveError ? usageError(`Cannot read ${printable(file)}: ${error.message}`) : error;
   }
@@ -38081,9 +38147,16 @@ function readReturnedFile(file, { cwd, command, root }) {
   const shown = printable(relative === "" || relative.startsWith("..") || path45.isAbsolute(relative) ? filePath : portablePath(relative));
   return { review, shown, project, hash };
 }
-function readReview(bytes) {
+function readReview(bytes, applying = false) {
   const entries = zipEntries(bytes);
   const part = (name) => entries.has(name) ? xmlText(bytes, entries.get(name)) : null;
+  if (applying && entries.has("docProps/custom.xml")) {
+    for (const token of xmlTokens(part("docProps/custom.xml"))) {
+      if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name)) {
+        throw new ArchiveError("this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose");
+      }
+    }
+  }
   const document = part(DOCUMENT_PART);
   if (document === null) {
     throw new ArchiveError(`it has no ${DOCUMENT_PART}, so it is not a Word document`);
@@ -41760,7 +41833,7 @@ var COMMANDS = [
       }
       const command = where === "." ? "story passes" : `story passes ${where}`;
       io.stdout.write(formatPasses(result.passes, command + (result.chapter ? ` --chapter ${result.chapter}` : "")));
-      for (const row of result.chapters ?? []) {
+      for (const row of result.chapter ? [] : result.chapters ?? []) {
         io.stdout.write(`${row.id}: ${row.passes.map((entry) => `${entry.pass} ${entry.status}`).join(", ")}
 `);
       }
@@ -42337,12 +42410,13 @@ function runRestore(context, name) {
     }
   }
   const restore = String(parsed.options.restore);
+  const only = parsed.options.only?.replaceAll("\\", "/").replace(/^\.\//, "");
   const projectRoot = context.root();
   const seed = (target) => {
     if (target === projectRoot) {
       return;
     }
-    const plan = planRestore(projectRoot, restore, { only: parsed.options.only });
+    const plan = planRestore(projectRoot, restore, { only });
     const folder = path47.join(projectRoot, SNAPSHOTS_DIR);
     const { directory } = existingSnapshot(projectRoot, restore);
     for (const entry of fs33.readdirSync(folder, { withFileTypes: true })) {
@@ -42361,7 +42435,7 @@ function runRestore(context, name) {
     fs33.cpSync(directory, copy, { recursive: true });
     return plan;
   };
-  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only: parsed.options.only, plan: seed(target) }), formatRestore, formatRestorePreview);
+  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target) }), formatRestore, formatRestorePreview);
 }
 function runWrite({ parsed, io, root, overrides }, command, write, describe, detail = () => "") {
   const projectRoot = root();

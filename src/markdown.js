@@ -1990,3 +1990,43 @@ function leadingHeadingLength(masked) {
   const match = /^(?:[ \t]*\r?\n)*(?:[ \t]{0,3}#(?!#)[ \t]+[^\r\n]*|[ \t]{0,3}\S[^\r\n]*\r?\n[ \t]{0,3}=+[ \t]*)(?:\r?\n|$)/.exec(masked);
   return match ? match[0].length : 0;
 }
+
+// Choose a complete paragraph boundary outside code and HTML blocks.
+// Definitions are separate from the prose budget and may follow the cut.
+export function samplePrefix(body, limit) {
+  const { text, notes } = splitFootnotes(body);
+  const lines = separateSceneBreaks(text).split("\n");
+  const code = fencedLineIndexes(lines);
+  const ends = [];
+  let html = null;
+  let start = 0;
+  for (const [index, line] of lines.entries()) {
+    if (code.has(index)) continue;
+    html ??= htmlBlock(line, index !== start);
+    if (html?.end) {
+      if (html.end.test(line)) html = null;
+      continue;
+    }
+    if (line.trim() !== "") continue;
+    html = null;
+    if (index > start && wordCount(lines.slice(start, index).join("\n"))) ends.push(index);
+    start = index + 1;
+  }
+  // Check the complete prefix, so the cap uses the same count as a book.
+  const prefix = (end) => lines.slice(0, end).join("\n");
+  let lo = 0;
+  let hi = ends.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (wordCount(prefix(ends[mid])) <= limit) lo = mid + 1;
+    else hi = mid;
+  }
+  if (!lo) return "";
+  const kept = prefix(ends[lo - 1]);
+  const used = new Set(footnoteUses(kept).markers.map(({ label }) => footnoteLabel(label)));
+  const definitions = [];
+  for (const [key, note] of notes) {
+    if (used.has(key)) definitions.push(`[^${note.label}]: ${note.text}`);
+  }
+  return [kept, ...definitions].join("\n\n");
+}

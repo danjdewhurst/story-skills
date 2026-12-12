@@ -106,7 +106,7 @@ export function readReturnedFile(file, { cwd, command, root }) {
   try {
     const bytes = readFileBytes(filePath, MAX_NOTES_FILE_BYTES);
     hash = createHash("sha256").update(bytes).digest("hex");
-    review = readReview(bytes);
+    review = readReview(bytes, command === "apply");
   } catch (error) {
     // Only a DocxError says the file is bad; anything else is a bug.
     throw error instanceof DocxError ? usageError(`Cannot read ${printable(file)}: ${error.message}`) : error;
@@ -121,9 +121,16 @@ export function readReturnedFile(file, { cwd, command, root }) {
 // (see documentParagraphs), `comments` maps a comment id to the comment,
 // `quoted` maps a comment id to the text its range covers, as segments, and
 // `styled` says whether any paragraph is a heading by its style.
-export function readReview(bytes) {
+export function readReview(bytes, applying = false) {
   const entries = zipEntries(bytes);
   const part = (name) => (entries.has(name) ? xmlText(bytes, entries.get(name)) : null);
+  if (applying && entries.has("docProps/custom.xml")) {
+    for (const token of xmlTokens(part("docProps/custom.xml"))) {
+      if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name)) {
+        throw new DocxError("this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose");
+      }
+    }
+  }
   const document = part(DOCUMENT_PART);
   if (document === null) {
     throw new DocxError(`it has no ${DOCUMENT_PART}, so it is not a Word document`);
