@@ -610,7 +610,7 @@ describe("CI steps the docs name", () => {
   const ci = readRepo(".github/workflows/ci.yml");
   // The test job's steps, without its comment lines.
   const testJob = ci
-    .slice(ci.indexOf("\n  test:\n"), ci.indexOf("\n  test-os:\n"))
+    .slice(ci.indexOf("\n  test:\n"), ci.indexOf("\n  properties:\n"))
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("#"))
     .join("\n");
@@ -643,15 +643,15 @@ describe("CI steps the docs name", () => {
       expect({ script, after: index > previous }).toEqual({ script, after: true });
       previous = index;
     }
-    for (const name of ["validate-schema", "apply"]) {
-      expect(testJob).toContain(`printf '%s\\n' 1 2 3 4 5 | xargs -P 4 -I@ env STORY_PROPERTY_SEED=@ bun test ./test/${name}-property.test.js`);
+    const properties = workflowJobs(ci).properties;
+    expect(properties).not.toMatch(/^ {4}(?:if|needs):/m);
+    expect(properties).toContain("property: [validate-schema, apply]");
+    expect(properties).toContain("PROPERTY: ${{ matrix.property }}");
+    expect(properties).toContain("for seed in 1 2 3 4 5; do");
+    expect(properties).toContain('STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js"');
+    for (const property of ["validate-schema", "apply"]) {
+      expect(line).toContain(`${property} property test for seeds 1 to 5`);
     }
-    const seeded = testJob.indexOf("test/validate-schema-property.test.js");
-    expect(seeded).toBeGreaterThan(testJob.indexOf("bun run test:coverage"));
-    expect(seeded).toBeLessThan(testJob.indexOf("bun run test:examples"));
-    expect(line).toContain("validate-schema property test for seeds 1 to 5");
-    expect(line.indexOf("validate-schema property test")).toBeGreaterThan(line.indexOf("test:coverage"));
-    expect(line.indexOf("validate-schema property test")).toBeLessThan(line.indexOf("test:examples"));
   });
 });
 
@@ -1611,8 +1611,10 @@ describe("github workflows", () => {
     // CI runs only test:coverage, so it must run every file test does, with
     // the same per-test timeout.
     const { scripts } = JSON.parse(readRepo("package.json"));
-    const [suite] = scripts["test:coverage"].split(" && ");
-    expect(suite.split(" ").filter((arg) => !arg.startsWith("--coverage")).join(" ")).toBe(scripts.test);
+    const [weights, suite] = scripts["test:coverage"].split(" && ");
+    expect(weights).toBe("node scripts/test-shards.js --write-timings coverage/test-timings.json");
+    expect(suite).toContain("--timings=coverage/test-timings.json");
+    expect(suite.split(" ").filter((arg) => !arg.startsWith("--coverage") && !arg.startsWith("--timings=")).join(" ")).toBe(scripts.test);
   });
 
   test("publish reaches npm only behind the gate, the binaries, and the npm environment (#544)", () => {
@@ -2380,8 +2382,8 @@ describe("the packed tarball is smoke-tested (#136)", () => {
       // run when a shard fails or the workflow is cancelled.
       expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
       expect(gate).toContain(`"\${{ needs.${id}.result }}" != "success"`);
-      // test/test-shards.test.js asks bun for four shards.
-      expect(count).toBe(4);
+      // test/test-shards.test.js audits both partitions.
+      expect(count).toBe(os === "macos" ? 2 : 4);
     });
   }
 

@@ -10,8 +10,8 @@
 // repository, follows plugins/story-skills (a symlink to the repo root), and
 // exits ELOOP on Windows.
 //
-// Weights use the slower of the two platforms. A file with no weight still
-// runs. It takes the default, a few seconds, far below the timed files.
+// Coverage uses the same hints to start expensive files first. A file
+// without a measurement still runs with the default weight.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -20,8 +20,10 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 export const DEFAULT_WEIGHT_SECONDS = 2;
 
-// Approximate file times in CI run 48912070637. The doc samples, draft
-// workflow and exit codes have since shed much of their setup work.
+// For each file, sum test durations separately on macOS and Windows and
+// take the larger estimate. Run 48912070637 used serial workers on both
+// platforms. Adjust estimates after fixture changes (draft and exit codes)
+// or when one shard repeatedly finishes much later than the others.
 export const FILE_WEIGHT_SECONDS = {
   "split-merge.test.js": 20.5,
   "apply.test.js": 18.5,
@@ -33,7 +35,7 @@ export const FILE_WEIGHT_SECONDS = {
   "story.test.js": 12.1,
   "validate-schema-property.test.js": 12.1,
   "impact.test.js": 10.9,
-  "doc-samples.test.js": 10,
+  "doc-samples.test.js": 25,
   "undo.test.js": 9.1,
   "rename-remove.test.js": 8.6,
   "issue-worktree.test.js": 8.1,

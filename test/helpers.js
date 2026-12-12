@@ -127,6 +127,35 @@ export function whileWriting(target, save) {
   });
 }
 
+// Keep real writes, fsyncs and renames, but avoid a disk flush for every
+// fixture change. Respect explicit temp settings and small or noexec mounts:
+// several tests run scripts from their scratch directories.
+export function canUseSharedMemory({
+  env = process.env, platform = process.platform, root = "/dev/shm",
+  stat = fs.statfsSync, spawn = spawnSync
+} = {}) {
+  if (platform !== "linux" || env.TMPDIR || env.TMP || env.TEMP) {
+    return false;
+  }
+  let dir;
+  try {
+    const { bavail, bsize } = stat(root);
+    if (bavail * bsize < 512 * 1024 * 1024) {
+      return false;
+    }
+    dir = fs.mkdtempSync(path.join(root, "story-probe-"));
+    const script = path.join(dir, "probe");
+    fs.writeFileSync(script, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    return spawn(script).status === 0;
+  } catch {
+    return false;
+  } finally {
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
 // Removes every temp dir made so far. test/setup.js runs it after each test,
 // so repeated runs do not fill the disk.
 export function removeTempDirs() {
@@ -141,7 +170,7 @@ export function makeTempDir(prefix = "story-skills-") {
   return dir;
 }
 
-// Declare at file scope. Build a costly fixture only on first use, then
+// Declare at file scope. Build a fixture synchronously on first use, then
 // copy it for each caller. Only the template outlives an individual test.
 export function reusableFixture(prefix, build) {
   let template;
@@ -163,7 +192,7 @@ export function reusableFixture(prefix, build) {
       }
     }
     const copy = makeTempDir(prefix);
-    fs.cpSync(template, copy, { recursive: true });
+    fs.cpSync(template, copy, { recursive: true, verbatimSymlinks: true });
     return { copy, value };
   };
 }
@@ -379,7 +408,7 @@ export function startTimer() {
       return { wall, work: wall };
     }
     const { user, system } = process.threadCpuUsage(cpu);
-    return { wall, work: (user + system) / 1000 || wall };
+    return { wall, work: (user + system) / 1000 };
   };
 }
 
@@ -417,6 +446,7 @@ export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}
   });
   const longTime = fastestTime(() => run(long));
   expect(longTime.work).toBeLessThan(8 * shortTime.work + 25);
+  expect(longTime.wall).toBeLessThan(12 * shortTime.wall + 100);
   expect(longTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
 
@@ -457,19 +487,32 @@ export function expectLinearGrowth(run, make, size, { limit = 2000 } = {}) {
 // The larger run must also take less than `limit` milliseconds, as a backstop
 // for a run that never ends.
 export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS } = {}) {
-  let fixed = Infinity;
-  let small = Infinity;
-  let large = Infinity;
-  let wall = Infinity;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    fixed = Math.min(fixed, timeRun(0).work);
-    small = Math.min(small, timeRun(size / 4).work);
-    const sample = timeRun(size);
-    large = Math.min(large, sample.work);
-    wall = Math.min(wall, sample.wall);
+  const sizes = [0, size / 4, size];
+  const best = sizes.map(() => ({ wall: Infinity, work: Infinity }));
+  const [fixed, small, large] = best;
+  // Preserve a separate check for blocked work (I/O, subprocesses).
+  // Confirm a slow batch once before failing on scheduler noise.
+  for (let batch = 0; batch < 2; batch += 1) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (const [index, count] of sizes.entries()) {
+        const sample = timeRun(count);
+        if (!Number.isFinite(sample?.work) || !Number.isFinite(sample?.wall)) {
+          throw new TypeError("timeRun must return a startTimer() sample with numeric work and wall times");
+        }
+        best[index].work = Math.min(best[index].work, sample.work);
+        best[index].wall = Math.min(best[index].wall, sample.wall);
+      }
+    }
+    const workLimit = 8 * Math.max(small.work - fixed.work, 0) + 25;
+    const wallLimit = 14 * Math.max(small.wall - fixed.wall, 0) + 100;
+    if (batch === 0 && (large.work - fixed.work >= workLimit || large.wall - fixed.wall >= wallLimit)) {
+      continue;
+    }
+    expect(large.wall).toBeLessThan(limit);
+    expect(large.work - fixed.work).toBeLessThan(workLimit);
+    expect(large.wall - fixed.wall).toBeLessThan(wallLimit);
+    break;
   }
-  expect(wall).toBeLessThan(limit);
-  expect(large - fixed).toBeLessThan(8 * Math.max(small - fixed, 0) + 25);
 }
 
 // Asserts that `run` takes about as long on `input` as on `control`, an
@@ -481,6 +524,7 @@ export function expectComparableTime(run, input, control) {
   const controlTime = fastestTime(() => run(control));
   const inputTime = fastestTime(() => run(input));
   expect(inputTime.work).toBeLessThan(4 * controlTime.work + 25);
+  expect(inputTime.wall).toBeLessThan(8 * controlTime.wall + 100);
   expect(inputTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
 

@@ -1,37 +1,23 @@
-import { afterEach } from "bun:test";
+import { afterAll, afterEach, beforeAll } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
-import { gitEnv, removeTempDirs } from "./helpers.js";
+import { canUseSharedMemory, gitEnv, removeTempDirs } from "./helpers.js";
 
-// Keep real writes, fsyncs and renames, but avoid a disk flush for every
-// fixture change. Respect explicit temp settings and small or noexec mounts:
-// several tests run scripts from their scratch directories.
-function useSharedMemory() {
-  const root = "/dev/shm";
-  let dir;
-  try {
-    const { bavail, bsize } = fs.statfsSync(root);
-    if (bavail * bsize < 512 * 1024 * 1024) {
-      return;
+// Bun runs these preload hooks once per file. Group even a killed
+// worker's leftovers under a private directory labelled with its PID.
+if (canUseSharedMemory()) {
+  let scratch;
+  beforeAll(() => {
+    scratch = fs.mkdtempSync(`/dev/shm/story-tests-${process.pid}-`);
+    process.env.TMPDIR = scratch;
+  });
+  afterAll(() => {
+    if (scratch) {
+      delete process.env.TMPDIR;
+      fs.rmSync(scratch, { recursive: true, force: true });
+      scratch = undefined;
     }
-    dir = fs.mkdtempSync(path.join(root, "story-probe-"));
-    const script = path.join(dir, "probe");
-    fs.writeFileSync(script, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
-    if (spawnSync(script).status === 0) {
-      process.env.TMPDIR = root;
-    }
-  } catch {
-    // The OS temp directory works without shared memory.
-  } finally {
-    if (dir) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
-}
-
-if (process.platform === "linux" && !process.env.TMPDIR && !process.env.TMP && !process.env.TEMP) {
-  useSharedMemory();
+  });
 }
 
 // Preloaded by bunfig.toml, so this hook runs after every test in every file.
@@ -61,3 +47,19 @@ const [, major, minor] = /(\d+)\.(\d+)/.exec(gitVersion) ?? [];
 if (major !== undefined && Number(major) * 1000 + Number(minor) < 2032) {
   throw new Error(`The tests need git 2.32 or later, which reads GIT_CONFIG_GLOBAL and GIT_CONFIG_COUNT; this is ${gitVersion.trim()}.`);
 }
+
+// Files share a worker in an unpredictable order. Report leaked settings
+// in the file that changed them, without printing their values.
+function testSettings() {
+  return new Map(Object.keys(process.env).filter((key) => /^(STORY|GIT)_/i.test(key)).map((key) => [key, process.env[key]]));
+}
+
+const initialSettings = testSettings();
+afterAll(() => {
+  const current = testSettings();
+  for (const key of new Set([...initialSettings.keys(), ...current.keys()])) {
+    if (initialSettings.get(key) !== current.get(key)) {
+      throw new Error(`Test file did not restore ${key}`);
+    }
+  }
+});

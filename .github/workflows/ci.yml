@@ -52,23 +52,45 @@ jobs:
       - name: Run tests with coverage and fallback checks
         run: bun run test:coverage
 
-      # The suite runs one seed; a few more catch validate and the schema
-      # drifting apart on values that seed never draws.
-      - name: Check validate and the schema agree on more seeds
-        run: |
-          printf '%s\n' 1 2 3 4 5 | xargs -P 4 -I@ env STORY_PROPERTY_SEED=@ bun test ./test/validate-schema-property.test.js
-
-      # The same for story apply: more random books and edits look further
-      # for one that loses, repeats, or misplaces a writer's prose.
-      - name: Check story apply keeps its invariants on more seeds
-        run: |
-          printf '%s\n' 1 2 3 4 5 | xargs -P 4 -I@ env STORY_PROPERTY_SEED=@ bun test ./test/apply-property.test.js
-
       - name: Validate examples
         run: bun run test:examples
 
       - name: Check bundled fallback under Node
         run: node skills/story-maintenance/scripts/story.js --help
+
+  # Keep each seed's output together and run both properties alongside
+  # coverage. Each job fails at the first bad seed for that property.
+  properties:
+    name: Property ${{ matrix.property }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        property: [validate-schema, apply]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Check five additional seeds
+        env:
+          PROPERTY: ${{ matrix.property }}
+        run: |
+          for seed in 1 2 3 4 5; do
+            echo "::group::$PROPERTY STORY_PROPERTY_SEED=$seed"
+            STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js"
+            echo "::endgroup::"
+          done
 
   # The print contents test renders a book with WeasyPrint and reads it back
   # with pdftotext. The test skips without both, so this job installs them and
@@ -154,7 +176,7 @@ jobs:
           JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1
         run: bun test --timeout 60000 ./test/epubcheck.test.js
 
-  # Use the same four-way partition and required check names on both OSes.
+  # Two test shards leave room for both macOS binary jobs.
   test-os:
     name: Tests macos-latest (${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: macos-latest
@@ -162,8 +184,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-        shards: [4]
+        shard: [1, 2]
+        shards: [2]
     defaults:
       run:
         shell: bash
