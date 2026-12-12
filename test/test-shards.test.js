@@ -137,7 +137,8 @@ describe("test shards", () => {
     expect(auditAssignment(files, shards)).toEqual([]);
     const loads = shards.map((shard) => shard.reduce((sum, file) => sum + (FILE_WEIGHT_SECONDS[file] ?? DEFAULT_WEIGHT_SECONDS), 0));
     const total = loads.reduce((sum, load) => sum + load, 0);
-    expect(Math.max(...loads)).toBeLessThan(total / count * 1.6);
+    // Cap the heaviest shard at 62.5% of a two-way split or 40% of four.
+    expect(Math.max(...loads)).toBeLessThan(total * (count === 2 ? 0.625 : 0.4));
   });
 
   test("the CLI writes timings for every test file", () => {

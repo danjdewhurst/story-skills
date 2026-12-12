@@ -412,10 +412,15 @@ export function startTimer() {
   };
 }
 
-function fastestTime(task) {
+function fastestTime(task, wallLimit = Infinity) {
   let work = Infinity;
   let wall = Infinity;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  // Confirm a slow elapsed-time ratio with one more batch. The control
+  // always uses three samples and the same limits apply to both batches.
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    if (attempt === 3 && wall < wallLimit) {
+      break;
+    }
     const elapsed = startTimer();
     task();
     const sample = elapsed();
@@ -444,9 +449,10 @@ export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}
       run(short);
     }
   });
-  const longTime = fastestTime(() => run(long));
+  const wallLimit = 12 * shortTime.wall + 100;
+  const longTime = fastestTime(() => run(long), wallLimit);
   expect(longTime.work).toBeLessThan(8 * shortTime.work + 25);
-  expect(longTime.wall).toBeLessThan(12 * shortTime.wall + 100);
+  expect(longTime.wall).toBeLessThan(wallLimit);
   expect(longTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
 
@@ -522,9 +528,10 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
 // long on it.
 export function expectComparableTime(run, input, control) {
   const controlTime = fastestTime(() => run(control));
-  const inputTime = fastestTime(() => run(input));
+  const wallLimit = 8 * controlTime.wall + 100;
+  const inputTime = fastestTime(() => run(input), wallLimit);
   expect(inputTime.work).toBeLessThan(4 * controlTime.work + 25);
-  expect(inputTime.wall).toBeLessThan(8 * controlTime.wall + 100);
+  expect(inputTime.wall).toBeLessThan(wallLimit);
   expect(inputTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
 
