@@ -2,7 +2,7 @@ import { frontmatterEnd, lineKey, lineRange, range, textLines, tokenColumns } fr
 
 // Where in its file a finding points, for an editor to underline. Findings
 // name a file, not a position, so the place is read from the message: the
-// line a parse error gives, else the first thing the message names that the
+// first line a finding gives, else the first thing the message names that the
 // file holds, in the message's order. An id, path, or date (a word with a
 // `-`, `/`, `.`, or a digit beside letters) is where it is written, in the
 // frontmatter before the body; a plain word counts only as a frontmatter
@@ -11,7 +11,9 @@ import { frontmatterEnd, lineKey, lineRange, range, textLines, tokenColumns } fr
 // rest of the message names inside it. With none of these, the finding is
 // about the file and points at its first line.
 
-const LINE_NUMBER = /\(line (\d+)\)/;
+// A parse error names one line. A repeated image, footnote or scene break
+// can name several, sometimes ending in ", and N more".
+const LINE_NUMBERS = /\(lines? (\d+)(?:, \d+)*(?:, and \d+ more)?\)/;
 // A path may open with `./` or `../` and hold backslashes, as the link a
 // link-backslash error names does (`..\characters\sera.md`). The opening
 // `./` run is read only where a token can start, so a long run of `./` with
@@ -32,7 +34,7 @@ const COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
 export function findingRange(text, finding) {
   const lines = textLines(text);
   const message = findingMessage(finding);
-  const line = LINE_NUMBER.exec(message);
+  const line = LINE_NUMBERS.exec(message);
   if (line !== null) {
     return lineRange(lines, Number(line[1]) - 1);
   }
@@ -55,6 +57,13 @@ export function findingRange(text, finding) {
     }
   }
   return lineRange(lines, 0);
+}
+
+// A moved line must not make the same finding look new in a merge request.
+// A repeated footnote definition names the first definition separately.
+export function withoutLineNumbers(finding) {
+  const message = finding.message.replace(LINE_NUMBERS, "(line)");
+  return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;
 }
 
 // `word` without the `.`, `/`, `\`, and `-` it ends with, trimmed by hand:

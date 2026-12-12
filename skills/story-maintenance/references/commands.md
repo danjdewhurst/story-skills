@@ -8,6 +8,8 @@ story reindex .
 story wordcount . --write
 story check .
 story check . --strict
+story check . --format github
+story check . --format gitlab
 story validate .
 story links .
 story continuity .

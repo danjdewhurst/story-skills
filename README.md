@@ -261,7 +261,7 @@ Some files appear only when needed: `matter/` for front and back matter, `resear
 
 [Set up the workflows](docs/automation.md) and [check manuscript privacy](docs/automation.md#keeping-the-manuscript-private) before you publish. GitHub Pages sites are public by default.
 
-On GitLab, [copy one CI file](docs/automation.md#gitlab-ci) to check merge requests and pushes to your default branch. The Pages review copy is opt-in.
+On GitLab, [copy one CI file](docs/automation.md#gitlab-ci) to check merge requests and pushes to your default branch. Use [`story check --format gitlab`](docs/automation.md#gitlab-code-quality) for a Code Quality report. The Pages review copy is opt-in.
 
 ## Prefer an app?
 

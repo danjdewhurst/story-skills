@@ -283,7 +283,7 @@ Defaults apply with `--json` too, and to `prose -` and `voices -` inside a proje
 
 The CLI prints results to stdout and diagnostics to stderr.
 
-- `validate`, `links`, `continuity`, `check`, and `mentions` with no entity write everything to **stderr**: a summary line, then one line per `error:`, `warning:`, and `dismissed:` finding. Nothing goes to stdout, except the workflow commands of [`check --format github`](#check). A `warning:` line ends with the warning's [code](#finding-codes) in brackets, as does an `error:` line for a warning `severity` promoted.
+- `validate`, `links`, `continuity`, `check`, and `mentions` with no entity write everything to **stderr**: a summary line, then one line per `error:`, `warning:`, and `dismissed:` finding. Only [`check --format github` and `check --format gitlab`](#check) also produce CI output on stdout. A `warning:` line ends with the warning's [code](#finding-codes) in brackets, as does an `error:` line for a warning `severity` promoted.
 - `compare`, `notes`, `apply <file.docx>`, `similarity`, `progress`, `submissions`, `timeline`, `prose`, `pacing`, `clues`, `voices`, `names`, `mentions <kind> <id>`, `series`, and `translation` write their report to stdout, then the same summary and finding lines to stderr.
 - `diagram` writes the Mermaid source (or, with `--out`, a confirmation) to stdout, `grid` the plot grid, and `list` one line per match, with a `3 of 12 chapters matched` count on stderr. If the project has a file that fails to parse, they write the summary and error lines to stderr instead.
 - All other commands write a short confirmation or report to stdout, except `lsp`, which writes only protocol messages there for the editor.
@@ -937,7 +937,7 @@ The linking rules are in [Core concepts](concepts.md#links-and-backlinks) and th
 ### check
 
 ```text
-story check [path] [--strict] [--format text|github] [--json]
+story check [path] [--strict] [--format text|github|gitlab] [--json]
 ```
 
 Runs [`validate`](#validate), [`links`](#links), and [`continuity`](#continuity) over one scan of the project and exits once, with the same [exit codes](#output-streams-and-exit-codes): `1` when any of them reports an error. Each check alone misses problems the others catch: `validate` passes a chapter with `pov: nobody-here`, which only `links` reports.
@@ -948,6 +948,7 @@ Each finding is reported once. A file that fails to parse, which every check rep
 |---|---|
 | `--strict` | Fail on warnings too: every warning is reported as an error and the run exits 1. Dismissed findings stay dismissed. |
 | `--format github` | Also print each error and warning to stdout as a GitHub Actions workflow command (`::error file=…,line=…::…`), so GitHub shows it on its file and line, and, when `GITHUB_STEP_SUMMARY` is set, add a table of the findings to the run's summary page. The text report and the exit code do not change. `--format text`, the default, prints only the text report. `cli-defaults` cannot set it. See [Annotations in GitHub Actions](automation.md#annotations-in-github-actions). |
+| `--format gitlab` | Print a [GitLab Code Quality report](automation.md#gitlab-code-quality) on stdout. The JSON array lists each error and warning with its file, line, rule and fingerprint. The text report and exit code stay the same. `--json` takes precedence. |
 
 Using [`examples/the-unraveled-thread`](../examples/the-unraveled-thread/), whose only findings come from `continuity`:
 
@@ -4182,7 +4183,7 @@ Every option the CLI accepts, in the order `story --help` lists them. "Repeatabl
 | `--restore` | `<name>` | `snapshot` | Puts the snapshot back over the project instead of taking one, after saving the project as `before-restore-<id>-<n>`; deletes markdown files the snapshot lacks, and the folders that leaves empty |
 | `--path` | `<path>` | Every command except `init`, `import`, and `lsp` | Project root |
 | `--out` | `<file>` | `export`, `build`, `synopsis`, `diagram` | Relative to the project root; a folder for `build --format codex` and `--format post` |
-| `--format` | `<name>` | `build`, `check`, `grid` | For `build`: `markdown`, `md`, `epub`, `docx`, `shunn`, `html`, `print`, `narration`, `metadata`, `fountain`, `twee`, `ink`, `ics`, `codex`, `post`. For `check`: `text` (default), `github`. For `grid`: `markdown` (default), `csv` |
+| `--format` | `<name>` | `build`, `check`, `grid` | For `build`: `markdown`, `md`, `epub`, `docx`, `shunn`, `html`, `print`, `narration`, `metadata`, `fountain`, `twee`, `ink`, `ics`, `codex`, `post`. For `check`: `text` (default), `github`, `gitlab`. For `grid`: `markdown` (default), `csv` |
 | `--trim` | `<size>` | `build` | Only with `--format print`: `5x8`, `5.25x8`, `5.5x8.5` (default), `6x9`, `a5` |
 | `--paper` | `<letter\|a4>` | `build` | Only with `--format shunn --pdf` or `--format docx --shunn`: `letter` (default) or `a4` |
 | `--stamp` | `<label>` | `build` | Only with `--format html`: a build label printed in the review copy |
@@ -4294,5 +4295,5 @@ The file is generated from `src/` with `bun run build:fallback`, and CI fails if
 - [Import, export, and builds](manuscripts.md): `import`, `export`, `build` (every format), and `synopsis` in depth
 - [Writing workflows](writing-workflows.md): where each command fits in drafting and revision
 - [Skills](skills.md): the skills that run these commands for you
-- [Automation and CI](automation.md): running checks in GitHub Actions
+- [Automation and CI](automation.md) covers checks in GitHub Actions and GitLab CI
 - [Documentation index](README.md): every page, by audience and task

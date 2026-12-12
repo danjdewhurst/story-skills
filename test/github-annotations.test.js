@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { err, warn } from "../src/findings.js";
-import { checkFormat, githubAnnotations, githubSummary, reportGithub, SUMMARY_CELL_LIMIT, SUMMARY_ROW_LIMIT } from "../src/github.js";
+import { checkFormat, githubAnnotations, githubSummary, reportGithub, SUMMARY_CELL_LIMIT, SUMMARY_ROW_LIMIT } from "../src/check-formats.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { createStoryProject } from "../src/story.js";
 import { makeTempDir, memoryIo } from "./helpers.js";
@@ -92,9 +92,9 @@ describe("story check --format github", () => {
     const { code, err: stderr, out } = invoke(thread, ["check", "--format", "sarif"]);
     expect(code).toBe(2);
     expect(out).toBe("");
-    expect(stderr).toContain("Unknown check format: sarif (use text or github)");
+    expect(stderr).toContain("Unknown check format: sarif (use text or github or gitlab)");
     expect(checkFormat(undefined)).toBe("text");
-    expect(() => checkFormat("csv")).toThrow("Unknown check format: csv (use text or github)");
+    expect(() => checkFormat("csv")).toThrow("Unknown check format: csv (use text or github or gitlab)");
   });
 
   test("only check takes --format github", () => {

@@ -128,7 +128,7 @@ exit=1
 
 By default, output is plain text with stable line prefixes, so you can filter it with standard tools. For a machine-readable result, see [JSON output](#json-output).
 
-- `validate`, `links`, `continuity`, `check`, and `mentions` with no entity write only to **stderr**: one summary line, then one line per finding, prefixed `error:`, `warning:`, or `dismissed:`. Nothing goes to stdout, except the workflow commands of `check --format github` (see [Annotations in GitHub Actions](#annotations-in-github-actions)).
+- `validate`, `links`, `continuity`, `check`, and `mentions` with no entity write only to **stderr**: one summary line, then one line per finding, prefixed `error:`, `warning:`, or `dismissed:`. The exceptions on stdout are [GitHub Actions annotations](#annotations-in-github-actions) with `check --format github` and a [GitLab Code Quality report](#gitlab-code-quality) with `check --format gitlab`.
 - `compare`, `notes`, `apply <file.docx>`, `similarity`, `progress`, `submissions`, `timeline`, `prose`, `pacing`, `clues`, `voices`, `names`, `mentions <kind> <id>`, `series`, and `translation` write their report to stdout and the same summary and finding lines to stderr.
 - Every other command writes its report or confirmation to stdout.
 - A command that cannot run, for example because of an unknown option or a missing argument, prints one error line to stderr and exits 2. An unknown command also prints the full help text after the error.
@@ -301,6 +301,34 @@ Copy [`templates/gitlab/.gitlab-ci.yml`](../templates/gitlab/.gitlab-ci.yml) to 
 3. To block a merge on failure, enable [Pipelines must succeed](https://docs.gitlab.com/user/project/merge_requests/auto_merge/#require-a-successful-pipeline-for-merge) in the project's merge checks.
 
 The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
+
+### GitLab Code Quality
+
+To see new findings on merge requests, use a Story Skills release that lists `gitlab` in `story help check` (after 0.27.0). In `story-checks`, keep `extends`, `stage` and `rules`. Replace its `script` block with the following two keys.
+
+```yaml
+  script:
+    - mkdir story-reports
+    - |
+      status=0
+      story check "$STORY_DIR" --format gitlab > story-reports/output || status=$?
+      if [ -s story-reports/output ]; then
+        mv story-reports/output story-reports/quality.json
+      fi
+      if [ "$status" -ne 0 ]; then exit "$status"; fi
+    - story report "$STORY_DIR" --actionable
+  artifacts:
+    reports:
+      codequality: story-reports/quality.json
+```
+
+Reserve `story-reports` for the job. GitLab [uploads the report](https://docs.gitlab.com/ci/yaml/artifacts_reports/#artifactsreportscodequality) even when findings fail the check. The script keeps the exit code and only names a file `quality.json` if the CLI wrote a report. Run this job on the target branch too. [GitLab Code Quality](https://docs.gitlab.com/ci/testing/code_quality/) compares reports from both branches to show which findings appeared or disappeared.
+
+`--format gitlab` prints a JSON array on stdout. Errors become `major` findings and warnings become `minor`. With `--strict`, warnings become `major` too. The report omits dismissed findings and prints `[]` when none remain. The log on stderr and the exit code stay the same. If the check cannot run, the log explains why and there is no report. Leave off `--json`, which selects the Story Skills result object instead.
+
+Paths start at `CI_PROJECT_DIR` or, locally, the current folder. If the book is outside that folder, paths start at the book. Each finding points to the line the editor highlights. If a message lists several lines, the report points to the first. A project-wide finding or an unreadable file points to line 1 of the book's `story.md` and keeps the full message.
+
+GitLab uses a fingerprint to identify a finding across commits. It depends on the book's path, file, rule and message. Repeated occurrences count separately. Moving a paragraph down a line or promoting a warning with `--strict` keeps the same fingerprint.
 
 ### Review copies on GitLab Pages
 
