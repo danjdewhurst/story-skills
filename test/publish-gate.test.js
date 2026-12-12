@@ -280,7 +280,7 @@ describe("waiting for CI", () => {
   test("gives up when no run appears, or when CI does not finish in time", async () => {
     const missing = stubGitHub([[]]);
     await expect(waitForCi(missing.deps, SHA)).rejects.toThrow(
-      `no CI run on main for ${SHA} after 10 minutes. CI runs only for the last commit of each push to main, which bun run release makes the release commit.`
+      `no CI run on main for ${SHA} after 10 minutes. CI runs only for the last commit of each push to main. Check the release PR merge SHA.`
     );
     expect(missing.minutes()).toBe(CI_WAIT.missingMs / 60_000);
     const slow = stubGitHub([[ciRun(1, "in_progress")]]);

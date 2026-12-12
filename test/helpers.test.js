@@ -131,7 +131,7 @@ describe("git for tests (#561)", () => {
       }
     }
     // Calls known to start git, so a scan that matches nothing fails.
-    expect(found).toEqual(expect.arrayContaining(["helpers.js", "release.test.js"]));
+    expect(found).toEqual(expect.arrayContaining(["helpers.js", "issue-worktree.test.js"]));
   });
 });
 

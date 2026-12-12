@@ -34,18 +34,6 @@ export function isAbsentNpmVersion(error) {
   return /\bE404\b/.test(stderr);
 }
 
-// --atomic makes the remote accept both refs or neither, so a rejected main
-// push (someone pushed during the checks) can never leave a published tag
-// pointing at a commit that is not on main. Full ref names keep a local
-// branch named like the tag from being pushed in its place.
-export function releasePushArgs(tag) {
-  return ["push", "--atomic", "origin", ...pushTargets(tag).map((ref) => `${ref}:${ref}`)];
-}
-
-function pushTargets(tag) {
-  return [`refs/heads/${RELEASE_BRANCH}`, `refs/tags/${tag}`];
-}
-
 function githubReleaseArgs(tag) {
   return ["release", "create", tag, "--title", tag, "--generate-notes", "--verify-tag"];
 }
@@ -53,20 +41,26 @@ function githubReleaseArgs(tag) {
 // Semver forbids leading zeros: npm would publish 0.11.01 as 0.11.1 while the
 // tag, manifests, and `story --version` kept 0.11.01.
 const PLAIN_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-export const USAGE = "Usage: bun run release <patch|minor|major|MAJOR.MINOR.PATCH> [--dry-run]";
+export const USAGE = "Usage: bun run release <patch|minor|major|MAJOR.MINOR.PATCH> [--dry-run] or bun run release --finish MAJOR.MINOR.PATCH [--dry-run]";
 
-// Exactly one bump and at most --dry-run. Anything else is refused before any
+// Require an explicit version for --finish. Anything else is refused before any
 // check runs, so a mistyped `--dryrun` can never fall through to a real
 // release (bump, tag, push, npm publish).
 export function parseReleaseArgs(argv) {
   const flags = argv.filter((arg) => arg.startsWith("-"));
   const positionals = argv.filter((arg) => !arg.startsWith("-"));
-  const unknown = flags.filter((arg) => arg !== "--dry-run");
+  const unknown = flags.filter((arg) => arg !== "--dry-run" && arg !== "--finish");
   if (unknown.length > 0) {
     throw new Error(`Unknown option ${unknown.join(" ")}. ${USAGE}`);
   }
   if (positionals.length !== 1) {
     throw new Error(`${positionals.length === 0 ? "Missing" : "Expected one"} version bump${positionals.length > 1 ? `, got ${positionals.join(" ")}` : ""}. ${USAGE}`);
+  }
+  if (flags.includes("--finish")) {
+    if (!PLAIN_VERSION.test(positionals[0]) || flags.filter((flag) => flag === "--finish").length !== 1) {
+      throw new Error(USAGE);
+    }
+    return { finish: positionals[0], dryRun: flags.includes("--dry-run") };
   }
   return { bump: positionals[0], dryRun: flags.includes("--dry-run") };
 }
@@ -205,7 +199,7 @@ function remoteSha(deps, ref) {
   return line ? line.split("\t")[0] : null;
 }
 
-function preflight(deps, nextVersion, tag, name, dryRun) {
+function syncedMain(deps, dryRun) {
   if (git(deps, "rev-parse", "--abbrev-ref", "HEAD") !== RELEASE_BRANCH) {
     fail(`releases are cut from ${RELEASE_BRANCH}.`);
   }
@@ -215,8 +209,13 @@ function preflight(deps, nextVersion, tag, name, dryRun) {
   const originHead = originMain(deps, dryRun);
   const head = git(deps, "rev-parse", "HEAD");
   if (head !== originHead) {
-    fail(`local ${RELEASE_BRANCH} does not match origin/${RELEASE_BRANCH}. Pull or push first.`);
+    fail(`local ${RELEASE_BRANCH} does not match origin/${RELEASE_BRANCH}. Update local main first.`);
   }
+  return head;
+}
+
+function preflight(deps, nextVersion, tag, name, dryRun, branch) {
+  const head = syncedMain(deps, dryRun);
   const changelogProblem = changelogProblemFor(fs.readFileSync(path.join(deps.root, CHANGELOG_FILE), "utf8"), nextVersion);
   if (changelogProblem) {
     fail(changelogProblem);
@@ -226,6 +225,20 @@ function preflight(deps, nextVersion, tag, name, dryRun) {
   if (tagTaken) {
     fail(`tag ${tag} already exists.`);
   }
+  if (remoteSha(deps, `refs/heads/${branch}`) || git(deps, "branch", "--list", branch)) {
+    fail(`${branch} already exists. Inspect that branch and its PR before continuing.`);
+  }
+  checkAvailability(deps, tag, name, nextVersion);
+
+  for (const script of PREFLIGHT) {
+    deps.log(`\n> bun run ${script}`);
+    runBun(deps, ["run", script], { inherit: true });
+  }
+  deps.log(`\nPreflight passed for ${nextVersion}.`);
+  return head;
+}
+
+function checkAvailability(deps, tag, name, nextVersion) {
   try {
     deps.run("gh", ["auth", "status"]);
   } catch {
@@ -246,13 +259,6 @@ function preflight(deps, nextVersion, tag, name, dryRun) {
     fail(`GitHub release ${tag} already exists.`);
   }
   checkNpm(deps, name, nextVersion);
-
-  for (const script of PREFLIGHT) {
-    deps.log(`\n> bun run ${script}`);
-    runBun(deps, ["run", script], { inherit: true });
-  }
-  deps.log(`\nPreflight passed for ${nextVersion}.`);
-  return head;
 }
 
 // The two ways the changelog rewrite can refuse, checked before any slow
@@ -338,15 +344,24 @@ function writeVersions(deps, currentVersion, nextVersion, written) {
 export async function runRelease(argv, overrides = {}) {
   const deps = releaseDeps(overrides);
   let bump;
+  let finish;
   let dryRun;
   try {
-    ({ bump, dryRun } = parseReleaseArgs(argv));
+    ({ bump, finish, dryRun } = parseReleaseArgs(argv));
   } catch (error) {
     deps.error(error.message);
     return 1;
   }
   try {
-    await release(deps, bump, dryRun);
+    if (finish) {
+      try {
+        finishRelease(deps, finish, dryRun);
+      } catch (error) {
+        fail(reason(error));
+      }
+    } else {
+      await release(deps, bump, dryRun);
+    }
   } catch (error) {
     if (!(error instanceof ReleaseAbort)) {
       throw error;
@@ -374,15 +389,23 @@ async function release(deps, bump, dryRun) {
   const tag = `v${nextVersion}`;
   deps.log(`Releasing ${packageJson.version} -> ${nextVersion} (${tag})`);
 
-  const head = preflight(deps, nextVersion, tag, packageJson.name, dryRun);
+  const branch = `release/${tag}`;
+  const ref = `refs/heads/${branch}`;
+  const head = preflight(deps, nextVersion, tag, packageJson.name, dryRun, branch);
   if (dryRun) {
-    deps.log(`Dry run: would bump ${[...VERSION_FILES, VERSION_MODULE].join(", ")}, the STORY_VERSION templates, and the version examples in README.md and docs/, move the ${CHANGELOG_FILE} Unreleased entries under ${nextVersion}, rebuild the fallback, commit, tag ${tag}, push, and create the GitHub release. The tag push publishes ${packageJson.name}@${nextVersion} to npm from GitHub Actions.`);
+    deps.log(`Dry run: would bump ${[...VERSION_FILES, VERSION_MODULE].join(", ")}, the STORY_VERSION templates, and the version examples in README.md and docs/, move the ${CHANGELOG_FILE} Unreleased entries under ${nextVersion}, rebuild the fallback, commit on ${branch}, push only that branch and open a PR into main. After merge and main CI, run bun run release --finish ${nextVersion}.`);
     return;
+  }
+
+  // Preflight can take minutes. Do not include unrelated changes in the PR.
+  if (git(deps, "rev-parse", "HEAD") !== head || git(deps, "rev-parse", "--abbrev-ref", "HEAD") !== RELEASE_BRANCH ||
+      git(deps, "status", "--porcelain")) {
+    fail("The checkout changed during preflight. Inspect git status and retry from clean main.");
   }
 
   // Until the push everything is local. `local` records what the release has
   // done so far, so a failure undoes exactly that and nothing else.
-  const local = { head, written: [], commit: null, tag: null };
+  const local = { head, written: [], commit: null, branch: null };
   // A signal is noticed between the steps and undone like any other failure.
   // A command the terminal interrupts fails on its own and is undone the same way.
   const interrupts = [];
@@ -399,14 +422,13 @@ async function release(deps, bump, dryRun) {
   try {
     writeVersions(deps, packageJson.version, nextVersion, local.written);
     await stopIfInterrupted();
+    git(deps, "switch", "-c", branch, head);
+    local.branch = branch;
     git(deps, "add", ...local.written);
     git(deps, "commit", "-m", `chore: release ${nextVersion}`);
     local.commit = git(deps, "rev-parse", "HEAD");
     await stopIfInterrupted();
-    git(deps, "tag", "-a", tag, "-m", tag);
-    local.tag = tag;
-    await stopIfInterrupted();
-    checkPushTargets(deps, tag);
+    checkPushTarget(deps, ref);
     await stopIfInterrupted();
   } catch (error) {
     rollBack(deps, local, `the release failed before anything was pushed: ${reason(error)}`);
@@ -415,36 +437,97 @@ async function release(deps, bump, dryRun) {
       process.off(signal, listener);
     }
   }
-  pushRelease(deps, local, nextVersion);
-  deps.log(`Pushed ${RELEASE_BRANCH} and ${tag}`);
+  const title = `chore: release ${nextVersion}`;
+  const instructions = `After the required checks pass, merge this PR. Once CI passes on main, update local main and run bun run release --finish ${nextVersion}.`;
+  try {
+    pushRef(deps, ref, local.commit);
+  } catch (error) {
+    fail(`${reason(error)}\nKept ${branch} at ${local.commit}. Check git ls-remote origin ${ref}. If absent, push only ${branch}, then open its PR into main. Never overwrite a different SHA.`);
+  }
+  try {
+    const url = deps.run("gh", ["pr", "create", "--base", RELEASE_BRANCH, "--head", branch, "--title", title, "--body", instructions]);
+    deps.log(`Opened ${url.trim()}`);
+  } catch (error) {
+    fail(`Pushed ${branch}. Check for an existing PR before retrying gh pr create --base main --head ${branch} --fill. ${reason(error)}`);
+  }
+  deps.log(instructions);
+}
 
-  // The tag is on origin now, and tag rules stop anyone moving or deleting
-  // it, so from here a failure is finished by hand, never rolled back.
+// A squash or rebase can change the SHA. A later main push can change HEAD.
+// Use the merged PR's result and verify the version transition on main itself.
+function finishRelease(deps, nextVersion, dryRun) {
+  const tag = `v${nextVersion}`;
+  const branch = `release/${tag}`;
+  const head = syncedMain(deps, dryRun);
+  const manifest = (sha) => JSON.parse(git(deps, "show", `${sha}:package.json`));
+  const packageJson = manifest(head);
+  if (packageJson.version !== nextVersion) fail(`main is not at version ${nextVersion}.`);
+  const prs = JSON.parse(deps.run("gh", ["pr", "list", "--state", "merged", "--base", RELEASE_BRANCH,
+    "--head", branch, "--json", "mergeCommit,isCrossRepository"]));
+  const sha = prs[0]?.mergeCommit?.oid;
+  if (prs.length !== 1 || prs[0].isCrossRepository !== false || !/^[0-9a-f]{40}$/.test(sha)) {
+    fail(`Expected one merged ${branch} PR into main from this repository.`);
+  }
+  if (!git(deps, "rev-list", "--first-parent", `${sha}^1..${head}`).split("\n").includes(sha)) {
+    fail(`${sha} is not on the first-parent history of main.`);
+  }
+  if (manifest(sha).version !== nextVersion || manifest(`${sha}^1`).version === nextVersion) {
+    fail(`${sha} did not introduce ${nextVersion} on main.`);
+  }
+  const runs = JSON.parse(deps.run("gh", ["run", "list", "--workflow", "ci.yml", "--branch", RELEASE_BRANCH,
+    "--event", "push", "--commit", sha, "--json", "headSha,status,conclusion"]));
+  if (!runs.some((run) => run.headSha === sha && run.status === "completed" && run.conclusion === "success")) {
+    fail(`CI has not passed on main for ${sha}. Retry bun run release --finish ${nextVersion} after it passes.`);
+  }
+  checkAvailability(deps, tag, packageJson.name, nextVersion);
+  const ref = `refs/tags/${tag}`;
+  checkPushTarget(deps, ref);
+  const remote = remoteSha(deps, ref);
+  const local = git(deps, "tag", "--list", tag);
+  if (local && (git(deps, "cat-file", "-t", ref) !== "tag" || git(deps, "rev-parse", `${ref}^{commit}`) !== sha)) {
+    fail(`Local ${tag} is not an annotated tag for ${sha}. Inspect it before continuing.`);
+  }
+  if (remote && (!local || git(deps, "rev-parse", ref) !== remote)) {
+    fail(`Origin has a different ${tag}. Fetch and inspect the tags before continuing.`);
+  }
+  if (dryRun) {
+    deps.log(`Dry run: would ${remote ? "reuse" : "push"} ${tag} at ${sha} and create the GitHub release.`);
+    return;
+  }
+  if (!remote) {
+    if (!local) git(deps, "tag", "-a", tag, "-m", tag, sha);
+    try {
+      pushRef(deps, ref, git(deps, "rev-parse", ref));
+    } catch (error) {
+      fail(`${reason(error)}\nLeave ${tag} in place. Check origin and retry bun run release --finish ${nextVersion} as a repository admin.`);
+    }
+  }
+  deps.log(`Verified ${tag} on origin at ${sha}.`);
+
+  // A retry can reuse the confirmed tag if GitHub release creation failed.
   let releaseUrl;
   try {
     releaseUrl = deps.run("gh", githubReleaseArgs(tag)).trim();
   } catch (error) {
     fail(
-      `${RELEASE_BRANCH} and ${tag} are on origin, but \`gh release create\` failed: ${reason(error)}\n` +
-        `Do not run the release again, and leave ${tag} where it is. The Publish workflow runs for ${tag} anyway: once CI and the binaries pass, its release-assets job waits five minutes for the GitHub release, and npm publishes only after that job passes.\n` +
-        `Create the release now: gh ${githubReleaseArgs(tag).join(" ")}\n` +
+      `${tag} is on origin, but \`gh release create\` failed: ${reason(error)}\n` +
+        `Leave the tag in place. Check gh release view ${tag}. If absent, retry bun run release --finish ${nextVersion} or run gh ${githubReleaseArgs(tag).join(" ")}.\n` +
         "If release-assets has already failed, re-run the failed jobs of that Publish run: `gh run list --workflow publish.yml` lists the runs, then `gh run rerun <run-id> --failed`."
     );
   }
   deps.log(`Created GitHub release: ${releaseUrl}`);
 
-  deps.log(`The Publish workflow publishes ${packageJson.name}@${nextVersion} to npm once CI passes on ${RELEASE_BRANCH} for the release commit: https://github.com/danjdewhurst/story-skills/actions/workflows/publish.yml`);
+  deps.log(`The Publish workflow publishes ${packageJson.name}@${nextVersion} to npm after the CI, binary and release asset checks pass: https://github.com/danjdewhurst/story-skills/actions/workflows/publish.yml`);
 }
 
-// The git commands that undo what the release did locally: delete its tag,
-// move main back from its commit (only if main still points at that commit),
-// and restore the files it wrote. Other files and branches are never touched.
+// Only remove a branch this invocation created, at the expected SHA.
 function undoSteps(local) {
-  return [
-    ...(local.tag ? [["tag", "-d", local.tag]] : []),
-    ...(local.commit ? [["update-ref", `refs/heads/${RELEASE_BRANCH}`, local.head, local.commit]] : []),
-    ...(local.written.length > 0 ? [["checkout", local.head, "--", ...local.written]] : [])
-  ];
+  const steps = [];
+  if (!local.commit && local.written.length) steps.push(["checkout", local.head, "--", ...local.written]);
+  if (local.branch) {
+    steps.push(["switch", RELEASE_BRANCH], ["update-ref", "-d", `refs/heads/${local.branch}`, local.commit ?? local.head]);
+  }
+  return steps;
 }
 
 function byHand(steps) {
@@ -452,7 +535,7 @@ function byHand(steps) {
 }
 
 // Undoes a release that never reached origin, after checking that HEAD is
-// still main at the commit the release left it on. The checks after the
+// still on the branch at the commit the release left it on. The checks after the
 // preflight take minutes, and if anything moved HEAD meanwhile (a checkout,
 // a commit), the rollback changes nothing and prints the steps instead.
 function rollBack(deps, local, problem) {
@@ -469,10 +552,11 @@ function rollBack(deps, local, problem) {
   } catch {
     // A detached HEAD, or a git that fails here, counts as moved.
   }
-  if (branch !== `refs/heads/${RELEASE_BRANCH}` || at !== expected) {
+  const expectedBranch = local.branch ?? RELEASE_BRANCH;
+  if (branch !== `refs/heads/${expectedBranch}` || at !== expected) {
     fail(
-      `${problem}\nNothing was rolled back: HEAD is no longer ${RELEASE_BRANCH} at ${expected}, so something else changed the repository while the release ran. ` +
-        `Check \`git status\` and \`git log\`, then, with ${RELEASE_BRANCH} checked out, undo the release by hand with ${byHand(steps)}.`
+      `${problem}\nNothing was rolled back: HEAD is no longer ${expectedBranch} at ${expected}, so something else changed the repository while the release ran. ` +
+        `Check \`git status\` and \`git log\`, then, with ${expectedBranch} checked out, undo the release by hand with ${byHand(steps)}.`
     );
   }
   let done = 0;
@@ -485,7 +569,7 @@ function rollBack(deps, local, problem) {
     fail(`${problem}\nThe rollback failed too: ${reason(error)}\nFinish it by hand with ${byHand(steps.slice(done))}, then run the release again.`);
   }
   fail(
-    `${problem}\nRolled back: ${RELEASE_BRANCH} is at ${local.head} again${local.tag ? `, the local ${local.tag} tag is deleted,` : ""} and the files the release wrote are restored. Fix the problem, then run the release again.`
+    `${problem}\nRolled back: ${RELEASE_BRANCH} is at ${local.head} again and the files the release wrote are restored. Fix the problem, then run the release again.`
   );
 }
 
@@ -495,81 +579,30 @@ function rollBack(deps, local, problem) {
 // refs/remotes/<target>/HEAD on origin would take the push in place of the
 // real ref. ls-remote lists every ref that ends in a target, so refuse while
 // it lists anything else.
-function checkPushTargets(deps, tag) {
-  const targets = pushTargets(tag);
-  const decoys = git(deps, "ls-remote", "origin", ...targets, ...targets.map((ref) => `${ref}/HEAD`))
+function checkPushTarget(deps, target) {
+  const decoys = git(deps, "ls-remote", "origin", target, `${target}/HEAD`)
     .split("\n")
     .map((line) => line.split("\t")[1])
-    .filter((ref) => ref && !ref.endsWith("^{}") && !targets.includes(ref));
-  if (decoys.length > 0) {
-    fail(`origin has ${decoys.join(" and ")}, which \`git push\` would update in place of ${targets.join(" or ")}. Ask a repository admin to delete it.`);
-  }
+    .filter((ref) => ref && !ref.endsWith("^{}") && ref !== target);
+  if (decoys.length) fail(`Origin has ${decoys.join(" and ")} in the way of ${target}.`);
 }
 
-// The object origin's refs/tags/<tag> names, or null when origin has none.
-function remoteTag(deps, tag) {
-  const ref = `refs/tags/${tag}`;
-  const line = git(deps, "ls-remote", "--tags", "origin", ref)
-    .split("\n")
-    .find((entry) => entry.split("\t")[1] === ref);
-  return line ? line.split("\t")[0] : null;
-}
-
-const PUSH_CHECKS = 3;
-const PUSH_CHECK_DELAY_MS = 5000;
-
-// --atomic means origin takes both refs or neither, so a refused push leaves
-// nothing there and is rolled back. A dropped connection can hide a push that
-// landed, or one the server is still applying, so ask origin for the tag a
-// few times before undoing anything.
-function pushRelease(deps, local, version) {
-  const tag = local.tag;
-  const ref = `refs/tags/${tag}`;
-  let pushError;
+// Pin the source object and disable implicit tag pushes. A lost reply may
+// hide a successful push. Never undo a ref after a push was attempted.
+function pushRef(deps, ref, oid) {
+  let problem = "";
   try {
-    git(deps, ...releasePushArgs(tag));
-    return;
+    git(deps, "push", "--no-follow-tags", "origin", `${oid}:${ref}`);
   } catch (error) {
-    pushError = error;
+    problem = reason(error);
   }
-  let mine;
-  let theirs = null;
-  try {
-    mine = git(deps, "rev-parse", ref);
-    for (let check = 1; check <= PUSH_CHECKS && theirs === null; check += 1) {
-      if (check > 1) {
-        deps.sleep(PUSH_CHECK_DELAY_MS);
-      }
-      theirs = remoteTag(deps, tag);
-    }
-  } catch (error) {
-    fail(
-      `\`git push\` failed: ${reason(pushError)}\nCould not check whether the push reached origin: ${reason(error)}\n` +
-        `Run \`git ls-remote --tags origin ${ref}\` and compare the SHA it prints with \`git rev-parse ${ref}\`. ` +
-        `If origin lists no ${tag}, the push did not land: undo the release with ${byHand(undoSteps(local))}, then run it again. ` +
-        `If the SHAs match, the push landed: create the GitHub release with \`gh ${githubReleaseArgs(tag).join(" ")}\`. ` +
-        `If they differ, another release of ${version} reached origin first: undo this one the same way, then fetch ${RELEASE_BRANCH} and the tags and check that release.`
-    );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) deps.sleep(5000);
+    const actual = remoteSha(deps, ref);
+    if (actual === oid) return;
+    if (actual) fail(`Origin has ${actual} for ${ref}, expected ${oid}.`);
   }
-  if (theirs === mine) {
-    deps.log(`\`git push\` reported an error, but origin has ${tag}, so the push landed: ${reason(pushError)}`);
-    return;
-  }
-  if (theirs !== null) {
-    rollBack(
-      deps,
-      local,
-      `origin already has a different ${tag} (${theirs}; this run made ${mine}), so another release of ${version} reached origin first, and the atomic push changed nothing there: ${reason(pushError)}\n` +
-        `Fetch ${RELEASE_BRANCH} and the tags, and check that release before you release again.`
-    );
-  }
-  rollBack(
-    deps,
-    local,
-    `\`git push\` failed and origin does not have ${tag}, so the atomic push probably did not land: ${reason(pushError)}\n` +
-      `If origin/${RELEASE_BRANCH} has moved on, pull it first. Only a repository admin can push a v* tag. ` +
-      `If \`git ls-remote --tags origin ${ref}\` lists ${tag} later after all, the push landed: pull ${RELEASE_BRANCH}, then create the GitHub release with \`gh ${githubReleaseArgs(tag).join(" ")}\`.`
-  );
+  fail(`Could not confirm the push of ${ref}. ${problem}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

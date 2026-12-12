@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { git, gitEnv, makeTempDir } from "./helpers.js";
+import { makeTempDir } from "./helpers.js";
 import { spawnSync } from "node:child_process";
 import { bumpDocVersions, staleDocVersions } from "../scripts/doc-versions.js";
-import { bumpVersion, isAbsentGitHubRelease, isAbsentNpmVersion, parseReleaseArgs, releasePushArgs, replaceVersion, updateVersionFiles } from "../scripts/release.js";
+import { bumpVersion, isAbsentGitHubRelease, isAbsentNpmVersion, parseReleaseArgs, replaceVersion, updateVersionFiles } from "../scripts/release.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
@@ -94,31 +94,6 @@ describe("release script", () => {
       expect(target.startsWith("./")).toBe(false);
       expect(fs.existsSync(path.resolve(import.meta.dir, "..", target))).toBe(true);
     }
-  });
-
-  test("pushes main and the tag atomically, by their full names", () => {
-    expect(releasePushArgs("v1.2.3")).toEqual(["push", "--atomic", "origin", "refs/heads/main:refs/heads/main", "refs/tags/v1.2.3:refs/tags/v1.2.3"]);
-  });
-
-  test("a rejected main push leaves no tag on the remote", () => {
-    const dir = makeTempDir("story-release-push-");
-    const remote = path.join(dir, "remote.git");
-    git(dir, "init", "--bare", "--initial-branch=main", remote);
-    const seed = path.join(dir, "seed");
-    git(dir, "clone", remote, seed);
-    git(seed, "checkout", "-B", "main");
-    git(seed, "commit", "--allow-empty", "-m", "initial");
-    git(seed, "push", "origin", "main");
-    const releaser = path.join(dir, "releaser");
-    git(dir, "clone", remote, releaser);
-    // Someone else advances origin/main while the release checks run.
-    git(seed, "commit", "--allow-empty", "-m", "concurrent");
-    git(seed, "push", "origin", "main");
-    git(releaser, "commit", "--allow-empty", "-m", "chore: release 1.2.3");
-    git(releaser, "tag", "-a", "v1.2.3", "-m", "v1.2.3");
-    const push = spawnSync("git", releasePushArgs("v1.2.3"), { cwd: releaser, encoding: "utf8", env: gitEnv() });
-    expect(push.status).not.toBe(0);
-    expect(git(remote, "tag", "--list")).toBe("");
   });
 
   test("bumpDocVersions rewrites only examples that name the current release", () => {

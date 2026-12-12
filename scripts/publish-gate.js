@@ -245,7 +245,7 @@ export async function waitForCi(deps, sha, options = {}) {
     if (verdict.state === "missing" && waited >= missingMs) {
       fail(
         `no CI run on ${RELEASE_BRANCH} for ${sha} after ${Math.round(waited / 60_000)} minutes. ` +
-          `CI runs only for the last commit of each push to ${RELEASE_BRANCH}, which bun run release makes the release commit.`
+          `CI runs only for the last commit of each push to ${RELEASE_BRANCH}. Check the release PR merge SHA.`
       );
     }
     if (waited >= timeoutMs) {
