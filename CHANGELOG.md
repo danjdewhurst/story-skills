@@ -11,7 +11,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 ### Added
 
 - Run story checks on GitLab merge requests and optionally publish a review copy to GitLab Pages. [#892](https://github.com/danjdewhurst/story-skills/issues/892)
-  - Copy [the template](templates/gitlab/.gitlab-ci.yml) to `.gitlab-ci.yml`. Only the checks run until you enable publication.
+  - Copy [the template](templates/gitlab/.gitlab-ci.yml) to `.gitlab-ci.yml`. Only the checks run until you enable publication. `story doctor` reports a version mismatch between the template and your local CLI.
 - Ask your agent to check revised prose against the story bible and related passages, with quotations and suggested fixes.
   - `story continuity --json` lists review targets and related chapters. The optional `prose-continuity` chapter pass records progress. Use `--expect-hash` to reject edits since review.
 - Track revision passes per chapter and see when a completed review is stale.
@@ -23,6 +23,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- `story doctor` now ignores version ranges and pins inside multiline CI scripts when it checks for outdated workflow versions.
 - All 25 skills use shorter instructions and point to detailed references at the step that needs them. [#927](https://github.com/danjdewhurst/story-skills/pull/927)
   - The combined `SKILL.md` token count fell by about 59% with `o200k_base`. This includes the unchanged skill descriptions and excludes optional references and the bundled CLI.
   - When the brief limits invention, the skills check details against the supplied text. They also distinguish research leads from evidence, check every path at a rejoin and preserve unknown dates across books.

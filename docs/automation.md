@@ -715,7 +715,7 @@ Templates from 0.21.0 and earlier pinned a git tag with `STORY_REF: "v0.20.0"` a
 
 ### Getting reminders
 
-`story doctor` reads the workflows in the project's `.github/workflows/`, and in the git repository root above it when the project lives in a subdirectory. It adds a low-priority action for each `STORY_VERSION` older or newer than the CLI you are running, and for each legacy `STORY_REF`, naming the file, the line, and what to change, where `<old>` and `<new>` are the pinned release and `<cli>` the one you are running:
+`story doctor` reads `.gitlab-ci.yml` and the workflows in `.github/workflows/` in both the story project and the git repository root above it. For GitLab it checks only a `STORY_VERSION` line directly under `variables:`, as in the template. It does not follow `include` or resolve variables from GitLab settings. It adds a low-priority action for each `STORY_VERSION` older or newer than the CLI you are running, and for each legacy `STORY_REF`, naming the file, the line, and what to change, where `<old>` and `<new>` are the pinned release and `<cli>` the one you are running:
 
 ```text
 - [P3] Update workflow CLI version: .github/workflows/story-checks.yml:30 installs story-skills <old>, older than this CLI (<cli>); after story check passes locally, change the line to STORY_VERSION: "<cli>".
@@ -741,9 +741,9 @@ A newer pin means CI runs checks your CLI does not have yet, so the note asks yo
 
 Versions compare in semver order: `1.0.0-rc.1` is older than `1.0.0` and newer than `0.9.0`, and build metadata such as `+ci.7` does not count. A `STORY_VERSION` that is not one exact release gets no version note, since `doctor` cannot tell which release CI installs. That covers `latest`, a range like `^0.22.0`, `0.22`, a number with a leading zero or too large to compare exactly, and a prerelease or build label over 64 characters.
 
-A legacy `STORY_REF` that names a release newer than the CLI keeps that release, prerelease included, in the suggested line, and one that names a branch or commit gets a `STORY_PACKAGE` line instead. The note repeats the ref only when it is at most 100 letters, digits, and `_./@+-`, and says `<ref>` otherwise. A non-empty, uncommented `STORY_PACKAGE` silences the `STORY_VERSION` notes in its own `env` block and in the jobs and steps inside its owner, since their install step does not use that pin. So one at the top of the file covers the whole workflow, one in a job covers that job, and one in a step covers that step. An empty `STORY_PACKAGE: ""` does not count, as the templates' `${STORY_PACKAGE:-...}` treats it as unset. When there is a workflow note, the `Project is mechanically healthy` action is left out.
+In GitHub Actions, a legacy `STORY_REF` that names a release newer than the CLI keeps that release, prerelease included, in the suggested line, and one that names a branch or commit gets a `STORY_PACKAGE` line instead. The note repeats the ref only when it is at most 100 letters, digits, and `_./@+-`, and says `<ref>` otherwise. A non-empty, uncommented `STORY_PACKAGE` silences the `STORY_VERSION` notes in its own `env` block and in the jobs and steps inside its owner, since their install step does not use that pin. So one at the top of the file covers the whole workflow, one in a job covers that job, and one in a step covers that step. An empty `STORY_PACKAGE: ""` does not count, as the templates' `${STORY_PACKAGE:-...}` treats it as unset. When there is a workflow note, the `Project is mechanically healthy` action is left out.
 
-It reads only the `STORY_VERSION:` and `STORY_REF:` lines, ignores commented-out ones, and says nothing when there is no workflows folder. A workflow file that is a symlink, a FIFO, or larger than 5 MiB is skipped without being read. `story next` and `story report` leave it out. Keeping your local CLI current and running `story doctor` now and then is enough to notice a stale pin.
+`doctor` ignores comments and multiline script blocks. On GitLab it reads a pin in an anchored block such as `variables: &defaults`, without expanding aliases. It skips absent workflows, symlinks, FIFOs and files larger than 5 MiB. `story next` and `story report` leave these reminders out.
 
 To get a pull request instead, [Renovate](https://docs.renovatebot.com/) can bump `STORY_VERSION` with a regex manager that reads the line as an npm version. Add this to `renovate.json` in your story repository:
 
@@ -754,7 +754,7 @@ To get a pull request instead, [Renovate](https://docs.renovatebot.com/) can bum
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/", "/^\\.gitlab-ci\\.yml$/"],
       "matchStrings": ["STORY_VERSION:\\s*\"(?<currentValue>[^\"]+)\""],
       "depNameTemplate": "story-skills",
       "datasourceTemplate": "npm"
@@ -763,7 +763,7 @@ To get a pull request instead, [Renovate](https://docs.renovatebot.com/) can bum
 }
 ```
 
-Renovate then opens a pull request that changes the pin, and `story-checks.yml` runs on it with the new release, so you see what it reports before merging. Read the changelog before you merge it. This tests the new release only while `STORY_PACKAGE` is commented out: a workflow with `STORY_PACKAGE` set keeps installing that package, so the pull request changes a pin nothing uses. Comment out or remove `STORY_PACKAGE` once the fix it tracked is released.
+Renovate then opens a pull request or merge request that changes the pin, so you see what the new release reports before you merge. Read the changelog before you merge it. This tests the new release only while `STORY_PACKAGE` is commented out: a workflow with `STORY_PACKAGE` set keeps installing that package, so the pull request changes a pin nothing uses. Comment out or remove `STORY_PACKAGE` once the fix it tracked is released.
 
 ## Checking before each commit
 
