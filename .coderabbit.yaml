@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  high_level_summary: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    # CI verifies this generated bundle against src/ byte for byte.
+    - "!skills/story-maintenance/scripts/story.js"
