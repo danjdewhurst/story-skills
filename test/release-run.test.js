@@ -755,7 +755,11 @@ process.exitCode = await runRelease(["patch"], {
 async function releaseSignalled(repo, signal, pausedAt) {
   const script = path.join(makeTempDir("story-release-child-"), "release-child.mjs");
   fs.writeFileSync(script, RELEASE_CHILD);
-  const child = spawn(process.execPath, [script, repo.root, pausedAt], { stdio: ["ignore", "pipe", "pipe"] });
+  // The child has no afterEach hook to remove its temporary git config.
+  const child = spawn(process.execPath, [script, repo.root, pausedAt], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, TMPDIR: path.dirname(script) }
+  });
   let stdout = "";
   let stderr = "";
   let sent = false;

@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { LIST_KINDS, parseWhere, queryFindings } from "../src/list.js";
 import { createStoryProject, scanProject, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowthFresh, makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const storySchema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
@@ -425,9 +425,9 @@ describe("story list reads a filter in linear time", () => {
     // queries take about four times as long as 125.
     expectLinearGrowthFresh((count) => {
       const project = scannedWith(count);
-      const start = performance.now();
+      const stop = startTimer();
       queryFindings(project);
-      return performance.now() - start;
+      return stop();
     }, 500);
   });
 });

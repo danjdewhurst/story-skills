@@ -56,17 +56,13 @@ jobs:
       # drifting apart on values that seed never draws.
       - name: Check validate and the schema agree on more seeds
         run: |
-          for seed in 1 2 3 4 5; do
-            STORY_PROPERTY_SEED=$seed bun test test/validate-schema-property.test.js || exit 1
-          done
+          printf '%s\n' 1 2 3 4 5 | xargs -P 4 -I@ env STORY_PROPERTY_SEED=@ bun test ./test/validate-schema-property.test.js
 
       # The same for story apply: more random books and edits look further
       # for one that loses, repeats, or misplaces a writer's prose.
       - name: Check story apply keeps its invariants on more seeds
         run: |
-          for seed in 1 2 3 4 5; do
-            STORY_PROPERTY_SEED=$seed bun test test/apply-property.test.js || exit 1
-          done
+          printf '%s\n' 1 2 3 4 5 | xargs -P 4 -I@ env STORY_PROPERTY_SEED=@ bun test ./test/apply-property.test.js
 
       - name: Validate examples
         run: bun run test:examples
@@ -152,22 +148,22 @@ jobs:
           java -jar "$EPUBCHECK_JAR" --version
 
       - name: Check the EPUB builds with EPUBCheck
+        # Each book starts a short-lived JVM. Avoid expensive optimization
+        # tiers that only pay off for a long-lived process.
+        env:
+          JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1
         run: bun test --timeout 60000 ./test/epubcheck.test.js
 
-  # The full suite on macOS, so path separators, line endings, and
-  # file-system differences are caught before a release. Windows is
-  # test-windows: the same suite there is dominated by NTFS and Defender, so
-  # it runs in parallel shards instead of one long job.
+  # Use the same four-way partition and required check names on both OSes.
   test-os:
-    name: Tests ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    # macOS usually finishes in a few minutes. The timeout stays at the
-    # previous shared job's limit, well above a slow run.
-    timeout-minutes: 45
+    name: Tests macos-latest (${{ matrix.shard }}/${{ matrix.shards }})
+    runs-on: macos-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        shard: [1, 2, 3, 4]
+        shards: [4]
     defaults:
       run:
         shell: bash
@@ -185,15 +181,33 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # `bun run test` gives every test 60s rather than Bun's 5s default, since
-      # file-system calls are several times slower on these runners.
       - name: Run tests
-        run: bun run test
+        run: |
+          set -euo pipefail
+          shard="${{ matrix.shard }}"
+          shards="${{ matrix.shards }}"
+          timings="${RUNNER_TEMP}/macos-timings.json"
+          node scripts/test-shards.js --write-timings "$timings"
+          bun run test -- --shard="${shard}/${shards}" --timings="$timings"
 
-      # Pack, install, and run the tarball here too, as the node job does.
       - name: Install and run the packed tarball
+        if: matrix.shard == 1
         timeout-minutes: 10
         run: bun run check:package
+
+  test-os-done:
+    name: Tests macos-latest
+    needs: test-os
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every macOS shard
+        run: |
+          if [ "${{ needs.test-os.result }}" != "success" ]; then
+            echo "::error::macOS test shards finished with ${{ needs.test-os.result }}."
+            exit 1
+          fi
 
   # Every test/*.test.js file runs on exactly one shard. `bun test --shard`
   # builds the lists when the job starts, and scripts/test-shards.js writes the

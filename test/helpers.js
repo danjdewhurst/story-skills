@@ -1,4 +1,4 @@
-import { expect, spyOn } from "bun:test";
+import { afterAll, expect, spyOn } from "bun:test";
 import { Buffer } from "node:buffer";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -139,6 +139,33 @@ export function makeTempDir(prefix = "story-skills-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
+}
+
+// Declare at file scope. Build a costly fixture only on first use, then
+// copy it for each caller. Only the template outlives an individual test.
+export function reusableFixture(prefix, build) {
+  let template;
+  let value;
+  afterAll(() => {
+    if (template) {
+      fs.rmSync(template, { recursive: true, force: true });
+    }
+  });
+  return () => {
+    if (!template) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+      try {
+        value = build(dir);
+        template = dir;
+      } catch (error) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        throw error;
+      }
+    }
+    const copy = makeTempDir(prefix);
+    fs.cpSync(template, copy, { recursive: true });
+    return { copy, value };
+  };
 }
 
 // Windows' node and npm, for driving the default runners of
@@ -340,16 +367,33 @@ export function treeDiff(before, after) {
   return changes.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-// The fastest of a few runs of `task`, in milliseconds, so one stall on a
-// busy runner does not decide a timing test.
+// Compare synchronous work on the test thread, excluding time another
+// worker gets the CPU. Keep elapsed time for every absolute limit. Windows
+// CPU accounting is too coarse for these short samples.
+export function startTimer() {
+  const cpu = process.platform === "win32" ? null : process.threadCpuUsage();
+  const start = performance.now();
+  return () => {
+    const wall = performance.now() - start;
+    if (!cpu || wall < 1) {
+      return { wall, work: wall };
+    }
+    const { user, system } = process.threadCpuUsage(cpu);
+    return { wall, work: (user + system) / 1000 || wall };
+  };
+}
+
 function fastestTime(task) {
-  let best = Infinity;
+  let work = Infinity;
+  let wall = Infinity;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const started = performance.now();
+    const elapsed = startTimer();
     task();
-    best = Math.min(best, performance.now() - started);
+    const sample = elapsed();
+    work = Math.min(work, sample.work);
+    wall = Math.min(wall, sample.wall);
   }
-  return best;
+  return { work, wall };
 }
 
 // Asserts that `run` takes about linear time in the length of its input,
@@ -372,8 +416,8 @@ export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}
     }
   });
   const longTime = fastestTime(() => run(long));
-  expect(longTime).toBeLessThan(8 * shortTime + 25);
-  expect(longTime).toBeLessThan(HANG_LIMIT_MS);
+  expect(longTime.work).toBeLessThan(8 * shortTime.work + 25);
+  expect(longTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
 
 // Asserts that `run` takes about linear time in the size of its input when
@@ -389,29 +433,21 @@ export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}
 // both inputs and only a limit shows it. Returns what `run` gave on the
 // larger input.
 export function expectLinearGrowth(run, make, size, { limit = 2000 } = {}) {
-  const inputs = [make(0), make(size / 4), make(size)];
-  const best = [Infinity, Infinity, Infinity];
+  const inputs = new Map([0, size / 4, size].map((count) => [count, make(count)]));
   let result;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    inputs.forEach((input, index) => {
-      const started = performance.now();
-      const value = run(input);
-      best[index] = Math.min(best[index], performance.now() - started);
-      if (index === 2) {
-        result = value;
-      }
-    });
-  }
-  const [fixed, small, large] = best;
-  expect(large).toBeLessThan(limit);
-  expect(large - fixed).toBeLessThan(8 * Math.max(small - fixed, 0) + 25);
+  expectLinearGrowthFresh((count) => {
+    const input = inputs.get(count);
+    const elapsed = startTimer();
+    result = run(input);
+    return elapsed();
+  }, size, { limit });
   return result;
 }
 
 // Asserts that an operation takes about linear time in its size, for work
 // that changes its input, so each run needs a fresh one. `timeRun(size)`
-// builds the input of that size, times one run on it, and returns the time in
-// milliseconds; building the input must stay outside the timing. As in
+// builds the input of that size, times one run on it, and returns the sample from
+// startTimer(). Build the input before the timer starts. As in
 // expectLinearGrowth, `timeRun(0)` gives the fixed cost, such as making a
 // project. The fixed cost and the runs on size / 4 and on size are each the
 // fastest of three taken in turn, and the fixed cost is taken away from the
@@ -424,12 +460,15 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
   let fixed = Infinity;
   let small = Infinity;
   let large = Infinity;
+  let wall = Infinity;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    fixed = Math.min(fixed, timeRun(0));
-    small = Math.min(small, timeRun(size / 4));
-    large = Math.min(large, timeRun(size));
+    fixed = Math.min(fixed, timeRun(0).work);
+    small = Math.min(small, timeRun(size / 4).work);
+    const sample = timeRun(size);
+    large = Math.min(large, sample.work);
+    wall = Math.min(wall, sample.wall);
   }
-  expect(large).toBeLessThan(limit);
+  expect(wall).toBeLessThan(limit);
   expect(large - fixed).toBeLessThan(8 * Math.max(small - fixed, 0) + 25);
 }
 
@@ -441,8 +480,8 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
 export function expectComparableTime(run, input, control) {
   const controlTime = fastestTime(() => run(control));
   const inputTime = fastestTime(() => run(input));
-  expect(inputTime).toBeLessThan(4 * controlTime + 25);
-  expect(inputTime).toBeLessThan(HANG_LIMIT_MS);
+  expect(inputTime.work).toBeLessThan(4 * controlTime.work + 25);
+  expect(inputTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
 
 // About n characters of backtick runs of every length from 1 up, each

@@ -24,7 +24,7 @@ import {
   validateProjectOf
 } from "../src/story.js";
 import { CLUE_STATUSES, PROMISE_STATUSES, QUESTION_STATUSES } from "../src/scan.js";
-import { expectLinearGrowthFresh, makeTempDir, readArchiveText, SYMLINKS_SUPPORTED, writeMarkdown, messages, whileWriting } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveText, SYMLINKS_SUPPORTED, writeMarkdown, messages, whileWriting } from "./helpers.js";
 
 function addStoryEntities(root) {
   writeMarkdown(path.join(root, "characters", "sera-voss.md"), `
@@ -2460,9 +2460,9 @@ describe("registry text kept by reindex", () => {
       const root = createStoryProject({ cwd: makeTempDir(), title: "Long Lines", force: false }).root;
       const lines = [`##${" ".repeat(n)}\r`, `## a${" ".repeat(n)}\u2028`, `|${"-".repeat(2 * n)}x`, `| a |\n|${"-".repeat(2 * n)}x`, `## ${"#".repeat(2 * n)}x`, `## a${" #".repeat(n)}x`];
       registry(root, "characters/_index.md", (text) => `${text}\n${lines.join("\n\n")}\n`);
-      const started = performance.now();
+      const stop = startTimer();
       reindexProject(root);
-      return performance.now() - started;
+      return stop();
     };
     expectLinearGrowthFresh(timeReindex, 100000, { limit: 2000 });
   });

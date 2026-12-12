@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning } from "./helpers.js";
+import { SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectLinearGrowthFresh } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
@@ -168,4 +168,29 @@ describe("otherLivePid", () => {
       }
     }
   });
+});
+
+describe("reusable fixtures", () => {
+  let builds = 0;
+  const fixture = reusableFixture("story-template-", (dir) => {
+    fs.writeFileSync(path.join(dir, "example"), "original");
+    return ++builds;
+  });
+
+  test("each copy can change without affecting the next one", () => {
+    const first = fixture();
+    fs.writeFileSync(path.join(first.copy, "example"), "edited");
+    const second = fixture();
+    expect(first.copy).not.toBe(second.copy);
+    expect(fs.readFileSync(path.join(second.copy, "example"), "utf8")).toBe("original");
+    expect(second.value).toBe(1);
+    expect(builds).toBe(1);
+  });
+});
+
+test("growth compares work but the absolute limit still checks elapsed time", () => {
+  const measure = (size) => ({ work: size, wall: size ** 2 });
+  expectLinearGrowthFresh(measure, 100, { limit: 11000 });
+  expect(() => expectLinearGrowthFresh(measure, 100, { limit: 9000 })).toThrow();
+  expect(() => expectLinearGrowthFresh((size) => ({ work: size ** 2, wall: size ** 2 }), 100)).toThrow();
 });

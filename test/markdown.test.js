@@ -27,7 +27,7 @@ import {
   scanComments
 } from "../src/markdown.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, expectLinearTime, makeTempDir, messages, writeMarkdown } from "./helpers.js";
+import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, startTimer, expectLinearTime, makeTempDir, messages, writeMarkdown } from "./helpers.js";
 
 function newProject(title = "Bugs") {
   return createStoryProject({ cwd: makeTempDir(), title }).root;
@@ -842,10 +842,10 @@ describe("sweep fixes", () => {
     // Each run gets a fresh project, and `copies` of each unclosed opener.
     expectLinearGrowthFresh((copies) => {
       const project = withFences();
-      const started = performance.now();
+      const stop = startTimer();
       appendProse(project, "chapters/chapter-01.md", `${"[a](b ".repeat(copies)}${"<!--".repeat(copies)}`);
       computeWordCounts(project);
-      return performance.now() - started;
+      return stop();
     }, 20000);
   });
 

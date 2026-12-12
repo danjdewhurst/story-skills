@@ -7,7 +7,7 @@ import { importManuscript } from "../src/import.js";
 import { shunnWordCount } from "../src/packaging.js";
 import { textDirection } from "../src/publishing.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, synopsisBook, validateProject } from "../src/story.js";
-import { expectLinearGrowthFresh, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
@@ -534,9 +534,9 @@ describe("sweep fixes", () => {
       const root = sweepProject();
       createEntity(root, { kind: "chapter", name: "One", number: 1 });
       appendProse(root, "chapters/chapter-01.md", `${"rate 5* and 4* and ".repeat(units * 2.5)}\n\n${"*a ".repeat(units)}b${" c*".repeat(units)}`);
-      const started = performance.now();
+      const stop = startTimer();
       buildBook(root, { format: "html" });
-      return performance.now() - started;
+      return stop();
     };
     expectLinearGrowthFresh(timeRun, 10000, { limit: 3000 });
   });

@@ -13,7 +13,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { expectLinearGrowthFresh, makeTempDir, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, writeMarkdown, messages } from "./helpers.js";
 
 function writeLocation(root, id, routes) {
   writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `
@@ -360,9 +360,9 @@ describe("sweep fixes", () => {
         const hour = String(index % 24).padStart(2, "0");
         writeMarkdown(path.join(scenes, `chapter-01-scene-${String(index + 1).padStart(3, "0")}.md`), `title: S${index}\nchapter: chapter-01\nscene: ${index + 1}\nstatus: draft\nlocation: loc-${index % 60}\ncharacters:\n  - mara\ndate: 2024-01-${day}\ntime: "${hour}:00"`);
       }
-      const started = performance.now();
+      const stop = startTimer();
       checkProjectContinuity(root);
-      return performance.now() - started;
+      return stop();
     };
     expectLinearGrowthFresh(timeRun, 600, { limit: 4000 });
   });
