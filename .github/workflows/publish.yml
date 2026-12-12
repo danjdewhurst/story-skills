@@ -1,6 +1,6 @@
 name: Publish
 
-# `bun run release` pushes main and a vX.Y.Z tag together, and this workflow
+# After the release PR merges, `bun run release --finish X.Y.Z` pushes the tag and this workflow
 # publishes that version. First the gate (scripts/publish-gate.js): `verify`
 # checks that the tag is on the release commit of package.json's version on
 # main, and `ci` waits for the CI run on main for that commit to pass. Every
@@ -72,9 +72,7 @@ jobs:
           TAG_INPUT: ${{ inputs.tag }}
         run: node scripts/publish-gate.js verify
 
-  # bun run release pushes main and the tag at once, so CI for the release
-  # commit starts with this workflow. A run that a later push to main
-  # cancelled fails here; re-run it, then re-run this workflow's failed jobs.
+  # Independently require successful main CI, including for manual runs.
   ci:
     name: Wait for CI on main
     needs: verify

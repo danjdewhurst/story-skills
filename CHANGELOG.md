@@ -21,6 +21,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- Maintainers now release through a pull request and tag the merged commit after CI passes on main.
+
 - The README, documentation site, and Codex plugin now share a lighthouse emblem. [#923](https://github.com/danjdewhurst/story-skills/pull/923)
   - The README opens with a continuity error you can reproduce.
 - The test suite now runs files in parallel, and CI splits the macOS suite across two runners.

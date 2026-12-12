@@ -46,9 +46,12 @@ const throws = (error) => () => {
   throw error;
 };
 
-const PUSH = "git push --atomic origin refs/heads/main:refs/heads/main refs/tags/v0.5.1:refs/tags/v0.5.1";
-const PUSH_TARGETS = "git ls-remote origin refs/heads/main refs/tags/v0.5.1 refs/heads/main/HEAD refs/tags/v0.5.1/HEAD";
-const REMOTE_TAG = "git ls-remote --tags origin refs/tags/v0.5.1";
+const BRANCH = "release/v0.5.1";
+const REF = `refs/heads/${BRANCH}`;
+const PUSH_TARGETS = `git ls-remote origin ${REF} ${REF}/HEAD`;
+const MERGED = `gh pr list --state merged --base main --head ${BRANCH} --json mergeCommit,isCrossRepository`;
+const merged = (oid) => JSON.stringify([{ mergeCommit: { oid }, isCrossRepository: false }]);
+const ci = (sha) => `gh run list --workflow ci.yml --branch main --event push --commit ${sha} --json headSha,status,conclusion`;
 const GH_RELEASE = "gh release create v0.5.1 --title v0.5.1 --generate-notes --verify-tag";
 
 // Replies keyed by the command and its arguments joined by spaces; a function
@@ -60,14 +63,15 @@ function stubRun(overrides = {}, git = null) {
   let committed = false;
   const stubGit = {
     "git rev-parse --abbrev-ref HEAD": "main\n",
-    "git symbolic-ref -q HEAD": "refs/heads/main\n",
+    "git symbolic-ref -q HEAD": () => committed ? REF : "refs/heads/main",
     "git status --porcelain": "",
     "git fetch origin main --tags": "",
     "git rev-parse HEAD": () => (committed ? "rel456\n" : "abc123\n"),
     "git rev-parse origin/main": "abc123\n",
     "git rev-parse refs/tags/v0.5.1": "tag789\n",
-    [PUSH_TARGETS]: "abc123\trefs/heads/main\n",
-    [REMOTE_TAG]: "",
+    [PUSH_TARGETS]: "",
+    [`git ls-remote origin ${REF}`]: () => committed ? `rel456\t${REF}` : "",
+    "git ls-remote origin refs/heads/release/v0.6.0": "",
     "git ls-remote origin refs/heads/main": "abc123\trefs/heads/main\n",
     "git ls-remote origin refs/tags/v0.5.1": "",
     "git ls-remote origin refs/tags/v0.6.0": ""
@@ -90,6 +94,8 @@ function stubRun(overrides = {}, git = null) {
     }
     if (command === "bun" && args[0] === "run") return "";
     if (git && command === "git") return git(...args);
+    if (key.startsWith("gh pr create ")) return "PR URL";
+    if (key.startsWith("git branch --list ") || key.startsWith("git switch ")) return "";
     if (key.startsWith("git tag --list ")) return "";
     if (key.startsWith("git commit ")) committed = true;
     if (/^git (add|commit|tag -a|tag -d|push|update-ref|checkout) /.test(key)) return "";
@@ -144,7 +150,7 @@ describe("release arguments", () => {
   });
 
   test("bad arguments print the usage and run nothing", async () => {
-    for (const argv of [[], ["patch", "--dryrun"], ["patch", "minor"]]) {
+    for (const argv of [[], ["patch", "--dryrun"], ["patch", "minor"], ["--finish", "patch"], ["--finish", "0.5.1", "--finish"]]) {
       const result = await releaseWith(argv);
       expect(result.status).toBe(1);
       expect(result.err).toContain(USAGE);
@@ -219,10 +225,10 @@ describe("release run with stubbed commands", () => {
     expect(result.stub.keys().filter((key) => /^(git tag -a|git push|gh release create)/.test(key))).toEqual([]);
   });
 
-  test("a SIGTERM during the tag rolls back before the origin check (#684)", async () => {
+  test("a SIGTERM during the origin check rolls back before anything is pushed (#684)", async () => {
     const result = await releaseWith(["patch"], {
       replies: {
-        "git tag -a v0.5.1 -m v0.5.1": () => {
+        [PUSH_TARGETS]: () => {
           process.emit("SIGTERM");
           return "";
         }
@@ -230,22 +236,7 @@ describe("release run with stubbed commands", () => {
     });
     expect(result.status).toBe(1);
     expect(result.err).toContain("interrupted by SIGTERM");
-    expect(result.stub.keys()).not.toContain(PUSH_TARGETS);
-    expect(result.stub.keys().filter((key) => /^(git push|gh release create)/.test(key))).toEqual([]);
-  });
-
-  test("a SIGTERM during the origin check rolls back before anything is pushed (#684)", async () => {
-    const result = await releaseWith(["patch"], {
-      replies: {
-        [PUSH_TARGETS]: () => {
-          process.emit("SIGTERM");
-          return "abc123\trefs/heads/main\n";
-        }
-      }
-    });
-    expect(result.status).toBe(1);
-    expect(result.err).toContain("interrupted by SIGTERM");
-    expect(result.stub.keys()).toContain("git tag -d v0.5.1");
+    expect(result.stub.keys()).toContain(`git update-ref -d ${REF} rel456`);
     expect(result.stub.keys().filter((key) => /^(git push|gh release create)/.test(key))).toEqual([]);
   });
 
@@ -258,7 +249,7 @@ describe("release run with stubbed commands", () => {
     expect(result.stub.keys().some((key) => key.startsWith("bun run"))).toBe(false);
   });
 
-  test("a full run bumps every file, then commits, tags, pushes, and releases in order", async () => {
+  test("preparation bumps every file and opens a PR without tagging", async () => {
     const result = await releaseWith(["patch"]);
     expect(result.err).toBe("");
     expect(result.status).toBe(0);
@@ -275,20 +266,12 @@ describe("release run with stubbed commands", () => {
     expect(changelog).toContain("[0.5.1]: https://github.com/danjdewhurst/story-skills/compare/v0.5.0...v0.5.1");
 
     const keys = result.stub.keys();
-    expect(keys.slice(keys.indexOf(`bun run ${PREFLIGHT.at(-1)}`) + 1)).toEqual([
-      "bun run build:fallback",
-      "bun run check:metadata",
-      `git add ${WRITTEN}`,
-      "git commit -m chore: release 0.5.1",
-      "git rev-parse HEAD",
-      "git tag -a v0.5.1 -m v0.5.1",
-      PUSH_TARGETS,
-      PUSH,
-      GH_RELEASE
-    ]);
-    expect(result.sleeps).toEqual([]);
-    expect(result.out).toContain("Created GitHub release: https://github.com/danjdewhurst/story-skills/releases/tag/v0.5.1");
-    expect(result.out).toContain("publishes story-skills@0.5.1 to npm once CI passes on main for the release commit");
+    expect(keys).toContain(`git add ${WRITTEN}`);
+    expect(keys).toContain("git commit -m chore: release 0.5.1");
+    expect(keys.at(-1)).toStartWith(`gh pr create --base main --head ${BRANCH} `);
+    expect(result.out).toContain("bun run release --finish 0.5.1");
+    expect(keys.filter((key) => /^git push/.test(key))).toEqual([`git push --no-follow-tags origin rel456:${REF}`]);
+    expect(keys.some((key) => /^(git tag -a|gh release create)/.test(key))).toBe(false);
   });
 
   test("refuses an empty Unreleased section before any slow check", async () => {
@@ -303,8 +286,9 @@ describe("release run with stubbed commands", () => {
   const refusals = [
     ["a branch other than main", { "git rev-parse --abbrev-ref HEAD": "feature\n" }, "releases are cut from main."],
     ["a dirty working tree", { "git status --porcelain": " M README.md\n" }, "working tree is not clean. Commit or stash your changes first."],
-    ["main out of step with origin", { "git rev-parse origin/main": "def456\n" }, "local main does not match origin/main. Pull or push first."],
+    ["main out of step with origin", { "git rev-parse origin/main": "def456\n" }, "local main does not match origin/main. Update local main first."],
     ["an existing tag", { "git tag --list v0.5.1": "v0.5.1\n" }, "tag v0.5.1 already exists."],
+    ["an existing branch", { [`git ls-remote origin ${REF}`]: `abc123\t${REF}` }, `${BRANCH} already exists. Inspect that branch and its PR before continuing.`],
     ["gh logged out", { "gh auth status": throws(commandError("not logged in")) }, "gh is not installed or not logged in. Run `gh auth login`."],
     ["an existing GitHub release", { "gh release view v0.5.1": "v0.5.1\n" }, "GitHub release v0.5.1 already exists."],
     [
@@ -362,44 +346,6 @@ describe("release run with stubbed commands", () => {
       expect(result.stub.keys().some((key) => key.startsWith("bun ") || PUBLISHING.test(key))).toBe(false);
       expect(read(root, "package.json")).toBe(before);
       expect(read(root, "CHANGELOG.md")).toBe(changelog);
-    });
-  }
-
-  test("a failed `gh release create` after the push says how to finish, and undoes nothing", async () => {
-    const result = await releaseWith(["patch"], { replies: { [GH_RELEASE]: throws(commandError("HTTP 502: Bad Gateway")) } });
-    expect(result.status).toBe(1);
-    expect(result.err).toBe(
-      [
-        "Release aborted: main and v0.5.1 are on origin, but `gh release create` failed: HTTP 502: Bad Gateway",
-        "Do not run the release again, and leave v0.5.1 where it is. The Publish workflow runs for v0.5.1 anyway: once CI and the binaries pass, its release-assets job waits five minutes for the GitHub release, and npm publishes only after that job passes.",
-        "Create the release now: gh release create v0.5.1 --title v0.5.1 --generate-notes --verify-tag",
-        "If release-assets has already failed, re-run the failed jobs of that Publish run: `gh run list --workflow publish.yml` lists the runs, then `gh run rerun <run-id> --failed`."
-      ].join("\n")
-    );
-    expect(result.out).toContain("Pushed main and v0.5.1");
-    // The tag is on origin and tag rules forbid moving or deleting it.
-    expect(result.stub.keys().filter((key) => /^git (reset|update-ref|checkout|tag -d|push .*(--delete|--force|-f\b| :refs))/.test(key))).toEqual([]);
-  });
-
-  const unreachable = commandError("fatal: unable to access origin: Could not resolve host");
-  for (const [name, replies, cause] of [
-    ["origin cannot be reached", { [REMOTE_TAG]: throws(unreachable) }, unreachable.stderr],
-    ["the local tag cannot be read", { "git rev-parse refs/tags/v0.5.1": throws(commandError("fatal: bad object")) }, "fatal: bad object"]
-  ]) {
-    test(`a failed push is left for the maintainer to check when ${name}`, async () => {
-      const result = await releaseWith(["patch"], { replies: { [PUSH]: throws(unreachable), ...replies } });
-      expect(result.status).toBe(1);
-      expect(result.err).toBe(
-        [
-          `Release aborted: \`git push\` failed: ${unreachable.stderr}`,
-          `Could not check whether the push reached origin: ${cause}`,
-          "Run `git ls-remote --tags origin refs/tags/v0.5.1` and compare the SHA it prints with `git rev-parse refs/tags/v0.5.1`. " +
-            `If origin lists no v0.5.1, the push did not land: undo the release with \`git tag -d v0.5.1\`, then \`git update-ref refs/heads/main abc123 rel456\`, then \`git checkout abc123 -- ${WRITTEN}\`, then run it again. ` +
-            "If the SHAs match, the push landed: create the GitHub release with `gh release create v0.5.1 --title v0.5.1 --generate-notes --verify-tag`. " +
-            "If they differ, another release of 0.5.1 reached origin first: undo this one the same way, then fetch main and the tags and check that release."
-        ].join("\n")
-      );
-      expect(result.stub.keys().filter((key) => /^(git (update-ref|checkout|tag -d)|gh release create)/.test(key))).toEqual([]);
     });
   }
 
@@ -505,8 +451,8 @@ function expectUntouched(repo) {
   expect(gitIn(repo.origin, "for-each-ref", "--format=%(refname)").trim()).toBe("refs/heads/main");
 }
 
-const rolledBack = (repo, tag = false) =>
-  `Rolled back: main is at ${repo.head} again${tag ? ", the local v0.5.1 tag is deleted," : ""} and the files the release wrote are restored. Fix the problem, then run the release again.`;
+const rolledBack = (repo) =>
+  `Rolled back: main is at ${repo.head} again and the files the release wrote are restored. Fix the problem, then run the release again.`;
 
 describe("release run against a throwaway git origin", () => {
   test("a dry run leaves origin's refs as they were, even when origin has moved (#683)", async () => {
@@ -515,7 +461,7 @@ describe("release run against a throwaway git origin", () => {
     const refs = repo.git("for-each-ref", "--format=%(refname) %(objectname)");
     const result = await releaseWith(["patch", "--dry-run"], { root: repo.root, git: (...args) => repo.git(...args) });
     expect(result.status).toBe(1);
-    expect(result.err).toBe("Release aborted: local main does not match origin/main. Pull or push first.");
+    expect(result.err).toBe("Release aborted: local main does not match origin/main. Update local main first.");
     expect(repo.git("for-each-ref", "--format=%(refname) %(objectname)")).toBe(refs);
     expect(result.stub.keys().some((key) => key.startsWith("bun run"))).toBe(false);
   });
@@ -565,15 +511,6 @@ describe("release run against a throwaway git origin", () => {
     expectUntouched(repo);
   });
 
-  test("a failed tag after the commit moves main back off the release commit", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, { fail: ["tag -a"] });
-    expect(result.status).toBe(1);
-    expect(result.err).toBe(`Release aborted: the release failed before anything was pushed: fatal: tag -a failed in test\n${rolledBack(repo)}`);
-    expect(result.stub.keys()).toContain(`git update-ref refs/heads/main ${repo.head} ${repo.git("rev-parse", "HEAD@{1}").trim()}`);
-    expectUntouched(repo);
-  });
-
   test("a rollback changes nothing once something else has moved HEAD", async () => {
     const repo = gitFixture();
     const result = await gitRelease(repo, {
@@ -598,126 +535,118 @@ describe("release run against a throwaway git origin", () => {
     expect(JSON.parse(read(repo.root, "package.json")).version).toBe("0.5.1");
   });
 
-  test("a push origin refuses rolls back the release commit and the local tag", async () => {
+  test("a rejected branch push preserves the commit for recovery without touching main", async () => {
     const repo = gitFixture();
-    const result = await gitRelease(repo, {
-      replies: {
-        "bun run build:fallback": () => {
-          repo.advanceOrigin();
-          return "";
-        }
-      }
-    });
+    const result = await gitRelease(repo, { fail: ["push"] });
     expect(result.status).toBe(1);
-    expect(result.err).toStartWith("Release aborted: `git push` failed and origin does not have v0.5.1, so the atomic push probably did not land: ");
-    expect(result.err).toContain("[rejected]");
-    expect(result.err).toEndWith(
-      "If origin/main has moved on, pull it first. Only a repository admin can push a v* tag. " +
-        "If `git ls-remote --tags origin refs/tags/v0.5.1` lists v0.5.1 later after all, the push landed: pull main, then create the GitHub release with `gh release create v0.5.1 --title v0.5.1 --generate-notes --verify-tag`.\n" +
-        rolledBack(repo, true)
-    );
-    // Origin was asked three times, five seconds apart, before the rollback.
-    expect(result.stub.keys().filter((key) => key === REMOTE_TAG)).toHaveLength(3);
+    expect(result.err).toContain(`Kept ${BRANCH}`);
     expect(result.sleeps).toEqual([5000, 5000]);
-    expect(repo.git("rev-parse", "HEAD").trim()).toBe(repo.head);
-    expect(repo.git("status", "--porcelain")).toBe("");
-    expect(repo.git("tag", "--list")).toBe("");
+    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
+    expect(gitIn(repo.origin, "for-each-ref", "--format=%(refname)").trim()).toBe("refs/heads/main");
+    expect(result.stub.keys().some((key) => key.startsWith("gh pr create"))).toBe(false);
+  });
+
+  test("a failed PR request leaves the pushed branch intact and explains recovery", async () => {
+    const repo = gitFixture();
+    const stub = stubRun({}, repo.git);
+    const result = await releaseWith(["patch"], {
+      root: repo.root,
+      deps: { run: (command, args, options) => {
+        if (command === "gh" && args[0] === "pr") throw commandError("HTTP 502");
+        return stub.run(command, args, options);
+      } }
+    });
+    expect(result.err).toContain(`gh pr create --base main --head ${BRANCH}`);
+    expect(gitIn(repo.origin, "rev-parse", REF)).toBe(repo.git("rev-parse", REF));
     expect(gitIn(repo.origin, "tag", "--list")).toBe("");
-    expect(result.stub.keys()).not.toContain(GH_RELEASE);
   });
 
-  test("another release's tag on origin is reported as such, and this release is rolled back", async () => {
+  test("a shadow ref stops the branch push and rolls back", async () => {
     const repo = gitFixture();
-    let theirs;
-    const result = await gitRelease(repo, {
+    gitIn(repo.origin, "update-ref", `refs/tags/${REF}`, repo.head);
+    const result = await gitRelease(repo);
+    expect(result.err).toContain("in the way");
+    expect(result.err).toContain("Rolled back");
+    expect(repo.git("branch", "--list", BRANCH)).toBe("");
+  });
+});
+
+// Simulate GitHub squashing the PR, then accepting unrelated work on main.
+async function mergedFixture() {
+  const repo = gitFixture();
+  const prepared = await gitRelease(repo);
+  expect(prepared.err).toBe("");
+  expect(gitIn(repo.origin, "rev-parse", "main").trim()).toBe(repo.head);
+  expect(gitIn(repo.origin, "tag", "--list")).toBe("");
+  const candidate = repo.git("rev-parse", BRANCH).trim();
+  repo.git("switch", "main");
+  repo.git("merge", "--squash", BRANCH);
+  repo.git("commit", "-m", "squashed release");
+  const sha = repo.git("rev-parse", "HEAD").trim();
+  repo.git("commit", "--allow-empty", "-m", "later");
+  repo.git("push", "origin", "main");
+  const head = repo.git("rev-parse", "HEAD").trim();
+  const finish = (overrides = {}, dry = false, git = repo.git) =>
+    releaseWith(["--finish", "0.5.1", ...(dry ? ["--dry-run"] : [])], {
+      root: repo.root, git,
       replies: {
-        "bun run build:fallback": () => {
-          gitIn(repo.origin, "tag", "-a", "v0.5.1", "-m", "another releaser", repo.head);
-          theirs = gitIn(repo.origin, "rev-parse", "refs/tags/v0.5.1").trim();
-          return "";
-        }
+        [MERGED]: merged(sha),
+        [ci(sha)]: JSON.stringify([{ headSha: sha, status: "completed", conclusion: "success" }]),
+        ...overrides
       }
     });
-    expect(result.status).toBe(1);
-    expect(result.err).toMatch(
-      new RegExp(`^Release aborted: origin already has a different v0\\.5\\.1 \\(${theirs}; this run made [0-9a-f]{40}\\), so another release of 0\\.5\\.1 reached origin first, and the atomic push changed nothing there: `)
-    );
-    expect(result.err).toEndWith(`Fetch main and the tags, and check that release before you release again.\n${rolledBack(repo, true)}`);
-    expect(result.sleeps).toEqual([]);
-    expect(repo.git("rev-parse", "HEAD").trim()).toBe(repo.head);
-    expect(repo.git("status", "--porcelain")).toBe("");
+  return { repo, sha, candidate, head, finish };
+}
+
+describe("finish a checked release", () => {
+  test("a dry run changes no refs and a real finish tags only the squash commit", async () => {
+    const { repo, sha, head, finish } = await mergedFixture();
+    const preview = await finish({}, true);
+    expect(preview.err).toBe("");
+    expect(preview.out).toContain(sha);
+    expect(preview.stub.keys().some((key) => PUBLISHING.test(key) || key.startsWith("git fetch"))).toBe(false);
     expect(repo.git("tag", "--list")).toBe("");
-    expect(gitIn(repo.origin, "rev-parse", "main", "refs/tags/v0.5.1").trim().split("\n")).toEqual([repo.head, theirs]);
+    const result = await finish();
+    expect(result.err).toBe("");
+    expect(result.stub.keys().at(-1)).toBe(GH_RELEASE);
+    expect(gitIn(repo.origin, "rev-parse", "main", "v0.5.1^{commit}").trim().split("\n")).toEqual([head, sha]);
+    expect(gitIn(repo.origin, "cat-file", "-t", "v0.5.1").trim()).toBe("tag");
   });
 
-  for (const [failing, remaining] of [
-    ["tag -d", (repo, release) => `\`git tag -d v0.5.1\`, then \`git update-ref refs/heads/main ${repo.head} ${release}\`, then \`git checkout ${repo.head} -- ${WRITTEN}\``],
-    ["update-ref", (repo, release) => `\`git update-ref refs/heads/main ${repo.head} ${release}\`, then \`git checkout ${repo.head} -- ${WRITTEN}\``]
-  ]) {
-    test(`a rollback whose ${failing} fails lists only the steps still to do`, async () => {
-      const repo = gitFixture();
-      const result = await gitRelease(repo, {
-        fail: [failing],
-        replies: {
-          "bun run build:fallback": () => {
-            repo.advanceOrigin();
-            return "";
-          }
-        }
-      });
-      const release = repo.git("rev-parse", "main").trim();
+  test("refuses an unmerged PR, wrong commit, missing CI and conflicting tags", async () => {
+    const { repo, sha, candidate, head, finish } = await mergedFixture();
+    for (const replies of [
+      { [MERGED]: "[]" }, { [MERGED]: merged(candidate) }, { [MERGED]: merged(head) },
+      { [ci(sha)]: "[]" },
+      { [ci(sha)]: JSON.stringify([{ headSha: head, status: "completed", conclusion: "success" }]) },
+      { [ci(sha)]: JSON.stringify([{ headSha: sha, status: "completed", conclusion: "failure" }]) },
+      { "gh release view v0.5.1": "exists" }, { "npm view story-skills@0.5.1 version": "0.5.1" }
+    ]) {
+      const result = await finish(replies);
       expect(result.status).toBe(1);
-      expect(result.err).toEndWith(
-        `\nThe rollback failed too: fatal: ${failing} failed in test\nFinish it by hand with ${remaining(repo, release)}, then run the release again.`
-      );
-      expect(repo.git("tag", "--list")).toBe(failing === "tag -d" ? "v0.5.1\n" : "");
-    });
-  }
-
-  test("a ref on origin that git push would take for main or the tag stops the release before the push", async () => {
-    const repo = gitFixture();
-    gitIn(repo.origin, "update-ref", "refs/heads/refs/tags/v0.5.1", repo.head);
-    const result = await gitRelease(repo);
-    expect(result.status).toBe(1);
-    expect(result.err).toBe(
-      "Release aborted: the release failed before anything was pushed: origin has refs/heads/refs/tags/v0.5.1, which `git push` would update in place of refs/heads/main or refs/tags/v0.5.1. Ask a repository admin to delete it.\n" +
-        rolledBack(repo, true)
-    );
-    expect(result.stub.keys()).not.toContain(PUSH);
-    expect(gitIn(repo.origin, "for-each-ref", "--format=%(refname) %(objectname)").trim().split("\n")).toEqual([
-      `refs/heads/main ${repo.head}`,
-      `refs/heads/refs/tags/v0.5.1 ${repo.head}`
-    ]);
+      expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
+    }
+    repo.git("tag", "-a", "v0.5.1", "-m", "wrong", head);
+    expect((await finish()).err).toContain("not an annotated tag for");
+    expect(gitIn(repo.origin, "tag", "--list")).toBe("");
   });
 
-  test("a push that lands but reports an error goes on to the GitHub release", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, {
-      replies: {
-        [PUSH]: () => {
-          repo.git("push", "-q", "--atomic", "origin", "refs/heads/main:refs/heads/main", "refs/tags/v0.5.1:refs/tags/v0.5.1");
-          throw commandError("fatal: the remote end hung up unexpectedly");
-        }
-      }
+  test("retries a rejected push, detects a lost reply and resumes after GitHub release failure", async () => {
+    const { repo, finish } = await mergedFixture();
+    const rejected = await finish({}, false, (...args) => {
+      if (args[0] === "push") throw commandError("rejected");
+      return repo.git(...args);
     });
-    expect(result.err).toBe("");
-    expect(result.status).toBe(0);
-    expect(result.out).toContain("`git push` reported an error, but origin has v0.5.1, so the push landed: fatal: the remote end hung up unexpectedly");
-    expect(result.out).toContain("Created GitHub release:");
-    const release = repo.git("rev-parse", "HEAD").trim();
-    expect(release).not.toBe(repo.head);
-    expect(gitIn(repo.origin, "rev-parse", "main", "v0.5.1^{commit}").trim().split("\n")).toEqual([release, release]);
-  });
-
-  test("a full release pushes main and the tag to origin", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo);
-    expect(result.err).toBe("");
-    expect(result.status).toBe(0);
-    const release = repo.git("rev-parse", "HEAD").trim();
-    expect(repo.git("log", "-1", "--format=%s").trim()).toBe("chore: release 0.5.1");
-    expect(repo.git("status", "--porcelain")).toBe("");
-    expect(gitIn(repo.origin, "rev-parse", "main", "v0.5.1^{commit}").trim().split("\n")).toEqual([release, release]);
+    expect(rejected.err).toContain("retry bun run release --finish 0.5.1");
+    const interrupted = await finish({ [GH_RELEASE]: throws(commandError("HTTP 502")) }, false, (...args) => {
+      const output = repo.git(...args);
+      if (args[0] === "push") throw commandError("lost reply");
+      return output;
+    });
+    expect(interrupted.err).toContain("gh release create v0.5.1");
+    const resumed = await finish();
+    expect(resumed.err).toBe("");
+    expect(resumed.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([GH_RELEASE]);
   });
 });
 
@@ -741,7 +670,7 @@ process.exitCode = await runRelease(["patch"], {
   today: () => "2026-10-06",
   run: (command, args) => {
     if (command === "git") {
-      if (pausedAt === "origin" && args[0] === "ls-remote" && args.includes("refs/heads/main/HEAD")) pause();
+      if (pausedAt === "origin" && args[0] === "ls-remote" && args.includes("refs/heads/release/v0.5.1/HEAD")) pause();
       return git(root, ...args);
     }
     if (command === "bun" && pausedAt === "build" && args.join(" ") === "run build:fallback") pause();

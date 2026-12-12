@@ -735,49 +735,38 @@ Report security issues privately through GitHub Security Advisories, as describe
 
 ## Releasing
 
-Releases are cut by a maintainer from an up-to-date `main` with one command. Do not bump versions by hand.
+Prepare a release from a clean, up-to-date `main` in a full clone. Use a normal GitHub pull request so all 18 required checks on `main` apply. Only a repository admin can finish the release and create its protected tag. Do not bump versions by hand.
 
 ```shell
-bun run release patch            # or minor, major, or an explicit version such as 1.2.0
-bun run release patch --dry-run  # run every check, change nothing
-```
-
-An explicit version must be greater than the current one. Run with no argument and the script prints its usage:
-
-```text
-Usage: bun run release <patch|minor|major|MAJOR.MINOR.PATCH> [--dry-run]
+bun run release patch --dry-run
+bun run release patch            # or minor, major, or a greater explicit X.Y.Z
 ```
 
 [`scripts/release.js`](https://github.com/danjdewhurst/story-skills/blob/main/scripts/release.js) does the following.
 
 1. **Preflight.** Aborts unless the current branch is `main`, the working tree is clean, local `main` matches origin's `main` (a dry run asks origin with `git ls-remote` and fetches nothing, while a real run fetches `main` and tags first), `CHANGELOG.md` has at least one entry under `## [Unreleased]` and no section for the new version yet, the tag does not already exist, `gh` is installed and logged in, no GitHub release exists for the tag, and `npm view story-skills@<version>` shows the version is unpublished. It then runs `check:metadata`, `check:evals`, `check:links`, `eval:selftest`, `test:coverage`, `test:examples`, and `check:node-help`. These are most of the checks of CI's `test` job. The Node 18, 20, and 22, Windows, macOS, and binary jobs run only in CI, and the Publish workflow waits for all of CI to pass before it publishes. With `--dry-run` it stops here and prints the plan. The changelog checks run before the slow checks, and in a dry run too, so a dry run that passes will not stop later at the changelog rewrite.
 2. **Bump.** Writes the new version into `package.json`, `.codex-plugin/plugin.json`, `.claude-plugin/plugin.json`, and `src/version.js`, and sets `STORY_VERSION` to `<version>` in the three workflow templates in `templates/github/`, and bumps the version examples in `README.md` and `docs/` that name the old version. It moves the `Unreleased` entries in `CHANGELOG.md` under a new `## [X.Y.Z] - YYYY-MM-DD` heading (UTC date), leaves an empty `Unreleased` section above it, and updates the compare links at the foot. It then runs `build:fallback` (the fallback inlines the version) and `check:metadata`.
-3. **Commit and tag.** Commits those files, `CHANGELOG.md`, and the fallback as `chore: release X.Y.Z` and creates an annotated tag `vX.Y.Z`.
-4. **Push.** Runs `git push --atomic origin refs/heads/main:refs/heads/main refs/tags/vX.Y.Z:refs/tags/vX.Y.Z`, so the remote accepts both refs or neither. A published tag can never point at a commit that is not on `main`. Just before the push, the script asks origin for every ref whose name ends in one of those two (`git ls-remote`). git matches a push's destination against origin's refs the way it expands a short name, so a branch named `refs/tags/vX.Y.Z` on origin would take the tag in place of the real one. The script refuses while origin has such a ref. Only a repository admin can create a `v*` tag (see [Release tags](#release-tags)), so a release is cut by an admin; anyone else's push is refused whole, `main` included.
-5. **GitHub release.** Runs `gh release create vX.Y.Z --title vX.Y.Z --generate-notes --verify-tag`, then prints the release URL and a link to the Publish workflow.
+3. **Open the PR.** The script commits the changes as `chore: release X.Y.Z` on a new `release/vX.Y.Z` branch, pushes only that branch and opens a PR into `main`. It leaves the branch checked out. No tag or GitHub release exists yet.
+4. **Merge through GitHub.** Review the PR and let the required checks pass. If necessary, update the branch and repeat the checks. Squash the release into one commit so the PR's merge SHA introduces the version. Wait for the CI push run on `main` for that SHA. Finish this release before you merge another version bump.
+5. **Finish as an admin.** Replace `X.Y.Z` below with the exact version from the PR.
 
-Run from a branch other than `main`, it stops straight away:
-
-```text
-Releasing 0.27.0 -> 0.27.1 (v0.27.1)
-Release aborted: releases are cut from main.
+```shell
+git switch main
+git pull --ff-only origin main
+bun run release --finish X.Y.Z --dry-run
+bun run release --finish X.Y.Z
 ```
+
+The script finds the unique merged PR from this repository's `release/vX.Y.Z` branch into `main`. It checks that the merge SHA occurs on the first-parent history of `main`, that the commit introduced the requested version, and that current `main` still has it. It requires a successful `ci.yml` push run on `main` for that SHA and checks GitHub and npm again. Both dry runs leave files, branches and tags alone and skip all pushes and creation requests.
+
+The real finish creates an annotated tag on that exact commit, even if later work reached `main`. It pushes only the tag and confirms the remote object ID before it runs `gh release create vX.Y.Z --title vX.Y.Z --generate-notes --verify-tag`. The tag triggers [Publish](#publishing-to-npm).
 
 ### When a release fails
 
-A preflight refusal changes nothing, so fix what it names and run the release again. A failing preflight check, such as `test:coverage`, prints its own output and stops the script with that command's error; nothing has changed then either.
-
-After the preflight, a failed step prints `Release aborted:`, what failed, and what to do next. What the script does depends on how far the release got:
-
-- **Before the push.** If the bump, `build:fallback`, `check:metadata`, the commit, the tag, or the check for refs in the way fails, nothing has left your machine. The script undoes only what it did: it deletes its tag, moves `main` back from its commit (`git update-ref`, which refuses if `main` has moved since), and restores the files it wrote (`git checkout <commit> -- <files>`). Other files keep any edits you made while the checks ran. The checks take minutes, so before it changes anything the script confirms that `HEAD` is still `main` at the commit it left there. If something checked out another branch or committed meanwhile, the script changes nothing and prints the commands to run by hand. Otherwise, fix the problem and run the release again. If a rollback step fails, the message lists the steps still to do.
-- **The push.** `--atomic` means origin takes both refs or neither, so when the push fails, the script asks origin for the tag with `git ls-remote --tags origin refs/tags/vX.Y.Z` and compares it with the local tag. A dropped connection can leave the server still applying the push, so it asks up to three times, five seconds apart.
-  - If origin has this release's tag, the push landed despite the error, and the release goes on to the GitHub release.
-  - If origin has a different tag of that name, another release of this version got there first and nothing of this one landed. The script rolls this release back as above and says to fetch `main` and the tags and check that release.
-  - If origin has no such tag, the push probably did not land, and the script rolls back as above. The usual causes are a push to `main` while the checks ran (pull, then release again) and a releaser who is not a repository admin. If the tag shows up on origin later after all, the push landed: pull `main` and create the GitHub release with the command the message gives.
-  - If origin cannot be reached, or the local tag cannot be read, the script undoes nothing and prints the commands to check and finish by hand.
-- **The GitHub release.** Once the tag is on origin it stays there. The [tag rulesets](#release-tags) forbid moving or deleting it, and recovery never needs to. If `gh release create` fails, do not run the release again. The Publish workflow runs for the tag anyway: once CI and the binaries pass, its release-assets job waits five minutes for the GitHub release, and npm publishes only after that job passes. Create the release with the command the script prints, `gh release create vX.Y.Z --title vX.Y.Z --generate-notes --verify-tag`. If release-assets has already failed, find the Publish run with `gh run list --workflow publish.yml` and re-run its failed jobs with `gh run rerun <run-id> --failed`.
-
-A signal that arrives during the local phase (from the bump to the push) is handled like a failed step. SIGINT, SIGTERM and SIGHUP roll back; SIGKILL, a crash, or power loss during the local phase do not. In those cases nothing has been pushed, but the bump, the commit, or the tag can stay on your machine. Check `git status`, `git log`, and `git tag` before you run the release again.
+- **Before the branch push.** Fix a failed preflight and retry. If a local edit, build or commit fails, the script attempts to restore its files and remove its new branch. It checks the branch and SHA first. If HEAD moved or a rollback failed, inspect the commands it prints. After a crash, check `git status`, `git log -1` and the remote branch before you retry.
+- **Branch push or PR creation.** The script keeps the release commit after a push attempt. Compare `git rev-parse release/vX.Y.Z` with `git ls-remote origin refs/heads/release/vX.Y.Z`. If the remote branch is absent, run `git push --no-follow-tags origin refs/heads/release/vX.Y.Z:refs/heads/release/vX.Y.Z`. Stop if the IDs differ. Check `gh pr list --state all --head release/vX.Y.Z` before you retry `gh pr create --base main --head release/vX.Y.Z --fill`.
+- **Merge or CI.** Resolve failures on the PR before merge. If the main CI run fails, inspect it and rerun it if appropriate. Once it passes, retry `--finish X.Y.Z`. Do not prepare another bump.
+- **Tag push or GitHub release.** Leave the tag in place. Check `gh release view vX.Y.Z`. If the release is absent, retry `bun run release --finish X.Y.Z` from updated `main`. It can reuse a matching local annotated tag or a confirmed remote tag and refuses a conflicting one. If the release already exists, inspect Publish. Its release-assets job waits five minutes for the release. If it timed out, find the run with `gh run list --workflow publish.yml` and retry with `gh run rerun <run-id> --failed`.
 
 ### Publishing to npm
 
@@ -786,7 +775,7 @@ The tag push triggers [`.github/workflows/publish.yml`](https://github.com/danjd
 Nothing is attached to the GitHub release or published to npm until two gate jobs pass. Both run [`scripts/publish-gate.js`](https://github.com/danjdewhurst/story-skills/blob/main/scripts/publish-gate.js).
 
 - **`verify`** checks the run and the tag. The run must come from a `v*` tag push, or be a manual run dispatched on `main` or on the tag itself; a manual run on any other ref fails. The tag must be `vMAJOR.MINOR.PATCH` and equal `v` plus the `package.json` version at the tagged commit. That commit must be the release commit, the one that set the version: its first parent must have another version, so a tag on a later commit that still carries it fails. It must also be on `main` (`git merge-base --is-ancestor <commit> origin/main`). On a run started from the tag, the tag must still point at the commit the run started from. Every later job checks out the commit `verify` checked, not the tag, so a tag moved during the run cannot change what is built or published.
-- **`ci`** waits for the CI workflow's run for that commit on `main` (a `push` run of `ci.yml`) and passes only when it succeeded. `bun run release` pushes `main` and the tag together, so CI starts with the Publish workflow, and the whole CI matrix gates every release, not only the local preflight. The job fails if no run appears within 10 minutes, if the run has not finished within 60 minutes, or if it ended in anything but success. A later push no longer cancels a `main` run, but one cancelled by hand fails the job too. Re-run a failed or cancelled CI run with `gh run rerun <run-id>`, wait for it to pass, then re-run the Publish run's failed jobs. GitHub re-runs a run only within 30 days of it; after that, cut a new patch release instead. The job uses only the workflow's `GITHUB_TOKEN`, with `actions: read` to list runs. Each API request has a 30-second deadline. A rate limit (a 429, or a 403 whose headers or message say so), a server error, or a network error is tried again every 30 seconds, and if it lasts until the 60 minutes run out, the job says the API failed rather than CI.
+- **`ci`** waits for the CI workflow's run for that commit on `main` (a `push` run of `ci.yml`) and passes only when it succeeded. Publish independently checks the same main CI result as `--finish`, including on manual runs. The job fails if no run appears within 10 minutes, if the run has not finished within 60 minutes, or if it ended in anything but success. A later push no longer cancels a `main` run, but one cancelled by hand fails the job too. Re-run a failed or cancelled CI run with `gh run rerun <run-id>`, wait for it to pass, then re-run the Publish run's failed jobs. GitHub re-runs a run only within 30 days of it; after that, cut a new patch release instead. The job uses only the workflow's `GITHUB_TOKEN`, with `actions: read` to list runs. Each API request has a 30-second deadline. A rate limit (a 429, or a 403 whose headers or message say so), a server error, or a network error is tried again every 30 seconds, and if it lasts until the 60 minutes run out, the job says the API failed rather than CI.
 
 The binaries build as soon as `verify` passes, while `ci` waits. The release assets job needs `ci` and every binary, and `publish`, the npm job, needs the release assets; the Homebrew job runs beside `publish`. npm comes last because it is the one step that cannot be repeated: npm never accepts the same version twice, while a failed binary, release assets, or Homebrew job can be re-run. A binary that fails to build stops the release before npm has it.
 
