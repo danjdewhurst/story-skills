@@ -373,7 +373,7 @@ node skills/story-maintenance/scripts/story.js --version
 ```
 
 ```text
-0.26.1
+0.27.0
 ```
 
 Skills look for a CLI in this order:

@@ -8,6 +8,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-12
+
 ### Added
 
 - `story continuity` shows which chapters have a known cast, and the new `manuscript-bible` skill builds records from an existing draft with your approval.
@@ -1666,7 +1668,8 @@ Added the release script. `rename` and `remove` no longer corrupt prose and unre
 
 First tagged release.
 
-[Unreleased]: https://github.com/danjdewhurst/story-skills/compare/v0.26.1...HEAD
+[Unreleased]: https://github.com/danjdewhurst/story-skills/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/danjdewhurst/story-skills/compare/v0.26.1...v0.27.0
 [0.26.1]: https://github.com/danjdewhurst/story-skills/compare/v0.26.0...v0.26.1
 [0.26.0]: https://github.com/danjdewhurst/story-skills/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/danjdewhurst/story-skills/compare/v0.24.1...v0.25.0
