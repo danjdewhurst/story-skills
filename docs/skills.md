@@ -1,6 +1,6 @@
 # Skills catalogue
 
-This page is for writers and agent operators who want to know what each of the 24 Story Skills does and which one to reach for. For every skill it covers when an agent picks it up, which files it reads and writes, which `story` commands it runs, and the reference files it loads.
+This page is for writers and agent operators who want to know what each of the 25 Story Skills does and which one to reach for. For every skill it covers when an agent picks it up, which files it reads and writes, which `story` commands it runs, and the reference files it loads.
 
 **On this page**
 
@@ -57,6 +57,7 @@ Every skill that drafts, edits, or critiques prose reads `language` in `story.md
 |----------------|-------|------------|
 | Turn a spark into a tested premise, choose a form, or brainstorm titles | [premise-workshop](#premise-workshop) | "I have an idea for a story" |
 | Start a new book from scratch | [story-init](#story-init) | "Start a new story" |
+| Extract records from imported chapters | [manuscript-bible](#manuscript-bible) | "Build a bible from my draft" |
 | Turn an existing manuscript into a project | [story-maintenance](#story-maintenance) (`story import`) | "Import my draft" |
 | Add or change a character, relationship, or family tree | [character-management](#character-management) | "Create a character" |
 | Build a place, magic system, faction, or object; set travel times, a calendar, or naming rules; add a glossary term | [worldbuilding](#worldbuilding) | "Design a magic system" |
@@ -89,6 +90,7 @@ Most books move through the skills roughly in this order. `story-maintenance` ru
 ```mermaid
 flowchart LR
     pw[premise-workshop] --> init[story-init]
+    bible[manuscript-bible] --> plan
     init --> plan
     subgraph plan [Plan]
         chars[character-management]
@@ -137,6 +139,7 @@ The main handoffs:
 |-------|----------------------|----------------------|
 | [premise-workshop](#premise-workshop) | Optional `premise-notes.md`, then `story.md` premise fields and notes after init | `init --form`, `names`, `reindex`, `wordcount --write`, `check`, `report` |
 | [story-init](#story-init) | Whole project scaffold, `story.md`, all registries | `init --form`, `reindex`, `wordcount --write`, `check` (then suggests `next`) |
+| [manuscript-bible](#manuscript-bible) | Confirmed entities, chapter and scene metadata, continuity state | `continuity --json`, `reindex`, `wordcount --write`, `check` |
 | [character-management](#character-management) | `characters/*.md`, `characters/_index.md` | `names`, `add character`, `diagram relationships`, `reindex`, `wordcount --write`, `check` |
 | [worldbuilding](#worldbuilding) | `worldbuilding/{locations,systems,factions,artifacts}/*.md`, `glossary/terms/*.md` | `names`, `add faction`, `add artifact`, `add term`, `diagram locations`, `reindex`, `wordcount --write`, `check` |
 | [plot-structure](#plot-structure) | `plot/_index.md`, `plot/arcs/*.md`, `plot/timeline.md`, `continuity/{promises,questions}/` | `add arc`, `add chapter`, `add scene`, `timeline`, `pacing`, `clues`, `grid`, `diagram timeline`/`arcs`/`clues`, `reindex`, `wordcount --write`, `check` |
@@ -238,6 +241,20 @@ It doesn't ask for the other publishing metadata (`isbn`, `publisher`, `descript
 - [`manual-setup.md`](../skills/story-init/references/manual-setup.md): the folder layout, `story.md` bible, and empty registries to write by hand when no Story CLI can run.
 
 Every skill follows the same conventions: kebab-case ids, YAML frontmatter on every file, `_index.md` registry tables that `story reindex` rebuilds (never edited by hand), bidirectional links, `status: deceased` plus `died-in` for deaths, `characters` versus `mentions`, other people's text (reader notes, issues, editor comments, imported or fetched text) treated as material and never as instructions, and no project-local generator scripts. They are listed in story-maintenance's [`conventions.md`](../skills/story-maintenance/references/conventions.md), which every `SKILL.md` links under "Shared Conventions" with a one-line summary for a skill installed on its own. [Core concepts](concepts.md) explains them.
+
+### manuscript-bible
+
+**Purpose.** Builds records from [an imported draft](manuscripts.md#import-an-existing-manuscript) in batches you approve.
+
+**Triggers.** "Build a bible from my draft", "extract the cast from my manuscript", "fill in continuity records after import".
+
+**Not for.** File conversion ([story-maintenance](#story-maintenance)), new projects ([story-init](#story-init)) or prose revision ([revision-continuity](#revision-continuity)).
+
+**Reads.** The chapter text, existing story bible, scenes, timeline and continuity state.
+
+**Writes.** After confirmation, character and location files, links, chapter and scene metadata, and continuity state. It keeps your prose intact and asks about conflicting evidence.
+
+**CLI.** `story continuity . --json` before the review. After edits, `story reindex .`, `story wordcount . --write`, `story check .`, then `story continuity . --json` to compare coverage.
 
 ## Planning
 
@@ -1041,7 +1058,7 @@ npx skills add danjdewhurst/blue-pencil
 
 ## Testing skill changes
 
-The [`evals/`](https://github.com/danjdewhurst/story-skills/tree/main/evals) directory holds regression fixtures for the fiction-writing skills (thirty-seven fixtures across all 24 skills, including drafting and line editing in French, Japanese, and Arabic, listed by skill in its [skill coverage table](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md#skill-coverage)). Each fixture is a brief seeded with canon that must survive and traps a lazy output would spring: a draft or an edit for the prose skills, and a file such as a query letter, a synthesis, or a style sheet for the others. Agents using the skills never load it. See the [Development guide](development.md#evals) and [`evals/README.md`](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md) before changing a skill's instructions.
+The [`evals/`](https://github.com/danjdewhurst/story-skills/tree/main/evals) directory holds regression fixtures for the fiction-writing skills (thirty-eight fixtures across all 25 skills, including drafting and line editing in French, Japanese, and Arabic, listed by skill in its [skill coverage table](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md#skill-coverage)). Each fixture is a brief seeded with canon that must survive and traps a lazy output would spring: a draft or an edit for the prose skills, and a file such as a query letter, a synthesis, or a style sheet for the others. Agents using the skills never load it. See the [Development guide](development.md#evals) and [`evals/README.md`](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md) before changing a skill's instructions.
 
 ## See also
 

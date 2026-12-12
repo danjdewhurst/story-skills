@@ -951,6 +951,7 @@ describe("check-metadata plugin manifests (#568)", () => {
     "genre-craft": "genre craft",
     "interactive-fiction": "interactive fiction",
     "line-editing": "line editing",
+    "manuscript-bible": "story bibles from existing drafts",
     "plot-structure": "plot structure",
     "premise-workshop": "premise development",
     publishing: "publishing",

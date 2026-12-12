@@ -175,7 +175,7 @@ planted: chapter-01
     writeExemptions(root, [{ pattern: "edran-vale", reason: "Flashback approved by editor" }]);
     const result = invoke(cwd, ["continuity", root]);
     expect(result.code).toBe(0);
-    expect(result.err).toContain("Continuity is consistent: 0 errors, 0 warnings, 1 dismissed");
+    expect(result.err).toContain("No continuity errors in recorded data: 0 errors, 0 warnings, 1 dismissed");
     expect(result.err).toContain("dismissed: ");
     expect(result.err).toContain("(exemption: Flashback approved by editor)");
   });

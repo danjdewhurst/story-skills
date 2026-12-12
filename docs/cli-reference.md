@@ -1039,6 +1039,10 @@ These commands read the project and never change story files. The one exception 
 story continuity [path] [--json]
 ```
 
+The coverage line counts non-outline, non-verse chapters with at least one known character in the chapter or a linked scene. A POV counts unless it appears only in `mentions`. The remaining counts describe character files, explicit `died-in` records and knowledge entries. They measure recorded data only. Even a full cast count can miss a death in the prose.
+
+Both `story continuity --json` and `story check --json` return `data.coverage` with `chapters` (id and cast ids), `characters` (ids), `deaths` (character and chapter) and `knowledge` (character, fact id and learnedIn, with empty strings for absent values). Text output lists up to five chapters without a known cast. The combined check prints coverage only for those gaps. Coverage does not affect exit codes, even with `--strict`.
+
 Runs the deterministic continuity engine over frontmatter: characters appearing after they die (by `died-in`, or by a status [progression](project-format.md#progressions) to `deceased`, resolved in story order), status progressions that contradict `died-in` or `revived-in`, promises and clues paid off before they are planted, questions resolved before they are introduced, planted setups with no payoff, open questions left unanswered for twelve or more drafted chapters, POV characters missing from a chapter's cast or from all of its scenes, `status: cut` characters still listed in a cast, arc, or relationship, destroyed or lost artifacts used later, impossible clock and travel times (including journeys faster than the shortest path through location `routes`, and a character at two different places at the same exact time), references in `continuity/state.md`, and the project's own [checks](project-format.md#project-checks) in `story.md`. Findings matching an entry in `continuity/exemptions.md` are reported as `dismissed` and do not fail the run; an entry matches by the finding's `code`, `file`, `chapter`, or text.
 
 Using a copy of [`examples/the-unraveled-thread`](../examples/the-unraveled-thread/), which is broken on purpose:
@@ -1050,6 +1054,7 @@ story continuity
 
 ```text
 Continuity check failed: 4 errors, 3 warnings, 0 dismissed
+Coverage: 4/4 drafted prose chapters with a known cast, 3 characters, 1 died-in record, 1 knowledge entry
 error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
 error: continuity/promises/the-broken-compass.md pays off in chapter-02 before it is planted in chapter-03
 error: continuity/questions/who-burned-the-mill.md resolves in chapter-02 before it is introduced in chapter-03
@@ -1074,6 +1079,7 @@ a `saltmere` location, and a second scene that puts Ilse in Saltmere on the even
 ```text
 $ story continuity
 Continuity check failed: 1 errors, 0 warnings, 0 dismissed
+Coverage: 0/0 drafted prose chapters with a known cast, 1 character, 0 died-in records, 0 knowledge entries
 error: scenes/chapter-01-scene-02.md puts ilse-varrow at saltmere at most 15.4h after scenes/chapter-01-scene-01.md at gull-harbour, but the fastest route takes 30h
 ```
 

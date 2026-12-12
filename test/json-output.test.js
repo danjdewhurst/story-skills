@@ -104,6 +104,19 @@ describe("--json result envelope", () => {
     expect(envelope.data.checks.links.errors).toBeGreaterThan(0);
   });
 
+  test("cast coverage excludes outlines, verse, unknown ids and off-page narrators", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Cast", force: false });
+    writeMarkdown(path.join(root, "characters", "ada.md"), "name: Ada\nrole: protagonist", "# Ada");
+    const fields = ["status: outline", "status: draft\nverse: true", "status: draft\npov: ada\nmentions: [ada]\ncharacters: [unknown]", "status: draft\npov: ada\ncharacters: [ada]"];
+    fields.forEach((field, index) => {
+      writeMarkdown(path.join(root, "chapters", `chapter-0${index + 1}.md`), `number: ${index + 1}\ntitle: Cast\n${field}`, "## Chapter Text\n\nWords.");
+    });
+    writeMarkdown(path.join(root, "continuity", "state.md"), "knowledge-state:\n  - character: ada\n    knows: The code is red\n    fact: code-colour\n    learned-in: chapter-04", "# State");
+    const { envelope } = invokeJson(root, ["continuity", "--json"]);
+    expect(envelope.data.coverage.chapters).toEqual([{ id: "chapter-03", cast: [] }, { id: "chapter-04", cast: ["ada"] }]);
+    expect(envelope.data.coverage.knowledge).toEqual([{ character: "ada", fact: "code-colour", learnedIn: "chapter-04" }]);
+  });
+
   test("dismissed continuity findings carry their exemption", () => {
     const cwd = makeTempDir();
     const { root } = createStoryProject({ cwd, title: "Dismissed Json", force: false });

@@ -27,7 +27,7 @@ If you would rather not upload skills at all, [Plothold](https://plothold.com/?r
 
 Each skill is a separate zip file. Download them from the [latest release](https://github.com/danjdewhurst/story-skills/releases/latest): open **Assets** at the bottom of the release and click a file to download it. Don't unzip it; Claude wants the zip as it is. Skill zips come with releases after 0.21.0.
 
-You don't need all 24. This set covers starting a book, drafting it, and keeping it tidy:
+You don't need all 25. This set covers starting a book, drafting it, and keeping it tidy:
 
 | Download | What it does |
 |----------|--------------|

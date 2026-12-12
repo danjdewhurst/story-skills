@@ -21,6 +21,44 @@ const CHEKHOV_CHAPTER_GAP = 3;
 // error only once story.md is complete.
 export const QUESTION_CHAPTER_GAP = 12;
 
+// Inventory the inputs to the checks, never infer completeness from prose.
+// Use the same on-page POV rule as the death check. A scene can supply a
+// cast even when the chapter has none.
+export function continuityCoverage(project) {
+  const known = new Set(project.characters.map(character => character.id));
+  const casts = new Map();
+  function collect(chapter, record) {
+    if (!casts.has(chapter)) {
+      casts.set(chapter, new Set());
+    }
+    const cast = casts.get(chapter);
+    for (const id of record.characters) {
+      if (known.has(id)) cast.add(id);
+    }
+    if (known.has(record.pov) && castIncludes(record, record.pov)) {
+      cast.add(record.pov);
+    }
+  }
+  for (const scene of project.scenes) collect(scene.chapter, scene);
+  const chapters = [];
+  for (const chapter of project.chapters) {
+    if (chapter.status === "outline" || chapter.verse) continue;
+    collect(chapter.id, chapter);
+    chapters.push({ id: chapter.id, cast: [...casts.get(chapter.id)].sort() });
+  }
+  return {
+    chapters,
+    characters: [...known].sort(),
+    deaths: project.characters.filter(character => character.diedIn)
+      .map(character => ({ character: character.id, chapter: character.diedIn })),
+    knowledge: stateEntries(project.continuity?.data["knowledge-state"]).map(entry => ({
+      character: idText(entry?.character),
+      fact: idText(entry?.fact),
+      learnedIn: idText(entry?.["learned-in"])
+    }))
+  };
+}
+
 export function checkContinuity(project) {
   const errors = [];
   const warnings = [];
