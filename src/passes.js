@@ -74,6 +74,10 @@ export function validatePasses(data, label, errors) {
       errors.push(err("duplicate-pass", `${label} lists revision pass ${entry.pass} more than once`, label));
     }
     seen.add(entry.pass);
+    const hash = entry["reviewed-hash"];
+    if (label !== "story.md" && hash !== undefined && (typeof hash !== "string" || !/^[a-f0-9]{12}$/.test(hash))) {
+      errors.push(err("unsupported-value", `${label} revision pass ${entry.pass} needs a 12-digit hexadecimal reviewed-hash`, label));
+    }
     if (entry.status !== undefined && !PASS_STATUSES.has(entry.status)) {
       errors.push(err("unsupported-value", `${label} revision pass ${entry.pass} has unsupported status ${entry.status}`, label));
     }
@@ -139,7 +143,7 @@ export function formatPasses(passes, command = "story passes") {
   const done = passes.filter((entry) => entry.status === "done").length;
   lines.push(`Revision passes: ${done} of ${passes.length} done`, "");
   for (const entry of passes) {
-    const mark = entry.status === "done" ? "[x]" : entry.status === "in-progress" ? "[~]" : "[ ]";
+    const mark = entry.status === "stale" ? "[!]" : entry.status === "done" ? "[x]" : entry.status === "in-progress" ? "[~]" : "[ ]";
     const known = DEFAULTS.get(entry.pass);
     const detail = known ? ` - ${known.focus} (${known.checks.join(", ")})` : "";
     lines.push(`${mark} ${entry.pass}${detail}`);

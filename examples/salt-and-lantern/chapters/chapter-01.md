@@ -13,6 +13,10 @@ mode: ""
 date: ""
 time: ""
 word-count: 305
+revision-passes:
+  - pass: line
+    status: done
+    reviewed-hash: 162f5311c69b
 ---
 
 # Chapter 1: Low Tide

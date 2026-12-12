@@ -18,7 +18,7 @@ import { isTruthy } from "./options.js";
 import { chapterProse, characterCount, titleCaseSlug, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
-import { buildGrid } from "./grid.js";
+import { buildGrid, chapterIndex } from "./grid.js";
 import { buildList } from "./list.js";
 import { buildDiagram } from "./diagram.js";
 import { buildVoices } from "./voices.js";
@@ -50,7 +50,7 @@ import {
 } from "./prose.js";
 import { skippedChecks } from "./languages/index.js";
 import { buildSeries, canonicalPath } from "./series.js";
-import { buildTranslation } from "./translation.js";
+import { buildTranslation, sourceHash } from "./translation.js";
 import { warn } from "./findings.js";
 import { EXIT_CODES, projectError, usageError, withFlags } from "./exit-codes.js";
 import {
@@ -298,6 +298,7 @@ export function compareProject(root, options = {}) {
     : { root: path.resolve(againstBase, options.against), flag: "against" };
   const anchors = [].concat(options.anchors ?? []);
   if (anchors.length > 0) {
+    if (options.diff) throw usageError("--diff cannot be combined with --anchor", ["diff", "anchor"]);
     return mapProjectLabels(project, anchors, { ...options, other });
   }
   const current = project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
@@ -322,7 +323,7 @@ export function compareProject(root, options = {}) {
     errors: [...project.fileErrors],
     warnings,
     label,
-    ...compareChapters(previous, current)
+    ...compareChapters(previous, current, options.diff)
   };
 }
 
@@ -898,35 +899,65 @@ export function diagramProject(root, options = {}) {
   return { ...result, outFile: output.outFile };
 }
 
-// Reads, and with init/start/done updates, story.md revision-passes. Only
-// the revision-passes entry is rewritten; the rest of story.md is kept.
+// Book passes and individual chapter passes have independent records.
 export function projectPasses(root, change = {}) {
   const project = scanProject(root);
-  const storyPath = path.join(project.root, "story.md");
-  const passes = readPasses(project.story.data);
+  const chapter = change.chapter === undefined ? null : project.chapters[chapterIndex(project.chapters, change.chapter, "--chapter")];
+  const file = chapter ? projectPath(project.root, chapter.file) : "story.md";
+  const target = chapter?.file ?? path.join(project.root, file);
+  const document = chapter ? readMarkdown(target, project.root) : project.story;
+  const report = (data, summary) => {
+    if (chapter) {
+      const passes = chapterPasses(document, data);
+      return { ...summary, passes, file, chapter: chapter.id, chapters: [{ id: chapter.id, passes }] };
+    }
+    const chapters = project.chapters.filter((item) => item.frontmatter?.["revision-passes"]).map((item) => {
+      const doc = readMarkdown(item.file, project.root);
+      return { id: item.id, passes: chapterPasses(doc, doc.data) };
+    });
+    return { ...summary, passes: readPasses(data), ...(chapters.length ? { chapters } : {}) };
+  };
   const wantsChange = Boolean(change.init) || change.start !== undefined || change.done !== undefined;
   if (!wantsChange) {
-    return { passes, changed: false };
+    return report(document.data, { changed: false });
   }
-  if (project.fileErrors.some((error) => error.file === "story.md")) {
-    throw projectError("story.md cannot be parsed; fix it before recording revision passes");
+  if (project.fileErrors.some((error) => error.file === file)) {
+    throw projectError(`${file} cannot be parsed; fix it before recording revision passes`);
   }
   const passErrors = [];
-  validatePasses(project.story.data, "story.md", passErrors);
+  validatePasses(document.data, file, passErrors);
   if (passErrors.length > 0) {
-    throw projectError(`Fix revision-passes in story.md before changing it: ${passErrors.map((error) => error.message).join("; ")}`);
+    throw projectError(`Fix revision-passes in ${file} before changing it: ${passErrors.map((error) => error.message).join("; ")}`);
   }
-  const current = asArray(project.story.data["revision-passes"]);
+  const current = asArray(document.data["revision-passes"]);
   const next = updatePasses(current, change);
+  if (chapter) {
+    for (const entry of next) {
+      if (entry.pass === change.start) delete entry["reviewed-hash"];
+      if (entry.pass === change.done) entry["reviewed-hash"] = revisionHash(document);
+    }
+  }
   const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }));
-  // The passes come from the story.md the scan read, so it is rewritten
-  // only while it still holds that text.
-  const raw = project.story.rawMarkdown;
+  // Refuse an intervening edit to the document we reviewed.
+  const raw = document.rawMarkdown;
   const changed = JSON.stringify(next) !== JSON.stringify(current);
   if (changed) {
-    writeFile(storyPath, replaceFrontmatter(raw, { ...parseFrontmatter(raw, storyPath).data, "revision-passes": next }), { root: project.root, unchangedFrom: raw });
+    writeFile(target, replaceFrontmatter(raw, { ...document.data, "revision-passes": next }), { root: project.root, unchangedFrom: raw });
   }
-  return { passes: readPasses({ "revision-passes": next }), changed, notes };
+  return report({ "revision-passes": next }, { changed, notes });
+}
+
+function chapterPasses(document, data) {
+  const hash = revisionHash(document);
+  const reviewed = new Map(asArray(data["revision-passes"]).map((row) => [row?.pass, row?.["reviewed-hash"]]));
+  return readPasses(data).map((entry) => {
+    const saved = reviewed.get(entry.pass);
+    return entry.status === "done" && saved && saved !== hash ? { ...entry, status: "stale" } : entry;
+  });
+}
+
+function revisionHash(document) {
+  return sourceHash(String(document.data.title ?? ""), proseParagraphs(chapterProse(document.body)));
 }
 
 // Collision check for candidate names against every name in the bible.

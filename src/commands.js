@@ -459,16 +459,17 @@ export const COMMANDS = [
       "added and removed chapters, and unchanged paragraphs;",
       "requires --ref, --against, or --snapshot; --anchor",
       "maps old review-copy labels to the current",
-      "paragraphs"
+      "paragraphs. Use --diff to show paragraph edits"
     ],
     project: "positional",
-    options: ["ref", "against", "snapshot", "anchor", "json"],
+    options: ["ref", "against", "snapshot", "anchor", "diff", "json"],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const comparison = applySeverity(compareProject(root(), {
         ref: parsed.options.ref,
         against: parsed.options.against,
         snapshot: parsed.options.snapshot,
         anchors: parsed.options.anchor,
+        diff: isTruthy(parsed.options.diff),
         cwd,
         againstFromProject: defaulted.has("against")
       }), overrides);
@@ -922,13 +923,13 @@ export const COMMANDS = [
     summary: [
       "Show the named revision passes in story.md;",
       "--init adds the default ladder, --start and --done",
-      "mark a pass"
+      "mark a pass. Use --chapter for a chapter review"
     ],
     project: "positional",
-    options: ["init", "start", "done", ...WRITE_OPTIONS],
+    options: ["init", "start", "done", "chapter", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.init) || options.start !== undefined || options.done !== undefined,
     run({ parsed, io, root }) {
-      const change = { init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
+      const change = { chapter: parsed.options.chapter, init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
       const dryRun = isTruthy(parsed.options["dry-run"]);
       if (dryRun && !change.init && change.start === undefined && change.done === undefined) {
         throw usageError("--dry-run previews passes --init, --start, or --done: add one", "init");
@@ -950,9 +951,13 @@ export const COMMANDS = [
       if (dryRun) {
         io.stdout.write(formatPreview("passes", changes));
       } else if (result.changed) {
-        io.stdout.write("Updated revision-passes in story.md\n");
+        io.stdout.write(`Updated revision-passes in ${result.file ?? "story.md"}\n`);
       }
-      io.stdout.write(formatPasses(result.passes, where === "." ? "story passes" : `story passes ${where}`));
+      const command = where === "." ? "story passes" : `story passes ${where}`;
+      io.stdout.write(formatPasses(result.passes, command + (result.chapter ? ` --chapter ${result.chapter}` : "")));
+      for (const row of result.chapters ?? []) {
+        io.stdout.write(`${row.id}: ${row.passes.map((entry) => `${entry.pass} ${entry.status}`).join(", ")}\n`);
+      }
       return 0;
     }
   },
@@ -963,17 +968,21 @@ export const COMMANDS = [
       "Save a named copy of the project's markdown in",
       ".snapshots/ to compare with later (compare",
       "--snapshot); --list shows the saved snapshots;",
-      "--restore puts one back, saving the project first"
+      "--restore puts one back, saving the project first.",
+      "Use --only to recover a single file"
     ],
     project: "flag",
     args: 1,
-    options: ["id", "list", "restore", "force", ...WRITE_OPTIONS],
+    options: ["id", "list", "restore", "only", "force", ...WRITE_OPTIONS],
     writes: (options) => !isTruthy(options.list),
     run(context) {
       const { parsed, io, root } = context;
       const name = parsed.positionals[1];
       if (parsed.options.restore !== undefined) {
         return runRestore(context, name);
+      }
+      if (parsed.options.only !== undefined) {
+        throw usageError("--only requires snapshot --restore", "only");
       }
       if (isTruthy(parsed.options.list)) {
         for (const flag of ["id", "force", "dry-run"]) {
@@ -1338,7 +1347,7 @@ export const COMMANDS = [
       "episode to paste, HTML and text, in dist/posts/)"
     ],
     project: "positional",
-    options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", ...WRITE_OPTIONS],
+    options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", "max-words", ...WRITE_OPTIONS],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const pdf = isTruthy(parsed.options.pdf);
       const dryRun = isTruthy(parsed.options["dry-run"]);
@@ -1362,6 +1371,7 @@ export const COMMANDS = [
         cwd,
         spoilers: isTruthy(parsed.options.spoilers),
         includePending: isTruthy(parsed.options["include-pending"]),
+        maxWords: parsed.options["max-words"],
         chapter: parsed.options.chapter,
         from: parsed.options.from,
         to: parsed.options.to
@@ -1601,7 +1611,7 @@ function runRestore(context, name) {
     if (target === projectRoot) {
       return undefined;
     }
-    const plan = planRestore(projectRoot, restore);
+    const plan = planRestore(projectRoot, restore, { only: parsed.options.only });
     const folder = path.join(projectRoot, SNAPSHOTS_DIR);
     const { directory } = existingSnapshot(projectRoot, restore);
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
@@ -1623,7 +1633,7 @@ function runRestore(context, name) {
     fs.cpSync(directory, copy, { recursive: true });
     return plan;
   };
-  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, plan: seed(target) }), formatRestore, formatRestorePreview);
+  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only: parsed.options.only, plan: seed(target) }), formatRestore, formatRestorePreview);
 }
 
 // Runs a write command: `write(projectRoot)` makes the changes and
@@ -2014,6 +2024,7 @@ function passesData(result, where) {
     return { pass: entry.pass, status: entry.status, focus: known?.focus ?? null, checks: known ? passChecks(known, where) : null };
   });
   return {
+    ...(result.chapters ? { chapters: result.chapters } : {}),
     passes,
     done: result.passes.filter((entry) => entry.status === "done").length,
     next: nextPass(result.passes)?.pass ?? null,

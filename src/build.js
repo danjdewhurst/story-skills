@@ -72,7 +72,7 @@ export const MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md";
 export function exportManuscript(root, options = {}) {
   const project = scanProject(root);
   const action = options.generatedBy === undefined ? "export" : "build";
-  const manuscript = manuscriptParts(project, action, { includePending: Boolean(options.includePending) });
+  const manuscript = manuscriptParts(project, action, { selection: options.selection, includePending: Boolean(options.includePending) });
   assertMatterTitles(project, manuscript);
   const output = resolveOutputPath(project, options.out, EXPORT_FILE, options.enforceRoot);
   const generatedBy = options.generatedBy ?? "story export";
@@ -91,7 +91,7 @@ export function exportManuscript(root, options = {}) {
   manuscript.back.forEach(pushMatter);
 
   writeFile(output.outFile, `${lines.join("\n").trimEnd()}\n`, output.writeOptions);
-  return { outFile: output.outFile, chapters: project.chapters.length, warnings: [...manuscript.warnings, ...matterTodoWarnings(project, manuscript, { action })] };
+  return { outFile: output.outFile, chapters: manuscript.chapters.length, warnings: [...manuscript.warnings, ...matterTodoWarnings(project, manuscript, { action })] };
 }
 
 export function buildBook(root, options = {}) {
@@ -146,9 +146,15 @@ export function buildBook(root, options = {}) {
   if (options.spoilers && format !== "codex") {
     throw usageError("--spoilers applies only to --format codex", ["spoilers", "format"]);
   }
+  const sample = options.maxWords !== undefined || (format !== "post" &&
+    [options.chapter, options.from, options.to].some((value) => value !== undefined));
+  const manuscriptFormat = ["markdown", "docx", "epub", "shunn", "print"].includes(format);
+  if (options.maxWords !== undefined && (!manuscriptFormat || !/^[1-9]\d*$/.test(options.maxWords) || !Number.isSafeInteger(Number(options.maxWords)))) {
+    throw usageError("--max-words needs a positive integer and a markdown, docx, epub, shunn or print build", "max-words");
+  }
   for (const [flag, value] of [["chapter", options.chapter], ["from", options.from], ["to", options.to]]) {
-    if (value !== undefined && format !== "post") {
-      throw usageError(`--${flag} applies only to --format post`, [flag, "format"]);
+    if (value !== undefined && format !== "post" && !manuscriptFormat) {
+      throw usageError(`--${flag} applies only to --format post, markdown, docx, epub, shunn or print`, [flag, "format"]);
     }
   }
   if (options.chapter !== undefined && (options.from !== undefined || options.to !== undefined)) {
@@ -161,7 +167,7 @@ export function buildBook(root, options = {}) {
   if (options.includePending && !printsMatter) {
     throw usageError(`--include-pending applies only to builds that print matter pages; --format ${format}${options.shunn ? " --shunn" : ""} prints none`, ["include-pending", "format", "shunn"]);
   }
-  const parts = { includePending: Boolean(options.includePending), warnLeftOut: printsMatter };
+  const parts = { selection: sample ? options : undefined, includePending: Boolean(options.includePending), warnLeftOut: printsMatter };
   if (options.anonymous && format !== "shunn" && !(format === "docx" && options.shunn)) {
     throw usageError("--anonymous applies only to --format shunn and --format docx --shunn", ["anonymous", "format", "shunn"]);
   }
@@ -173,7 +179,7 @@ export function buildBook(root, options = {}) {
     return buildPosts(project, options.out, { chapter: options.chapter, from: options.from, to: options.to });
   }
   const extension = options.pdf ? PDF_EXTENSIONS[format] : options.shunn ? SHUNN_DOCX_EXTENSION : BUILD_EXTENSIONS[format];
-  const defaultOut = `dist/${fileStem(project.storyId)}.${extension}`;
+  const defaultOut = `dist/${fileStem(project.storyId)}${sample ? ".sample" : ""}.${extension}`;
   const output = resolveOutputPath(project, options.out, defaultOut === EXPORT_FILE ? MANUSCRIPT_BUILD_FILE : defaultOut);
   // A substitute story id names the file (and the EPUB identifier and IFID),
   // so every build that uses it says so.
@@ -188,6 +194,7 @@ export function buildBook(root, options = {}) {
       out: output.outFile,
       generatedBy: "story build",
       enforceRoot: output.enforceRoot,
+      selection: parts.selection,
       includePending: parts.includePending
     });
     return withIdWarnings({ ...result, format });
@@ -498,7 +505,7 @@ function removeStaleCodexPages(directory, written) {
 function buildPosts(project, out, selection) {
   const { meta, chapters, warnings } = bookChapters(project);
   const all = project.chapters;
-  const range = postRange(all, selection);
+  const range = chapterRange(all, selection);
   const width = Math.max(2, String(Math.max(...all.map((chapter) => chapter.number))).length);
   const name = (chapter) => `${String(chapter.number).padStart(width, "0")}-${chapter.id}`;
   const selected = all.slice(range.start, range.end + 1);
@@ -559,7 +566,7 @@ function buildPosts(project, out, selection) {
 // The chapters --chapter, or --from and --to, pick, as indexes into the
 // project's chapters in reading order; every chapter without them. Each
 // takes a chapter id or number, as story grid's --from and --to do.
-function postRange(chapters, { chapter, from, to }) {
+function chapterRange(chapters, { chapter, from, to }) {
   if (chapter !== undefined) {
     const index = chapterIndex(chapters, chapter, "--chapter");
     return { start: index, end: index };
@@ -1133,8 +1140,11 @@ function withImages(project, manuscript, { limit = MAX_ARCHIVE_IMAGE_BYTES, perU
 // is not cleared. `includePending` keeps them, for a proof the author reads
 // alone. `matterPages` and `leftOutMatter` list the written pages printed
 // and left out.
-export function manuscriptParts(project, action = "build", { includePending = false, warnLeftOut = true } = {}) {
-  const { meta, chapters, warnings } = bookChapters(project, action);
+export function manuscriptParts(project, action = "build", { includePending = false, warnLeftOut = true, selection } = {}) {
+  const { meta, chapters: all, warnings: bookWarnings } = bookChapters(project, action);
+  const chapters = selection ? sampleChapters(project, all, selection) : all;
+  const included = new Set(chapters.map((chapter) => relative(project, chapter.file)));
+  const warnings = bookWarnings.filter((finding) => finding.code !== "empty-chapter" || included.has(finding.file));
 
   // Matter ids become EPUB manifest ids and file names, so they must be safe.
   for (const entry of project.matter) {
@@ -1462,4 +1472,38 @@ function normalizeBuildFormat(value) {
   }
 
   throw usageError(`Unsupported build format: ${value === "" ? "(empty)" : value}. Supported formats: ${Object.keys(BUILD_EXTENSIONS).join(", ")}`, "format");
+}
+
+// Slice after chapter headings are numbered, before any renderer sees the
+// book. A submission limit counts prose only. Never cut a paragraph in two.
+function sampleChapters(project, all, selection) {
+  const { start, end } = chapterRange(project.chapters, selection);
+  const selected = all.slice(start, end + 1);
+  if (selection.maxWords === undefined) return selected;
+  let remaining = Number(selection.maxWords);
+  const sample = [];
+  for (const chapter of selected) {
+    const count = wordCount(chapter.body);
+    if (count <= remaining) {
+      sample.push(chapter);
+      remaining -= count;
+      if (!remaining) break;
+      continue;
+    }
+    const breaks = Array.from(chapter.body.matchAll(/\n[ \t]*\n/g), (match) => match.index);
+    let lo = 0;
+    let hi = breaks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (wordCount(chapter.body.slice(0, breaks[mid])) <= remaining) lo = mid + 1;
+      else hi = mid;
+    }
+    const body = lo ? chapter.body.slice(0, breaks[lo - 1]) : "";
+    if (wordCount(body)) sample.push({ ...chapter, body });
+    break;
+  }
+  if (!sample.some((chapter) => wordCount(chapter.body))) {
+    throw usageError("--max-words leaves no complete prose paragraph in this sample", "max-words");
+  }
+  return sample;
 }

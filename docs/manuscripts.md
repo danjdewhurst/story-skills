@@ -737,6 +737,10 @@ Built 1 chapters as fountain to ~/stories/the-last-ember/dist/the-last-ember.fou
 warning: No setting (interior, exterior, or both) for whispering-vale: their scene headings are forced without INT. or EXT. [scene-no-setting]
 ```
 
+To send the first three chapters, use `story build . --format docx --to 3`. For a sample of up to 10,000 words, use `story build . --format shunn --pdf --max-words 10000`. Combine the options to apply a word limit within a range.
+
+A sample keeps the printed chapter numbers and the format's usual front and back matter. Check those pages before you send it. The limit counts chapter prose only. A Shunn title page still reports the length of the full manuscript. If no complete paragraph fits, the command stops. The default filename adds `.sample` before the format suffix, for example `dist/my-book.sample.docx`. An explicit `--out` still takes precedence.
+
 The confirmation counts chapters, even for the metadata sheet and the screenplay skeleton. A `codex` build counts its pages instead, an `ics` build its calendar events, and a `post` build its episodes.
 
 | Option | Effect |
@@ -750,8 +754,9 @@ The confirmation counts chapters, even for the metadata sheet and the screenplay
 | `--pdf-engine <name\|path>` | With `--pdf`, the engine to use: `prince`, `weasyprint`, `pagedjs-cli`, `chrome`, or the path to one. |
 | `--spoilers` | With `--format codex`, include notes, statuses, deaths, knowledge, clues, and resolutions. An error with every other format. |
 | `--include-pending` | With a build that includes matter, keep the pages whose `permission` is `pending` or cannot be read, which are otherwise left out. An error with every other build. See [Front and back matter](#front-and-back-matter). |
-| `--chapter <chapter>` | With `--format post`, build only this chapter, by id or number. An error with every other format. See [Serial episodes](#serial-episodes-post). |
-| `--from <chapter>`, `--to <chapter>` | With `--format post`, build only the chapters from `--from` to `--to`, by id or number. An error with every other format. |
+| `--chapter <chapter>` | Build one chapter by id or number with `post`, `markdown`, `docx`, `epub`, `print` or `shunn`. Omit `--from` and `--to`. |
+| `--from <chapter>`, `--to <chapter>` | Build an inclusive range in the same formats. Use ids or chapter numbers. Omit either end to include the first or last chapter. |
+| `--max-words <n>` | Limit a manuscript sample to complete paragraphs within a positive word count. Unavailable for `post`. |
 | `--out <file>` | Output file instead of the default in `dist/`; for `codex` and `post`, a folder. |
 
 Any other format is an error:

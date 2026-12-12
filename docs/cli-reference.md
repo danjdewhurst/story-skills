@@ -225,7 +225,7 @@ pandoc draft.rtf -t markdown | story import - --title "The Lost Coast"
 - Options can appear anywhere after the command: `story build --format epub .` and `story build . --format epub` are the same.
 - Value options take the next argument (`--out book.md`) or an inline value (`--out=book.md`). Use the inline form when the value itself starts with `--` or is `-h` or `-v`, which would otherwise be read as an option.
 - Positional arguments may start with a single dash, so `story add term "-ism"` works. A lone `--` ends the options: everything after it is positional, so `story init -- --Untitled` creates a story titled `--Untitled`. Put any options before the `--`.
-- Boolean flags (`--bylines`, `--force`, `--write`, `--log`, `--list`, `--shunn`, `--anonymous`, `--pdf`, `--spoilers`, `--include-pending`, `--init`, `--record`, `--baseline`, `--actionable`, `--fix`, `--strict`, `--stdio`, `--json`, `--dry-run`, `--prose`, `--sequel`, `--significance-delayed`, `--red-herring`, `--heading`) are true when present. They take a value only in the inline form: `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0`, in any case. So `--write=false` turns writing off, while `--write=maybe` is an error. The word after a flag is never its value, and one of those boolean words there, in any case, is refused (exit 2) rather than read as an argument, since either reading could turn a dry run into a write. So `story add chapter --dry-run No Way Back` writes nothing and says `--dry-run No is ambiguous: write --dry-run=false to turn the flag off, or put --dry-run after No, or No after --, to keep No as an argument`; `story add chapter No Way Back --dry-run` and `story add chapter --dry-run -- No Way Back` preview the chapter.
+- Boolean flags (`--bylines`, `--force`, `--write`, `--log`, `--diff`, `--list`, `--shunn`, `--anonymous`, `--pdf`, `--spoilers`, `--include-pending`, `--init`, `--record`, `--baseline`, `--actionable`, `--fix`, `--strict`, `--stdio`, `--json`, `--dry-run`, `--prose`, `--sequel`, `--significance-delayed`, `--red-herring`, `--heading`) are true when present. They take a value only in the inline form: `true`, `false`, `yes`, `no`, `on`, `off`, `1`, or `0`, in any case. So `--write=false` turns writing off, while `--write=maybe` is an error. The word after a flag is never its value, and one of those boolean words there, in any case, is refused (exit 2) rather than read as an argument, since either reading could turn a dry run into a write. So `story add chapter --dry-run No Way Back` writes nothing and says `--dry-run No is ambiguous: write --dry-run=false to turn the flag off, or put --dry-run after No, or No after --, to keep No as an argument`; `story add chapter No Way Back --dry-run` and `story add chapter --dry-run -- No Way Back` preview the chapter.
 - Repeatable options collect every value. Only the plural list forms (`--characters`, `--locations`, `--mentions`, `--members`, `--arcs`, `--aliases`, `--themes`, and `--acts`) split on commas, so `--character ilse-marrow --character tobin-reyes` and `--characters ilse-marrow,tobin-reyes` produce the same list. A singular flag keeps each value whole, so `--alias "Rite of Ash, the"` is one alias. `--sources`, `--follows`, and `--precedes` keep each value whole too.
 - A singular flag and its plural alias combine, so `add chapter --character ivo-pell --characters mara-quill` lists both; `add` also drops repeated values from a list. `add character --arc` is single-valued and has no plural alias.
 - For options that are not repeatable, the last value wins: `--out a.md --out b.md` writes `b.md`.
@@ -1285,8 +1285,10 @@ It exits 2 with `Unknown chapter or scene <id>` for an id that is neither, with 
 ### compare
 
 ```text
-story compare [path] (--ref <git-ref> | --against <path> | --snapshot <name>) [--anchor <label>...] [--json]
+story compare [path] (--ref <git-ref> | --against <path> | --snapshot <name>) [--anchor <label>... | --diff] [--json]
 ```
+
+Use `story compare . --snapshot sent --diff` to see the old (`-`) and new (`+`) text with paragraph numbers on each side. The comparison ignores rewrapping. It matches repeated paragraphs in occurrence order, so moves can appear as removals and additions. JSON adds `edits` to each chapter. Each edit has `from` and `to` with a one-based `paragraph` and `text`. A missing side is null. Use `--anchor` separately.
 
 Compares the current chapters with an earlier draft and reports word changes per chapter, chapters added and removed, and the share of each changed chapter's paragraphs that are unchanged. With `--anchor`, it instead finds where paragraphs a reader cited in an earlier review copy are now. You must give exactly one source for the earlier draft.
 
@@ -2560,10 +2562,12 @@ Mermaid's timeline syntax treats a colon as a separator, so colons in times, tit
 ### passes
 
 ```text
-story passes [path] [--init] [--start <pass>] [--done <pass>] [--dry-run] [--json]
+story passes [path] [--chapter <id>] [--init] [--start <pass>] [--done <pass>] [--dry-run] [--json]
 ```
 
-Shows the named revision passes recorded in `revision-passes` in `story.md`, and with an option, updates them. Revising in separate passes, each looking for one kind of problem, works from the largest problems to the smallest. The default ladder is:
+Use `story passes . --chapter 2 --done line` to record a chapter review. The chapter id works too. The chapter has its own list, independent of the book. The same `--init`, `--start` and `--done` options apply. When the title or prose changes, a completed review with a recorded hash appears as `[!]` (stale) until you mark it done again. The book view lists chapters with review records. JSON includes these rows in `data.chapters`.
+
+Without `--chapter`, this command shows the named revision passes recorded in `revision-passes` in `story.md`, and with an option, updates them. Revising in separate passes, each looking for one kind of problem, works from the largest problems to the smallest. The default ladder is:
 
 | Pass | Focus | Commands that help |
 |---|---|---|
@@ -2647,7 +2651,7 @@ See [Writing workflows](writing-workflows.md) for where passes fit in a revision
 ```text
 story snapshot <name> [--id <kebab-id>] [--force] [--dry-run] [--json] [--path <path>]
 story snapshot --list [--json] [--path <path>]
-story snapshot --restore <name> [--dry-run] [--json] [--path <path>]
+story snapshot --restore <name> [--only <file>] [--dry-run] [--json] [--path <path>]
 ```
 
 Saves a named copy of the project's markdown in `.snapshots/<id>/`, so a draft can be kept and compared with later without git. The id is the kebab-case form of the name (`"Before line edit"` is saved as `before-line-edit`), with Latin letters folded and Cyrillic and Greek transliterated as for entity ids. A name with letters in another script, such as `初稿 v2`, needs `--id`, so two names that differ only in those letters never share a folder. The copy holds every markdown file a scan reads, under the same paths: `story.md`, the style sheet, chapters, scenes, every entity file and registry. It leaves out what scans leave out: `dist/`, `node_modules/`, dot-folders (so a snapshot never holds an earlier snapshot, or `.git/`), subfolders with their own `story.md`, and every file that is not markdown, such as a cover image. Beside the copy, `snapshot.json` records the name as typed, the `id`, the time it was `created` (UTC), and the number of `chapters`, `words` (plus `characters` in a project counted in characters), and `files` copied.
@@ -2693,7 +2697,9 @@ The snapshots that `--restore` and `import --force` take keep a file that does n
 
 #### Restoring a snapshot
 
-`story snapshot --restore <name>` makes the project's markdown match the snapshot again:
+To recover one file, use `story snapshot --restore sent --only chapters/chapter-02.md --dry-run`. Specify the exact project-relative path in the snapshot, with forward slashes. Omit `--dry-run` to proceed. This still saves a safety snapshot and rebuilds registries when the project parses. It deletes no files. Check links after recovery because related files keep their current contents.
+
+Without `--only`, `story snapshot --restore <name>` makes the project's markdown match the snapshot again:
 
 1. It first saves the project as it is as a new snapshot, `before-restore-<id>-<n>`, where `<n>` is one more than the highest number a safety snapshot of that id already has (`before-restore-draft-1-1`, then `before-restore-draft-1-2`). This copy is taken even when a chapter does not parse, so nothing is lost.
 2. Every markdown file in the snapshot is written back to the same path. A file that already has the snapshot's text is left alone.
@@ -3385,7 +3391,7 @@ warning: manuscript.md is not part of the story project model and is ignored [st
 ### build
 
 ```text
-story build [path] [--format <name>] [--shunn] [--anonymous] [--trim <size>] [--paper <letter|a4>] [--stamp <label>] [--note-url <url>] [--pdf] [--pdf-engine <name|path>] [--spoilers] [--include-pending] [--chapter <chapter>] [--from <chapter>] [--to <chapter>] [--out <file>] [--dry-run] [--json]
+story build [path] [--format <name>] [--shunn] [--anonymous] [--trim <size>] [--paper <letter|a4>] [--stamp <label>] [--note-url <url>] [--pdf] [--pdf-engine <name|path>] [--spoilers] [--include-pending] [--chapter <chapter>] [--from <chapter>] [--to <chapter>] [--max-words <n>] [--out <file>] [--dry-run] [--json]
 ```
 
 Builds a disposable book file in `dist/`. Builds are deterministic: the same sources give byte-identical output. EPUB timestamps and the iCalendar `DTSTAMP` use `SOURCE_DATE_EPOCH` when it is set to whole seconds with a year no later than 9999, and a fixed date otherwise. Default file names cap the story id at 100 characters.
@@ -3402,8 +3408,9 @@ Builds a disposable book file in `dist/`. Builds are deterministic: the same sou
 | `--pdf` | With `--format print` or `--format shunn`, render the HTML to PDF with an installed engine and write the PDF instead: `dist/<story-id>.pdf` for print, `dist/<story-id>.shunn.pdf` for Shunn. An error with any other format. See [PDF output](#pdf-output) | Off |
 | `--pdf-engine <name\|path>` | With `--pdf`, the engine to run: `prince`, `weasyprint`, `pagedjs-cli`, or `chrome`, or the command name or path of an engine's executable, such as `chromium` or `msedge`. An error without `--pdf`, unless it comes from `cli-defaults`, where it must be one of the four names | The first engine found |
 | `--spoilers` | With `--format codex`, include what gives the story away: entity notes, statuses, deaths, progressions, knowledge, clues, chapter beats, hooks, and outcomes, and how questions and promises resolve. An error with any other format | Off |
-| `--chapter <chapter>` | With `--format post`, build only this chapter, by id (`chapter-07`) or by its `number` field (`7`; for a book with an unnumbered prologue, this is not the printed chapter number): the episode due. An error with any other format, with `--from` or `--to`, or for a chapter the project does not have | Every chapter |
-| `--from <chapter>`, `--to <chapter>` | With `--format post`, build only the chapters from `--from` to `--to`, each an id or a number. Either alone runs to the last chapter or from the first. An error with any other format, or when `--from` comes after `--to` | Every chapter |
+| `--chapter <chapter>` | Build one chapter by id or number with `post`, `markdown`, `docx`, `epub`, `print` or `shunn`. Omit `--from` and `--to`. | Every chapter |
+| `--from <chapter>`, `--to <chapter>` | Build an inclusive range in the same formats. Use ids or chapter numbers. Omit either end to include the first or last chapter. | Every chapter |
+| `--max-words <n>` | Limit a manuscript sample to complete paragraphs within a positive word count. Unavailable for `post`. | No limit |
 | `--include-pending` | With a build that prints matter pages (`markdown`, `epub`, `docx` without `--shunn`, `html`, `print`, and `narration`), keep the pages whose `permission` is `pending`. An error with any other build. `cli-defaults` cannot set it. See [Pending permissions](#pending-permissions) | Off |
 | `--out <file>` | Output path, relative to the project root. For `codex` and `post`, a folder | `dist/<story-id>.<ext>`, `dist/codex` for `codex`, or `dist/posts` for `post` |
 | `--dry-run` | List the files and folders it would write (and, for `codex` and `post`, the stale pages or posts it would delete), and change nothing; with `--pdf`, name the engine it found without running it (see [Previewing changes](#previewing-changes-with---dry-run)) | Off |
@@ -4159,6 +4166,9 @@ Every option the CLI accepts, in the order `story --help` lists them. "Repeatabl
 | `--against` | `<path>` | `compare`, `similarity` | For `compare`, exclusive with `--ref` and `--snapshot`. For `similarity`, a file, folder, or git ref; exclusive with `--snapshot` |
 | `--snapshot` | `<name>` | `compare`, `similarity`, `apply` | Exclusive with `--ref` and `--against`; a snapshot saved with `snapshot`; for `apply`, the version sent to the editor |
 | `--tracked` | `<accept\|reject>` | `apply` | Write the text after the Word file's pending tracked changes (`accept`) or before them (`reject`) |
+| `--diff` | | `compare` | Boolean. Show paragraph edits |
+| `--only` | `<file>` | `snapshot` | Restore one saved file |
+| `--max-words` | `<n>` | `build` | Cap the prose in a manuscript sample |
 | `--anchor` | `<label>` | `compare` | Repeatable; a paragraph label from a review copy of the earlier draft, such as `ch03-p12`, to find in the current text instead of comparing chapters |
 | `--list` | | `snapshot` | Boolean; lists the snapshots instead of taking one |
 | `--restore` | `<name>` | `snapshot` | Puts the snapshot back over the project instead of taking one, after saving the project as `before-restore-<id>-<n>`; deletes markdown files the snapshot lacks, and the folders that leaves empty |
@@ -4175,8 +4185,8 @@ Every option the CLI accepts, in the order `story --help` lists them. "Repeatabl
 | `--pdf-engine` | `<name\|path>` | `build` | Only with `--pdf`: `prince`, `weasyprint`, `pagedjs-cli`, `chrome`, or the path to one; default the first found on `PATH` |
 | `--spoilers` | | `build` | Boolean; only with `--format codex` |
 | `--include-pending` | | `export`, `build` | Boolean; keeps matter pages whose `permission` is `pending`, which are left out by default; only with a build that prints matter pages; not a `cli-defaults` entry |
-| `--from` | `<chapter>` | `build`, `grid` | Chapter id or number; the first column shown, or the first post built (only with `build --format post`) |
-| `--to` | `<chapter>` | `build`, `grid` | Chapter id or number; the last column shown, or the last post built (only with `build --format post`) |
+| `--from` | `<chapter>` | `build`, `grid` | Chapter id or number; the first column shown, or the first chapter in a sample or post build |
+| `--to` | `<chapter>` | `build`, `grid` | Chapter id or number; the last column shown, or the last chapter in a sample or post build |
 | `--where` | `<filter>` | `list` | `key=value`, `key!=value`, `key`, or `!key`; repeatable, and every filter must match |
 | `--query` | `<name>` | `list` | A query from `story.md` `queries`; any `--where` adds to its filters |
 | `--at` | `<chapter-id>` | `knowledge`, `split`, `impact` | Required for both; for `split`, where to split: a scene break number, a heading, or a line of the chapter text |
@@ -4201,7 +4211,7 @@ Every option the CLI accepts, in the order `story --help` lists them. "Repeatabl
 | `--id` | `<kebab-id>` | `add` (every kind except `chapter` and `scene`), `rename`, `snapshot`, `impact` | The entity or snapshot id, instead of one derived from the name; required when the name has nothing to slug, such as a name only in Chinese, Arabic, or Hebrew. Refused for `chapter` and `scene`, whose ids come from their numbers |
 | `--prose` | | `rename`, `impact` | Boolean; also replaces the entity's name and given name in drafted chapter prose, but not its aliases |
 | `--number` | `<n>` | `add chapter`, `move chapter`, `impact` | Required for `move chapter` |
-| `--chapter` | `<id>` | `add scene`, `move scene`, `build`, `translation`, `impact` | For `build`, a chapter id or number, only with `--format post`. For `translation`, only with `--record`: the one chapter to record |
+| `--chapter` | `<id>` | `add scene`, `move scene`, `build`, `passes`, `translation`, `impact` | For `build` and `passes`, a chapter id or number. For `translation`, only with `--record`: the one chapter to record |
 | `--scene` | `<n>` | `add scene`, `move scene`, `impact` | |
 | `--type` | `<name>` | `add location`, `system`, `faction`, `artifact`, `arc` | |
 | `--role` | `<name>` | `add character` | |

@@ -306,7 +306,7 @@ export function restoreSnapshot(root, options = {}) {
   // which needs every file to parse, is left for after the fix.
   let parses = true;
   try {
-    assertProjectParses(scanProject(directory), "rebuild the registries");
+    if (options.only === undefined) assertProjectParses(scanProject(directory), "rebuild the registries");
   } catch {
     parses = false;
   }
@@ -331,6 +331,10 @@ export function restoreSnapshot(root, options = {}) {
       done.deleted.push(file.path);
     }
     done.removedFolders = removeEmptiedFolders(projectRoot, plan.folders, warnings);
+    if (options.only !== undefined) {
+      // The restored file and the rest of the current project must parse together.
+      parses = scanProject(projectRoot).fileErrors.length === 0;
+    }
     if (parses) {
       reindexProject(projectRoot);
     }
@@ -357,9 +361,9 @@ export function restoreSnapshot(root, options = {}) {
 // Chapters/. That file is written under the project's spelling and never
 // deleted as one the snapshot lacks (#581). A refusal comes before
 // anything changes.
-export function planRestore(root, name, { identity = fileIdentity } = {}) {
+export function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path.resolve(root);
-  const { id, saved } = restoreSources(projectRoot, name);
+  const { id, saved } = restoreSources(projectRoot, name, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map();
@@ -382,7 +386,7 @@ export function planRestore(root, name, { identity = fileIdentity } = {}) {
     // stops the restore rather than being lost.
     writes.push({ path: spelled, text, created: existing === null, original: current });
   }
-  const deletes = markdownFiles(projectRoot)
+  const deletes = only !== undefined ? [] : markdownFiles(projectRoot)
     .map((file) => projectPath(projectRoot, file))
     .filter((file) => !reached.has(file))
     .map((file) => ({ path: file, original: readTextFile(path.join(projectRoot, ...file.split("/"))) }));
@@ -507,12 +511,20 @@ function removeEmptiedFolders(projectRoot, folders, warnings) {
 // symlink or a project of its own now. planRestore runs it on the real
 // project, so a --dry-run refuses these too, though its copy leaves nested
 // projects out.
-function restoreSources(projectRoot, name) {
+function restoreSources(projectRoot, name, only) {
   const { directory, id } = existingSnapshot(projectRoot, name);
   if (lstatIfExists(path.join(directory, "story.md"))?.isFile() !== true) {
     throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
   }
   const saved = new Map(markdownFiles(directory).map((file) => [projectPath(directory, file), file]));
+  if (only !== undefined) {
+    if (!saved.has(only)) {
+      throw usageError(`Snapshot ${id} has no file ${only}: give its exact project-relative path`, "only");
+    }
+    const file = saved.get(only);
+    saved.clear();
+    saved.set(only, file);
+  }
   const checked = new Set();
   for (const relative of saved.keys()) {
     for (const folder of foldersOf(relative)) {
