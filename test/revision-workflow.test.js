@@ -205,6 +205,7 @@ test("apply refuses sample DOCX files even after a rename, with or without a bas
     const entries = zipEntries(bytes);
     const xml = xmlText(bytes, entries.get("word/document.xml"));
     expect(xml).toContain("I ran.");
+    expect(xml).toContain("[End of manuscript sample]");
     expect(xml).not.toContain("Nobody followed me.");
     expect(xml).not.toContain("Silence fell.");
     expect(xmlText(bytes, entries.get("docProps/custom.xml"))).toContain("StorySkillsSample");
@@ -214,6 +215,13 @@ test("apply refuses sample DOCX files even after a rename, with or without a bas
       expect(result.err).toContain("manuscript sample");
       expect(read(first)).toBe(original);
     }
+    // A converter may preserve only the document text and split a line across runs.
+    const converted = path.join(root, "converted.docx");
+    writeZip(converted, [{ name: "word/document.xml", content: xml.replace("End of manuscript", "End of </w:t></w:r><w:r><w:t>manuscript") }]);
+    const refused = run("apply", converted, "--snapshot", "sent");
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("manuscript sample");
+    expect(read(first)).toBe(original);
   }
 });
 
@@ -226,4 +234,19 @@ test("a full document with other custom properties still accepts edits", () => {
   const returned = path.join(root, "full.docx");
   writeZip(returned, entries);
   expect(run("apply", returned, "--dry-run").code).toBe(0);
+  entries.at(-1).content = "<Properties><property></Properties>";
+  const damaged = path.join(root, "damaged.docx");
+  writeZip(damaged, entries);
+  expect(run("apply", damaged, "--dry-run").err).toContain("cannot check docProps/custom.xml");
+});
+
+test("a failed single-file restore offers no undo when it changed nothing", () => {
+  const { file, first, run } = draft();
+  expect(run("snapshot", "sent").code).toBe(0);
+  fs.unlinkSync(first);
+  fs.mkdirSync(first);
+  const result = run("snapshot", "--restore", "sent", "--only", file);
+  expect(result.code).toBe(4);
+  expect(result.err).toContain("No file was restored");
+  expect(result.err).not.toContain("story snapshot --restore");
 });

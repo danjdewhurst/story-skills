@@ -438,6 +438,9 @@ export function postBody(body, { key, verse = false } = {}) {
   return { paragraphs, notes };
 }
 
+// A visible closing line survives a conversion that strips custom properties.
+export const SAMPLE_END = "[End of manuscript sample]";
+
 export function writeDocx(outFile, manuscript, writeOptions = {}) {
   writeZip(outFile, docxEntries(manuscript), writeOptions);
 }
@@ -495,6 +498,10 @@ export function docxEntries(manuscript, trace = null) {
     pushSection(chapter.heading, chapter.body, chapter.byline ?? "", { placement: "body", chapter: chapterIndex }, chapter.images ?? null, chapter.verse);
   });
   manuscript.back.forEach(pushMatter("back"));
+  if (manuscript.sample) {
+    bodyParts.push(paragraphXml(script, SAMPLE_END, "Credit"));
+    note(traceEntry("sample-end", null));
+  }
   return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample);
 }
 
@@ -981,6 +988,10 @@ export function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, tr
     }
   });
 
+  if (manuscript.sample) {
+    paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, SAMPLE_END), true));
+    note(traceEntry("sample-end", null));
+  }
   const paper = shunnPaper(paperName);
   const page = `<w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`;
   return docxPackageEntries(script, paragraphs.join(""), page, shunnHeaders(script, meta), null, manuscript.sample);

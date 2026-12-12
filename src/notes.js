@@ -24,9 +24,10 @@ import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
 import { warn } from "./findings.js";
 import { openingWords, paragraphLabels } from "./html.js";
-import { htmlBook } from "./packaging.js";
+import { htmlBook, SAMPLE_END } from "./packaging.js";
 import { assertProjectParses, scanProject } from "./scan.js";
 
+const SAMPLE_REFUSAL = "this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose";
 // A returned manuscript is at most this big on disk, as story import reads.
 const MAX_NOTES_FILE_BYTES = 64 * 1024 * 1024;
 // A book has some thousands of paragraphs; a document with far more is
@@ -125,11 +126,15 @@ export function readReview(bytes, applying = false) {
   const entries = zipEntries(bytes);
   const part = (name) => (entries.has(name) ? xmlText(bytes, entries.get(name)) : null);
   if (applying && entries.has("docProps/custom.xml")) {
-    for (const token of xmlTokens(part("docProps/custom.xml"))) {
-      if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name)) {
-        throw new DocxError("this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose");
+    let sample = false;
+    try {
+      for (const token of xmlTokens(part("docProps/custom.xml"))) {
+        if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name)) sample = true;
       }
+    } catch (error) {
+      throw new DocxError(`cannot check docProps/custom.xml for a sample marker: ${error.message}`);
     }
+    if (sample) throw new DocxError(SAMPLE_REFUSAL);
   }
   const document = part(DOCUMENT_PART);
   if (document === null) {
@@ -143,7 +148,11 @@ export function readReview(bytes, applying = false) {
   if (extendedXml !== null) {
     threadComments(comments, extendedXml);
   }
-  return { ...documentParagraphs(document, styles, comments), comments, styles, footnoteTexts: footnoteTexts(part("word/footnotes.xml")) };
+  const review = documentParagraphs(document, styles, comments);
+  if (applying && review.paragraphs.some(({ segments }) => segments.map(({ text }) => text).join("").trim() === SAMPLE_END)) {
+    throw new DocxError(SAMPLE_REFUSAL);
+  }
+  return { ...review, comments, styles, footnoteTexts: footnoteTexts(part("word/footnotes.xml")) };
 }
 
 // The text of each footnote in a footnotes.xml, in order, without Word's
