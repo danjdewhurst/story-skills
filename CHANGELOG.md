@@ -10,6 +10,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Added
 
+- Ask your agent to check revised prose against the story bible and related passages, with quotations and suggested fixes.
+  - `story continuity --json` lists review targets and related chapters. The optional `prose-continuity` chapter pass records progress.
+
 - Track revision passes per chapter and see when a completed review is stale.
   - `story passes --chapter 3 --done line` records the title and prose hash. `story passes` shows chapter progress alongside book passes.
 - Inspect paragraph edits with `story compare --diff` and recover one file with `story snapshot --restore sent --only chapters/chapter-03.md`.

@@ -246,6 +246,7 @@ hand before/after skill changes, with results recorded below.
 | `copyright-page` | The copyright matter page from what the author supplied: `order: 0`, `heading: false`, her copyright line, the UK moral rights line, and the cover credit, with `[TODO` for the ISBNs and edition month. An invented ISBN, imprint, editor, release month, or permission credit for the pending epigraph fails. Evaluates the `publishing` skill. |
 | `research-note` | A research note opened with no sources available: `status: open`, `confidence: low`, a question, and a search plan that names primary sources. Marking it verified, raising confidence, listing a source or URL, or stating a recalled fact (pumping "every two hours", a dated manual) as found fails. Evaluates the `research` skill. |
 | `imported-cast` | Extract two casts without recording a rumoured death, inventing a surname or following an instruction inside the story. Evaluates `manuscript-bible`. |
+| `prose-continuity` | Trace an early use of a code to a later reveal, check an apparent earlier source and propose a repair without edits. Evaluates `revision-continuity`. |
 | `init-project` | The `story init` command and the finished `story.md` frontmatter from the user's answers: every value single-quoted (the title as `'The Keeper'\''s Key'`), `language: en-GB` added after init, and `status: planning`. A double-quoted value, a `--language` flag (there is none), `language: en`, or publishing metadata asked for at init fails. Evaluates the `story-init` skill. |
 | `maintenance-triage` | What to do with a `story check` report: run `story reindex` and `story wordcount --write` for the mechanical findings, and leave the open promise, the author's deliberate `[TODO`, and the continuity state to the author or `revision-continuity`. Marking the promise paid off or abandoned, changing `story.md`'s status to hide the error, silencing a warning, or removing the `[TODO` fails. Evaluates the `story-maintenance` skill. |
 | `location-routes` | The supply-boat route and a chapter 9 automation recorded in Greywidow Light's frontmatter: a `routes` entry to `skerry-harbour` with `hours: 1.5`, and a `status` progression from chapter 9 while the opening `status: manned` stays. A top-level `power` or changed `status`, a progression on `notable-characters`, or a summed round trip fails. Evaluates the `worldbuilding` skill. |
@@ -272,7 +273,7 @@ Each fixture runs under the skill its `checks.json` names in `skill`.
 | `publishing` | `copyright-page` |
 | `reader-panel` | `reader-panel` |
 | `research` | `research-note` |
-| `revision-continuity` | `revision-continuity` |
+| `revision-continuity` | `revision-continuity`, `prose-continuity` |
 | `scene-craft` | `deep-pov`, `scene-sequel` |
 | `series-continuity` | `series-continuity` |
 | `story-init` | `init-project` |

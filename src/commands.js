@@ -351,7 +351,7 @@ export const COMMANDS = [
     ],
     project: "positional",
     options: ["json"],
-    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root()), overrides), "No continuity errors in recorded data", "Continuity check failed")
+    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root(), { proseReview: wantsJson(parsed) }), overrides), "No continuity errors in recorded data", "Continuity check failed")
   },
   {
     name: "check",
@@ -2036,6 +2036,7 @@ function passesData(result, where) {
 
 function checkCounts(result) {
   const counts = { errors: result.errors.length, warnings: result.warnings.length, dismissed: (result.dismissed ?? []).length };
+  if (result.proseReview) counts.proseReview = result.proseReview;
   return result.coverage ? { ...counts, coverage: result.coverage } : counts;
 }
 

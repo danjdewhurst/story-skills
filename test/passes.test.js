@@ -208,3 +208,29 @@ describe("sweep fixes", () => {
     expect(invoke(path.dirname(root), ["passes", typed, "--start", "structure"]).out).toContain(`mark it with story passes ${typed} --done structure`);
   });
 });
+
+test("continuity queues changed prose and points to reviewed chapters with a shared cast", () => {
+  const { root } = reviewProject();
+  const file = number => path.join(root, "chapters", `chapter-0${number}.md`);
+  writeMarkdown(path.join(root, "characters", "mara.md"), "name: Mara", "# Mara");
+  writeMarkdown(file(1), "title: One\nnumber: 1\nstatus: draft\ncharacters: [mara]", "## Chapter Text\n\nMara lost a hand.");
+  writeMarkdown(file(2), "title: Two\nnumber: 2\nstatus: draft", "## Chapter Text\n\nMara clapped.");
+  writeMarkdown(path.join(root, "scenes", "concert.md"), "chapter: chapter-02\ncharacters: [mara]", "# Concert");
+  writeMarkdown(file(3), "title: Three\nnumber: 3\nstatus: draft", "## Chapter Text\n\nRain fell.");
+  writeMarkdown(file(4), "title: Four\nnumber: 4\nstatus: outline", "A plan.");
+  const queue = () => JSON.parse(invoke(root, ["continuity", "--json"]).out).data.proseReview;
+  projectPasses(root, { chapter: "1", done: "continuity" });
+  expect(queue()).toEqual({
+    targets: [1, 2, 3].map(n => ({ id: `chapter-0${n}`, reason: "unreviewed" })),
+    related: []
+  });
+  for (const chapter of ["1", "2", "3"]) projectPasses(root, { chapter, done: "prose-continuity" });
+  expect(queue()).toEqual({ targets: [], related: [] });
+  const before = fs.readFileSync(file(2), "utf8");
+  const changed = before.replace("clapped", "played piano");
+  fs.writeFileSync(file(2), changed);
+  expect(queue()).toEqual({ targets: [{ id: "chapter-02", reason: "changed" }], related: ["chapter-01"] });
+  expect(fs.readFileSync(file(2), "utf8")).toBe(changed);
+  fs.writeFileSync(file(2), before.replace(/reviewed-hash: .*/, ""));
+  expect(queue().targets).toEqual([{ id: "chapter-02", reason: "unreviewed" }]);
+});

@@ -14,6 +14,7 @@ For flags and exit codes of every command, see the [CLI reference](cli-reference
 
 **On this page**
 
+- [Check my latest changes](#check-my-latest-changes)
 - [At a glance](#at-a-glance)
 - [Find your message](#find-your-message)
 - [Story continuity](#story-continuity): [how findings are reported](#how-findings-are-reported), [deaths](#deaths-and-posthumous-appearances), [status progressions](#status-progressions), [casts](#casts-and-locations), [promises, questions, and clues](#promises-questions-and-clues), [state](#continuity-state), [prop custody](#prop-custody), [clock](#clock-and-travel-time), [route travel](#route-travel), [distance travel](#distance-travel), [project checks](#project-checks), [worked example](#worked-example-fixing-the-unraveled-thread)
@@ -33,6 +34,12 @@ For flags and exit codes of every command, see the [CLI reference](cli-reference
 - [Story passes](#story-passes)
 - [Report, next, and doctor](#report-next-and-doctor)
 - [When to run what](#when-to-run-what)
+
+## Check my latest changes
+
+Ask your agent **“Check my latest changes for continuity.”** The [revision-continuity skill](../skills/revision-continuity/SKILL.md) reads new and revised chapters against the story bible and related passages. For example, if you move a confession from chapter 3 to chapter 8, it can flag a witness who acts on it in chapter 5. You get both quotations and a proposed fix.
+
+The first review covers all drafted prose chapters. A report leaves your files alone. Ask the agent to **“Record completed prose reviews”** to save progress in each reviewed chapter. Later reviews focus on chapters whose title or prose changed and those still without a completed review. The agent also checks relevant passages in unchanged chapters. Ask for a full audit after deletions, reordering or changes to the bible alone. Chapter hashes cannot track those changes.
 
 ## At a glance
 
