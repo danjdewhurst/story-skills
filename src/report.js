@@ -1,5 +1,5 @@
 // Project report and the next-action planner.
-import { checkContinuity, continuityCoverage } from "./continuity.js";
+import { checkContinuity, continuityCoverage, isDraftedProse } from "./continuity.js";
 import { characterCount, wordCount } from "./markdown.js";
 import { applySeverity } from "./config.js";
 import { DEFAULT_PASSES, nextPass, passChecks, readPasses } from "./passes.js";
@@ -425,17 +425,16 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   const nextLabel = activeArcNames.length > 0
     ? `advance ${activeArcNames.join(", ")}`
     : "establish the next story beat";
-  const needsBible = project.characters.length === 0
-    && project.chapters.some(chapter => !chapter.verse && chapter.status !== "outline" && chapter.wordCount > 0);
-  if (needsBible) {
-    actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
-  }
-  const maintenanceCount = actions.length;
   // A book under revision or finished, or whose arcs are all resolved, needs
   // no new chapter.
   const storyStatus = project.story.data.status;
   const drafting = !["revising", "complete", "abandoned"].includes(storyStatus)
     && !(project.arcs.length > 0 && project.arcs.every((arc) => arc.status === "resolved"));
+  const unrecordedDraft = project.characters.length === 0 && project.chapters.some(isDraftedProse);
+  if (drafting && unrecordedDraft) {
+    actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
+  }
+  const maintenanceCount = actions.length;
   // A chapter that exists but has no prose yet (an outline) comes before a
   // new one.
   const undrafted = project.chapters.find((chapter) => chapter.wordCount === 0 && Number.isInteger(chapter.number) && chapter.number > 0);
@@ -444,7 +443,7 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   } else if (drafting) {
     actions.push(action("P2", `Draft chapter ${nextNumber}`, `Use story add chapter "Chapter ${nextNumber}" --number ${nextNumber}${where === "." ? "" : ` --path ${where}`}, then outline scenes to ${nextLabel}.`));
   }
-  if (project.characters.length === 0 && !needsBible) {
+  if (project.characters.length === 0 && !unrecordedDraft) {
     actions.push(action("P2", "Create first character", `Use story add character "Name" --role protagonist${where === "." ? "" : ` --path ${where}`} before drafting prose.`));
   }
   // Array#sort is stable (ES2019+), so actions sharing a priority keep their insertion order.

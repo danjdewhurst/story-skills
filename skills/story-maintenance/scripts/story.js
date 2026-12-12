@@ -19332,6 +19332,9 @@ function renamedText(written, from, to, pack, titles) {
 // src/continuity.js
 var CHEKHOV_CHAPTER_GAP = 3;
 var QUESTION_CHAPTER_GAP = 12;
+function isDraftedProse(chapter) {
+  return !chapter.verse && chapter.status !== "outline" && chapter.count > 0;
+}
 function continuityCoverage(project) {
   const known = new Set(project.characters.map((character) => character.id));
   const casts = new Map;
@@ -19352,7 +19355,7 @@ function continuityCoverage(project) {
     collect(scene.chapter, scene);
   const chapters = [];
   for (const chapter of project.chapters) {
-    if (chapter.status === "outline" || chapter.verse)
+    if (!isDraftedProse(chapter))
       continue;
     collect(chapter.id, chapter);
     chapters.push({ id: chapter.id, cast: [...casts.get(chapter.id)].sort() });
@@ -28180,20 +28183,20 @@ function buildProjectActions(project, validation, links, continuity, displayPath
     }
   }
   const nextLabel = activeArcNames.length > 0 ? `advance ${activeArcNames.join(", ")}` : "establish the next story beat";
-  const needsBible = project.characters.length === 0 && project.chapters.some((chapter) => !chapter.verse && chapter.status !== "outline" && chapter.wordCount > 0);
-  if (needsBible) {
+  const storyStatus = project.story.data.status;
+  const drafting = !["revising", "complete", "abandoned"].includes(storyStatus) && !(project.arcs.length > 0 && project.arcs.every((arc) => arc.status === "resolved"));
+  const unrecordedDraft = project.characters.length === 0 && project.chapters.some(isDraftedProse);
+  if (drafting && unrecordedDraft) {
     actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
   }
   const maintenanceCount = actions.length;
-  const storyStatus = project.story.data.status;
-  const drafting = !["revising", "complete", "abandoned"].includes(storyStatus) && !(project.arcs.length > 0 && project.arcs.every((arc) => arc.status === "resolved"));
   const undrafted = project.chapters.find((chapter) => chapter.wordCount === 0 && Number.isInteger(chapter.number) && chapter.number > 0);
   if (drafting && undrafted) {
     actions.push(action("P2", `Draft chapter ${undrafted.number}`, `${relative(project, undrafted.file)} has no prose yet${undrafted.status === "" ? "" : ` (status ${undrafted.status})`}: draft it under ## Chapter Text to ${nextLabel}, then run story wordcount ${where} --write.`));
   } else if (drafting) {
     actions.push(action("P2", `Draft chapter ${nextNumber}`, `Use story add chapter "Chapter ${nextNumber}" --number ${nextNumber}${where === "." ? "" : ` --path ${where}`}, then outline scenes to ${nextLabel}.`));
   }
-  if (project.characters.length === 0 && !needsBible) {
+  if (project.characters.length === 0 && !unrecordedDraft) {
     actions.push(action("P2", "Create first character", `Use story add character "Name" --role protagonist${where === "." ? "" : ` --path ${where}`} before drafting prose.`));
   }
   actions.sort((left, right) => left.priority.localeCompare(right.priority, "en"));
@@ -42505,7 +42508,7 @@ function reportResult(io, result, successMessage, failureMessage, { gapsOnly = f
     }
     if (missing.length > 0) {
       const ids = missing.slice(0, 5).map((chapter) => outputText(chapter.id)).join(", ");
-      io.stderr.write(`Limited coverage: no known cast in ${ids}${missing.length > 5 ? " and " + (missing.length - 5) + " more" : ""}. Review the cast with the manuscript-bible skill. Deaths are not inferred from prose.
+      io.stderr.write(`Limited coverage: no known cast in ${ids}${missing.length > 5 ? " and " + (missing.length - 5) + " more" : ""}. Deaths are not inferred from prose. For help with cast records, use the manuscript-bible skill.
 `);
     }
   }

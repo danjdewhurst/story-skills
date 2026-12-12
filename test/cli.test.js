@@ -696,6 +696,30 @@ word-count: 0
     expect(after.out).toContain("posthumous-appearance");
   });
 
+  test("intentional cast gaps stay informational and revision does not prompt drafting", () => {
+    const root = path.join(repoRoot, "examples", "salt-and-lantern");
+    const check = invoke(root, ["check", "--strict"]);
+    expect(check.code).toBe(0);
+    expect(check.err).toContain("Coverage: 0/3");
+    expect(invoke(root, ["next"]).out).not.toMatch(/Build the story bible|Create first character/);
+    expect(invoke(path.join(repoRoot, "examples", "the-last-ember"), ["next"]).out).not.toContain("Build the story bible");
+  });
+
+  test("coverage skips empty drafts and limits only the text list of gaps", () => {
+    const root = newProject();
+    for (let number = 1; number <= 7; number++) {
+      writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Test\nnumber: ${number}\nstatus: draft`, "## Chapter Text\n\n" + (number === 1 ? "" : "Words."));
+      if (number === 1) {
+        expect(invoke(root, ["next"]).out).not.toContain("Build the story bible");
+      }
+    }
+    const result = invoke(root, ["continuity"]);
+    expect(result.err).toContain("Coverage: 0/6");
+    expect(result.err).toContain("chapter-06 and 1 more");
+    const { data } = JSON.parse(invoke(root, ["continuity", "--json"]).out);
+    expect(data.coverage.chapters.at(-1)).toEqual({ id: "chapter-07", cast: [] });
+  });
+
   test("runs continuity and import commands", () => {
     const cwd = makeTempDir();
     expect(invoke(cwd, ["init", "Checked"]).code).toBe(0);

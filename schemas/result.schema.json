@@ -16,7 +16,8 @@
     "writes": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Absolute paths of the files the command created or updated; empty for a --dry-run. A real init or import that failed partway lists the files it had already written, with data null." }
   },
   "allOf": [
-    { "if": { "properties": { "command": { "enum": ["validate", "links", "continuity"] }, "data": { "type": "object" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/data-check" } } } },
+    { "if": { "properties": { "command": { "enum": ["validate", "links"] }, "data": { "type": "object" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/data-check" } } } },
+    { "if": { "properties": { "command": { "const": "continuity" }, "data": { "type": "object" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/data-continuity" } } } },
     { "if": { "properties": { "command": { "const": "check" }, "data": { "type": "object" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/data-check-all" } } } },
     { "if": { "properties": { "command": { "const": "series" }, "data": { "type": "object" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/data-series" } } } },
     { "if": { "properties": { "command": { "const": "translation" }, "data": { "type": "object" } } }, "then": { "properties": { "data": { "$ref": "#/$defs/data-translation" } } } },
@@ -117,11 +118,60 @@
         "dismissed": { "$ref": "#/$defs/count" }
       }
     },
+    "continuity-coverage": {
+      "type": "object",
+      "required": ["chapters", "characters", "deaths", "knowledge"],
+      "properties": {
+        "chapters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "cast"],
+            "properties": {
+              "id": { "type": "string" },
+              "cast": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "characters": { "type": "array", "items": { "type": "string" } },
+        "deaths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["character", "chapter"],
+            "properties": { "character": { "type": "string" }, "chapter": { "type": "string" } }
+          }
+        },
+        "knowledge": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["character", "fact", "learnedIn"],
+            "properties": {
+              "character": { "type": "string" },
+              "fact": { "type": "string" },
+              "learnedIn": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "data-continuity": {
+      "type": "object",
+      "required": ["coverage", "errors", "warnings", "dismissed"],
+      "properties": {
+        "coverage": { "$ref": "#/$defs/continuity-coverage" },
+        "errors": { "$ref": "#/$defs/count" },
+        "warnings": { "$ref": "#/$defs/count" },
+        "dismissed": { "$ref": "#/$defs/count" }
+      }
+    },
     "data-check-all": {
       "type": "object",
       "$comment": "errors, warnings, and dismissed count the diagnostics: each finding once, and with strict every warning as an error. checks summarizes each check's own result, as story validate, links, and continuity report it.",
-      "required": ["errors", "warnings", "dismissed", "strict", "checks"],
+      "required": ["coverage", "errors", "warnings", "dismissed", "strict", "checks"],
       "properties": {
+        "coverage": { "$ref": "#/$defs/continuity-coverage" },
         "errors": { "$ref": "#/$defs/count" },
         "warnings": { "$ref": "#/$defs/count" },
         "dismissed": { "$ref": "#/$defs/count" },

@@ -272,7 +272,7 @@ story add character "Ione Marsh" --role protagonist
 story add character "Tobin" --role supporting
 ```
 
-The [`story-maintenance`](../skills/story-maintenance/SKILL.md) skill follows an import by creating character and location files from the candidates. [Writing workflows](writing-workflows.md) covers building out the bible, and [`discovery-drafting`](../skills/discovery-drafting/SKILL.md) uses the same extract-then-approve loop after each drafted chapter.
+The [`story-maintenance`](../skills/story-maintenance/SKILL.md) skill offers [manuscript-bible](skills.md#manuscript-bible) after import. Review its proposals against the chapters before you approve them. [Writing workflows](writing-workflows.md) covers building out the bible, and [`discovery-drafting`](../skills/discovery-drafting/SKILL.md) uses the same extract-then-approve loop after each drafted chapter.
 
 ### Import options
 
@@ -344,7 +344,7 @@ Ask your agent to **“Build a bible from my draft.”** The [manuscript-bible s
 A typical next pass:
 
 1. Replace the synopsis placeholder in `story.md` and fill in its frontmatter.
-2. Create characters and locations from the candidates with `story add`, then fill each chapter's `pov`, `characters`, and `locations`.
+2. Create confirmed characters and locations with `story add`, then fill each chapter's `pov`, `characters`, and `locations`.
 3. Add arcs, scenes, and continuity entries as you reverse-outline the draft.
 4. Run `story reindex .`, `story wordcount . --write`, and `story check .` after each batch of changes.
 

@@ -2063,7 +2063,7 @@ function reportResult(io, result, successMessage, failureMessage, { gapsOnly = f
     }
     if (missing.length > 0) {
       const ids = missing.slice(0, 5).map(chapter => outputText(chapter.id)).join(", ");
-      io.stderr.write(`Limited coverage: no known cast in ${ids}${missing.length > 5 ? " and " + (missing.length - 5) + " more" : ""}. Review the cast with the manuscript-bible skill. Deaths are not inferred from prose.\n`);
+      io.stderr.write(`Limited coverage: no known cast in ${ids}${missing.length > 5 ? " and " + (missing.length - 5) + " more" : ""}. Deaths are not inferred from prose. For help with cast records, use the manuscript-bible skill.\n`);
     }
   }
   printFindings(io, result);

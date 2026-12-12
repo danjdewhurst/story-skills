@@ -21,6 +21,10 @@ const CHEKHOV_CHAPTER_GAP = 3;
 // error only once story.md is complete.
 export const QUESTION_CHAPTER_GAP = 12;
 
+export function isDraftedProse(chapter) {
+  return !chapter.verse && chapter.status !== "outline" && chapter.count > 0;
+}
+
 // Inventory the inputs to the checks, never infer completeness from prose.
 // Use the same on-page POV rule as the death check. A scene can supply a
 // cast even when the chapter has none.
@@ -42,7 +46,7 @@ export function continuityCoverage(project) {
   for (const scene of project.scenes) collect(scene.chapter, scene);
   const chapters = [];
   for (const chapter of project.chapters) {
-    if (chapter.status === "outline" || chapter.verse) continue;
+    if (!isDraftedProse(chapter)) continue;
     collect(chapter.id, chapter);
     chapters.push({ id: chapter.id, cast: [...casts.get(chapter.id)].sort() });
   }
