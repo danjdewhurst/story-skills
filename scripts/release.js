@@ -552,6 +552,11 @@ function finishRelease(deps, nextVersion, dryRun) {
     return;
   }
   if (!remote) {
+    // A revert can land during the checks. This narrows the race but
+    // cannot lock main across the tag push. Admins coordinate withdrawal.
+    if (remoteSha(deps, `refs/heads/${RELEASE_BRANCH}`) !== head) {
+      fail(`Origin main changed during finish. No tag was pushed. Update main and check for a rollback before retrying ${tag}.`);
+    }
     try {
       pushRef(deps, ref, oid);
     } catch (error) {
