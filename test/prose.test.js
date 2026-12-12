@@ -8,7 +8,7 @@ import { languagePack } from "../src/languages/index.js";
 import { analyzeChapter, chapterFindings, proseRules, repeatedPhrases, similarNames } from "../src/prose.js";
 import { splitSentences } from "../src/sentences.js";
 import { computeWordCounts, createEntity, createStoryProject, proseReport, validateProject } from "../src/story.js";
-import { expectLinearGrowth, expectLinearGrowthFresh, expectLinearTime, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowth, expectLinearGrowthFresh, startTimer, expectLinearTime, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
 
 function proseProject(title = "Prose Story") {
   const cwd = makeTempDir();
@@ -521,10 +521,10 @@ describe("sweep fixes", () => {
       const root = sweepProject();
       createEntity(root, { kind: "chapter", name: "One", number: 1 });
       appendProse(root, "chapters/chapter-01.md", `${"“".repeat(units)} ${"\"".repeat(units)} ${"\"a,\" said Bob. ".repeat(units / 7.5)}`);
-      const started = performance.now();
+      const stop = startTimer();
       proseReport(root);
       invoke(path.dirname(root), ["voices", root]);
-      return performance.now() - started;
+      return stop();
     };
     expectLinearGrowthFresh(timeRun, 30000, { limit: 5000 });
   });

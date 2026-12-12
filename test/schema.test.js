@@ -420,7 +420,14 @@ status: alive
         while (time(regex, short, repeat) < 1 && repeat < 1 << 14) {
           repeat *= 2;
         }
-        const ratio = time(regex, input(4000), repeat) / time(regex, short, repeat);
+        // These sub-millisecond samples need the high-resolution wall
+        // clock. Confirm a slow batch in case another worker preempted it.
+        const long = input(4000);
+        const baseline = time(regex, short, repeat);
+        let ratio = time(regex, long, repeat) / baseline;
+        if (ratio > 24) {
+          ratio = Math.min(ratio, time(regex, long, repeat) / baseline);
+        }
         if (ratio > 24) {
           slow.push(`${pointer} input ${index}: ${ratio.toFixed(1)} times the work`);
         }

@@ -643,6 +643,9 @@ describe("CI steps the docs name", () => {
       expect({ script, after: index > previous }).toEqual({ script, after: true });
       previous = index;
     }
+    for (const name of ["validate-schema", "apply"]) {
+      expect(testJob).toContain(`printf '%s\\n' 1 2 3 4 5 | xargs -P 4 -I@ env STORY_PROPERTY_SEED=@ bun test ./test/${name}-property.test.js`);
+    }
     const seeded = testJob.indexOf("test/validate-schema-property.test.js");
     expect(seeded).toBeGreaterThan(testJob.indexOf("bun run test:coverage"));
     expect(seeded).toBeLessThan(testJob.indexOf("bun run test:examples"));
@@ -2348,52 +2351,39 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     expect(publish.indexOf("node scripts/check-package.js")).toBeLessThan(publish.indexOf("npm publish"));
   });
 
-  test("the Windows and macOS jobs install and run the packed tarball too (#573)", () => {
-    const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
-    const macos = jobs["test-os"];
-    expect(macos).toContain("os: [macos-latest]");
-    expect(macos).not.toContain("windows-latest");
-    expect(macos).not.toMatch(/^ {4}if:/m);
-    const macosStep = macos.split(/\n(?= {6}- )/).find((text) => text.includes("run: bun run check:package"));
-    expect(macosStep).toBeDefined();
-    expect(macosStep).not.toMatch(/^\s*if:/m);
-
-    // Shard 1 always exists, so the step if selects that shard and does not skip Windows.
-    const windows = jobs["test-windows"];
-    expect(windows).toContain("runs-on: windows-latest");
-    expect(windows).toContain("shard: [1, 2, 3, 4]");
-    expect(windows).not.toMatch(/^ {4}if:/m);
-    const windowsStep = windows.split(/\n(?= {6}- )/).find((text) => text.includes("run: bun run check:package"));
-    expect(windowsStep).toBeDefined();
-    expect(windowsStep).toMatch(/^ {8}if: matrix\.shard == 1$/m);
-  });
-
-  test("Windows shards run every test file exactly once (#672)", () => {
-    const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
-    const windows = jobs["test-windows"];
-    const gate = jobs["test-windows-done"];
-    const count = Number(/shards: \[(\d+)\]/.exec(windows)[1]);
-    const listed = /shard: \[([^\]]+)\]/.exec(windows)[1].split(",").map((value) => Number(value.trim()));
-    expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
-    const runStep = windows.split(/\n(?= {6}- )/).find((text) => text.includes("name: Run tests"));
-    expect(runStep).toBeDefined();
-    // bun run test keeps the package script's timeout and ./test/*.test.js
-    // paths. Bun reads a path without ./ as a name filter, scans the whole
-    // repository, follows plugins/story-skills, and exits ELOOP on Windows.
-    // Each leg runs its own index of the matrix's shard count.
-    expect(runStep).toContain('shard="${{ matrix.shard }}"');
-    expect(runStep).toContain('shards="${{ matrix.shards }}"');
-    expect(runStep).toContain('bun run test -- --shard="${shard}/${shards}" --timings="$timings"');
-    expect(runStep).not.toContain("bun test --timeout");
-    expect(gate).toMatch(/^ {4}name: Tests windows-latest\n/m);
-    expect(gate).toContain("needs: test-windows");
-    // A skipped job counts as passed for a required check, so the gate must
-    // run when a shard fails or the workflow is cancelled.
-    expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
-    expect(gate).toContain('"${{ needs.test-windows.result }}" != "success"');
-    // test/test-shards.test.js asks bun for four shards.
-    expect(count).toBe(4);
-  });
+  for (const [id, os] of [["test-os", "macos"], ["test-windows", "windows"]]) {
+    test(`${os} runs every shard and checks the packed tarball once`, () => {
+      const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
+      const job = jobs[id];
+      const gate = jobs[`${id}-done`];
+      expect(job).toContain(`runs-on: ${os}-latest`);
+      expect(job).not.toMatch(/^ {4}if:/m);
+      const pack = job.split(/\n(?= {6}- )/).filter((text) => text.includes("run: bun run check:package"));
+      expect(pack).toHaveLength(1);
+      expect(pack[0]).toMatch(/^ {8}if: matrix\.shard == 1$/m);
+      const count = Number(/shards: \[(\d+)\]/.exec(job)[1]);
+      const listed = /shard: \[([^\]]+)\]/.exec(job)[1].split(",").map((value) => Number(value.trim()));
+      expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+      const runStep = job.split(/\n(?= {6}- )/).find((text) => text.includes("name: Run tests"));
+      expect(runStep).toBeDefined();
+      // bun run test keeps the package script's timeout and ./test/*.test.js
+      // paths. Bun reads a path without ./ as a name filter, scans the whole
+      // repository, follows plugins/story-skills, and exits ELOOP on Windows.
+      // Each leg runs its own index of the matrix's shard count.
+      expect(runStep).toContain('shard="${{ matrix.shard }}"');
+      expect(runStep).toContain('shards="${{ matrix.shards }}"');
+      expect(runStep).toContain('bun run test -- --shard="${shard}/${shards}" --timings="$timings"');
+      expect(runStep).not.toContain("bun test --timeout");
+      expect(gate).toContain(`    name: Tests ${os}-latest\n`);
+      expect(gate).toContain(`needs: ${id}`);
+      // A skipped job counts as passed for a required check, so the gate must
+      // run when a shard fails or the workflow is cancelled.
+      expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
+      expect(gate).toContain(`"\${{ needs.${id}.result }}" != "success"`);
+      // test/test-shards.test.js asks bun for four shards.
+      expect(count).toBe(4);
+    });
+  }
 
   test("the check installs the tarball and runs the installed bin", () => {
     const script = readRepo("scripts/check-package.js");

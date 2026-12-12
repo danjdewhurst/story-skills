@@ -17,7 +17,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { CHMOD_IGNORED, expectLinearGrowthFresh, makeTempDir, memoryIo, messages, whileWriting, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, expectLinearGrowthFresh, startTimer, makeTempDir, memoryIo, messages, whileWriting, writeMarkdown } from "./helpers.js";
 
 function project(title) {
   return createStoryProject({ cwd: makeTempDir(), title, force: false }).root;
@@ -1310,9 +1310,9 @@ describe("sweep fixes", () => {
         const mentions = Array.from({ length: count }, () => "  - mara").join("\n");
         fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("mentions: []", `mentions:\n${mentions}`));
       }
-      const started = performance.now();
+      const stop = startTimer();
       renameEntity(root, { kind: "character", id: "mara", name: "Mara Quill" });
-      const elapsed = performance.now() - started;
+      const elapsed = stop();
       expect(scanProject(root).chapters[0].mentions.every((id) => id === "mara-quill")).toBe(true);
       return elapsed;
     };

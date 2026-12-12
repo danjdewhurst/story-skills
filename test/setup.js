@@ -1,6 +1,38 @@
 import { afterEach } from "bun:test";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { gitEnv, removeTempDirs } from "./helpers.js";
+
+// Keep real writes, fsyncs and renames, but avoid a disk flush for every
+// fixture change. Respect explicit temp settings and small or noexec mounts:
+// several tests run scripts from their scratch directories.
+function useSharedMemory() {
+  const root = "/dev/shm";
+  let dir;
+  try {
+    const { bavail, bsize } = fs.statfsSync(root);
+    if (bavail * bsize < 512 * 1024 * 1024) {
+      return;
+    }
+    dir = fs.mkdtempSync(path.join(root, "story-probe-"));
+    const script = path.join(dir, "probe");
+    fs.writeFileSync(script, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    if (spawnSync(script).status === 0) {
+      process.env.TMPDIR = root;
+    }
+  } catch {
+    // The OS temp directory works without shared memory.
+  } finally {
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
+
+if (process.platform === "linux" && !process.env.TMPDIR && !process.env.TMP && !process.env.TEMP) {
+  useSharedMemory();
+}
 
 // Preloaded by bunfig.toml, so this hook runs after every test in every file.
 // Removing each test's temp dirs as soon as it finishes means no single hook

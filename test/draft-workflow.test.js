@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { git, makeTempDir } from "./helpers.js";
+import { git, makeTempDir, reusableFixture } from "./helpers.js";
 import { COMMANDS } from "../src/commands.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
@@ -53,14 +53,18 @@ function runStep(script, cwd, env) {
 }
 
 // A repository holding a story project, as the checkout sees it.
-function storyRepo() {
-  const repo = makeTempDir("draft-repo-");
+const draftFixture = reusableFixture("draft-repo-", (repo) => {
   execFileSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), "init", "Draft Story", "--dir", repo, "--force"], { encoding: "utf8" });
   execFileSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), "add", "chapter", "Opening", "--path", repo], { encoding: "utf8" });
   git(repo, "init", "-q");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "start");
-  return { repo, base: git(repo, "rev-parse", "HEAD").trim() };
+  return git(repo, "rev-parse", "HEAD").trim();
+});
+
+function storyRepo() {
+  const { copy: repo, value: base } = draftFixture();
+  return { repo, base };
 }
 
 function writeChapterProse(repo, words) {

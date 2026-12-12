@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { EXIT_CODES, exitCodeFor, projectError, refusedError, usageError, withDefaultExitCode, withExitCode } from "../src/exit-codes.js";
 import { LOCK_FILE } from "../src/lock.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const { ok, findings, usage, project, refused } = EXIT_CODES;
 
@@ -32,13 +32,15 @@ function invokeJson(cwd, argv, stdin) {
 const JSON_COMMANDS = COMMANDS.filter((command) => command.options?.includes("json")).map((command) => command.name);
 
 // A small valid project: one chapter, one character.
-function newProject() {
-  const cwd = makeTempDir();
+const projectFixture = reusableFixture("story-exit-codes-", (cwd) => {
   expect(invoke(cwd, ["init", "Exit Codes", "--dir", "book"]).code).toBe(ok);
   const root = path.join(cwd, "book");
   expect(invoke(root, ["add", "chapter", "One"]).code).toBe(ok);
   expect(invoke(root, ["add", "character", "Mara Quill"]).code).toBe(ok);
-  return root;
+});
+
+function newProject() {
+  return path.join(projectFixture().copy, "book");
 }
 
 // A folder without story.md. It sits inside a temp folder of its own, so

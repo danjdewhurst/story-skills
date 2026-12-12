@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Balance the Windows CI shards. `bun test --shard` assigns every
+// Balance the macOS and Windows CI shards. `bun test --shard` assigns every
 // test/*.test.js file to one shard when the job starts, so a new test file
 // cannot fall out of the run. This script writes the per-file timings bun
 // uses to balance those shards.
@@ -10,7 +10,7 @@
 // repository, follows plugins/story-skills (a symlink to the repo root), and
 // exits ELOOP on Windows.
 //
-// Weights are Windows timings from issue #672. A file with no weight still
+// Weights use the slower of the two platforms. A file with no weight still
 // runs. It takes the default, a few seconds, far below the timed files.
 import fs from "node:fs";
 import path from "node:path";
@@ -18,20 +18,32 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export const DEFAULT_WEIGHT_SECONDS = 5;
+export const DEFAULT_WEIGHT_SECONDS = 2;
 
-// Summed per-test seconds on windows-latest, from the runs cited in #672.
+// Approximate file times in CI run 48912070637. The doc samples, draft
+// workflow and exit codes have since shed much of their setup work.
 export const FILE_WEIGHT_SECONDS = {
-  "split-merge.test.js": 80.5,
-  "rename-remove.test.js": 67.9,
-  "undo.test.js": 62.2,
-  "validate-schema-property.test.js": 58.6,
-  "story.test.js": 55.9,
-  "exit-codes.test.js": 45.5,
-  "draft-workflow.test.js": 34.4,
-  "series.test.js": 30.5,
-  "snapshot.test.js": 28.4,
-  "numerals.test.js": 14.4
+  "split-merge.test.js": 20.5,
+  "apply.test.js": 18.5,
+  "release-run.test.js": 16.7,
+  "draft-workflow.test.js": 16,
+  "prose.test.js": 14.3,
+  "apply-property.test.js": 13.2,
+  "eval-runners.test.js": 12.1,
+  "story.test.js": 12.1,
+  "validate-schema-property.test.js": 12.1,
+  "impact.test.js": 10.9,
+  "doc-samples.test.js": 10,
+  "undo.test.js": 9.1,
+  "rename-remove.test.js": 8.6,
+  "issue-worktree.test.js": 8.1,
+  "similarity.test.js": 8,
+  "snapshot.test.js": 6.9,
+  "paragraph-breaks.test.js": 6.4,
+  "continuity.test.js": 6.4,
+  "import.test.js": 6.1,
+  "skill-conventions.test.js": 5.3,
+  "schema.test.js": 5.1
 };
 
 // The same set `bun test ./test/*.test.js` runs: files in this directory

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { runCli } from "../src/cli.js";
 import { gitEnv, makeTempDir, treeDiff, treeSnapshot } from "./helpers.js";
 
 // Replays the command samples in the docs that a replay comment marks, so a
@@ -195,11 +196,16 @@ function commandLine(line, cwd, home) {
   return [storyBin, ...args];
 }
 
-// Runs one program with stdout and stderr sharing a file, so their lines
-// keep the order it printed them in, and returns that output and the exit
-// code. gitEnv() keeps the developer's git setup away from a command that
-// reads git, such as compare --ref.
+// Use the same entry point as bin/story.js and one sink for both streams,
+// so messages keep their order. Scripts and git comparisons still need a
+// child process with the scratch cwd and an isolated git configuration.
 function run(argv, cwd, home) {
+  if (argv[0] === storyBin && argv[1] !== "compare" && argv[1] !== "similarity" && !argv.includes("-")) {
+    let output = "";
+    const stream = { write(value) { output += value; } };
+    const status = runCli(argv.slice(1), { cwd, stdout: stream, stderr: stream });
+    return { output: output.split(home).join("~"), status };
+  }
   const capture = path.join(home, "output.txt");
   const fd = fs.openSync(capture, "w");
   let status;
@@ -495,7 +501,7 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
         let output = "";
         for (const command of step.commands) {
           const argv = commandLine(command, cwd, home);
-          const before = treeSnapshot(copy);
+          const before = sample.exit(index) === 0 ? null : treeSnapshot(copy);
           const result = run(argv, cwd, home);
           output += result.output;
           expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });

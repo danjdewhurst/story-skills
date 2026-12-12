@@ -66,8 +66,8 @@ describe("test shards", () => {
       expect(document.files[`test/${file}`], file).toBeNumber();
       expect(document.files[`test\\${file}`], file).toBe(document.files[`test/${file}`]);
     }
-    expect(document.files["test/split-merge.test.js"]).toBe(80500);
-    expect(document.files["test\\split-merge.test.js"]).toBe(80500);
+    expect(document.files["test/split-merge.test.js"]).toBe(20500);
+    expect(document.files["test\\split-merge.test.js"]).toBe(20500);
     expect(document.files["test/helpers.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
 
     const dir = makeTempDir("shards-");
