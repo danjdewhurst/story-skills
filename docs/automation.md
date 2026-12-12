@@ -101,7 +101,8 @@ story continuity examples/the-last-ember; echo "exit=$?"
 ```
 
 ```text
-Continuity is consistent: 0 errors, 0 warnings, 0 dismissed
+No continuity errors in recorded data: 0 errors, 0 warnings, 0 dismissed
+Coverage: 1/1 drafted prose chapters with a known cast, 3 characters, 0 died-in records, 1 knowledge entry
 exit=0
 ```
 
@@ -111,6 +112,7 @@ story continuity examples/the-unraveled-thread; echo "exit=$?"
 
 ```text
 Continuity check failed: 4 errors, 3 warnings, 0 dismissed
+Coverage: 4/4 drafted prose chapters with a known cast, 3 characters, 1 died-in record, 1 knowledge entry
 error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
 error: continuity/promises/the-broken-compass.md pays off in chapter-02 before it is planted in chapter-03
 error: continuity/questions/who-burned-the-mill.md resolves in chapter-02 before it is introduced in chapter-03

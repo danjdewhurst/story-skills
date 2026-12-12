@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkContinuity, idText, parseStoryDate } from "./continuity.js";
+import { checkContinuity, continuityCoverage, idText, parseStoryDate } from "./continuity.js";
 import { chapterChronology, knowledgeAudience } from "./chronology.js";
 import { PROGRESSION_KINDS, entityStateAt } from "./progressions.js";
 import { characterAgeOn, formatAge } from "./ages.js";
@@ -140,7 +140,8 @@ export {
 export { writeFile };
 
 export function checkProjectContinuity(root) {
-  return checkContinuity(scanProject(root));
+  const project = scanProject(root);
+  return { ...checkContinuity(project), coverage: continuityCoverage(project) };
 }
 
 // Returns knowledge-state entries the character knows at a chapter, in file

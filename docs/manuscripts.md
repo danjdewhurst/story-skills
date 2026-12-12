@@ -339,6 +339,8 @@ warning: chapters/chapter-03.md has no machine-readable scene records [no-scene-
 warning: chapters/chapter-04.md has no machine-readable scene records [no-scene-records]
 ```
 
+Ask your agent to **“Build a bible from my draft.”** The [manuscript-bible skill](skills.md#manuscript-bible) quotes the evidence for each proposed record, distinguishes appearances from mentions and asks you to confirm uncertain identities and events. It preserves the prose. Compare [coverage](cli-reference.md#continuity) before and after with `story continuity .`. A fresh import can pass with no recorded cast or deaths.
+
 A typical next pass:
 
 1. Replace the synopsis placeholder in `story.md` and fill in its frontmatter.

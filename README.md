@@ -88,6 +88,7 @@ The checker reads YAML frontmatter. It does not infer deaths or promises from th
 ```text
 $ story continuity examples/the-unraveled-thread
 Continuity check failed: 4 errors, 3 warnings, 0 dismissed
+Coverage: 4/4 drafted prose chapters with a known cast, 3 characters, 1 died-in record, 1 knowledge entry
 error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
 error: continuity/promises/the-broken-compass.md pays off in chapter-02 before it is planted in chapter-03
 error: continuity/questions/who-burned-the-mill.md resolves in chapter-02 before it is introduced in chapter-03
@@ -105,7 +106,7 @@ For a memory or a posthumous reference, put the character in `mentions` instead 
 
 ## Skills
 
-<b>24 skills, premise to print</b> · Ask for the task in your own words. The [skills catalogue](docs/skills.md) explains which files each skill reads and updates.
+<b>25 skills, premise to print</b> · Ask for the task in your own words. The [skills catalogue](docs/skills.md) explains which files each skill reads and updates.
 
 <p align="center">
   <picture>
@@ -121,6 +122,7 @@ For a memory or a posthumous reference, put the character in `mentions` instead 
 |-------|------------|
 | **premise-workshop**<br>Tests a spark as a premise, then hands off to `story init` | *"Is there a novel in this idea?"* |
 | **story-init**<br>Scaffolds the story bible, folders, and registries | *"Start a new story"* |
+| **manuscript-bible**<br>Extracts a cast, locations and events for your approval | *"Build a bible from my draft"* |
 | **character-management**<br>Builds character profiles, relationships, and arcs | *"Create a character"* |
 | **worldbuilding**<br>Builds locations, systems, factions, and invented terms | *"Design a magic system"* |
 | **plot-structure**<br>Plans arcs with three-act, hero's journey, Save the Cat, and other structures | *"Create a plot arc"* |

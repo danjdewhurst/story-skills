@@ -24,7 +24,7 @@ The skills do the creative work: asking questions, outlining, and drafting. The 
 
 ## Install the skills
 
-Pick the method for your agent. Each method installs the 24 skills in [`skills/`](../skills/); the Gemini CLI and Agent Skills CLI installers can also install a single skill.
+Pick the method for your agent. Each method installs the 25 skills in [`skills/`](../skills/); the Gemini CLI and Agent Skills CLI installers can also install a single skill.
 
 ### Claude Code
 
@@ -639,7 +639,8 @@ story continuity .
 ```
 
 ```text
-Continuity is consistent: 0 errors, 1 warnings, 0 dismissed
+No continuity errors in recorded data: 0 errors, 1 warnings, 0 dismissed
+Coverage: 1/1 drafted prose chapters with a known cast, 1 character, 0 died-in records, 0 knowledge entries
 warning: continuity/state.md current-chapter 0 is behind the latest chapter 1; update continuity state after drafting [current-chapter-behind]
 ```
 
@@ -654,7 +655,8 @@ story continuity .
 ```text
 Created character oskar-lind: ~/stories/the-sunken-ledger/characters/oskar-lind.md
 Links are valid: 0 errors, 0 warnings, 0 dismissed
-Continuity is consistent: 0 errors, 0 warnings, 0 dismissed
+No continuity errors in recorded data: 0 errors, 0 warnings, 0 dismissed
+Coverage: 1/1 drafted prose chapters with a known cast, 2 characters, 0 died-in records, 0 knowledge entries
 ```
 
 <details>

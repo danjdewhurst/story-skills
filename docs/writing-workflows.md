@@ -473,7 +473,8 @@ Nell has been getting what she wants too easily since chapter 2, and she never s
 `story next .` summarises continuity warnings as a single action. Run `story continuity .` to see them in full, because that is where most first-draft slips show up. The scaffold commands above leave nothing to report: `--pov` put `nell-carrow` in both `characters` lists, and `story add scene --location` added `gannet-point-light` to the chapter's `locations`. Here is what it reported on the example chapter once its prose was saved with `status: draft`, before the state was brought forward:
 
 ```text
-Continuity is consistent: 0 errors, 1 warnings, 0 dismissed
+No continuity errors in recorded data: 0 errors, 1 warnings, 0 dismissed
+Coverage: 1/1 drafted prose chapters with a known cast, 1 character, 0 died-in records, 0 knowledge entries
 warning: continuity/state.md current-chapter 0 is behind the latest chapter 1; update continuity state after drafting [current-chapter-behind]
 ```
 

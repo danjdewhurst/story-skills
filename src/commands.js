@@ -351,7 +351,7 @@ export const COMMANDS = [
     ],
     project: "positional",
     options: ["json"],
-    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root()), overrides), "Continuity is consistent", "Continuity check failed")
+    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root()), overrides), "No continuity errors in recorded data", "Continuity check failed")
   },
   {
     name: "check",
@@ -379,7 +379,7 @@ export const COMMANDS = [
       if (format === "github") {
         reportGithub(io, projectRoot, result, { env: io.env ?? process.env, cwd: io.cwd ?? process.cwd() });
       }
-      return reportResult(io, result, "Checks passed", "Checks failed");
+      return reportResult(io, result, "Checks passed", "Checks failed", { gapsOnly: true });
     }
   },
   {
@@ -2023,7 +2023,8 @@ function passesData(result, where) {
 }
 
 function checkCounts(result) {
-  return { errors: result.errors.length, warnings: result.warnings.length, dismissed: (result.dismissed ?? []).length };
+  const counts = { errors: result.errors.length, warnings: result.warnings.length, dismissed: (result.dismissed ?? []).length };
+  return result.coverage ? { ...counts, coverage: result.coverage } : counts;
 }
 
 // report, next, and doctor run validate, links, and continuity: their
@@ -2050,10 +2051,21 @@ function checkSummaries(checks) {
   return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, { ok: check.ok, ...checkCounts(check) }]));
 }
 
-function reportResult(io, result, successMessage, failureMessage) {
+function reportResult(io, result, successMessage, failureMessage, { gapsOnly = false } = {}) {
   const dismissed = result.dismissed ?? [];
   io.stderr.write(`${result.ok ? successMessage : failureMessage}: ${result.errors.length} errors, ${result.warnings.length} warnings, ${dismissed.length} dismissed\n`);
 
+  if (result.coverage) {
+    const { chapters, characters, deaths, knowledge } = result.coverage;
+    const missing = chapters.filter(chapter => chapter.cast.length === 0);
+    if (!gapsOnly || missing.length > 0) {
+      io.stderr.write(`Coverage: ${chapters.length - missing.length}/${chapters.length} drafted prose chapters with a known cast, ${plural(characters.length, "character")}, ${plural(deaths.length, "died-in record")}, ${plural(knowledge.length, "knowledge entry", "knowledge entries")}\n`);
+    }
+    if (missing.length > 0) {
+      const ids = missing.slice(0, 5).map(chapter => outputText(chapter.id)).join(", ");
+      io.stderr.write(`Limited coverage: no known cast in ${ids}${missing.length > 5 ? " and " + (missing.length - 5) + " more" : ""}. Review the cast with the manuscript-bible skill. Deaths are not inferred from prose.\n`);
+    }
+  }
   printFindings(io, result);
   return result.ok ? EXIT_CODES.ok : EXIT_CODES.findings;
 }

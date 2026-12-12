@@ -661,6 +661,41 @@ word-count: 0
     expect(fs.existsSync(path.join(root, "scenes", "_index.md"))).toBe(true);
   });
 
+  test("an import exposes empty casts, then checks confirmed deaths without changing prose", () => {
+    const cwd = makeTempDir();
+    fs.writeFileSync(path.join(cwd, "draft.md"), "## Chapter 1: Death\n\nMara Vale died.\n\n## Chapter 2: Return\n\nMara Vale walked to work.\n");
+    expect(invoke(cwd, ["import", "draft.md", "--title", "Return"]).code).toBe(0);
+    const root = path.join(cwd, "return");
+    const before = snapshotFiles(root);
+    for (const command of ["continuity", "check"]) {
+      const result = invoke(root, [command]);
+      expect(result.code).toBe(0);
+      expect(result.err).toContain("Coverage: 0/2");
+      expect(result.err).toContain("no known cast in chapter-01, chapter-02");
+      expect(result.err).toContain("Deaths are not inferred from prose");
+      const { data } = JSON.parse(invoke(root, [command, "--json"]).out);
+      expect(data.coverage.chapters).toEqual([{ id: "chapter-01", cast: [] }, { id: "chapter-02", cast: [] }]);
+    }
+    const next = invoke(root, ["next"]).out;
+    expect(next).toContain("manuscript-bible");
+    expect(next.indexOf("manuscript-bible")).toBeLessThan(next.indexOf("Draft chapter 3"));
+    expect(snapshotFiles(root)).toEqual(before);
+
+    writeMarkdown(path.join(root, "characters", "mara-vale.md"), "name: Mara Vale\nstatus: deceased\ndied-in: chapter-01", "# Mara Vale");
+    writeMarkdown(path.join(root, "scenes", "arrival.md"), "chapter: chapter-02\ncharacters: [mara-vale]", "# Arrival");
+    const first = path.join(root, "chapters", "chapter-01.md");
+    fs.writeFileSync(first, fs.readFileSync(first, "utf8").replace('pov: ""', "pov: mara-vale"));
+    const after = invoke(root, ["continuity", "--json"]);
+    expect(after.code).toBe(1);
+    expect(JSON.parse(after.out).data.coverage).toEqual({
+      characters: ["mara-vale"],
+      chapters: [{ id: "chapter-01", cast: ["mara-vale"] }, { id: "chapter-02", cast: ["mara-vale"] }],
+      deaths: [{ character: "mara-vale", chapter: "chapter-01" }],
+      knowledge: []
+    });
+    expect(after.out).toContain("posthumous-appearance");
+  });
+
   test("runs continuity and import commands", () => {
     const cwd = makeTempDir();
     expect(invoke(cwd, ["init", "Checked"]).code).toBe(0);
@@ -669,7 +704,7 @@ word-count: 0
 
     const clean = invoke(cwd, ["continuity", root]);
     expect(clean.code).toBe(0);
-    expect(clean.err).toContain("Continuity is consistent");
+    expect(clean.err).toContain("No continuity errors in recorded data");
 
     writeMarkdown(path.join(root, "continuity", "promises", "ghost-payoff.md"), `
 title: Ghost Payoff

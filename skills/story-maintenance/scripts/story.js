@@ -19332,6 +19332,42 @@ function renamedText(written, from, to, pack, titles) {
 // src/continuity.js
 var CHEKHOV_CHAPTER_GAP = 3;
 var QUESTION_CHAPTER_GAP = 12;
+function continuityCoverage(project) {
+  const known = new Set(project.characters.map((character) => character.id));
+  const casts = new Map;
+  function collect(chapter, record) {
+    if (!casts.has(chapter)) {
+      casts.set(chapter, new Set);
+    }
+    const cast = casts.get(chapter);
+    for (const id of record.characters) {
+      if (known.has(id))
+        cast.add(id);
+    }
+    if (known.has(record.pov) && castIncludes(record, record.pov)) {
+      cast.add(record.pov);
+    }
+  }
+  for (const scene of project.scenes)
+    collect(scene.chapter, scene);
+  const chapters = [];
+  for (const chapter of project.chapters) {
+    if (chapter.status === "outline" || chapter.verse)
+      continue;
+    collect(chapter.id, chapter);
+    chapters.push({ id: chapter.id, cast: [...casts.get(chapter.id)].sort() });
+  }
+  return {
+    chapters,
+    characters: [...known].sort(),
+    deaths: project.characters.filter((character) => character.diedIn).map((character) => ({ character: character.id, chapter: character.diedIn })),
+    knowledge: stateEntries(project.continuity?.data["knowledge-state"]).map((entry) => ({
+      character: idText(entry?.character),
+      fact: idText(entry?.fact),
+      learnedIn: idText(entry?.["learned-in"])
+    }))
+  };
+}
 function checkContinuity(project) {
   const errors = [];
   const warnings = [];
@@ -27844,6 +27880,7 @@ function projectCheck(root, options = {}) {
   const errors = all.flatMap((check) => check.errors);
   return {
     root: project.root,
+    coverage: continuityCoverage(project),
     ok: errors.length === 0,
     errors,
     warnings: all.flatMap((check) => check.warnings),
@@ -28143,6 +28180,10 @@ function buildProjectActions(project, validation, links, continuity, displayPath
     }
   }
   const nextLabel = activeArcNames.length > 0 ? `advance ${activeArcNames.join(", ")}` : "establish the next story beat";
+  const needsBible = project.characters.length === 0 && project.chapters.some((chapter) => !chapter.verse && chapter.status !== "outline" && chapter.wordCount > 0);
+  if (needsBible) {
+    actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
+  }
   const maintenanceCount = actions.length;
   const storyStatus = project.story.data.status;
   const drafting = !["revising", "complete", "abandoned"].includes(storyStatus) && !(project.arcs.length > 0 && project.arcs.every((arc) => arc.status === "resolved"));
@@ -28152,7 +28193,7 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   } else if (drafting) {
     actions.push(action("P2", `Draft chapter ${nextNumber}`, `Use story add chapter "Chapter ${nextNumber}" --number ${nextNumber}${where === "." ? "" : ` --path ${where}`}, then outline scenes to ${nextLabel}.`));
   }
-  if (project.characters.length === 0) {
+  if (project.characters.length === 0 && !needsBible) {
     actions.push(action("P2", "Create first character", `Use story add character "Name" --role protagonist${where === "." ? "" : ` --path ${where}`} before drafting prose.`));
   }
   actions.sort((left, right) => left.priority.localeCompare(right.priority, "en"));
@@ -34817,7 +34858,8 @@ function normalizeBuildFormat(value) {
 }
 // src/story.js
 function checkProjectContinuity(root) {
-  return checkContinuity(scanProject(root));
+  const project = scanProject(root);
+  return { ...checkContinuity(project), coverage: continuityCoverage(project) };
 }
 function knowledgeAtChapter(root, characterId, atChapterId, project = scanProject(root)) {
   const characters = new Map(project.characters.map((character) => [character.id, character]));
@@ -40973,7 +41015,7 @@ var COMMANDS = [
     ],
     project: "positional",
     options: ["json"],
-    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root()), overrides), "Continuity is consistent", "Continuity check failed")
+    run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root()), overrides), "No continuity errors in recorded data", "Continuity check failed")
   },
   {
     name: "check",
@@ -41001,7 +41043,7 @@ var COMMANDS = [
       if (format === "github") {
         reportGithub(io, projectRoot, result, { env: io.env ?? process.env, cwd: io.cwd ?? process.cwd() });
       }
-      return reportResult(io, result, "Checks passed", "Checks failed");
+      return reportResult(io, result, "Checks passed", "Checks failed", { gapsOnly: true });
     }
   },
   {
@@ -42432,7 +42474,8 @@ function passesData(result, where) {
   };
 }
 function checkCounts(result) {
-  return { errors: result.errors.length, warnings: result.warnings.length, dismissed: (result.dismissed ?? []).length };
+  const counts = { errors: result.errors.length, warnings: result.warnings.length, dismissed: (result.dismissed ?? []).length };
+  return result.coverage ? { ...counts, coverage: result.coverage } : counts;
 }
 function reportProjectJson(io, command, report, { ok = true, writes = [], diagnostics: own = [] } = {}) {
   const { validation, links, continuity, ...rest } = report;
@@ -42449,10 +42492,23 @@ function reportProjectJson(io, command, report, { ok = true, writes = [], diagno
 function checkSummaries(checks) {
   return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, { ok: check.ok, ...checkCounts(check) }]));
 }
-function reportResult(io, result, successMessage, failureMessage) {
+function reportResult(io, result, successMessage, failureMessage, { gapsOnly = false } = {}) {
   const dismissed = result.dismissed ?? [];
   io.stderr.write(`${result.ok ? successMessage : failureMessage}: ${result.errors.length} errors, ${result.warnings.length} warnings, ${dismissed.length} dismissed
 `);
+  if (result.coverage) {
+    const { chapters, characters, deaths, knowledge } = result.coverage;
+    const missing = chapters.filter((chapter) => chapter.cast.length === 0);
+    if (!gapsOnly || missing.length > 0) {
+      io.stderr.write(`Coverage: ${chapters.length - missing.length}/${chapters.length} drafted prose chapters with a known cast, ${plural(characters.length, "character")}, ${plural(deaths.length, "died-in record")}, ${plural(knowledge.length, "knowledge entry", "knowledge entries")}
+`);
+    }
+    if (missing.length > 0) {
+      const ids = missing.slice(0, 5).map((chapter) => outputText(chapter.id)).join(", ");
+      io.stderr.write(`Limited coverage: no known cast in ${ids}${missing.length > 5 ? " and " + (missing.length - 5) + " more" : ""}. Review the cast with the manuscript-bible skill. Deaths are not inferred from prose.
+`);
+    }
+  }
   printFindings(io, result);
   return result.ok ? EXIT_CODES.ok : EXIT_CODES.findings;
 }

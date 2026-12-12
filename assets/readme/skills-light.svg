@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="344" viewBox="0 0 960 344" role="img" aria-labelledby="title desc">
   <title id="title">How the Story Skills fit together</title>
-  <desc id="desc">Five stages from left to right. Set up: premise-workshop, story-init. Plan: character-management, worldbuilding, plot-structure, theme-craft, genre-craft, research. Draft: chapter-writing, discovery-drafting, scene-craft, voice-style, verse-craft, interactive-fiction. Revise: revision-continuity, line-editing, reader-panel, feedback-triage, editorial-review. Send it out: submission, publishing, adaptation. series-continuity loops from the last stage back to the first to start the next book, and story-maintenance runs the CLI checks under every stage.</desc>
+  <desc id="desc">Five stages from left to right. Set up: premise-workshop, story-init, manuscript-bible. Plan: character-management, worldbuilding, plot-structure, theme-craft, genre-craft, research. Draft: chapter-writing, discovery-drafting, scene-craft, voice-style, verse-craft, interactive-fiction. Revise: revision-continuity, line-editing, reader-panel, feedback-triage, editorial-review. Send it out: submission, publishing, adaptation. series-continuity loops from the last stage back to the first to start the next book, and story-maintenance runs the CLI checks under every stage.</desc>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace; }
@@ -16,6 +16,7 @@
   <line x1="15.0" y1="118" x2="163.0" y2="118" stroke="#d0d7de"/>
   <text x="15.0" y="144" class="mono" font-size="12.5" fill="#59636e">premise-workshop</text>
   <text x="15.0" y="166" class="mono" font-size="12.5" fill="#59636e">story-init</text>
+  <text x="15.0" y="188" class="mono" font-size="12.5" fill="#59636e">manuscript-bible</text>
   <path d="M181.0 96 H192.5 M187.5 91 L192.5 96 L187.5 101" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
   <line x1="89.0" y1="274" x2="89.0" y2="292" stroke="#a78bfa" stroke-width="1.6" stroke-dasharray="1.5 4" stroke-linecap="round"/>
   <rect x="196.5" y="70" width="176" height="200" rx="12" fill="#f6f8fa" stroke="#d0d7de"/>

@@ -105,6 +105,7 @@ story continuity .
 ```text
 $ story continuity examples/the-unraveled-thread
 Continuity check failed: 4 errors, 3 warnings, 0 dismissed
+Coverage: 4/4 drafted prose chapters with a known cast, 3 characters, 1 died-in record, 1 knowledge entry
 error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
 error: continuity/promises/the-broken-compass.md pays off in chapter-02 before it is planted in chapter-03
 error: continuity/questions/who-burned-the-mill.md resolves in chapter-02 before it is introduced in chapter-03
@@ -582,7 +583,7 @@ Nothing is checked until `story.md` lists at least one travel mode. Then `story 
 
 ```text
 $ story continuity .
-Continuity is consistent: 0 errors, 1 warnings, 0 dismissed
+No continuity errors in recorded data: 0 errors, 1 warnings, 0 dismissed
 warning: scenes/chapter-02-scene-01.md gives ines-achebe 0.5h to travel 2.5 miles from left-luggage-office to ashby-road, but the on foot mode (3 miles an hour) needs at least 0.9h [travel-too-far]
 ```
 
@@ -634,7 +635,8 @@ After those edits, in a copy of the project:
 <!-- replay: the-unraveled-thread setup=unraveled-repaired -->
 ```text
 $ story continuity .
-Continuity is consistent: 0 errors, 0 warnings, 1 dismissed
+No continuity errors in recorded data: 0 errors, 0 warnings, 1 dismissed
+Coverage: 4/4 drafted prose chapters with a known cast, 3 characters, 1 died-in record, 1 knowledge entry
 dismissed: continuity/promises/the-sealed-letter.md was planted in chapter-01, 3 chapters ago, and has no payoff yet (exemption: The letter pays off in book two; the gap is deliberate.)
 ```
 

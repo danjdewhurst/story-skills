@@ -1,5 +1,5 @@
 // Project report and the next-action planner.
-import { checkContinuity } from "./continuity.js";
+import { checkContinuity, continuityCoverage } from "./continuity.js";
 import { characterCount, wordCount } from "./markdown.js";
 import { applySeverity } from "./config.js";
 import { DEFAULT_PASSES, nextPass, passChecks, readPasses } from "./passes.js";
@@ -78,6 +78,7 @@ export function projectCheck(root, options = {}) {
   const errors = all.flatMap((check) => check.errors);
   return {
     root: project.root,
+    coverage: continuityCoverage(project),
     ok: errors.length === 0,
     errors,
     warnings: all.flatMap((check) => check.warnings),
@@ -424,6 +425,11 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   const nextLabel = activeArcNames.length > 0
     ? `advance ${activeArcNames.join(", ")}`
     : "establish the next story beat";
+  const needsBible = project.characters.length === 0
+    && project.chapters.some(chapter => !chapter.verse && chapter.status !== "outline" && chapter.wordCount > 0);
+  if (needsBible) {
+    actions.push(action("P1", "Build the story bible", "Use the manuscript-bible skill to review the existing prose and record its cast before drafting more chapters."));
+  }
   const maintenanceCount = actions.length;
   // A book under revision or finished, or whose arcs are all resolved, needs
   // no new chapter.
@@ -438,7 +444,7 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   } else if (drafting) {
     actions.push(action("P2", `Draft chapter ${nextNumber}`, `Use story add chapter "Chapter ${nextNumber}" --number ${nextNumber}${where === "." ? "" : ` --path ${where}`}, then outline scenes to ${nextLabel}.`));
   }
-  if (project.characters.length === 0) {
+  if (project.characters.length === 0 && !needsBible) {
     actions.push(action("P2", "Create first character", `Use story add character "Name" --role protagonist${where === "." ? "" : ` --path ${where}`} before drafting prose.`));
   }
   // Array#sort is stable (ES2019+), so actions sharing a priority keep their insertion order.
