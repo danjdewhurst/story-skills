@@ -260,14 +260,21 @@ export function normalizeKind(kind) {
   return KIND_ALIASES[normalized];
 }
 
-// Only registries the CLI writes can be rebuilt. An _index.md elsewhere
-// (a notes site, say) may be plain markdown.
+// Registries the CLI maintains. An _index.md elsewhere (a notes site,
+// say) may be plain markdown.
 export const REGISTRY_FILES = new Set([
   ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
   `${MATTER_DIR}/_index.md`,
   `${RESEARCH_DIR}/_index.md`
 ]);
-export const REGISTRY_HINT = " (it is a registry: run story reindex to rebuild it)";
+
+// Reindex only refreshes the story field in the writer's own timeline.
+export function registryHint(label) {
+  if (label === "plot/timeline.md") {
+    return " (repair the timeline by hand and keep its events)";
+  }
+  return REGISTRY_FILES.has(label) ? " (it is a registry: run story reindex to rebuild it)" : "";
+}
 
 export const ENTITY_SCAN_DIRS = [
   "characters",

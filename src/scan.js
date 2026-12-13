@@ -93,7 +93,7 @@ export {
   KIND_ALIASES,
   normalizeKind,
   REGISTRY_FILES,
-  REGISTRY_HINT,
+  registryHint,
   ENTITY_SCAN_DIRS,
   SOURCE_ROOT_FILES,
   SOURCE_DIRECTORIES

@@ -13,7 +13,7 @@ import {
 } from "./files.js";
 import { projectError } from "./exit-codes.js";
 import { err } from "./findings.js";
-import { REGISTRY_FILES, REGISTRY_HINT } from "./scan-schema.js";
+import { registryHint } from "./scan-schema.js";
 
 // Folders that never hold project prose: build output, installed packages
 // (a local story-skills install ships its own examples), and dot-folders.
@@ -128,8 +128,7 @@ export function fileErrorFinding(rawLabel, error) {
   }
   // Both validate and links read plot/timeline.md. Give them the same
   // repair hint so check reports that problem only once.
-  const repair = REGISTRY_FILES.has(label) ? REGISTRY_HINT : "";
-  const finding = err("unreadable-file", `${label}: ${message}${repair}`, label);
+  const finding = err("unreadable-file", `${label}: ${message}${registryHint(label)}`, label);
   // Keep the position out of the public JSON finding.
   if (error.frontmatterLine) {
     const { number, hint } = error.frontmatterLine;
