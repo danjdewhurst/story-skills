@@ -37,7 +37,7 @@ Rebuild registries, refresh counts, then check validation, links and continuity 
 
 ## Choose the command
 
-- For CI, use `check --format github` for GitHub Actions annotations or `check --format gitlab` for GitLab Code Quality. Omit `--json` for both.
+- For CI, use `check --format github` for GitHub Actions annotations or `check --format gitlab` for GitLab Code Quality. Omit `--json` for both. GitLab Code Quality and GitLab issue prefills (`build --format html --note-url`) require a release after 0.27.0. Check `story --version` and the `STORY_VERSION` pin in `.gitlab-ci.yml` first.
 - `report` for inventory and health, `next` for priorities before drafting, `doctor` for stale or broken records. When requested repair with `doctor --fix` (interrupted edits, migration, counts, indexes). Use `migrate` for old schema or missing v2 paths. Inspect remaining issues.
 - `--json` gives apiVersion, command, ok, data, diagnostics and writes. Inspect severity, file, message, code and check. Successful exit alone cannot clear the book. For report, next and doctor inspect data.checks or error diagnostics. Doctor with fix reports data.fix and fails on remaining errors.
 - `story list chapters --where status=draft --where pov=ilse` combines all filters. Equality includes list membership. Use != for exclusion, key for presence, '!key' for absence. Extend saved `--query` filters with `--where`. Read `data.items[].file`.
