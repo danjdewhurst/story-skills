@@ -352,9 +352,10 @@ test("plot previews respect an author's ban on temporary copies", () => {
     const start = text.indexOf(preview);
     expect(start).toBeGreaterThan(0);
     const guard = text.slice(0, start).replace(/\s+/g, " ");
-    expect(guard).toContain("Both `story impact` and `story move --dry-run` copy the project to a temporary folder");
-    expect(guard).toContain("can copy linked books and translation sources");
-    expect(guard).toContain("If the author forbids copies of any affected book, inspect the files in place and stop before previews or moves.");
+    const warning = "Both `story impact` and `story move --dry-run` copy the project to a temporary folder and can copy linked books and translation sources.";
+    const stop = "If the author forbids copies of any affected book, inspect the files in place and stop before previews or moves.";
+    expect(guard).toContain(`${warning} ${stop}`);
+    expect(guard.slice(0, guard.indexOf(warning))).not.toMatch(/\bstory (?:impact|move)\b/);
   }
 });
 
