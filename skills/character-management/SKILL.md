@@ -8,7 +8,7 @@ description: Create, name or update characters, relationships, family trees, tim
 Require `story.md` or offer story-init. Read bible, index and profile. Reuse tags.
 
 - Agree name and role. As needed use `references/supporting-characters.md` or `references/ensemble-cast.md`. Follow `../worldbuilding/references/naming-languages.md`. Run `story names '{Name}'`. Resolve exact clashes including aliases, discuss similar names and initials.
-- `story add character '{Name}' --role '{role}'`. Supply ASCII `--id` when needed. Fill `characters/{name-kebab}.md` with author per `references/character-template.md`. Ask for dialogue. Align speech, `voice-words` and `voice-avoid` (3–8 each) with style sheet via voice-style. Send rewrites to line-editing.
+- `story add character '{Name}' --role '{role}'`. Supply ASCII `--id` when needed. With the author fill `characters/{id}.md` per `references/character-template.md`. Use the id the CLI returned. Ask for dialogue. Align speech, `voice-words` and `voice-avoid` (3–8 each) with style sheet via voice-style. Send rewrites to line-editing.
 - Use `born` for age. Check pre-birth appearances and younger parents. For changes, cuts, deaths or revivals follow `references/life-events.md` first. Preserve opening facts. Before prose check `story knowledge {id} --at chapter-NN`. Allow action on hidden facts without disclosure.
 - Mirror `references/relationship-types.md` inverses. Update handwritten Relationship Map and Family Trees (linked names/status, nested children, inline partners). Regenerate `story diagram relationships --out dist/relationships.mmd`. Check isolation, generations and one-way links. Sync locations, faction membership, artifact ownership and arc cast.
 

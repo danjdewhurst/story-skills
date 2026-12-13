@@ -280,7 +280,7 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 1. Reads `story.md` for genre, themes, and tone, and `characters/_index.md` for the existing cast.
 2. Asks for the name and role: `protagonist`, `antagonist`, `supporting`, `minor`, `narrator`, or `deuteragonist`. Before settling the name it runs `story names '{Name}'`, which fails on an exact clash with any existing character, alias, location, faction, artifact, system, or glossary term, and warns about look-alikes and names sharing an initial with a major character. Invented names follow the culture's rules in worldbuilding's `naming-languages.md`.
 3. Builds the profile through conversation: appearance, personality, backstory, external wants and internal needs, voice (with sample dialogue), `voice-words` (words they reach for) and `voice-avoid` (words they would never say), `pronunciation` for an invented or easily misread name, arc, and key life events.
-4. Writes `characters/{name-kebab}.md` from the template, or scaffolds it with `story add character '{Name}' --role '{role}'`. It never adds or edits a row of the `characters/_index.md` table: `story reindex` rebuilds it from the character files.
+4. Writes `characters/{id}.md` from the template, or scaffolds it with `story add character '{Name}' --role '{role}'`. The file uses the chosen id, including an explicit `--id`. It never adds or edits a row of the `characters/_index.md` table: `story reindex` rebuilds it from the character files.
 5. Adds every relationship in both directions using the inverse pairs in `relationship-types.md`, and updates the Relationship Map and Family Trees sections of `characters/_index.md`.
 6. Generates the relationship graph from frontmatter with `story diagram relationships` (add `--out dist/relationships.mmd` to save it) rather than drawing it by hand. Family edges are styled distinctly, so the family tree stands out. Each pair gets one edge, so the diagram can't show a one-way relationship; `story links` finds those.
 
@@ -543,10 +543,10 @@ When `story.md` links other books, reveals the series depends on get a stable `f
    - extract new entity and promise candidates for your approval
    - reverse-outline the chapter into the chapter file and `scenes/`
    - diff it against the bible (new, contradiction, enrichment, dangling)
-   - update the bible or revise the chapter, never neither
+   - reconcile the bible and chapter, then record plants, payoffs, questions and answers in the relevant ledgers
    - add a `## Chapter Notes (post-hoc)` section and set `mode: discovered` in the chapter frontmatter
 4. **Batch review** every three to five chapters: re-reads the post-hoc notes, sweeps promises and questions for dangling setups, and cuts dead ends. Abandoned ledger entries keep a reason, and cut characters keep their file with `status: cut`.
-5. **Cadence.** Logs sessions with `story progress . --log`, and hands batches to [revision-continuity](#revision-continuity) at the midpoint and at the end of the draft.
+5. **Cadence.** Logs sessions with `story progress . --log`, and runs the [revision-continuity](#revision-continuity) `structure` pass at the midpoint and at the end of the draft.
 6. **Close out.** Flags any `mode: discovered` chapter that lacks post-hoc notes or a completed diff.
 
 **Reads.** `story.md` (its kernel and `language`), `style-sheet.md`, the previous chapter's post-hoc notes and last few pages at the start of each session, and, in the reconcile loop and batch reviews, the bible files and the promise and question ledgers.
@@ -830,14 +830,14 @@ It also draws on the references of [scene-craft](#scene-craft), [theme-craft](#t
 
 **Workflow.**
 
-1. **Scope.** Asks for the chapter range and which of the five personas to run: target-genre reader, line editor, sensitivity reader, continuity-minded reader, and first-page reader. The panel gets its own `feedback/round-{N}/`, never shared with human readers. It saves the text as `panel-round-{N}`, a name no tag or snapshot has yet. In a git project it checks `.gitignore`, `git status`, private files git already tracks, and ignored files the build reads, then, with your approval, commits the book's folder and tags it. Without git, if you decline, or if the build reads an ignored file, it takes a `story snapshot` instead. Then it builds a stamped HTML copy from that text (`story build . --format html --stamp panel-round-{N}`), so its notes cite the same paragraph labels human readers use, and feedback-triage can map them to a later draft with `story compare . --ref panel-round-{N}`.
-2. **Context without spoilers.** Each persona reads only the chapters in range, with `story context` on the last of them for background. It reads nothing from `plot/`, arc files, or later chapters, and the context's `What <name> knows that the reader has not seen` subsection is deleted before it sees it, so it cannot know how a setup pays off.
-3. **Independent reads.** One persona at a time, in its own subagent where possible, following its reference file. Every problem cites a paragraph label and quoted words; a persona that finds nothing says so instead of padding.
+1. **Scope.** Asks for the chapter range and which of the five personas to run: target-genre reader, line editor, sensitivity reader, continuity-minded reader, and first-page reader. The panel gets its own `feedback/round-{N}/`, never shared with human readers. It saves the text as `panel-round-{N}`, a name no tag or snapshot has yet. In a git project it checks `.gitignore`, `git status`, private files git already tracks, and ignored files the build reads, then, with your approval, commits the book's folder and tags it. With the CLI, the panel can take a `story snapshot` if Git is unavailable, you decline, or a build input is ignored. It builds stamped HTML from the saved text. Feedback-triage maps the labels via `story compare . --ref panel-round-{N}` for a tag or `--snapshot panel-round-{N}` for a snapshot. Without the CLI, the panel checks `.snapshots/` manually, requires an approved Git tag or stops, skips the build and compares notes with the tagged text by hand.
+2. **Context without spoilers.** Each persona reads only the chapters in range. With the CLI, the panel runs `story context` on the last chapter for background. Otherwise it asks the author for language, genre, form, POV and tense. It reads nothing from `plot/`, arc files, or later chapters, and the context's `What <name> knows that the reader has not seen` subsection is deleted before it sees it, so it cannot know how a setup pays off.
+3. **Independent reads.** One persona at a time, in its own subagent where possible, following its reference file. Each problem cites quoted words and a paragraph label, or the chapter and paragraph position without the CLI. A persona that finds nothing says so.
 4. **Write and hand off.** Writes `feedback/round-{N}/{persona}.md` with `source: simulated` and `persona` in the frontmatter, then hands the round to feedback-triage.
 
 feedback-triage treats persona agreement as one signal, not convergence, confirms each note in the text before planning a fix, and reads a simulated `ready` as ready for human readers, nothing more. The sensitivity persona only flags passages for a paid human reader and never clears a portrayal.
 
-**Reads.** `style-sheet.md`, the chapters in range, and `story context` output (which leaves out the synopsis but carries the book's `language`), so every persona reads as a reader of the book's language would.
+**Reads.** `style-sheet.md`, the chapters in range, and filtered `story context` output or the author’s background details without the CLI, so every persona reads as a reader of the book's language would.
 
 **Writes.** `feedback/round-N/{persona}.md`.
 
@@ -971,9 +971,9 @@ The query letter, Shunn format, word-count norms, and short-fiction practices ar
 
 **Purpose.** Takes a final manuscript into readers' hands: fills the publishing metadata in `story.md`, writes the copyright page, builds and checks the ebook and print interior, walks you through distribution, pricing, and launch, and keeps an inventory of the rights you hold. Planning files live under `publishing/`. You make every account, upload, purchase, payment, and signature; the skill prepares, checks, and records. See [Import, export, and builds](manuscripts.md) for the build formats.
 
-**Triggers.** "self-publish", "KDP", "IngramSpark".
+**Triggers.** "self-publish", "publish my book", "KDP", "IngramSpark", "Draft2Digital", "Kindle Unlimited", "print interior".
 
-**Examples.** "publish my book", "ISBN", "copyright page", "book metadata", "BISAC", "keywords", "Draft2Digital", "go wide", "Kindle Unlimited", "print interior", "trim size", "paperback", "ebook", "EPUB", "cover wrap", "spine width", "pricing", "launch plan", "ARC team", "advance readers", "newsletter", "reader magnet", "Amazon ads", "BookBub", "rights", "foreign rights", "audio rights", "film rights", "publishing contract".
+**Examples.** "ISBN", "copyright page", "book metadata", "BISAC", "keywords", "go wide", "trim size", "paperback", "ebook", "EPUB", "cover wrap", "spine width", "pricing", "launch plan", "ARC team", "advance readers", "newsletter", "reader magnet", "Amazon ads", "BookBub", "rights", "foreign rights", "audio rights", "film rights", "publishing contract".
 
 **Not for.** Permission to quote lyrics, epigraphs, or other material in the book ([editorial-review](#editorial-review)), query letters, agent submission, synopsis, blurb, or retailer description drafting ([submission](#submission), which owns the retailer description), audiobook scripts, screenplays, translations, or other forms ([adaptation](#adaptation)), or revising the manuscript ([revision-continuity](#revision-continuity)). This skill owns contracts and rights sales.
 

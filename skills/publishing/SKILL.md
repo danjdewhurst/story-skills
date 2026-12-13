@@ -1,6 +1,6 @@
 ---
 name: publishing
-description: Use to "self-publish" books on "KDP", "IngramSpark" and elsewhere. Handle ISBN, metadata, BISAC, copyright pages, print, EPUB, distribution, pricing, ads, launch, ARCs, newsletters, contracts and rights sales. NOT for permissions (editorial-review) or blurb and retailer description (submission).
+description: Use for "self-publish", "publish my book", "KDP", "IngramSpark", "Draft2Digital", "Kindle Unlimited" or "print interior". Handle ISBN, metadata, BISAC, copyright pages, print, EPUB, distribution, pricing, ads, launch, ARCs, newsletters, contracts and rights sales. NOT for permissions (editorial-review) or blurb and retailer description (submission).
 ---
 
 # Publishing
