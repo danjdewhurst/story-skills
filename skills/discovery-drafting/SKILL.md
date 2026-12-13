@@ -10,7 +10,7 @@ Require bible and character. Respect length, format and canon.
 1. Agree and log kernel per `references/story-kernel.md`.
 2. `story add chapter 'Title' --number N --mode discovered`. Follow `references/drafting-cadence.md`, `chapter-writing/references/writing-guidelines.md`, scene-craft and sheet in book language (default en). Log agreed targets with `story progress . --log`.
 3. Reconcile each chapter per `references/reconcile-loop.md`. Require approval for new records.
-4. Every 3–5 chapters apply `references/dead-ends.md`. Use revision-continuity at midpoint and end. Verify notes, diffs and `story next`.
+4. Every 3–5 chapters apply `references/dead-ends.md`. Use the revision-continuity `structure` pass at midpoint and draft completion. Verify notes, diffs and `story next`.
 
 ## CLI Maintenance
 

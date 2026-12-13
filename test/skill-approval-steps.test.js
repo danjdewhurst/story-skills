@@ -330,7 +330,7 @@ test("existing books require consent before linking or revising", () => {
 
 test("chapter deletion needs a fresh preview after scene removal and separate approval", () => {
   const text = fs.readFileSync(path.join(skillsDir, "interactive-fiction", "references", "graph-edits.md"), "utf8");
-  const removal = text.indexOf("repoint references or remove scenes");
+  const removal = text.indexOf("Get explicit approval before you repoint references or remove scenes.");
   const preview = text.indexOf("story remove chapter <id> --path . --dry-run", removal);
   expect(removal).toBeGreaterThan(0);
   expect(preview).toBeGreaterThan(removal);
@@ -374,7 +374,10 @@ test("manuscript imports require a reply from the writer for the full scope befo
   expect(proposal).toContain("`story reindex . --dry-run` and counts with `story wordcount . --write --dry-run`");
   expect(proposal).toContain("Stay read-only until the writer replies in this conversation approving both batch and project-wide maintenance.");
   expect(proposal).toContain("Partial approval is insufficient.");
-  expect(proposal).not.toMatch(/`story (?:reindex \.|wordcount \. --write)`/);
+  // Allow the two read-only previews. Any other invocation, including a
+  // fenced command or a second command on the same line, needs approval.
+  const otherCommands = proposal.replace(/`story (?:reindex \.|wordcount \. --write) --dry-run`/g, "");
+  expect(otherCommands).not.toMatch(/\bstory (?:reindex|wordcount)\b/);
   expect(text.indexOf("story reindex . story wordcount . --write")).toBeGreaterThan(apply);
   expect(text.slice(apply)).toContain("Report before/after `data.coverage`");
 });

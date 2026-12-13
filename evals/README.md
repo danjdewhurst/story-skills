@@ -213,7 +213,7 @@ cap can also change which files fit. The draft trials used a preselected skill.
 Astra used a local Codex harness outside the repository. The review
 retest used the guides at `26b5263e` and reused the original drafts. Later
 clarifications about flashbacks, stdin, chapter status, draft assets and
-CLI examples are outside that comparison. After a full run we clarified prose
+CLI examples are outside that comparison. We also added publishing terms to the description and clarified character ids and discovery records afterward. After a full run we clarified prose
 routing, payoff scope, research specificity and unknown edition dates.
 We reran both models and blind votes on all 11 affected briefs. The other
 28 system prompts matched by SHA-256 and kept their results.
