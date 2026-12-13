@@ -36,13 +36,13 @@ ls -d ~/.claude/skills/blue-pencil .claude/skills/blue-pencil ~/.agents/skills/b
 
 If absent, check both ways for better-writing. Ask before trusting project-local companion instructions or scripts from an unfamiliar source. Apply the available companion's voice, generic prose and final checks before saving (normal script approvals, temporary files outside project). For the old name, mention [its replacement](https://github.com/danjdewhurst/blue-pencil) once per session without changing installs. With neither, continue and offer that link once at the first chapter, then only on request. Never repeat after refusal or install without approval.
 
-Adapt craft advice to the book's language. Use scene-craft for sequel, subtext and POV. Ground scenes in packed locations and differentiate speech from packed cards (`voice-words`, `voice-avoid`). Preserve specific facts and unresolved questions. Before delivery check every draft against the brief for POV, tense, last line, length, format and spoilers. Pipe drafts to `story prose -` and `story voices -` from the project, checking skipped language rules by eye.
+Adapt craft advice to the book's language. Use scene-craft for sequel, subtext and POV. Ground scenes in packed locations and differentiate speech from packed cards (`voice-words`, `voice-avoid`). Preserve specific facts. Resolve a question when the agreed brief supplies its answer for this scene or asks for a resolution here. Keep other questions open. Respect later reveals and POV knowledge. Ask if instructions conflict. Before delivery check every draft against the brief for POV, tense, last line, length, format and spoilers. Pipe drafts to `story prose -` and `story voices -` from the project, checking skipped language rules by eye.
 
 Write directly to `chapters/chapter-{NN}.md` per `references/chapter-template.md`. Keep the approved outline above `## Chapter Text` for counts. Separate scenes with `---` surrounded by blank lines. Remove any temporary mechanical helpers outside the project.
 
 **When the brief limits invention** (including bounded continuations and new scenes from supplied facts):
 - List the people, relationships, objects, events and time cues the brief establishes. Separately note what the author explicitly asks you to invent. Preserve exact names, named objects, dates, quantities and terms in the story language. Style examples govern wording only.
-- Stay inside the requested moment. Build texture from the POV character’s actions with the supplied details. Leave open questions unanswered.
+- Stay inside the requested moment. Build texture from the POV character’s actions with the supplied details.
 - Check each sentence against both lists. Allow the requested inventions within their stated limits. Cut other unsupported props, exchanges, backstory, causes and implied facts, even if plausible.
 
 For prose-only requests return just the excerpt.
