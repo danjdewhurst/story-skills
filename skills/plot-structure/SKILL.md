@@ -15,7 +15,7 @@ For beat-based forms set `structure` in `plot/_index.md` frontmatter and fill th
 - Run `story add arc '{Name}' --type main --character {id} --theme '{theme}'`. Use `references/arc-template.md` with setup, escalation, climax and resolution. Link characters and themes. Maintain Theme Tracking in plot index.
 - Fill the arc's Plot Points table with known chapter, then timeline and applicable setup record.
 
-For chapters, scenes, timeline or moves follow `references/chapter-plan.md`. Mark only beat starts. Keep story time separate from chapter order. Preview reordering with `story impact` and wait for approval.
+For chapters, scenes, timeline or moves follow `references/chapter-plan.md`. Mark only beat starts. Keep story time separate from chapter order. Preview reordering with `story impact` and wait for approval. Both `story impact` and `--dry-run` copy the project to a temporary folder. If the author forbids copies, skip both and inspect the files in place.
 
 ## Setups
 

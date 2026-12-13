@@ -344,6 +344,17 @@ test("chapter deletion needs a fresh preview after scene removal and separate ap
   expect(text.slice(approval)).toContain("Recheck the whole graph");
 });
 
+test("plot previews respect an author's ban on temporary copies", () => {
+  const plot = path.join(skillsDir, "plot-structure");
+  const skill = fs.readFileSync(path.join(plot, "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  expect(skill).toContain("Both `story impact` and `--dry-run` copy the project to a temporary folder.");
+  expect(skill).toContain("If the author forbids copies, skip both and inspect the files in place.");
+
+  const plan = fs.readFileSync(path.join(plot, "references", "chapter-plan.md"), "utf8");
+  const beforePreview = plan.split("## Reordering")[1].split("`story impact")[0].replace(/\s+/g, " ");
+  expect(beforePreview).toContain("If the author forbids copies, inspect the files in place and stop before previews or moves.");
+});
+
 test("plot moves require a successful backup and separate approval", () => {
   const plan = fs.readFileSync(path.join(skillsDir, "plot-structure", "references", "chapter-plan.md"), "utf8");
   const guard = plan.split("## Reordering")[1].split(/`story move (?:scene|chapter) /)[0].replace(/\s+/g, " ");
