@@ -1,7 +1,7 @@
 # Synthesis Template
 
 Write the round synthesis to `feedback/round-{N}/synthesis.md` only after
-every expected reader file for the round is collected. The synthesis is the
+all expected notes arrive or the user formally closes the round. List missing readers. The synthesis is the
 decision record: which notes become revision work, which are adjudicated,
 and which are declined with a recorded reason. `readiness` is one of
 `ready`, `needs-revision`, or `not-ready`.

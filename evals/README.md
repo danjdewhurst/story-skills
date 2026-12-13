@@ -208,11 +208,26 @@ is an in-sample check with variable results. Corrected paths also let the
 runner load the naming guide for character-progression and the interactive
 guide for branch-choices and branch-rejoin. The review changes also restore
 the short-form guide for init-project. The comparison covers those reference
-changes and revised guidance as well as shorter instructions.
+changes and revised guidance as well as shorter instructions. The reference
+cap can also change which files fit. The draft trials used a preselected skill.
+Astra used a local Codex harness outside the repository. The review
+retest reused the original drafts. After a full run we clarified prose
+routing, payoff scope, research specificity and unknown edition dates.
+We reran both models and blind votes on all 11 affected briefs. The other
+28 system prompts matched by SHA-256 and kept their results.
+
+We also gave each model only the 25 names and descriptions, then asked
+for one skill per request in one batch. Against the 39 fixture labels,
+Opus matched 37 original and 36 revised, Astra 37 and 37. Both matched all
+12 extra requests on both versions. These covered the restored terms for
+topics such as religion, limericks, reader panels and chapter reconciliation.
+Several briefs fit more than one skill. This tests description matching
+in a batch. A host agent may select differently.
 
 | Date | Model | Skill(s) | Fixtures | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | Chapter status and canon safeguards | All 17 changed prompts | From the shorter version to the safeguards, Opus full passes rose from 4 to 8 and flagged claims fell from 18 to 1. Astra passes rose from 12 to 13 and flags fell from 11 to 0. Automatic checks fell from 536 to 534 of 551 for Opus and 549 to 546 for Astra. | Each model passed revision-continuity in all three trials with `status: revised`. Only the first trial counts in the totals. We reused results only for exact prompt matches across edits. The other 22 briefs had unchanged prompts and are excluded. No new blind votes. |
+| 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | All 25 after PR review vs `87838bc5` | All 39 | Opus passes 26 to 28, checks 1,208 to 1,211 of 1,228, flagged claims 4 to 2. Astra passes 29 to 33, checks 1,219 to 1,220, flags 9 to 1. Draft input including references and cache fell 24.2% on Opus and 17.9% on Astra. | Blind wins (original / revised / split) were 12 / 11 / 16 on Opus and 13 / 9 / 17 on Astra. Neither model lost a pass except Astra on reader-panel. It described the viewpoint error but omitted the literal `POV`. Both passed all three chapter-status trials. Only the first counts. |
+| 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | Chapter status and canon safeguards | All 17 changed prompts | Original / shorter / safeguards on the same 17 briefs. Opus passes 8 / 4 / 8, flagged claims 4 / 18 / 1, automatic checks 537 / 536 / 534 of 551. Astra passes 10 / 12 / 13, flags 9 / 11 / 0, checks 545 / 549 / 546 of 551. | Each model passed revision-continuity in all three trials with `status: revised`. Only the first trial counts in the totals. We reused results only for exact prompt matches across edits. The other 22 briefs had unchanged prompts and are excluded. No new blind votes. |
 | 2026-12-13 | gpt-6.3-astra (high), claude-opus-5-5 judge | All 25, same original and shorter prompts as the Opus 5.5 trial | All 39 | Both versions passed 29/39. Five gained a pass and five lost one. Automatic checks rose from 1,219 to 1,220 of 1,228. The judge flagged 9 claims in 4 original drafts and 11 in 3 shorter ones. Blind votes gave 13 wins each and 13 splits. | Isolated Codex profiles, no tool calls in scored drafts. Both reader-panel runs had an extra notice that tools and subagents were unavailable. Two more trials on the same seven briefs as Opus gave 10/14 original and 11/14 shorter passes. Both models set `status: revised` in all three original revision-continuity trials and kept `status: draft` in all three shorter ones. |
 | 2026-12-13 | claude-opus-5-5 (draft and judge) | All 25, shorter instructions vs `87838bc5` | All 39 | Full passes fell from 26 to 23. Automatic checks rose from 1,208 to 1,210 of 1,228. The judge flagged 4 claims in 2 original drafts and 18 in 8 revised drafts. Blind comparisons in both orders gave 21 original wins, 13 revised wins and 5 splits. | Draft input including references and cached tokens fell from 665,951 to 505,150 (24.1%). Two extra trials per version on the seven briefs where only one passed gave 10/14 original passes and 8/14 revised passes, separate from the main counts. In all three revision-continuity trials the original set `status: revised` and the shorter version kept `status: draft`. |
 | 2026-12-13 | claude-opus-5 (draft and judge) | All 25 after question resolution guidance | All 39 | Full passes were 11/39 before and 16/39 after. The checker passed 1,188 of 1,228 assertions before and 1,197 after. The judge flagged 66 invented claims before and 65 after on 38 comparable pairs. | Compared with `e331f959`. Re-ran all nine chapter-writing cases. The other 30 prompt hashes matched `4fc4d078`. New passes included genre-craft-mystery, maintenance-triage, plot-beats, prose-continuity, reconcile-diff, screenplay-fountain, series-continuity, triage-synthesis. Previous passes that failed this time were character-progression, drafting-ja, research-note. Claim totals exclude scene-sequel. |

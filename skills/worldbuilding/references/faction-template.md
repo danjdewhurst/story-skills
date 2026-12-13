@@ -2,7 +2,7 @@
 
 ## Create and link
 
-Use `story add faction '{Faction Name}' --type '{family|guild|government|military|religion|company|community|criminal|other}'` when the CLI is available. Otherwise create `worldbuilding/factions/{name-kebab}.md` with frontmatter fields `name`, `type`, `status`, `members`, `locations`, and `tags`. Record purpose, ideology, resources, territory, conflicts and pressures. Verify members and locations.
+Use `story add faction '{Faction Name}' --type guild` when the CLI is available. Otherwise create `worldbuilding/factions/{name-kebab}.md` with frontmatter fields `name`, `type`, `status`, `members`, `locations`, and `tags`. Record purpose, ideology, resources, territory, conflicts and pressures. Verify members and locations.
 
 After project edits run `story reindex .`, `story wordcount . --write` and `story check .`.
 

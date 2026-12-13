@@ -4,7 +4,10 @@ Snapshot first. Compare scratch previews for each option, e.g. `story impact mov
 
 Use CLI to preserve ids and links. Review dry runs before approved writes.
 
-- To insert at 8, move each occupied chapter up one, highest first. If 9 is last, run `story move chapter chapter-09 --number 10 --path .`, then `story move chapter chapter-08 --number 9 --path .`, then `story add chapter 'Title' --number 8 --path .`.
+- To insert at 8, move each occupied chapter up one, highest first. If 9 is last, preview each step **after** the previous write. Show affected files, get approval and rerun without `--dry-run` before the next preview.
+  1. `story move chapter chapter-09 --number 10 --path . --dry-run`
+  2. `story move chapter chapter-08 --number 9 --path . --dry-run`
+  3. `story add chapter 'Title' --number 8 --path . --dry-run`
 - `story move scene chapter-03-scene-02 --chapter chapter-05 --path .` appends. Use `--scene <n>` to place or alone to reorder. Trim obsolete old cast and locations.
 - `story split chapter-07 --at '<marker>' --path . --dry-run` accepts break number, heading or unique line and optional title. Following text takes hook and cast, original keeps outline and arcs. Supply new beats and original hook. Inspect split-references (deaths, setups, progressions) and split-scenes (move mismatched records). Resolve scheduled id collisions according to intended text before retry.
 - `story merge chapter-07 chapter-08 --path . --dry-run` combines adjacent text, outlines, scenes and links. Smooth join and inspect merge-conflicts. First values win except later hook and progressions.

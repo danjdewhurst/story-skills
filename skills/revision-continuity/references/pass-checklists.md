@@ -1,8 +1,10 @@
 # Revision Pass Checklists
 
+For report-only audits use manual checks and read-only commands only. Skip all writes and updates.
+
 One section per revision pass. Each section says what the pass is for, which
 checks to run, what to read, what to look for, and which files to update. Pick
-the pass in step 1 of the Revision Workflow in `SKILL.md` and take the
+the pass in step 3 of the Revision Workflow in `../SKILL.md` and take the
 snapshot in step 2 before running anything here: some checks write files,
 such as `story wordcount . --write`. Then follow the pass's section through
 the reading, planning, editing, and maintenance steps.
@@ -89,7 +91,7 @@ files say it should do. Reorder, merge, split, or cut where they disagree.
   files.
 - **Update:** `plot/timeline.md` and arc plot-point tables when chapters
   move, merge, or split. Make the moves with `story move`, `story split`,
-  and `story merge` (see Structural Edits in `SKILL.md`), which rebuild
+  and `story merge` (see `structural-edits.md`), which rebuild
   `chapters/_index.md`; never edit its rows.
 
 ## Theme audit
@@ -188,7 +190,7 @@ polished and then cut. Track it as a custom pass with
      for one late payoff is the first cut; a main arc squeezed into a few
      chapters is where an expansion goes.
   5. Put the chapter budgets and the cuts they imply in the revision plan
-     (step 4 of the Revision Workflow in `SKILL.md`). Once the user
+     (step 5 of the Revision Workflow in `../SKILL.md`). Once the user
      approves it, write each budget to the chapter's `target-words`
      (`target-characters`): `story progress .` then lists every chapter
      against its budget (`chapter-01: 101 of 70 words (144%)`), and
@@ -212,7 +214,7 @@ polished and then cut. Track it as a custom pass with
   carries to a scene that stays. Expand by adding scenes or sequels that
   change something, not by padding existing ones.
 - **Update:** chapters, scenes (merge and remove with `story merge`,
-  `story move`, and `story remove`, see Structural Edits in `SKILL.md`), chapter
+  `story move`, and `story remove`, see `structural-edits.md`), chapter
   `target-words`, promise, question, and clue chapters, arc plot points,
   `plot/timeline.md`, and `continuity/state.md`. When the pass is done,
   ask whether to keep the chapter budgets as targets or remove them.
