@@ -17,9 +17,7 @@ import { EXEMPTIONS_FILE, exemptionFile } from "./exemptions.js";
 import { queryFiltersNaming, retargetFilter } from "./list.js";
 import { projectError, usageError } from "./exit-codes.js";
 import {
-  INDEX_SCHEMAS,
-  MATTER_DIR,
-  RESEARCH_DIR,
+  REGISTRY_FILES,
   mapOutsideLinks,
   entityConfig,
   MULTI_KIND_REFERENCE_FIELDS,
@@ -496,13 +494,7 @@ const FRONTMATTER_FILES = new Set([
   "continuity/exemptions.md"
 ]);
 
-// The registries the CLI writes; an `_index.md` elsewhere (a notes site,
-// say) may be plain markdown.
-export const REGISTRY_FILES = new Set([
-  ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
-  path.posix.join(MATTER_DIR, "_index.md"),
-  path.posix.join(RESEARCH_DIR, "_index.md")
-]);
+export { REGISTRY_FILES };
 
 // Registries are generated, so a damaged one is rebuilt rather than fixed.
 function registryHint(root, file) {

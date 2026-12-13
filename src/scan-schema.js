@@ -225,6 +225,13 @@ export function normalizeKind(kind) {
   return KIND_ALIASES[normalized];
 }
 
+// Only registries the CLI writes can be rebuilt. An _index.md elsewhere
+// (a notes site, say) may be plain markdown.
+export const REGISTRY_FILES = new Set([
+  ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
+  `${MATTER_DIR}/_index.md`,
+  `${RESEARCH_DIR}/_index.md`
+]);
 export const REGISTRY_HINT = " (it is a registry: run story reindex to rebuild it)";
 
 export const ENTITY_SCAN_DIRS = [

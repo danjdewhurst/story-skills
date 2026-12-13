@@ -9,7 +9,6 @@ import { canonicalPath } from "./series.js";
 import { err, warn } from "./findings.js";
 import {
   STYLE_SHEET_FILE,
-  REGISTRY_HINT,
   SKIPPED_SCAN_DIRECTORIES,
   markdownFiles,
   MAX_SCAN_DEPTH,
@@ -85,15 +84,6 @@ function resolvedSample(file) {
   } catch {
     return null;
   }
-}
-
-export function readRegistryValidationData(file, root, label, errors) {
-  const count = errors.length;
-  const data = readValidationData(file, root, label, errors);
-  if (data === null && errors.length > count) {
-    errors.at(-1).message += REGISTRY_HINT;
-  }
-  return data;
 }
 
 export function readValidationData(file, root, label, errors) {
@@ -236,7 +226,7 @@ export function validateOptionalRegistry(project, directory, expectedType, error
   const indexPath = path.join(project.root, directory, "_index.md");
   if (fs.existsSync(indexPath)) {
     const label = path.posix.join(directory, "_index.md");
-    const data = readRegistryValidationData(indexPath, project.root, label, errors);
+    const data = readValidationData(indexPath, project.root, label, errors);
     if (data && data.type !== expectedType) {
       errors.push(err("wrong-type", `${label} type must be ${expectedType}`, label));
     }

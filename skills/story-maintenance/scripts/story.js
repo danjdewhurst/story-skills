@@ -14948,6 +14948,11 @@ function normalizeKind(kind) {
   }
   return KIND_ALIASES[normalized];
 }
+var REGISTRY_FILES = new Set([
+  ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
+  `${MATTER_DIR}/_index.md`,
+  `${RESEARCH_DIR}/_index.md`
+]);
 var REGISTRY_HINT = " (it is a registry: run story reindex to rebuild it)";
 var ENTITY_SCAN_DIRS = [
   "characters",
@@ -15153,13 +15158,7 @@ function relativePathError(error, filePath, root) {
   if (reason) {
     return projectError(`${relativePath}: Cannot read: ${reason}`);
   }
-  const shorten = (text) => text.split(filePath).join(relativePath).split(path8.resolve(root, filePath)).join(relativePath);
-  const relativeError = projectError(shorten(error.message));
-  if (error.frontmatterLine) {
-    const { number, hint } = error.frontmatterLine;
-    relativeError.frontmatterLine = { number, hint: shorten(hint) };
-  }
-  return relativeError;
+  return projectError(error.message.split(filePath).join(relativePath).split(path8.resolve(root, filePath)).join(relativePath));
 }
 function fileErrorFinding(rawLabel, error) {
   const label = portablePath(rawLabel);
@@ -15170,7 +15169,8 @@ function fileErrorFinding(rawLabel, error) {
       break;
     }
   }
-  const finding = err("unreadable-file", `${label}: ${message}`, label);
+  const repair = REGISTRY_FILES.has(label) ? REGISTRY_HINT : "";
+  const finding = err("unreadable-file", `${label}: ${message}${repair}`, label);
   if (error.frontmatterLine) {
     const { number, hint } = error.frontmatterLine;
     const marker = `(line ${number})`;
@@ -26251,14 +26251,6 @@ function resolvedSample(file) {
     return null;
   }
 }
-function readRegistryValidationData(file, root, label, errors) {
-  const count = errors.length;
-  const data = readValidationData(file, root, label, errors);
-  if (data === null && errors.length > count) {
-    errors.at(-1).message += REGISTRY_HINT;
-  }
-  return data;
-}
 function readValidationData(file, root, label, errors) {
   try {
     return readMarkdown(file, root).data;
@@ -26365,7 +26357,7 @@ function validateOptionalRegistry(project, directory, expectedType, errors) {
   const indexPath = path21.join(project.root, directory, "_index.md");
   if (fs9.existsSync(indexPath)) {
     const label = path21.posix.join(directory, "_index.md");
-    const data = readRegistryValidationData(indexPath, project.root, label, errors);
+    const data = readValidationData(indexPath, project.root, label, errors);
     if (data && data.type !== expectedType) {
       errors.push(err("wrong-type", `${label} type must be ${expectedType}`, label));
     }
@@ -27718,14 +27710,13 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
   const timelinePath = path24.join(project.root, "plot", "timeline.md");
   if (fs11.existsSync(timelinePath)) {
     try {
-      const raw = readTextFile(timelinePath);
-      const body = parseFrontmatter(raw, timelinePath).body ?? raw;
+      const { body } = readMarkdown(timelinePath, project.root);
       checkTokens("plot/timeline.md", body);
       for (const target of extractMarkdownLinkTargets(body)) {
         checkBodyLinkTarget(project, "plot/timeline.md", target, errors);
       }
     } catch (error) {
-      const finding = fileErrorFinding("plot/timeline.md", relativePathError(error, timelinePath, project.root));
+      const finding = fileErrorFinding("plot/timeline.md", error);
       if (!hasMessage(errors, finding.message)) {
         errors.push(finding);
       }
@@ -28069,7 +28060,7 @@ function validateIndexFrontmatter(project, errors) {
     if (!fs12.existsSync(path25.join(project.root, relativePath))) {
       continue;
     }
-    const data = readRegistryValidationData(path25.join(project.root, relativePath), project.root, label, errors);
+    const data = readValidationData(path25.join(project.root, relativePath), project.root, label, errors);
     if (!data) {
       continue;
     }
@@ -29626,11 +29617,6 @@ var FRONTMATTER_FILES = new Set([
   "plot/timeline.md",
   "continuity/state.md",
   "continuity/exemptions.md"
-]);
-var REGISTRY_FILES = new Set([
-  ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
-  path29.posix.join(MATTER_DIR, "_index.md"),
-  path29.posix.join(RESEARCH_DIR, "_index.md")
 ]);
 function registryHint(root, file) {
   return REGISTRY_FILES.has(projectPath(root, file)) ? REGISTRY_HINT : "";
