@@ -225,7 +225,7 @@ describe("build --format html --note-url", () => {
     const plain = fs.readFileSync(buildBook(root, { format: "html", stamp: "beta 1" }).outFile, "utf8");
     const linked = fs.readFileSync(buildBook(root, { format: "html", stamp: "beta 1", noteUrl: FORM }).outFile, "utf8");
     expect(plain).not.toContain("note-link");
-    expect(linked).toContain(`<a class="note-link" href="${FORM}&amp;title=%5Bch01-p2%5D%20&amp;anchor=ch01-p2&amp;build=beta%201&amp;quote=She%20had%20been%20diving%20the%20reef%E2%80%A6" title="Write a note on ch01-p2" target="_blank" rel="noopener">Note</a>She had been`);
+    expect(linked).toContain(`<a class="note-link" href="${FORM}&amp;title=%5Bch01-p2%5D%20&amp;anchor=ch01-p2&amp;build=beta%201&amp;quote=She%20had%20been%20diving%20the%20reef%E2%80%A6" title="Write a note on ch01-p2" target="_blank" rel="noopener noreferrer">Note</a>She had been`);
     expect(linked).toContain(".note-link { position: absolute;");
     expect(linked).toContain("The Note link beside each label");
     // Removing the links and their rules gives back the plain build.
@@ -258,6 +258,7 @@ describe("build --format html --note-url", () => {
       const result = invoke(root, ["build", "--format", "html", "--stamp", "beta 1 & 2", "--note-url", noteUrl]);
       expect(result.code, result.err).toBe(0);
       const html = fs.readFileSync(path.join(root, "dist", "label-story.html"), "utf8");
+      expect(html).toContain('target="_blank" rel="noopener noreferrer">Note</a>');
       const links = [...html.matchAll(/<a class="note-link" href="([^"]+)"/g)].map((match) => new URL(match[1].replaceAll("&amp;", "&")));
       const { pathname, searchParams, hash } = links[1];
       expect(pathname).toBe(new URL(noteUrl).pathname);
