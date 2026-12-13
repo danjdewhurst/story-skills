@@ -25,7 +25,7 @@ The `story` CLI is deterministic: the same project always produces the same find
 |---|---|
 | Stop a broken chapter from merging | Run `story check`, which runs `validate`, `links`, and `continuity`, on every push to `main` and every pull request. Use [GitHub Actions](../templates/github/story-checks.yml) or [GitLab CI](#gitlab-ci) for merge requests and the default branch. |
 | Draft chapters on a schedule | Let Claude Code draft the next chapter and open a pull request for you to review. [`templates/github/draft-next-chapter.yml`](../templates/github/draft-next-chapter.yml) does this. |
-| Give reviewers a current, citable copy of the book | Build the HTML review copy on every push to `main` and publish it to GitHub Pages; readers file notes through an issue form. [`templates/github/review-copy.yml`](../templates/github/review-copy.yml) and [`templates/github/ISSUE_TEMPLATE/manuscript-note.yml`](../templates/github/ISSUE_TEMPLATE/manuscript-note.yml) do this. |
+| Give reviewers a current, citable copy of the book | Publish the HTML review copy on [GitLab Pages](#review-copies-on-gitlab-pages) or [GitHub Pages](../templates/github/review-copy.yml). Readers can file [GitLab issues](#reader-notes-on-gitlab) or use the [GitHub issue form](../templates/github/ISSUE_TEMPLATE/manuscript-note.yml). |
 | Catch problems before they are committed | Run the same checks from a git pre-commit hook. See [Checking before each commit](#checking-before-each-commit). |
 
 The checks are the deterministic ones described in [Continuity and analysis](continuity.md) and the [CLI reference](cli-reference.md), and the review copy is an ordinary `story build`. The one creative step, drafting, is done by an agent and always arrives as a pull request for you to review.
@@ -329,6 +329,18 @@ Reserve `story-reports` for the job. GitLab [uploads the report](https://docs.gi
 Paths start at `CI_PROJECT_DIR` or, locally, the current folder. If the book is outside that folder, paths start at the book. Each finding points to the line the editor highlights. If a message lists several lines, the report points to the first. A project-wide finding or an unreadable file points to line 1 of the book's `story.md` and keeps the full message.
 
 GitLab uses a fingerprint to identify a finding across commits. It depends on the book's path, file, rule and message. Repeated occurrences count separately. Moving a paragraph down a line or promoting a warning with `--strict` keeps the same fingerprint.
+
+### Check a series on GitLab
+
+Keep all books linked by `follows` or `precedes` in the checkout at their relative paths. To check each book in the [example series](series.md#the-example-series), put both folders under `books/`. Add this [matrix](https://docs.gitlab.com/ci/jobs/job_control/#run-a-one-dimensional-matrix-of-parallel-jobs) inside `story-checks`, alongside `script`.
+
+```yaml
+  parallel:
+    matrix:
+      - STORY_DIR: ["books/the-fall-of-the-citadel", "books/the-last-ember"]
+```
+
+Each job checks one book. For a single review site, set the top-level `STORY_DIR` to one of those paths, such as `"books/the-last-ember"`. The Pages job [waits for both checks](https://docs.gitlab.com/ci/yaml/#needs) and publishes only that book.
 
 ### Review copies on GitLab Pages
 
