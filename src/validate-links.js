@@ -3,8 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { idText } from "./continuity.js";
-import { parseFrontmatter } from "./frontmatter.js";
-import { isPathInside, readTextFile } from "./files.js";
+import { isPathInside } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { canonicalPath, seriesLinks, validateSeriesLinks } from "./series.js";
 import { validateTranslationLink } from "./translation.js";
@@ -19,7 +18,6 @@ import {
   branchGraph,
   readMarkdown,
   fileErrorFinding,
-  relativePathError,
   asArray,
   relative
 } from "./scan.js";
@@ -384,14 +382,13 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
   const timelinePath = path.join(project.root, "plot", "timeline.md");
   if (fs.existsSync(timelinePath)) {
     try {
-      const raw = readTextFile(timelinePath);
-      const body = parseFrontmatter(raw, timelinePath).body ?? raw;
+      const { body } = readMarkdown(timelinePath, project.root);
       checkTokens("plot/timeline.md", body);
       for (const target of extractMarkdownLinkTargets(body)) {
         checkBodyLinkTarget(project, "plot/timeline.md", target, errors);
       }
     } catch (error) {
-      const finding = fileErrorFinding("plot/timeline.md", relativePathError(error, timelinePath, project.root));
+      const finding = fileErrorFinding("plot/timeline.md", error);
       if (!hasMessage(errors, finding.message)) {
         errors.push(finding);
       }

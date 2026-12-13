@@ -110,6 +110,25 @@ describe("story check", () => {
     expect(stderr).toContain("[malformed-date]");
   });
 
+  test("a broken timeline has one diagnostic and one repair hint across validate and links", () => {
+    const root = sweepProject();
+    const file = "plot/timeline.md";
+    fs.writeFileSync(path.join(root, file), "---\r\ntype: timeline\r\ntitle: &map (line 2). Paris\r\n---\r\n");
+    const { code, envelope } = invokeJson(root, ["check", "--json"]);
+    expect(code).toBe(1);
+    expect(envelope.data.checks.validate.errors).toBe(1);
+    expect(envelope.data.checks.links.errors).toBe(1);
+    expect(envelope.data.errors).toBe(1);
+    expect(envelope.diagnostics).toEqual([
+      expect.objectContaining({ code: "unreadable-file", check: "validate", file, message: expect.stringContaining("run story reindex") })
+    ]);
+    const gitlab = invoke(root, ["check", "--format", "gitlab"]);
+    expect(findingLines(gitlab.err)).toHaveLength(1);
+    expect(JSON.parse(gitlab.out)).toEqual([
+      expect.objectContaining({ location: { path: file, lines: { begin: 3 } } })
+    ]);
+  });
+
   test("lists a file that fails to parse once, under validate", () => {
     const root = project();
     fs.writeFileSync(path.join(root, "chapters", "chapter-02.md"), "No frontmatter here.\n", "utf8");

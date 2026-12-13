@@ -13,6 +13,7 @@ import {
 } from "./files.js";
 import { projectError } from "./exit-codes.js";
 import { err } from "./findings.js";
+import { REGISTRY_FILES, REGISTRY_HINT } from "./scan-schema.js";
 
 // Folders that never hold project prose: build output, installed packages
 // (a local story-skills install ships its own examples), and dot-folders.
@@ -110,13 +111,7 @@ export function relativePathError(error, filePath, root) {
   if (reason) {
     return projectError(`${relativePath}: Cannot read: ${reason}`);
   }
-  const shorten = (text) => text.split(filePath).join(relativePath).split(path.resolve(root, filePath)).join(relativePath);
-  const relativeError = projectError(shorten(error.message));
-  if (error.frontmatterLine) {
-    const { number, hint } = error.frontmatterLine;
-    relativeError.frontmatterLine = { number, hint: shorten(hint) };
-  }
-  return relativeError;
+  return projectError(error.message.split(filePath).join(relativePath).split(path.resolve(root, filePath)).join(relativePath));
 }
 
 // Labels a scan error with the file's project-relative path, once: a message
@@ -131,9 +126,11 @@ export function fileErrorFinding(rawLabel, error) {
       break;
     }
   }
-  const finding = err("unreadable-file", `${label}: ${message}`, label);
-  // Record the span of the line label before a registry adds its own
-  // hint. Keep this position out of the public JSON finding.
+  // Both validate and links read plot/timeline.md. Give them the same
+  // repair hint so check reports that problem only once.
+  const repair = REGISTRY_FILES.has(label) ? REGISTRY_HINT : "";
+  const finding = err("unreadable-file", `${label}: ${message}${repair}`, label);
+  // Keep the position out of the public JSON finding.
   if (error.frontmatterLine) {
     const { number, hint } = error.frontmatterLine;
     const marker = `(line ${number})`;

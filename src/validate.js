@@ -49,7 +49,7 @@ import {
   validateEnum,
   requireFields
 } from "./validate-fields.js";
-import { readRegistryValidationData, entityFileNames, collectStrayFileWarnings } from "./validate-files.js";
+import { readValidationData, entityFileNames, collectStrayFileWarnings } from "./validate-files.js";
 import {
   storyIdMismatch,
   storyIdIsFallback,
@@ -334,7 +334,7 @@ function validateIndexFrontmatter(project, errors) {
     if (!fs.existsSync(path.join(project.root, relativePath))) {
       continue;
     }
-    const data = readRegistryValidationData(path.join(project.root, relativePath), project.root, label, errors);
+    const data = readValidationData(path.join(project.root, relativePath), project.root, label, errors);
     if (!data) {
       continue;
     }
