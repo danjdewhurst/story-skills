@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ import {
   synopsisBook,
   validateProject
 } from "../src/story.js";
-import { expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages } from "./helpers.js";
+import { NODE_ON_PATH, expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages } from "./helpers.js";
 
 const upper = (text) => mapOutsideLinks(text, (part) => part.toUpperCase());
 const row = (name) => characterIndex("s", [{ id: "a", name, role: "lead", status: "alive" }], new Map(), []).split("\n").find((line) => line.includes("[a]"));
@@ -57,11 +58,26 @@ function sweepProject(title = "Sweep") {
 }
 
 describe("link and URL scans", () => {
+  test.if(NODE_ON_PATH)("Node can load markdown before the link scanner in a fresh process", () => {
+    const script = `import "./src/markdown.js";
+      import { extractMarkdownLinkTargets } from "./src/scan-links.js";
+      console.log(extractMarkdownLinkTargets('[one]:\\n  chapter-01.md "One"')[0]);`;
+    const result = spawnSync("node", ["--input-type=module", "-e", script], { cwd: repoRoot, encoding: "utf8" });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe("chapter-01.md");
+  });
+
   test("reference definitions preserve their targets and the offsets of later ids", () => {
     const body = [
       "See chapter-01.",
       "[prequel]: ../../other/chapters/chapter-02.md",
       "  [next]: <../Another book/chapter-03-scene-04.md> \"Elsewhere\"",
+      "[earlier",
+      "book]:  ",
+      "  ../../other/chapters/chapter-04.md (The prequel)",
+      "[later]:",
+      "  <../Last book/chapter-05.md>",
       "Read [this](chapter-05.md), then chapter-06-scene-07."
     ].join("\r\n");
     const ids = [];
@@ -70,7 +86,20 @@ describe("link and URL scans", () => {
       ["chapter", "chapter-01", body.indexOf("chapter-01")],
       ["scene", "chapter-06-scene-07", body.indexOf("chapter-06-scene-07")]
     ]);
-    expect(upper(body)).toContain('  [NEXT]: <../Another book/chapter-03-scene-04.md> "ELSEWHERE"');
+    const mapped = upper(body);
+    expect(mapped).toContain("[PREQUEL]: ../../other/chapters/chapter-02.md");
+    expect(mapped).toContain('  [NEXT]: <../Another book/chapter-03-scene-04.md> "ELSEWHERE"');
+    expect(mapped).toContain("  ../../other/chapters/chapter-04.md (THE PREQUEL)");
+    expect(mapped).toContain("  <../Last book/chapter-05.md>");
+    expect(extractMarkdownLinkTargets(body)).toContain("../../other/chapters/chapter-04.md");
+  });
+
+  test("a timeline label, a footnote and a blank line do not hide prose references", () => {
+    const body = "[Day 1]: chapter-01 opens at the docks.\n[^1]: chapter-02\n[Day 3]:\n\nchapter-03\n[ ]: chapter-04";
+    const ids = [];
+    visitChapterAndSceneIds(body, (_, id) => ids.push(id));
+    expect(ids).toEqual(["chapter-01", "chapter-02", "chapter-03", "chapter-04"]);
+    expect(extractMarkdownLinkTargets(body)).toEqual([]);
   });
 
   test("text outside link destinations and URLs is mapped, in linear time", () => {
@@ -79,6 +108,7 @@ describe("link and URL scans", () => {
     expectLinearTime(upper, (n) => "a.".repeat(n / 2), { length: 64000 });
     expectLinearTime(upper, (n) => "](".repeat(n / 2), { length: 64000 });
     expectLinearTime(upper, (n) => "<a:".repeat(n / 3), { length: 64000 });
+    expectLinearTime(upper, (n) => "[first]:\n  chapter-01.md\n[\n".repeat(n / 28), { length: 64000 });
   });
 
   test("a link, autolink, or URL of any length is kept whole, and unclosed ones cost little (#587)", () => {

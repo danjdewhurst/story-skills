@@ -1,5 +1,5 @@
 import { frontmatterValues } from "./frontmatter.js";
-import { frontmatterEnd, lineKey, lineRange, range, textLines, tokenColumns } from "./lsp-text.js";
+import { frontmatterEnd, lineCursor, lineKey, lineRange, range, textLines, tokenColumns } from "./lsp-text.js";
 import { REFERENCE_FIELD_KINDS } from "./scan-schema.js";
 import { visitChapterAndSceneIds } from "./scan-links.js";
 
@@ -169,19 +169,19 @@ function referenceRanges({ lines, frontmatter }) {
 }
 
 // In the body only bare chapter and scene ids can be missing references.
-// Use the same scanner as links so a URL cannot take the underline.
-function bodyReferenceRanges({ lines, body }) {
+// Scan the whole body, since a reference destination may start on the
+// next line.
+function bodyReferenceRanges({ lines }) {
   const found = new Map();
-  for (const index of body) {
-    if (lines[index].includes("chapter-")) {
-      visitChapterAndSceneIds(lines[index], (kind, id, column) => {
-        const target = `${kind} ${id}`;
-        if (!found.has(target)) {
-          found.set(target, range(index, column, index, column + id.length));
-        }
-      });
+  const first = frontmatterEnd(lines) + 1;
+  const position = lineCursor(lines, first);
+  visitChapterAndSceneIds(lines.slice(first).join("\n"), (kind, id, offset) => {
+    const target = `${kind} ${id}`;
+    if (!found.has(target)) {
+      const { line, character } = position(offset);
+      found.set(target, range(line, character, line, character + id.length));
     }
-  }
+  });
   return found;
 }
 

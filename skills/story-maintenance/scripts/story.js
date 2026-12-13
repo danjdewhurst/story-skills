@@ -10674,6 +10674,127 @@ function nextCharacter(text, index) {
   return index + (text.codePointAt(index) > 65535 ? 2 : 1);
 }
 
+// src/scan-links.js
+function mapOutsideLinks(body, transform) {
+  let result = "";
+  let last = 0;
+  for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {
+    const target = definition[3];
+    const end = definition.index + definition[0].length;
+    result += mapOutsideInlineLinks(body.slice(last, end - target.length), transform, last) + target;
+    last = end;
+  }
+  return result + mapOutsideInlineLinks(body.slice(last), transform, last);
+}
+function mapOutsideInlineLinks(body, transform, offset) {
+  let result = "";
+  let last = 0;
+  for (const [start, end] of linksAndUrls(body)) {
+    result += transform(body.slice(last, start), offset + last) + body.slice(start, end);
+    last = end;
+  }
+  return result + transform(body.slice(last), offset + last);
+}
+var ID_NEIGHBOUR = `[\\p{N}_-]|(?![${UNSPACED_LETTERS}\\p{Script=Hangul}])[\\p{L}\\p{M}]`;
+function idTokenPattern(source) {
+  return new RegExp(`(?<!${ID_NEIGHBOUR})${source}(?!${ID_NEIGHBOUR})`, "gu");
+}
+var ID_CHARACTER = new RegExp(ID_NEIGHBOUR, "uy");
+function isIdCharacterAt(text, column) {
+  ID_CHARACTER.lastIndex = column;
+  return ID_CHARACTER.test(text);
+}
+var CHAPTER_OR_SCENE = idTokenPattern("chapter-\\d+(-scene-\\d+)?");
+function visitChapterAndSceneIds(body, visit) {
+  mapOutsideLinks(body, (text, offset) => {
+    for (const match of text.matchAll(CHAPTER_OR_SCENE)) {
+      visit(match[1] ? "scene" : "chapter", match[0], offset + match.index);
+    }
+    return text;
+  });
+}
+var LINK_OR_URL_START = /[\]<]|(?<![A-Za-z0-9_])[A-Za-z]/g;
+var SCHEME_RUN = /[A-Za-z0-9+.-]*/y;
+function linksAndUrls(body) {
+  const spans = [];
+  const next = (pattern, from) => {
+    pattern.lastIndex = from;
+    return pattern.exec(body)?.index ?? -1;
+  };
+  let destinationEnd = -2;
+  let autolinkEnd = -2;
+  LINK_OR_URL_START.lastIndex = 0;
+  for (let match;(match = LINK_OR_URL_START.exec(body)) !== null; ) {
+    const start = match.index;
+    let end = -1;
+    if (match[0] === "]") {
+      if (body[start + 1] === "(") {
+        if (destinationEnd !== -1 && destinationEnd < start + 2) {
+          destinationEnd = next(/[)\n]/g, start + 2);
+        }
+        end = body[destinationEnd] === ")" ? destinationEnd + 1 : -1;
+      }
+    } else if (match[0] === "<") {
+      SCHEME_RUN.lastIndex = start + 1;
+      const colon = start + 1 + SCHEME_RUN.exec(body)[0].length;
+      if (/[A-Za-z]/.test(body[start + 1] ?? "") && body[colon] === ":") {
+        if (autolinkEnd !== -1 && autolinkEnd < colon + 1) {
+          autolinkEnd = next(/[>\s]/g, colon + 1);
+        }
+        end = body[autolinkEnd] === ">" ? autolinkEnd + 1 : -1;
+      }
+    } else {
+      SCHEME_RUN.lastIndex = start;
+      const scheme = start + SCHEME_RUN.exec(body)[0].length;
+      if (body.startsWith("://", scheme)) {
+        const stop = next(/[\s<>)\]]/g, scheme + 3);
+        end = stop === -1 ? body.length : stop;
+      } else {
+        LINK_OR_URL_START.lastIndex = scheme;
+      }
+    }
+    if (end !== -1) {
+      spans.push([start, end]);
+      LINK_OR_URL_START.lastIndex = end;
+    }
+  }
+  return spans;
+}
+var LINK_NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
+var titleText = (close) => String.raw`(?:[^${close}\n]|${LINK_NEXT_LINE}){0,1000}`;
+var LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+var DEFINITION_LABEL = String.raw`(?!\^|[ \t\r\n]*\])((?:[^[\]\\\r\n]|\\[^\r\n]|\r?\n(?![ \t]*$)){1,999})`;
+var DEFINITION_TARGET = String.raw`[ \t]*(?:\r?\n[ \t]*)?(<[^<>\r\n]*>|[^\s<]\S*)`;
+var LINK_DEFINITION_PATTERN = new RegExp(String.raw`^( {0,3}\[)${DEFINITION_LABEL}\]:${DEFINITION_TARGET}(?=(?:[ \t]+${LINK_TITLE})?[ \t]*$)`, "gm");
+function extractMarkdownLinkTargets(body) {
+  const targets = [];
+  let open = body.indexOf("](");
+  while (open !== -1) {
+    const close = body.indexOf(")", open + 2);
+    if (close === -1) {
+      break;
+    }
+    if (close === open + 2) {
+      open = body.indexOf("](", open + 1);
+      continue;
+    }
+    const inner = body.slice(open + 2, close).trim();
+    const bracketed = /^<([^>]*)>/.exec(inner);
+    const target = (bracketed ? bracketed[1] : inner.replace(/(?<!\s)\s+(?:"[^"]*"|'[^']*')$/, "")).trim();
+    if (target && !/^(https?:|mailto:|#)/i.test(target)) {
+      targets.push(target.split("#")[0].split("?")[0]);
+    }
+    open = body.indexOf("](", close + 1);
+  }
+  for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {
+    const target = definition[3].replace(/^<|>$/g, "").trim();
+    if (target && !/^(https?:|mailto:|#)/i.test(target)) {
+      targets.push(target.split("#")[0].split("?")[0]);
+    }
+  }
+  return targets;
+}
+
 // src/markdown.js
 var LATIN_FOLDS = {
   "Æ": "AE",
@@ -11564,16 +11685,13 @@ function maskMarkup(text) {
   return result + source.slice(position);
 }
 var QUOTE_MARKERS = String.raw`(?:[ \t]*>)*`;
-var NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
-var LINK_BREAK = String.raw`[ \t]*\r?${NEXT_LINE}${QUOTE_MARKERS}[ \t]*`;
-var titleText = (close) => String.raw`(?:[^${close}\n]|${NEXT_LINE}){0,1000}`;
-var LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+var LINK_BREAK = String.raw`[ \t]*\r?${LINK_NEXT_LINE}${QUOTE_MARKERS}[ \t]*`;
 var LINK_DEFINITION = new RegExp(String.raw`^${QUOTE_MARKERS}[ \t]*\[(?!\^)([^[\]\n]{1,999})\]:(?:${LINK_BREAK}|[ \t]*)(?:<[^<>\n]*>|[^\s<]\S{0,2000})(?:(?:${LINK_BREAK}|[ \t]+)${LINK_TITLE})?[ \t]*$`, "gm");
-var FULL_REFERENCE_LABEL = String.raw`(?<=\])\[(?:[^[\]\n]|${NEXT_LINE}){0,999}\]`;
+var FULL_REFERENCE_LABEL = String.raw`(?<=\])\[(?:[^[\]\n]|${LINK_NEXT_LINE}){0,999}\]`;
 var LINK_TARGET = new RegExp([
   FULL_REFERENCE_LABEL,
   String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
-  String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${NEXT_LINE}){0,2000})?\/?>`
+  String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
 ].join("|"), "gim");
 var BARE_ADDRESS = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]*|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
 var REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
@@ -18255,115 +18373,6 @@ function listOption(options, ...names) {
   }
   return list;
 }
-// src/scan-links.js
-function mapOutsideLinks(body, transform) {
-  let result = "";
-  let last = 0;
-  for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {
-    const target = definition[3];
-    const end = definition.index + definition[0].length;
-    result += mapOutsideInlineLinks(body.slice(last, end - target.length), transform, last) + target;
-    last = end;
-  }
-  return result + mapOutsideInlineLinks(body.slice(last), transform, last);
-}
-function mapOutsideInlineLinks(body, transform, offset) {
-  let result = "";
-  let last = 0;
-  for (const [start, end] of linksAndUrls(body)) {
-    result += transform(body.slice(last, start), offset + last) + body.slice(start, end);
-    last = end;
-  }
-  return result + transform(body.slice(last), offset + last);
-}
-function idTokenPattern(source) {
-  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_-])${source}(?![\\p{L}\\p{M}\\p{N}_-])`, "gu");
-}
-var CHAPTER_OR_SCENE = idTokenPattern("chapter-\\d+(-scene-\\d+)?");
-function visitChapterAndSceneIds(body, visit) {
-  mapOutsideLinks(body, (text, offset) => {
-    for (const match of text.matchAll(CHAPTER_OR_SCENE)) {
-      visit(match[1] ? "scene" : "chapter", match[0], offset + match.index);
-    }
-    return text;
-  });
-}
-var LINK_OR_URL_START = /[\]<]|(?<![A-Za-z0-9_])[A-Za-z]/g;
-var SCHEME_RUN = /[A-Za-z0-9+.-]*/y;
-function linksAndUrls(body) {
-  const spans = [];
-  const next = (pattern, from) => {
-    pattern.lastIndex = from;
-    return pattern.exec(body)?.index ?? -1;
-  };
-  let destinationEnd = -2;
-  let autolinkEnd = -2;
-  LINK_OR_URL_START.lastIndex = 0;
-  for (let match;(match = LINK_OR_URL_START.exec(body)) !== null; ) {
-    const start = match.index;
-    let end = -1;
-    if (match[0] === "]") {
-      if (body[start + 1] === "(") {
-        if (destinationEnd !== -1 && destinationEnd < start + 2) {
-          destinationEnd = next(/[)\n]/g, start + 2);
-        }
-        end = body[destinationEnd] === ")" ? destinationEnd + 1 : -1;
-      }
-    } else if (match[0] === "<") {
-      SCHEME_RUN.lastIndex = start + 1;
-      const colon = start + 1 + SCHEME_RUN.exec(body)[0].length;
-      if (/[A-Za-z]/.test(body[start + 1] ?? "") && body[colon] === ":") {
-        if (autolinkEnd !== -1 && autolinkEnd < colon + 1) {
-          autolinkEnd = next(/[>\s]/g, colon + 1);
-        }
-        end = body[autolinkEnd] === ">" ? autolinkEnd + 1 : -1;
-      }
-    } else {
-      SCHEME_RUN.lastIndex = start;
-      const scheme = start + SCHEME_RUN.exec(body)[0].length;
-      if (body.startsWith("://", scheme)) {
-        const stop = next(/[\s<>)\]]/g, scheme + 3);
-        end = stop === -1 ? body.length : stop;
-      } else {
-        LINK_OR_URL_START.lastIndex = scheme;
-      }
-    }
-    if (end !== -1) {
-      spans.push([start, end]);
-      LINK_OR_URL_START.lastIndex = end;
-    }
-  }
-  return spans;
-}
-var LINK_DEFINITION_PATTERN = /^( {0,3}\[)([^\]\n]+)\]:[ \t]*(<[^>\n]*>|[^\s]+)/gm;
-function extractMarkdownLinkTargets(body) {
-  const targets = [];
-  let open = body.indexOf("](");
-  while (open !== -1) {
-    const close = body.indexOf(")", open + 2);
-    if (close === -1) {
-      break;
-    }
-    if (close === open + 2) {
-      open = body.indexOf("](", open + 1);
-      continue;
-    }
-    const inner = body.slice(open + 2, close).trim();
-    const bracketed = /^<([^>]*)>/.exec(inner);
-    const target = (bracketed ? bracketed[1] : inner.replace(/(?<!\s)\s+(?:"[^"]*"|'[^']*')$/, "")).trim();
-    if (target && !/^(https?:|mailto:|#)/i.test(target)) {
-      targets.push(target.split("#")[0].split("?")[0]);
-    }
-    open = body.indexOf("](", close + 1);
-  }
-  for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {
-    const target = definition[3].replace(/^<|>$/g, "").trim();
-    if (target && !/^(https?:|mailto:|#)/i.test(target)) {
-      targets.push(target.split("#")[0].split("?")[0]);
-    }
-  }
-  return targets;
-}
 // src/twee.js
 import crypto3 from "node:crypto";
 var TWEE_LINK_UNSAFE = /[[\]|\r\n]|->|<-|<$/;
@@ -21946,6 +21955,16 @@ import path15 from "node:path";
 function textLines(text) {
   return text.split(/\r?\n/);
 }
+function lineCursor(lines, line = 0) {
+  let start = 0;
+  return (offset) => {
+    while (offset >= start + lines[line].length + 1) {
+      start += lines[line].length + 1;
+      line += 1;
+    }
+    return { line, character: offset - start };
+  };
+}
 function frontmatterEnd(lines) {
   if (!/^\uFEFF?---[ \t]*$/.test(lines[0])) {
     return -1;
@@ -21954,7 +21973,6 @@ function frontmatterEnd(lines) {
 }
 var KEY_LINE = /^(\s*)(-\s+)?([A-Za-z0-9_-]+):(?=\s|$)/;
 var LIST_ITEM = /^(\s*)-(?:\s|$)/;
-var WORD_CHARACTER = /[\p{L}\p{N}_-]/u;
 function keyAt(lines, line, character) {
   const current = lines[line];
   const match = KEY_LINE.exec(current);
@@ -22011,26 +22029,42 @@ function itemField(lines, item, key) {
   }
   return null;
 }
-var INLINE_LINK = /\[[^\]\n]*\]\(([^)\n]*)\)/g;
-var LINK_DEFINITION2 = /^ {0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)/;
-function linkTargetAt(lineText, column) {
-  const targets = [...lineText.matchAll(INLINE_LINK)].map((match) => ({ target: match[1], start: match.index + match[0].length - 1 - match[1].length }));
-  const definition = LINK_DEFINITION2.exec(lineText);
-  if (definition !== null) {
-    targets.push({ target: definition[1], start: definition[0].length - definition[1].length });
+function definitionTargets(lines) {
+  const targets = new Map;
+  const position = lineCursor(lines);
+  for (const match of lines.join(`
+`).matchAll(LINK_DEFINITION_PATTERN)) {
+    const target = match[3];
+    const { line, character } = position(match.index + match[0].length - target.length);
+    targets.set(line, { target, start: character });
   }
-  return targets.find(({ target, start }) => column >= start && column < start + target.length)?.target ?? null;
+  return targets;
+}
+var INLINE_LINK = /\[[^\]\n]*\]\(([^)\n]*)\)/g;
+function linkTargetAt(document, line, column) {
+  document.definitions ??= definitionTargets(document.lines);
+  const definition = document.definitions.get(line);
+  if (definition && column >= definition.start && column < definition.start + definition.target.length) {
+    return definition.target;
+  }
+  for (const match of document.lines[line].matchAll(INLINE_LINK)) {
+    const end = match.index + match[0].length - 1;
+    if (column >= end - match[1].length && column < end) {
+      return match[1];
+    }
+  }
+  return null;
 }
 function indentOf2(lineText) {
   return lineText.length - lineText.trimStart().length;
 }
 function idAt(lineText, character) {
   let start = character;
-  while (start > 0 && WORD_CHARACTER.test(lineText[start - 1])) {
+  while (start > 0 && isIdCharacterAt(lineText, start - 1)) {
     start -= 1;
   }
   let end = character;
-  while (end < lineText.length && WORD_CHARACTER.test(lineText[end])) {
+  while (end < lineText.length && isIdCharacterAt(lineText, end)) {
     end += 1;
   }
   const text = lineText.slice(start, end);
@@ -22039,9 +22073,7 @@ function idAt(lineText, character) {
 function tokenColumns(lineText, token) {
   const columns = [];
   for (let column = lineText.indexOf(token);column !== -1; column = lineText.indexOf(token, column + 1)) {
-    const before = lineText[column - 1];
-    const after = lineText[column + token.length];
-    if (!(before !== undefined && WORD_CHARACTER.test(before)) && !(after !== undefined && WORD_CHARACTER.test(after))) {
+    if ((column === 0 || !isIdCharacterAt(lineText, column - 1)) && !isIdCharacterAt(lineText, column + token.length)) {
       columns.push(column);
     }
   }
@@ -22215,18 +22247,18 @@ function referenceRanges({ lines, frontmatter }) {
   }
   return found;
 }
-function bodyReferenceRanges({ lines, body }) {
+function bodyReferenceRanges({ lines }) {
   const found = new Map;
-  for (const index of body) {
-    if (lines[index].includes("chapter-")) {
-      visitChapterAndSceneIds(lines[index], (kind, id, column) => {
-        const target = `${kind} ${id}`;
-        if (!found.has(target)) {
-          found.set(target, range(index, column, index, column + id.length));
-        }
-      });
+  const first = frontmatterEnd(lines) + 1;
+  const position = lineCursor(lines, first);
+  visitChapterAndSceneIds(lines.slice(first).join(`
+`), (kind, id, offset) => {
+    const target = `${kind} ${id}`;
+    if (!found.has(target)) {
+      const { line, character } = position(offset);
+      found.set(target, range(line, character, line, character + id.length));
     }
-  }
+  });
   return found;
 }
 function withoutLineNumbers(finding) {
@@ -29667,7 +29699,9 @@ function entityReferenceContext(root, kind, id) {
   };
 }
 function resolveLinkTarget(root, file, target) {
-  const cleaned = String(target).trim().split(/\s+/)[0].replace(/^<|>$/g, "").split("#")[0].split("?")[0];
+  const text = String(target).trim();
+  const destination = /^<([^>]*)>/.exec(text)?.[1] ?? text.split(/\s+/, 1)[0];
+  const cleaned = destination.split("#")[0].split("?")[0];
   if (cleaned === "" || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(cleaned)) {
     return null;
   }
@@ -37554,13 +37588,13 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       return null;
     }
     const project = scan(context.root);
-    const linked = linkedFile(context, lineText, token.start);
+    const linked = linkedFile(context, position.line, token.start);
     const kinds = linked === null ? referenceKinds(context, position.line, token.start) : undefined;
     const matches = (projectEntities(project).get(token.text) ?? []).filter((entry) => linked === null ? kinds === undefined || kinds.includes(entry.kind) : entry.file === linked);
     return matches.length === 0 ? null : { token, project, matches, line: position.line, explicit: linked !== null || kinds !== undefined };
   }
-  function linkedFile(context, lineText, column) {
-    const target = linkTargetAt(lineText, column);
+  function linkedFile(context, line, column) {
+    const target = linkTargetAt(context, line, column);
     return target === null ? null : resolveLinkTarget(context.root, context.file, target);
   }
   function tokenRange(reference) {
@@ -37586,7 +37620,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       const fileContext = { root: context.root, file, lines };
       for (const [line, lineText] of lines.entries()) {
         for (const column of tokenColumns(lineText, id)) {
-          const linked = linkedFile(fileContext, lineText, column);
+          const linked = linkedFile(fileContext, line, column);
           if (linked === null ? (referenceKinds(fileContext, line, column) ?? []).some((kind) => kinds.has(kind)) : files.has(linked)) {
             locations.push({ uri: uriFor(file), range: range(line, column, line, column + id.length) });
           }

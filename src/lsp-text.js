@@ -1,4 +1,5 @@
 import { isKebabId } from "./scan.js";
+import { isIdCharacterAt, LINK_DEFINITION_PATTERN } from "./scan-links.js";
 
 // Positions in a document's text, as the language server reads them: lines
 // and columns count from 0, and a column counts UTF-16 code units, as LSP
@@ -6,6 +7,19 @@ import { isKebabId } from "./scan.js";
 
 export function textLines(text) {
   return text.split(/\r?\n/);
+}
+
+// Convert successive match offsets in lines.slice(line).join("\n") to
+// editor positions. Matches arrive in order, so visit each line once.
+export function lineCursor(lines, line = 0) {
+  let start = 0;
+  return (offset) => {
+    while (offset >= start + lines[line].length + 1) {
+      start += lines[line].length + 1;
+      line += 1;
+    }
+    return { line, character: offset - start };
+  };
 }
 
 // The line of the `---` that closes the frontmatter, or -1 when the text
@@ -22,7 +36,6 @@ export function frontmatterEnd(lines) {
 // a mapping list item (`  - character: sera`): its indent, and the key.
 const KEY_LINE = /^(\s*)(-\s+)?([A-Za-z0-9_-]+):(?=\s|$)/;
 const LIST_ITEM = /^(\s*)-(?:\s|$)/;
-const WORD_CHARACTER = /[\p{L}\p{N}_-]/u;
 
 // The key the value at `character` of frontmatter line `line` belongs to:
 // the key on that line when the position is after its colon, else, for a
@@ -91,19 +104,35 @@ export function itemField(lines, item, key) {
   return null;
 }
 
-// The target of the markdown link whose target holds `column` on
-// `lineText` (`[Sera](../characters/sera-voss.md)` or a `[sera]: path`
-// definition), or null.
-const INLINE_LINK = /\[[^\]\n]*\]\(([^)\n]*)\)/g;
-const LINK_DEFINITION = /^ {0,3}\[[^\]\n]+\]:[ \t]*(<[^>\n]*>|\S+)/;
-
-export function linkTargetAt(lineText, column) {
-  const targets = [...lineText.matchAll(INLINE_LINK)].map((match) => ({ target: match[1], start: match.index + match[0].length - 1 - match[1].length }));
-  const definition = LINK_DEFINITION.exec(lineText);
-  if (definition !== null) {
-    targets.push({ target: definition[1], start: definition[0].length - definition[1].length });
+// A definition can span several lines. Index its destination on the
+// line where it appears, once per document in a navigation request.
+function definitionTargets(lines) {
+  const targets = new Map();
+  const position = lineCursor(lines);
+  for (const match of lines.join("\n").matchAll(LINK_DEFINITION_PATTERN)) {
+    const target = match[3];
+    const { line, character } = position(match.index + match[0].length - target.length);
+    targets.set(line, { target, start: character });
   }
-  return targets.find(({ target, start }) => column >= start && column < start + target.length)?.target ?? null;
+  return targets;
+}
+
+// The target of an inline link or reference definition at this position.
+const INLINE_LINK = /\[[^\]\n]*\]\(([^)\n]*)\)/g;
+
+export function linkTargetAt(document, line, column) {
+  document.definitions ??= definitionTargets(document.lines);
+  const definition = document.definitions.get(line);
+  if (definition && column >= definition.start && column < definition.start + definition.target.length) {
+    return definition.target;
+  }
+  for (const match of document.lines[line].matchAll(INLINE_LINK)) {
+    const end = match.index + match[0].length - 1;
+    if (column >= end - match[1].length && column < end) {
+      return match[1];
+    }
+  }
+  return null;
 }
 
 function indentOf(lineText) {
@@ -115,11 +144,11 @@ function indentOf(lineText) {
 // target such as `../characters/sera-voss.md` gives `sera-voss`.
 export function idAt(lineText, character) {
   let start = character;
-  while (start > 0 && WORD_CHARACTER.test(lineText[start - 1])) {
+  while (start > 0 && isIdCharacterAt(lineText, start - 1)) {
     start -= 1;
   }
   let end = character;
-  while (end < lineText.length && WORD_CHARACTER.test(lineText[end])) {
+  while (end < lineText.length && isIdCharacterAt(lineText, end)) {
     end += 1;
   }
   const text = lineText.slice(start, end);
@@ -131,9 +160,7 @@ export function idAt(lineText, character) {
 export function tokenColumns(lineText, token) {
   const columns = [];
   for (let column = lineText.indexOf(token); column !== -1; column = lineText.indexOf(token, column + 1)) {
-    const before = lineText[column - 1];
-    const after = lineText[column + token.length];
-    if (!(before !== undefined && WORD_CHARACTER.test(before)) && !(after !== undefined && WORD_CHARACTER.test(after))) {
+    if ((column === 0 || !isIdCharacterAt(lineText, column - 1)) && !isIdCharacterAt(lineText, column + token.length)) {
       columns.push(column);
     }
   }

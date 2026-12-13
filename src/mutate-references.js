@@ -359,7 +359,9 @@ export function entityReferenceContext(root, kind, id) {
 // Resolves a markdown link target in `file` to an absolute path, or null for
 // external links and bare anchors.
 export function resolveLinkTarget(root, file, target) {
-  const cleaned = String(target).trim().split(/\s+/)[0].replace(/^<|>$/g, "").split("#")[0].split("?")[0];
+  const text = String(target).trim();
+  const destination = /^<([^>]*)>/.exec(text)?.[1] ?? text.split(/\s+/, 1)[0];
+  const cleaned = destination.split("#")[0].split("?")[0];
   // A URL with a scheme, or a protocol-relative one, is not a project file.
   if (cleaned === "" || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(cleaned)) {
     return null;

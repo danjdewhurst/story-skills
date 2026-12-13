@@ -1,6 +1,7 @@
 import { characterReference } from "./entities.js";
 import { fillLabel } from "./languages/index.js";
 import { formatNumeral } from "./numerals.js";
+import { LINK_NEXT_LINE, LINK_TITLE } from "./scan-links.js";
 import { WORD_PATTERN, wordSpans } from "./words.js";
 
 // Latin letters that NFKD does not decompose into a base letter plus marks,
@@ -1183,10 +1184,7 @@ export function maskMarkup(text) {
 // parts may run onto the next line of a paragraph, never across a blank
 // line, and a line inside a block quote may open with `>` markers.
 const QUOTE_MARKERS = String.raw`(?:[ \t]*>)*`;
-const NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
-const LINK_BREAK = String.raw`[ \t]*\r?${NEXT_LINE}${QUOTE_MARKERS}[ \t]*`;
-const titleText = (close) => String.raw`(?:[^${close}\n]|${NEXT_LINE}){0,1000}`;
-const LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+const LINK_BREAK = String.raw`[ \t]*\r?${LINK_NEXT_LINE}${QUOTE_MARKERS}[ \t]*`;
 // A reference definition (`[label]: url "Title"`), in a block quote or a
 // list item too, with its destination or title on the next line or not,
 // and nothing after them on their line, so `[Ines]: are you there?` is
@@ -1194,7 +1192,7 @@ const LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${tit
 // linear.
 const LINK_DEFINITION = new RegExp(String.raw`^${QUOTE_MARKERS}[ \t]*\[(?!\^)([^[\]\n]{1,999})\]:(?:${LINK_BREAK}|[ \t]*)(?:<[^<>\n]*>|[^\s<]\S{0,2000})(?:(?:${LINK_BREAK}|[ \t]+)${LINK_TITLE})?[ \t]*$`, "gm");
 // A full reference's label, after its text's `]`.
-const FULL_REFERENCE_LABEL = String.raw`(?<=\])\[(?:[^[\]\n]|${NEXT_LINE}){0,999}\]`;
+const FULL_REFERENCE_LABEL = String.raw`(?<=\])\[(?:[^[\]\n]|${LINK_NEXT_LINE}){0,999}\]`;
 // A full reference's label; an autolink; and an HTML tag with its
 // attributes (`<img src="img/Ines.png" alt="Ines">`). Bounded, so a long
 // run of unclosed `[` or `<` stays linear. Inline destinations are found
@@ -1202,7 +1200,7 @@ const FULL_REFERENCE_LABEL = String.raw`(?<=\])\[(?:[^[\]\n]|${NEXT_LINE}){0,999
 const LINK_TARGET = new RegExp([
   FULL_REFERENCE_LABEL,
   String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
-  String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${NEXT_LINE}){0,2000})?\/?>`
+  String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
 ].join("|"), "gim");
 // A bare URL, to the next space, so parentheses and brackets in it are
 // part of it (`https://example.com/(Ines)`, `http://[::1]/Ines`), and an

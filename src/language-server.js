@@ -243,7 +243,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       return null;
     }
     const project = scan(context.root);
-    const linked = linkedFile(context, lineText, token.start);
+    const linked = linkedFile(context, position.line, token.start);
     const kinds = linked === null ? referenceKinds(context, position.line, token.start) : undefined;
     const matches = (projectEntities(project).get(token.text) ?? [])
       .filter((entry) => (linked === null ? kinds === undefined || kinds.includes(entry.kind) : entry.file === linked));
@@ -251,8 +251,8 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
   }
 
   // The project file the link around `column` resolves to, or null.
-  function linkedFile(context, lineText, column) {
-    const target = linkTargetAt(lineText, column);
+  function linkedFile(context, line, column) {
+    const target = linkTargetAt(context, line, column);
     return target === null ? null : resolveLinkTarget(context.root, context.file, target);
   }
 
@@ -283,7 +283,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       const fileContext = { root: context.root, file, lines };
       for (const [line, lineText] of lines.entries()) {
         for (const column of tokenColumns(lineText, id)) {
-          const linked = linkedFile(fileContext, lineText, column);
+          const linked = linkedFile(fileContext, line, column);
           if (linked === null ? (referenceKinds(fileContext, line, column) ?? []).some((kind) => kinds.has(kind)) : files.has(linked)) {
             locations.push({ uri: uriFor(file), range: range(line, column, line, column + id.length) });
           }
