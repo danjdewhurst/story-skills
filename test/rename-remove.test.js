@@ -819,11 +819,16 @@ describe("reference handling in add, rename, remove, and move", () => {
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\nMeet [Bo][bo-link].\n\n[bo-link]: ../characters/bo.md\n");
     const other = "[other]:\n  <../characters/bo.md notes.md>";
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), `${other}\n`);
+    const timeline = path.join(root, "plot", "timeline.md");
+    const title = String.raw`"Bo \"the pilot\""`;
+    fs.appendFileSync(timeline, `\n[bo]: ../characters/bo.md ${title}\n`);
     renameEntity(root, { kind: "character", id: "bo", name: "Bob Ray" });
     expect(read(root, "chapters", "chapter-01.md")).toContain("[bo-link]: ../characters/bob-ray.md\n");
     expect(read(root, "chapters", "chapter-01.md")).toContain(other);
+    expect(fs.readFileSync(timeline, "utf8")).toContain(`[bo]: ../characters/bob-ray.md ${title}\n`);
+    expect(messages(validateLinks(root).errors)).toEqual([]);
 
-    fs.appendFileSync(path.join(root, "plot", "timeline.md"), "\n[gone]: ../characters/ghost.md\n");
+    fs.appendFileSync(timeline, `\n[gone]: ../characters/ghost.md ${title}\n`);
     expect(messages(validateLinks(root).errors)).toContain("plot/timeline.md links to missing file ../characters/ghost.md");
   });
 
