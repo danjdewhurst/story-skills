@@ -302,7 +302,9 @@ Before the first push, check [who can see your pipelines](https://docs.gitlab.co
 2. Commit the file and open a merge request. The `story-checks` job installs the pinned CLI outside the checkout, runs `story check --path="$STORY_DIR"`, then prints `story report --path="$STORY_DIR" --actionable` if the check passes. Errors fail the job. Add `--strict` to the check to fail on warnings too.
 3. To block a merge on failure, enable [Pipelines must succeed](https://docs.gitlab.com/user/project/merge_requests/auto_merge/#require-a-successful-pipeline-for-merge) in the project's merge checks.
 
-The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. Manual, scheduled and API pipelines get no jobs from this template. If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
+The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. Manual, scheduled and API pipelines get no jobs from this template. If your project auto-cancels redundant pipelines, [`interruptible: true`](https://docs.gitlab.com/ci/yaml/#interruptible) lets GitLab stop an older check when you push a new commit to the same branch.
+
+If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
 
 ### GitLab Code Quality
 
