@@ -172,14 +172,14 @@ describe("GitHub annotation output", () => {
     fs.writeFileSync(path.join(root, "story.md"), "---\ntitle: T\n---\n");
     const io = memoryIo(root);
     const result = {
-      errors: [err("missing-file", "gone.md is missing", "gone.md"), err("parse-error", "story.md: Unclosed thing (line 2)", "story.md")],
+      errors: [err("missing-file", "gone.md is missing", "gone.md"), err("unreadable-file", "story.md: Invalid field (line 2). Use key: value.", "story.md")],
       warnings: [warn("no-scene-records", "the project has a warning about no file")],
       dismissed: [{ finding: warn("promise-unpaid", "dismissed one", "story.md"), reason: "accepted" }]
     };
     reportGithub(io, root, result, { env: {}, cwd: root });
     expect(io.output().split("\n")).toEqual([
       "::error file=gone.md,title=missing-file::gone.md is missing",
-      "::error file=story.md,line=2,endLine=2,title=parse-error::Unclosed thing (line 2)",
+      "::error file=story.md,line=2,endLine=2,title=unreadable-file::Invalid field (line 2). Use key: value.",
       "::warning title=no-scene-records::the project has a warning about no file",
       ""
     ]);
@@ -190,16 +190,16 @@ describe("GitHub annotation output", () => {
     const workspace = makeTempDir();
     fs.writeFileSync(path.join(root, "story.md"), "---\ntitle: T\n---\n");
     const io = memoryIo(root);
-    reportGithub(io, root, { errors: [err("parse-error", "story.md: Unclosed thing (line 2)", "story.md")], warnings: [], dismissed: [] }, { env: { GITHUB_WORKSPACE: workspace }, cwd: root });
-    expect(io.output()).toBe("::error title=parse-error::story.md: Unclosed thing (line 2)\n");
+    reportGithub(io, root, { errors: [err("unreadable-file", "story.md: Invalid field (line 2). Use key: value.", "story.md")], warnings: [], dismissed: [] }, { env: { GITHUB_WORKSPACE: workspace }, cwd: root });
+    expect(io.output()).toBe("::error title=unreadable-file::story.md: Invalid field (line 2). Use key: value.\n");
   });
 
   test("a workspace that does not exist leaves every file outside it", () => {
     const root = makeTempDir();
     fs.writeFileSync(path.join(root, "story.md"), "---\ntitle: T\n---\n");
     const io = memoryIo(root);
-    reportGithub(io, root, { errors: [err("parse-error", "story.md: Unclosed thing (line 2)", "story.md")], warnings: [], dismissed: [] }, { env: { GITHUB_WORKSPACE: path.join(root, "missing") }, cwd: root });
-    expect(io.output()).toBe("::error title=parse-error::story.md: Unclosed thing (line 2)\n");
+    reportGithub(io, root, { errors: [err("unreadable-file", "story.md: Invalid field (line 2). Use key: value.", "story.md")], warnings: [], dismissed: [] }, { env: { GITHUB_WORKSPACE: path.join(root, "missing") }, cwd: root });
+    expect(io.output()).toBe("::error title=unreadable-file::story.md: Invalid field (line 2). Use key: value.\n");
   });
 
   test("a workspace reached through a symlink still gives paths inside it", () => {
@@ -209,8 +209,8 @@ describe("GitHub annotation output", () => {
     fs.mkdirSync(path.join(real, "book"));
     fs.writeFileSync(path.join(real, "book", "story.md"), "---\ntitle: T\n---\n");
     const io = memoryIo(real);
-    reportGithub(io, path.join(real, "book"), { errors: [err("parse-error", "story.md: Unclosed thing (line 2)", "story.md")], warnings: [], dismissed: [] }, { env: { GITHUB_WORKSPACE: link }, cwd: real });
-    expect(io.output()).toBe("::error file=book/story.md,line=2,endLine=2,title=parse-error::Unclosed thing (line 2)\n");
+    reportGithub(io, path.join(real, "book"), { errors: [err("unreadable-file", "story.md: Invalid field (line 2). Use key: value.", "story.md")], warnings: [], dismissed: [] }, { env: { GITHUB_WORKSPACE: link }, cwd: real });
+    expect(io.output()).toBe("::error file=book/story.md,line=2,endLine=2,title=unreadable-file::Invalid field (line 2). Use key: value.\n");
   });
 
   test("the summary table stops at the row limit and says how many more there are", () => {

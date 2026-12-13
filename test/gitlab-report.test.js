@@ -87,7 +87,7 @@ describe("story check --format gitlab", () => {
     fs.cpSync(path.join(examples, "the-gull-rock-light"), root, { recursive: true });
     const chapter = path.join(root, "chapters/chapter-01.md");
     const source = fs.readFileSync(chapter, "utf8");
-    const prose = "One[^lost].\n\nTwo[^lost].\n\n![Chart](missing.png)\n\nThree[^map].\n\n[^map]: First\n[^map]: Second\n";
+    const prose = "One[^lost].\n\nTwo[^lost].\n\n![Chart](<map (line 12).png>)\n\nThree[^map].\n\n[^map]: First\n[^map]: Second\n";
     const report = (gap) => {
       fs.writeFileSync(chapter, `${source}\n\n${gap}${prose}`);
       return JSON.parse(check(root, format).out).filter((row) => ["missing-footnote", "unused-footnote", "invalid-image"].includes(row.check_name));
@@ -97,11 +97,36 @@ describe("story check --format gitlab", () => {
     expect(before).toHaveLength(3);
     expect(after).toHaveLength(3);
     expect(before.find((row) => row.check_name === "missing-footnote").location.lines.begin).toBe(source.split("\n").length + 2);
+    expect(before.find((row) => row.check_name === "invalid-image").location.lines.begin).toBe(source.split("\n").length + 6);
     for (const [index, row] of after.entries()) {
       expect(row.location.lines.begin).toBe(before[index].location.lines.begin + 1);
       expect(row.description).not.toBe(before[index].description);
       expect(row.fingerprint).toBe(before[index].fingerprint);
     }
+  });
+
+  test("a quoted line number is part of the value, including when a parse hint repeats it", () => {
+    const root = makeTempDir();
+    fs.cpSync(path.join(examples, "the-gull-rock-light"), root, { recursive: true });
+    const file = path.join(root, "chapters/chapter-01.md");
+    const source = fs.readFileSync(file, "utf8");
+    const report = (field, code) => {
+      fs.writeFileSync(file, source.replace("status: draft", field));
+      return JSON.parse(check(root, format).out).find((row) => row.check_name === code);
+    };
+    const line = source.split("\n").findIndex((value) => value.startsWith("status:")) + 1;
+    const a = report('status: "draft (line 2)"', "unsupported-value");
+    const b = report('status: "draft (line 3)"', "unsupported-value");
+    expect(a.location.lines.begin).toBe(line);
+    expect(b.location.lines.begin).toBe(line);
+    expect(b.fingerprint).not.toBe(a.fingerprint);
+    const error = report("status: &draft (line 2). The end", "unreadable-file");
+    const shifted = report("\nstatus: &draft (line 2). The end", "unreadable-file");
+    expect(error.location.lines.begin).toBe(line);
+    expect(shifted.location.lines.begin).toBe(line + 1);
+    expect(shifted.fingerprint).toBe(error.fingerprint);
+    expect(check(root, ["--format", "github"]).out).toContain(`file=chapters/chapter-01.md,line=${line + 1},`);
+    expect(check(root, ["--json"]).out).not.toContain("sourceLine");
   });
 
   test("GitLab can still tell apart two occurrences of the same problem on different lines", () => {
@@ -125,13 +150,13 @@ describe("story check --format gitlab", () => {
       errors: [
         err("missing-file", "missing.md is missing", "missing.md"),
         err("missing-file", "other.md is missing", "other.md"),
-        err("parse-error", "story.md: Invalid value (line 2)", "story.md")
+        err("unreadable-file", "story.md: Invalid value (line 2). Use key: value.", "story.md")
       ],
       warnings: [warn("no-scene-records", "no records\nfor this \"book\"")]
     }, { env: { CI_PROJECT_DIR: workspace } });
     const rows = JSON.parse(io.output());
     expect(rows.map((row) => row.description)).toEqual([
-      "missing.md is missing", "other.md is missing", "Invalid value (line 2)", 'no records\\u000afor this "book"'
+      "missing.md is missing", "other.md is missing", "Invalid value (line 2). Use key: value.", 'no records\\u000afor this "book"'
     ]);
     expect(rows.map((row) => row.location.path)).toEqual(Array(4).fill("book/story.md"));
     expect(rows.map((row) => row.location.lines.begin)).toEqual([1, 1, 2, 1]);
