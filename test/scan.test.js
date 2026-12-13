@@ -102,6 +102,30 @@ describe("link and URL scans", () => {
     expect(extractMarkdownLinkTargets(body)).toEqual([]);
   });
 
+  test("escaped title delimiters keep reference destinations out of prose edits", () => {
+    const path = "../../prequel/chapters/chapter-08.md";
+    for (const title of [
+      String.raw`"The \"first\" crossing"`,
+      String.raw`'The ferryman\'s boat'`,
+      String.raw`(The river \(at dawn\))`,
+      String.raw`"A trailing backslash \\"`,
+      `"The \\"first\\"\r\ncrossing"`,
+      '"line one\\\nline two"'
+    ]) {
+      const body = `[book]:\r\n  ${path} ${title}\r\nSee chapter-02.`;
+      expect(extractMarkdownLinkTargets(body)).toEqual([path]);
+      expect(upper(body)).toBe(`[BOOK]:\r\n  ${path} ${title.toUpperCase()}\r\nSEE CHAPTER-02.`);
+      const ids = [];
+      visitChapterAndSceneIds(body, (_, id, offset) => ids.push([id, offset]));
+      expect(ids).toEqual([["chapter-02", body.indexOf("chapter-02")]]);
+    }
+    // An escaped final quote does not close a title, nor can a title
+    // cross a blank line. In either case, the line is ordinary prose.
+    for (const title of [String.raw`"unfinished\"`, '"one\n\ntwo"', '"one\\\n\ntwo"']) {
+      expect(extractMarkdownLinkTargets(`[day]: chapter-01 ${title}`)).toEqual([]);
+    }
+  });
+
   test("text outside link destinations and URLs is mapped, in linear time", () => {
     expect(upper("See [a](chapter-01.md) and https://x.test/chapter-02 or <mailto:chapter-03@x> chapter-04.")).toBe("SEE [A](chapter-01.md) AND https://x.test/chapter-02 OR <mailto:chapter-03@x> CHAPTER-04.");
     // Each of these fails fast, so the text is longer.

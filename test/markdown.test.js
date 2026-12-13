@@ -71,6 +71,13 @@ describe("markdown utilities", () => {
     expect(wordCount("A map ![harbor chart](map.png) hung there.")).toBe(4);
   });
 
+  test("an escaped quote or parenthesis in a reference title adds no words", () => {
+    for (const title of [String.raw`"Say \"yes\""`, String.raw`'She\'s here'`, String.raw`(At \(low\) tide)`]) {
+      const text = `Read [the book][book].\n\n[book]: ../book/chapters/chapter-01.md ${title}`;
+      expect(splitWords(text)).toEqual(["Read", "the", "book"]);
+    }
+  });
+
   test("masks link targets, URLs, HTML tags, and reference definitions, keeping link text, offsets, and line breaks", () => {
     const blank = (part) => part.replace(/[^\n]/g, "_");
     const text = [

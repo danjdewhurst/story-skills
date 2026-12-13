@@ -120,7 +120,10 @@ function linksAndUrls(body) {
 // Link titles and prose counts allow a line break inside a title,
 // but no blank line. Bound the search for an unclosed quote.
 export const LINK_NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
-const titleText = (close) => String.raw`(?:[^${close}\n]|${LINK_NEXT_LINE}){0,1000}`;
+// Consume escapes in pairs so an escaped quote stays in the title and
+// a doubled backslash leaves the next quote free to close it. Even a
+// backslash before a line break must respect the blank-line rule.
+const titleText = (close) => String.raw`(?:\\[^\n]|[^${close}\\\n]|\\?${LINK_NEXT_LINE}){0,1000}`;
 export const LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
 
 // A reference label can wrap, and its destination may start on the next

@@ -905,7 +905,11 @@ describe("reference handling in add, rename, remove, and move", () => {
     createEntity(root, { kind: "scene", name: "Home", chapter: "chapter-01" });
     edit(root, "story.md", "title: Sequel", "title: Sequel\nfollows: [../prequel]");
     edit(prequel, "story.md", "title: Prequel", "title: Prequel\nprecedes: [../sequel]");
-    const external = "[first]: ../../prequel/chapters/chapter-01.md\n[other]:\n  ../../prequel/chapters/chapter-01.md";
+    const external = [
+      "[first]: ../../prequel/chapters/chapter-01.md",
+      "[other]:",
+      String.raw`  ../../prequel/chapters/chapter-01.md "The \"first\" crossing"`
+    ].join("\n");
     const words = "échapter-01 chapter-01é chapter-01\u0301 ١chapter-01 chapter-01-scene-01ß";
     const timeline = path.join(root, "plot", "timeline.md");
     fs.appendFileSync(timeline, `\n${external}\n${words}\n[local]:\n  ../chapters/chapter-01.md\nSee chapter-01 and chapter-01-scene-01.\n`);
