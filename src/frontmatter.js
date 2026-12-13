@@ -294,10 +294,45 @@ const LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
 // either order.
 const BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
 
+// Locate single-line values in the lines between the fences. The parser knows
+// which words are comments or block text, which belong to a flow list,
+// and which key a plain list item inherits. Positions count from zero in
+// the whole document, including the opening fence.
+export function frontmatterValues(lines) {
+  const entries = [];
+  const record = (key, index, parsed, item = false) => {
+    if (parsed.header) {
+      // A stripped block scalar can itself be an id, on the next line.
+      const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
+      if (column >= 0) {
+        entries.push({ key, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
+      }
+      return;
+    }
+    const line = lines[index];
+    let from = line.indexOf(item ? "-" : ":") + 1;
+    for (const { value, text } of parsed.flow ?? [parsed]) {
+      if (text === undefined) {
+        continue;
+      }
+      const column = line.indexOf(text, from);
+      from = column + text.length;
+      const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
+      entries.push({ key, value, line: index + 1, start: column + quote, end: from - quote });
+    }
+  };
+  try {
+    parseYamlBlocks(lines.join("\n"), record);
+  } catch {
+    // The file may have changed between a check and its report.
+    return [];
+  }
+  return entries;
+}
+
 // Parses the supported YAML subset and records the source lines behind each
 // top-level entry and list item, so replaceFrontmatter can keep them verbatim.
-// firstLine is the file line number of the source's first line, for errors.
-function parseYamlBlocks(source, firstLine = 2) {
+function parseYamlBlocks(source, record) {
   // rawLines keep a trailing "\r" from CRLF endings for verbatim rewrites;
   // lines drop it for parsing.
   const rawLines = source === "" ? [] : source.split("\n");
@@ -308,7 +343,7 @@ function parseYamlBlocks(source, firstLine = 2) {
 
   // Every parse error names the file line and says how to write it instead.
   const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
-    const number = index + firstLine;
+    const number = index + 2;
     const error = projectError(`${problem} (line ${number}). ${hint}`);
     // The bad line and the quoted example in the hint may both contain
     // "(line N)". Keep the actual position for the editor and CI.
@@ -469,15 +504,17 @@ function parseYamlBlocks(source, firstLine = 2) {
 
   // A key's value starting on line index; returns the line after it, and the
   // first line's trailing comment and flow list entries.
-  const readValue = (target, key, text, index, indent) => {
+  const readValue = (target, key, text, index, indent, listKey) => {
     const parsed = inlineValue(text, index);
     const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
     if (parsed.header) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
+      record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
+      record?.(listKey ?? key, index, parsed, listKey !== undefined);
     }
     return source;
   };
@@ -497,7 +534,7 @@ function parseYamlBlocks(source, firstLine = 2) {
   // A block list whose first line (an item, or a blank or comment line
   // before one) is start. Each item records the blank and comment lines
   // before it, its own lines, and for a mapping, each key's lines.
-  const parseList = (start, indent) => {
+  const parseList = (start, indent, listKey) => {
     const items = [];
     const sources = [];
     let index = start;
@@ -535,7 +572,7 @@ function parseYamlBlocks(source, firstLine = 2) {
           fail(index, nestedHint(itemText));
         }
         const holder = Object.create(null);
-        const { end, comment, flow } = readValue(holder, "item", rest, index, indent);
+        const { end, comment, flow } = readValue(holder, "item", rest, index, indent, listKey);
         index = end;
         items.push(holder.item);
         sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
@@ -591,12 +628,14 @@ function parseYamlBlocks(source, firstLine = 2) {
     if (parsed.header) {
       const block = blockScalar(parsed.header, index, 0);
       data[key] = block.value;
+      record?.(key, index, { header: parsed.header, value: block.value });
       blocks.push({ key, lines: rawLines.slice(index, block.end), items: [], comment });
       index = block.end;
       continue;
     }
     if (!parsed.empty) {
       data[key] = parsed.value;
+      record?.(key, index, parsed);
       if (parsed.text !== undefined) {
         texts[key] = parsed.text;
       }
@@ -616,7 +655,7 @@ function parseYamlBlocks(source, firstLine = 2) {
       continue;
     }
 
-    const list = parseList(index + 1, first[1].length);
+    const list = parseList(index + 1, first[1].length, key);
     data[key] = list.items;
     // The lines between the key and its first item belong to the list, not
     // to whichever item comes first.

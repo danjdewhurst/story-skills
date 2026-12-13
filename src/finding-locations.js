@@ -1,3 +1,4 @@
+import { frontmatterValues } from "./frontmatter.js";
 import { frontmatterEnd, lineKey, lineRange, range, textLines, tokenColumns } from "./lsp-text.js";
 import { REFERENCE_FIELD_KINDS } from "./scan-schema.js";
 import { visitChapterAndSceneIds } from "./scan-links.js";
@@ -36,7 +37,6 @@ const RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
 const MISSING_REFERENCE = "references missing ";
 // Three reference fields have their own name in links diagnostics.
 const FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
-const ID_WORD = /[\p{L}\p{N}_-]+/gu;
 // A command a message suggests (`run story reindex`, `story wordcount
 // --write`), which names no place in the file.
 const COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
@@ -149,27 +149,15 @@ function missingReference(document, code, message) {
 // comment or key is not a reference. Plain list items inherit the key.
 function referenceRanges({ lines, frontmatter }) {
   const found = new Map();
-  let field;
-  for (const index of frontmatter) {
-    const line = lines[index];
-    const key = lineKey(line);
-    if (key !== null) {
-      field = key;
-    } else if (!LIST_ITEM.test(line)) {
+  const values = frontmatterValues(frontmatter.map((index) => lines[index]));
+  for (const { key, value, line, start, end } of values) {
+    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
       continue;
     }
-    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, field)) {
-      continue;
-    }
-    const kind = FIELD_LABELS.get(field) ?? REFERENCE_FIELD_KINDS[field].join(" or ");
-    const start = line.indexOf(key === null ? "-" : ":") + 1;
-    const value = line.slice(start).split("#", 1)[0];
-    for (const match of value.matchAll(ID_WORD)) {
-      const target = `${kind} ${match[0]}`;
-      if (!found.has(target)) {
-        const column = start + match.index;
-        found.set(target, range(index, column, index, column + match[0].length));
-      }
+    const kind = FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or ");
+    const target = `${kind} ${value}`;
+    if (!found.has(target)) {
+      found.set(target, range(line, start, line, end));
     }
   }
   return found;
