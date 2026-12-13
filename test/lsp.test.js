@@ -112,6 +112,7 @@ const FULL_EDITS = { workspace: { workspaceEdit: { documentChanges: true, resour
 describe("lsp text positions", () => {
   test("frontmatterEnd finds the closing fence, after a byte order mark too", () => {
     expect(frontmatterEnd(textLines("\uFEFF---\na: 1\n---\nbody"))).toBe(2);
+    expect(frontmatterEnd(textLines("---\nsummary: |\n  ---\n  After\n--- \t"))).toBe(4);
     expect(frontmatterEnd(textLines("# No frontmatter"))).toBe(-1);
     expect(frontmatterEnd(textLines("---\na: 1"))).toBe(-1);
   });
@@ -277,6 +278,28 @@ describe("finding locations", () => {
     expect(atId("chapter chapter-10")).toEqual(range(8, 4, 8, 14));
     const column = lines[7].indexOf("chapter-10-scene-01");
     expect(atId("scene chapter-10-scene-01")).toEqual(range(7, column, 7, column + 19));
+  });
+
+  test("an example inside a block scalar cannot take a missing reference's underline", () => {
+    const lines = [
+      "---", "summary: |", "  characters: [kai]", "  ---", "  pov: kai",
+      'characters: ["#kai", "kai"] # kai', "pov:kai", "locations:", "  - |-", "    kai",
+      "owner: >-", "  kai", "relationships:", "  - type: ally", "    character: 'mei'", "---"
+    ];
+    const find = findingLocator(() => lines.join("\r\n"));
+    const atId = (target) => find("a.md", { file: "a.md", code: "missing-reference", message: `a.md references missing ${target}` });
+    const column = lines[5].indexOf('"kai"') + 1;
+    expect(atId("character kai")).toEqual(range(5, column, 5, column + 3));
+    expect(atId("POV character kai")).toEqual(range(6, 4, 6, 7));
+    expect(atId("location kai")).toEqual(range(9, 4, 9, 7));
+    expect(atId("owner kai")).toEqual(range(11, 2, 11, 5));
+    expect(atId("character mei")).toEqual(range(14, 16, 14, 19));
+  });
+
+  test("a parse error since the check still gives the editor a range", () => {
+    const find = findingLocator(() => "---\ncharacters: [kai\n---\n");
+    expect(find("a.md", { file: "a.md", code: "missing-reference", message: "a.md references missing character kai" }))
+      .toEqual(range(0, 0, 0, 3));
   });
 
   test("a backslash link points at the whole target", () => {

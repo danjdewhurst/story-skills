@@ -11,10 +11,11 @@ export function textLines(text) {
 // The line of the `---` that closes the frontmatter, or -1 when the text
 // opens with none (or never closes it): keys sit on the lines between.
 export function frontmatterEnd(lines) {
-  if (lines[0].replace(/^\uFEFF/, "").trim() !== "---") {
+  if (!/^\uFEFF?---[ \t]*$/.test(lines[0])) {
     return -1;
   }
-  return lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  // An indented --- belongs to a block scalar, not the closing fence.
+  return lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
 }
 
 // A frontmatter line that sets a key, as a top-level entry (`pov: sera`) or

@@ -1775,7 +1775,37 @@ var KEY_PATTERN = /^([A-Za-z0-9_-]+):([^\r]*)$/;
 var ITEM_KEY_PATTERN = /^([A-Za-z0-9_-]+):([ \t][^\r]*)?$/;
 var LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
 var BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
-function parseYamlBlocks(source, firstLine = 2) {
+function frontmatterValues(lines) {
+  const entries = [];
+  const record = (key, index, parsed, item = false) => {
+    if (parsed.header) {
+      const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
+      if (column >= 0) {
+        entries.push({ key, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
+      }
+      return;
+    }
+    const line = lines[index];
+    let from = line.indexOf(item ? "-" : ":") + 1;
+    for (const { value, text } of parsed.flow ?? [parsed]) {
+      if (text === undefined) {
+        continue;
+      }
+      const column = line.indexOf(text, from);
+      from = column + text.length;
+      const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
+      entries.push({ key, value, line: index + 1, start: column + quote, end: from - quote });
+    }
+  };
+  try {
+    parseYamlBlocks(lines.join(`
+`), record);
+  } catch {
+    return [];
+  }
+  return entries;
+}
+function parseYamlBlocks(source, record) {
   const rawLines = source === "" ? [] : source.split(`
 `);
   const lines = rawLines.map((line) => line.replace(/\r$/, ""));
@@ -1783,7 +1813,7 @@ function parseYamlBlocks(source, firstLine = 2) {
   const texts = Object.create(null);
   const blocks = [];
   const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
-    const number = index + firstLine;
+    const number = index + 2;
     const error = projectError(`${problem} (line ${number}). ${hint}`);
     error.frontmatterLine = { number, hint };
     throw error;
@@ -1922,15 +1952,17 @@ function parseYamlBlocks(source, firstLine = 2) {
 `;
     return { value: joined + trailing, end };
   };
-  const readValue = (target, key, text, index, indent) => {
+  const readValue = (target, key, text, index, indent, listKey) => {
     const parsed = inlineValue(text, index);
     const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
     if (parsed.header) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
+      record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
+      record?.(listKey ?? key, index, parsed, listKey !== undefined);
     }
     return source;
   };
@@ -1944,7 +1976,7 @@ function parseYamlBlocks(source, firstLine = 2) {
     }
     return "Write a value that runs over several lines as a block scalar, such as   - | then the text on lines indented past the dash";
   };
-  const parseList = (start, indent) => {
+  const parseList = (start, indent, listKey) => {
     const items = [];
     const sources = [];
     let index = start;
@@ -1977,7 +2009,7 @@ function parseYamlBlocks(source, firstLine = 2) {
           fail(index, nestedHint(itemText));
         }
         const holder = Object.create(null);
-        const { end, comment, flow } = readValue(holder, "item", rest, index, indent);
+        const { end, comment, flow } = readValue(holder, "item", rest, index, indent, listKey);
         index = end;
         items.push(holder.item);
         sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
@@ -2029,12 +2061,14 @@ function parseYamlBlocks(source, firstLine = 2) {
     if (parsed.header) {
       const block = blockScalar(parsed.header, index, 0);
       data[key] = block.value;
+      record?.(key, index, { header: parsed.header, value: block.value });
       blocks.push({ key, lines: rawLines.slice(index, block.end), items: [], comment });
       index = block.end;
       continue;
     }
     if (!parsed.empty) {
       data[key] = parsed.value;
+      record?.(key, index, parsed);
       if (parsed.text !== undefined) {
         texts[key] = parsed.text;
       }
@@ -2050,7 +2084,7 @@ function parseYamlBlocks(source, firstLine = 2) {
       index += 1;
       continue;
     }
-    const list = parseList(index + 1, first[1].length);
+    const list = parseList(index + 1, first[1].length, key);
     data[key] = list.items;
     const leading = list.sources[0].before;
     list.sources[0].before = [];
@@ -21886,10 +21920,10 @@ function textLines(text) {
   return text.split(/\r?\n/);
 }
 function frontmatterEnd(lines) {
-  if (lines[0].replace(/^\uFEFF/, "").trim() !== "---") {
+  if (!/^\uFEFF?---[ \t]*$/.test(lines[0])) {
     return -1;
   }
-  return lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  return lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
 }
 var KEY_LINE = /^(\s*)(-\s+)?([A-Za-z0-9_-]+):(?=\s|$)/;
 var LIST_ITEM = /^(\s*)-(?:\s|$)/;
@@ -22044,7 +22078,6 @@ var LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
 var RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
 var MISSING_REFERENCE = "references missing ";
 var FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
-var ID_WORD = /[\p{L}\p{N}_-]+/gu;
 var COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
 function sourceLines({ code, message, sourceLine }) {
   if (sourceLine) {
@@ -22139,27 +22172,15 @@ function missingReference(document, code, message) {
 }
 function referenceRanges({ lines, frontmatter }) {
   const found = new Map;
-  let field;
-  for (const index of frontmatter) {
-    const line = lines[index];
-    const key = lineKey(line);
-    if (key !== null) {
-      field = key;
-    } else if (!LIST_ITEM2.test(line)) {
+  const values = frontmatterValues(frontmatter.map((index) => lines[index]));
+  for (const { key, value, line, start, end } of values) {
+    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
       continue;
     }
-    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, field)) {
-      continue;
-    }
-    const kind = FIELD_LABELS.get(field) ?? REFERENCE_FIELD_KINDS[field].join(" or ");
-    const start = line.indexOf(key === null ? "-" : ":") + 1;
-    const value = line.slice(start).split("#", 1)[0];
-    for (const match of value.matchAll(ID_WORD)) {
-      const target = `${kind} ${match[0]}`;
-      if (!found.has(target)) {
-        const column = start + match.index;
-        found.set(target, range(index, column, index, column + match[0].length));
-      }
+    const kind = FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or ");
+    const target = `${kind} ${value}`;
+    if (!found.has(target)) {
+      found.set(target, range(line, start, line, end));
     }
   }
   return found;
