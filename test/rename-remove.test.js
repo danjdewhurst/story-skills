@@ -760,6 +760,28 @@ describe("reference handling in add, rename, remove, and move", () => {
     expect(fs.readFileSync(note, "utf8")).toBe(original);
   });
 
+  test("a differently cased scenes folder counts only if it is the same directory", () => {
+    const root = newProject();
+    createEntity(root, { kind: "chapter", name: "One" });
+    createEntity(root, { kind: "artifact", name: "Compass" });
+    createEntity(root, { kind: "scene", name: "Lost", chapter: "chapter-01" });
+    const scene = "chapter-01-scene-01.md";
+    const change = "state-changes:\n  - target: compass\n    change: lost";
+    edit(root, `scenes/${scene}`, "state-changes: []", change);
+    const alternate = path.join(root, "Scenes");
+    const same = fs.existsSync(alternate);
+    if (same) {
+      const staging = path.join(root, "temp-scenes");
+      fs.renameSync(path.join(root, "scenes"), staging);
+      fs.renameSync(staging, alternate);
+    } else {
+      writeMarkdown(path.join(alternate, scene), change);
+    }
+    renameEntity(root, { kind: "artifact", id: "compass", name: "Silver Compass" });
+    expect(read(root, "scenes", scene)).toContain("target: silver-compass");
+    expect(read(root, "Scenes", scene)).toContain(same ? "target: silver-compass" : "target: compass");
+  });
+
   test("#86 a __proto__ key survives a rename and unrelated files are untouched", () => {
     const root = newProject();
     createEntity(root, { kind: "character", name: "Kael" });

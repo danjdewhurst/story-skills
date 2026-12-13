@@ -712,6 +712,9 @@ describe("language server navigation", () => {
     expect(complete(2).map((item) => item.label)).toEqual(["vales-compass"]);
     const found = client.result("textDocument/references", { textDocument, position: at(text, "vales-compass", 3, 2) });
     expect(found.filter((entry) => entry.uri === textDocument.uri).map((entry) => entry.range.start)).toEqual([at(text, "vales-compass", 0, 2)]);
+    const index = "scenes/_index.md";
+    const registry = client.open(root, index, `---\n${fields}\n---\n`);
+    expect(client.result("textDocument/completion", { textDocument: { uri: uri(root, index) }, position: at(registry, "vales-compass", 4, 2) })).toEqual([]);
   });
 
   test("counts a link only when it resolves to the entity's file", () => {
