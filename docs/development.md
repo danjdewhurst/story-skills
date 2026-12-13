@@ -645,7 +645,7 @@ When you add, rename, or remove a skill:
 3. Check cross-references: other skills name each other by directory name (for example, `chapter-writing` hands off to `revision-continuity`).
 4. If the skill changes drafting behaviour, run the model evals before and after, and consider a fixture whose `skill` names it.
 
-To compare instruction sizes, run this from each revision with the same tokenizer. It uses optional Python tooling outside the package. It counts each skill separately, including frontmatter. Actual context also depends on which skills and references the agent opens.
+To compare instruction sizes, run this from each revision with the same tokenizer. It uses optional Python tooling outside the package. The first run downloads tiktoken from PyPI and the tokenizer data. It counts each skill separately, including frontmatter. Actual context also depends on which skills and references the agent opens.
 
 ```shell
 uv run --no-project --with tiktoken==0.14.0 python - <<'PY'
