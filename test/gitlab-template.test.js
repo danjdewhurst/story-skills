@@ -12,6 +12,12 @@ const cli = pipeline[".story-cli"];
 const checks = pipeline["story-checks"];
 const review = pipeline[".story-review-copy"];
 
+function guideExample(heading) {
+  const guide = fs.readFileSync(path.join(repo, "docs/automation.md"), "utf8").replaceAll("\r\n", "\n");
+  const section = guide.split(`### ${heading}\n`)[1].split("\n### ")[0];
+  return Bun.YAML.parse(/```yaml\n([^`]+)```/.exec(section)[1]);
+}
+
 // Run the template itself offline. Stand in for npm only: require the
 // pinned install in a fresh directory and put this checkout's CLI there.
 function runJob(job, cwd, storyDir = ".") {
@@ -80,9 +86,7 @@ describe("GitLab CI template", () => {
   });
 
   test.skipIf(process.platform === "win32")("the Code Quality job uploads valid reports, even for a failed check", () => {
-    const guide = fs.readFileSync(path.join(repo, "docs/automation.md"), "utf8");
-    const snippet = /### GitLab Code Quality\n[^]*?```yaml\n([^`]+)```/.exec(guide)[1];
-    const job = Bun.YAML.parse(snippet);
+    const job = guideExample("GitLab Code Quality");
     const artifact = job.artifacts.reports.codequality;
     const { root } = createStoryProject({ cwd: makeTempDir(), title: "Clean" });
     const clean = runJob(job, root);
@@ -106,6 +110,24 @@ describe("GitLab CI template", () => {
     expect(missing.status).toBe(3);
     expect(missing.stderr).toContain("missing story.md");
     expect(fs.existsSync(path.join(empty, artifact))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("the series matrix checks each book with its sibling available", () => {
+    const { parallel } = guideExample("Check a series on GitLab");
+    const dirs = parallel.matrix[0].STORY_DIR;
+    expect(dirs).toEqual(["books/the-fall-of-the-citadel", "books/the-last-ember"]);
+    const [prequel, sequel] = dirs;
+    const cwd = makeTempDir();
+    fs.cpSync(path.join(repo, "examples", path.basename(sequel)), path.join(cwd, sequel), { recursive: true });
+    const missing = runJob(checks, cwd, sequel);
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("follows ../the-fall-of-the-citadel is not a story project");
+
+    fs.cpSync(path.join(repo, "examples", path.basename(prequel)), path.join(cwd, prequel), { recursive: true });
+    for (const dir of dirs) {
+      const result = runJob(checks, cwd, dir);
+      expect(result.status, result.stderr).toBe(0);
+    }
   });
 
   test.skipIf(process.platform === "win32")("builds only the stamped HTML copy from a nested book, without pending matter", () => {
