@@ -1,0 +1,15 @@
+# Save, compare and restore drafts
+
+From the book folder check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Stop and ask about tracked or staged private files.
+
+Ask separately before each commit or tag. If the book folder is clean and matches HEAD, run only the final tag command with approval. For changes, run the chain only with both approvals. Use a POSIX shell or PowerShell 7+. On older PowerShell run each command separately and stop on any nonzero exit code.
+
+```shell
+git add -A -- . && git commit -m "Draft 1 before developmental pass" -- . && git tag draft-1
+```
+
+Never tag dirty work after failed or declined commit. Snapshot instead or stop. Without git offer init. If init or a tag is declined or Git is unavailable, use `story snapshot draft-1 --path .` (list with `story snapshot --list --path .`). Ask before force replacement. Never manually nest copies, push, rewrite history or delete tags without approval.
+
+Afterward compare with `story compare . --ref draft-1` or `story compare . --snapshot draft-1`. Report chapter additions/removals, word changes and unchanged paragraph shares. Renumbered chapters with mostly unchanged paragraphs show `(moved from chapter-NN)`. Inspect apparent delete/add pairs side by side for heavily revised moves. Use `story similarity . --snapshot draft-1` for verbatim passages.
+
+Only on request preview `story snapshot --restore draft-1 --path . --dry-run`. Show updates, creates, **all project Markdown deletions** and emptied directories. Wait for approval before applying without dry run. Report automatic before-restore snapshot for undo. Validate afterwards. Ask before git checkout or reset.

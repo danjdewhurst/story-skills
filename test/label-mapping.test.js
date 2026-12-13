@@ -272,7 +272,7 @@ describe("build --format html --note-url", () => {
   });
 
   test("the same label in two GitLab builds maps to the paragraph each reader saw", () => {
-    const skill = fs.readFileSync(path.join(import.meta.dir, "../skills/feedback-triage/SKILL.md"), "utf8");
+    const skill = fs.readFileSync(path.join(import.meta.dir, "../skills/feedback-triage/references/review-copy.md"), "utf8");
     const urls = [...skill.matchAll(/--note-url '([^']+\/-\/[^']+)'/g)].map((match) => match[1]);
     expect(urls.map((url) => new URL(url).pathname.split("/-/").at(-1)).sort()).toEqual(["issues/new", "work_items/new"]);
     const root = project();
@@ -361,7 +361,7 @@ describe("#241 #240 review copy build stamp", () => {
 
   test("docs and skills no longer call paragraph labels stable", () => {
     const repo = path.join(import.meta.dir, "..");
-    for (const file of ["docs/cli-reference.md", "skills/feedback-triage/SKILL.md", "skills/story-maintenance/SKILL.md", "src/html.js"]) {
+    for (const file of ["docs/cli-reference.md", "skills/feedback-triage/SKILL.md", "skills/feedback-triage/references/review-copy.md", "skills/story-maintenance/SKILL.md", "src/html.js"]) {
       expect(fs.readFileSync(path.join(repo, file), "utf8")).not.toMatch(/stable (?:label|anchor|paragraph anchor)/);
     }
   });

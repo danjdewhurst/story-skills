@@ -615,7 +615,7 @@ skills/research/
 ```markdown
 ---
 name: research
-description: This skill should be used when the user asks to "research", "fact-check", ... or needs to record the real-world facts a story relies on and the chapters that use them.
+description: Use to "fact-check" story details, track sources and chapter use, plan interviews, site visits and expert reviews for historical or technical accuracy.
 ---
 ```
 
@@ -648,7 +648,7 @@ When you add, rename, or remove a skill:
 3. Check cross-references: other skills name each other by directory name (for example, `chapter-writing` hands off to `revision-continuity`).
 4. If the skill changes drafting behaviour, run the model evals before and after, and consider a fixture whose `skill` names it.
 
-To compare instruction sizes, run this from each revision with the same tokenizer. It uses optional Python tooling outside the package. The first run downloads tiktoken from PyPI and the tokenizer data. It counts each skill separately, including frontmatter. Actual context also depends on which skills and references the agent opens.
+To compare instruction sizes, run this from each revision with the same tokenizer. It uses optional Python tooling outside the package. The first run downloads tiktoken from PyPI and the tokenizer data. Measure entry files (including frontmatter), optional references and repository instructions separately. Actual context depends on the files and sections an agent opens. The bundled CLI is executable code and stays out of these counts.
 
 ```shell
 uv run --no-project --with tiktoken==0.14.0 python - <<'PY'
@@ -656,12 +656,15 @@ from pathlib import Path
 import tiktoken
 
 encoding = tiktoken.get_encoding("o200k_base")
-total = 0
-for file in sorted(Path("skills").glob("*/SKILL.md")):
-    count = len(encoding.encode(file.read_text(encoding="utf-8")))
-    print(file.parent.name, count)
-    total += count
-print("Total", total)
+def tokens(file):
+    return len(encoding.encode(file.read_text(encoding="utf-8")))
+
+entries = sorted(Path("skills").glob("*/SKILL.md"))
+for file in entries:
+    print(file.parent.name, tokens(file))
+print("All entries", sum(map(tokens, entries)))
+print("References", sum(map(tokens, Path("skills").glob("*/references/**/*.md"))))
+print("Repository instructions", tokens(Path("AGENTS.md")))
 PY
 ```
 

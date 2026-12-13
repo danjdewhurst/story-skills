@@ -14,11 +14,11 @@ This page is for writers and agent operators who want to know what each of the 2
 
 ## How skills work
 
-Each skill is a folder under [`skills/`](../skills/) containing a `SKILL.md` file and, usually, a `references/` folder. The `SKILL.md` frontmatter has a `name` and a `description`. The description lists the phrases that should trigger the skill ("start a new story", "write the next chapter", "continuity check"), and your agent matches your request against those descriptions to decide which skill to load. You don't need to name a skill. Asking in plain words is enough, though naming one ("use the scene-craft skill") also works.
+Each skill is a folder under [`skills/`](../skills/) containing a `SKILL.md` file and, usually, a `references/` folder. The `SKILL.md` frontmatter has a `name` and a `description`. The description names the tasks the skill handles. Your agent matches your request against these descriptions to decide which skill to load. You don't need to name a skill. Asking in plain words is enough, though naming one ("use the scene-craft skill") also works.
 
-Each trigger phrase belongs to one skill, and most descriptions end with a "NOT for" line that points neighbouring requests elsewhere. That is why similar-sounding requests can land on different skills: "premise" goes to premise-workshop but "controlling idea" to theme-craft, "pacing" and "sagging middle" go to plot-structure but "chapter hook" to scene-craft, "voice fingerprints" goes to voice-style but "everyone sounds the same" to line-editing, "choose your own adventure" goes to interactive-fiction but "turn the book into Ink or Twine" to adaptation, and "pitch my series" goes to series-continuity but "pitch" to submission. The **Triggers** and **Not for** lines below list them for each skill, and [`test/skill-conventions.test.js`](https://github.com/danjdewhurst/story-skills/blob/main/test/skill-conventions.test.js) checks that no two skills claim the same phrase and that each **Triggers** line matches its skill's description.
+Each **Triggers** line quotes phrases from the description. **Examples** show other ways to ask. Most descriptions include a "NOT for" clause that directs neighbouring requests elsewhere. That is why similar-sounding requests can land on different skills: "premise" goes to premise-workshop but "controlling idea" to theme-craft, "pacing" and "sagging middle" go to plot-structure but "chapter hook" to scene-craft, "voice fingerprints" goes to voice-style but "everyone sounds the same" to line-editing, "choose your own adventure" goes to interactive-fiction but "turn the book into Ink or Twine" to adaptation, and "pitch my series" goes to series-continuity but "pitch" to submission. The **Triggers** and **Not for** lines below list them for each skill, and [`test/skill-conventions.test.js`](https://github.com/danjdewhurst/story-skills/blob/main/test/skill-conventions.test.js) checks that no two skills claim the same phrase and that each **Triggers** line matches its skill's description.
 
-Once loaded, a skill tells the agent what to read, what to ask you, which files to edit, and which maintenance commands to run afterwards. Reference files hold templates and craft guidance that the skill loads when it needs them, so the main instructions stay short.
+Once loaded, a skill tells the agent what to read, what to ask you, which files to edit, and which maintenance commands to run afterwards. Keep each skill’s `references/` folder with it. The agent reads the relevant procedures, templates and craft guidance as needed.
 
 The skills split the work the same way throughout:
 
@@ -169,7 +169,9 @@ The main handoffs:
 
 **Purpose.** Turns a spark (an image, a what-if, a character, a setting, a feeling) into a premise that can carry a book, before `story init` builds the project. It generates what-ifs, stress-tests loglines, drafts the `premise` and `counter-premise`, names the stakes, recommends a form, brainstorms titles, sanity-checks the idea against comparable books, and hands a brief to [story-init](#story-init). You choose; the skill offers options and tests.
 
-**Triggers.** "Brainstorm a story idea", "I have an idea for a story", "what if", "develop a premise", "is this idea strong enough", "workshop my logline", "premise", "story concept", "what should I write", "short story or novel", "novella or novel", "name my book", "title ideas".
+**Triggers.** "premise".
+
+**Examples.** "Brainstorm a story idea", "I have an idea for a story", "what if", "develop a premise", "is this idea strong enough", "workshop my logline", "story concept", "what should I write", "short story or novel", "novella or novel", "name my book", "title ideas".
 
 **Not for.** Creating the project folder ([story-init](#story-init)), the controlling idea, arcs, or lie/truth machinery of a book already under way ([theme-craft](#theme-craft)), outlining once the premise is settled ([plot-structure](#plot-structure) or [discovery-drafting](#discovery-drafting)), or comp titles and pitch for submission ([submission](#submission)).
 
@@ -210,7 +212,9 @@ It also borrows `title-logline.md` from story-init and `controlling-idea.md` fro
 
 **Purpose.** Creates a new story project: the story bible (`story.md`), the style sheet, every registry, the scene and continuity folders, the glossary, and the chapter tracker. See [Getting started](getting-started.md) for a walkthrough and [Project format reference](project-format.md) for the files it creates.
 
-**Triggers.** "Start a new story", "initialize a story project", "create a story", "new book", "set up a story".
+**Triggers.** "start a new story".
+
+**Examples.** "initialize a story project", "create a story", "new book", "set up a story".
 
 **Not for.** Adding to an existing project (use the domain skills), a sequel or prequel (use [series-continuity](#series-continuity)), finding the idea itself when you have only a vague notion or several competing ideas (run [premise-workshop](#premise-workshop) first), or converting an existing manuscript (run `story import '<source>' --title '{Title}'` and use [manuscript-bible](#manuscript-bible) to review the chapters; see [Import, export, and builds](manuscripts.md)).
 
@@ -237,6 +241,7 @@ It doesn't ask for the other publishing metadata (`isbn`, `publisher`, `descript
 
 **References.**
 
+- [Form and language targets](../skills/story-init/references/targets.md).
 - [`title-logline.md`](../skills/story-init/references/title-logline.md): title craft (comps, hook phrasing, the title as a promise) and the logline recipe. The `submission` skill reuses it for the pitch.
 - [`manual-setup.md`](../skills/story-init/references/manual-setup.md): the folder layout, `story.md` bible, and empty registries to write by hand when no Story CLI can run.
 
@@ -246,7 +251,9 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **Purpose.** Builds records from [an imported draft](manuscripts.md#import-an-existing-manuscript) in batches you approve.
 
-**Triggers.** "Build a bible from my draft", "extract the cast from my manuscript", "fill in continuity records after import".
+**Triggers.** "build a bible from my draft".
+
+**Examples.** "extract the cast from my manuscript", "fill in continuity records after import".
 
 **Not for.** File conversion ([story-maintenance](#story-maintenance)), new projects ([story-init](#story-init)) or prose revision ([revision-continuity](#revision-continuity)).
 
@@ -262,7 +269,9 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **Purpose.** Creates and updates character profiles, relationships, and family trees in `characters/`.
 
-**Triggers.** "Create a character", "update a character", "add a character", "build a family tree", "character relationships", "character timeline", "character arc", "character profile", "relationship graph", "name a character".
+**Triggers.** "character arc".
+
+**Examples.** "Create a character", "update a character", "add a character", "build a family tree", "character relationships", "character timeline", "character profile", "relationship graph", "name a character".
 
 **Not for.** Recording or checking character voices ([voice-style](#voice-style)), rewriting dialogue so the voices differ ([line-editing](#line-editing)), or a thematic arc's lie, truth, and arc type ([theme-craft](#theme-craft)). This skill sets a character's voice when it builds the profile.
 
@@ -285,6 +294,7 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **References.**
 
+- [Changes, death and revival](../skills/character-management/references/life-events.md).
 - [`character-template.md`](../skills/character-management/references/character-template.md): the full profile template, including `pronunciation`, `voice-words`, `voice-avoid`, `arc-type`, `lie`, `truth`, `ghost-wound`, and an Antagonist Design section.
 - [`relationship-types.md`](../skills/character-management/references/relationship-types.md): family, social, and story-role relationship types with their inverse pairs.
 - [`ensemble-cast.md`](../skills/character-management/references/ensemble-cast.md): running a large cast with an anchor character, A/B/C story braiding, thematic relevance per character, and merging characters. It notes that `story reindex` keeps the Relationship Map and Family Trees sections of `characters/_index.md`, and any other `## ` section there, after the generated ones.
@@ -294,7 +304,9 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **Purpose.** Creates locations, systems (magic, politics, technology, religion, economy, military, social, education), factions, and artifacts under `worldbuilding/`, and glossary terms for the world's invented words under `glossary/terms/`.
 
-**Triggers.** "Create a location", "add a location", "magic system", "political system", "build the world", "add culture", "world history", "technology system", "religion", "economy", "map", "travel times", "routes", "calendar", "moons", "seasons", "naming language", "conlang names", "trade routes", "supply lines", "magic cost", "add a glossary term", "glossary", "invented word".
+**Triggers.** "add a glossary term".
+
+**Examples.** "Create a location", "add a location", "magic system", "political system", "build the world", "add culture", "world history", "technology system", "religion", "economy", "map", "travel times", "routes", "calendar", "moons", "seasons", "naming language", "conlang names", "trade routes", "supply lines", "magic cost", "glossary", "invented word".
 
 **Not for.** A glossary for translators ([adaptation](#adaptation), which adds a `## Translations` section to the same term files).
 
@@ -331,7 +343,9 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **Purpose.** Chooses a story structure and manages arcs, plot points, setup and payoff records, and the planned timeline.
 
-**Triggers.** "Create a plot arc", "story structure", "add a plot point", "story timeline", "track foreshadowing", "pacing", "sagging middle", "act structure", "story arc", "plot outline", "snowflake method".
+**Triggers.** "pacing".
+
+**Examples.** "Create a plot arc", "story structure", "add a plot point", "story timeline", "track foreshadowing", "sagging middle", "act structure", "story arc", "plot outline", "snowflake method".
 
 **Not for.** The craft of scene outcomes and chapter hooks, which this skill only plans in the outline ([scene-craft](#scene-craft)), or a pacing check as a revision pass ([revision-continuity](#revision-continuity)). This skill owns pacing at book level.
 
@@ -353,6 +367,7 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **References.**
 
+- [Chapter beats, timeline and reordering](../skills/plot-structure/references/chapter-plan.md).
 - [`arc-template.md`](../skills/plot-structure/references/arc-template.md): arc file template with Setup, Rising Action, Climax, Resolution, Plot Points, and Foreshadowing sections.
 - [`question-template.md`](../skills/plot-structure/references/question-template.md): template for mystery and open-question files.
 - [`promise-template.md`](../skills/plot-structure/references/promise-template.md): template for setup/payoff files.
@@ -366,7 +381,9 @@ Every skill follows the same conventions: kebab-case ids, YAML frontmatter on ev
 
 **Purpose.** Treats theme as a working mechanism: a controlling idea, lie/truth character arcs, the antagonist as the counter-argument, motifs, and a theme audit after the draft.
 
-**Triggers.** "Theme", "controlling idea", "thematic argument", "moral argument", "thematic arc", "flat arc", "negative arc", "the lie", "antagonist design", "motif", "symbolism", "theme audit".
+**Triggers.** "theme".
+
+**Examples.** "controlling idea", "thematic argument", "moral argument", "thematic arc", "flat arc", "negative arc", "the lie", "antagonist design", "motif", "symbolism", "theme audit".
 
 **Not for.** Finding or testing a story premise before a project exists ([premise-workshop](#premise-workshop)), or a character's profile, relationships, or "character arc" record ([character-management](#character-management)). The word "premise" on its own triggers premise-workshop; ask for the controlling idea or the thematic argument to reach this skill.
 
@@ -398,7 +415,9 @@ It never fixes an audit finding by adding a speech or narration that explains th
 
 **Purpose.** Genre packs that turn each genre's conventions into checkable rules, ledgers, and revision audits. Use it when setting a project up and again in revision.
 
-**Triggers.** "Mystery", "fair play", "clue", "red herring", "romance beats", "HEA", "thriller", "ticking clock", "horror", "dread", "MG", "YA", "middle grade", "young adult", "science fiction", "sci-fi", "fantasy", "quest", "chosen one", "historical fiction", "period voice", "anachronism", "comedy", "humour", "humor", "romcom", "farce", "satire", "running gag", "serial", "episodic", "web serial", "genre conventions".
+**Triggers.** "genre conventions".
+
+**Examples.** "Mystery", "fair play", "clue", "red herring", "romance beats", "HEA", "thriller", "ticking clock", "horror", "dread", "MG", "YA", "middle grade", "young adult", "science fiction", "sci-fi", "fantasy", "quest", "chosen one", "historical fiction", "period voice", "anachronism", "comedy", "humour", "humor", "romcom", "farce", "satire", "running gag", "serial", "episodic", "web serial".
 
 **Not for.** A clue check as a revision pass ([revision-continuity](#revision-continuity)), genre voice at the sentence level (that is the `blue-pencil` skill's job), or literary fiction, whose conventions don't reduce to checkable rules.
 
@@ -441,7 +460,9 @@ It never fixes an audit finding by adding a speech or narration that explains th
 
 **Purpose.** Investigates the real-world facts a story relies on and records them in `research/` notes, each with its question, a search plan, cited findings, a confidence level, a status, and the chapters that use it. Research here is active work: precise questions, primary sources where they exist, interviews, and site visits.
 
-**Triggers.** "Research", "fact-check", "check the history", "is this accurate", "research notes", "sources", "historical accuracy", "technical accuracy", "how would this really work", "verify a detail", "interview an expert", "plan a site visit", "expert review".
+**Triggers.** "fact-check".
+
+**Examples.** "Research", "check the history", "is this accurate", "research notes", "sources", "historical accuracy", "technical accuracy", "how would this really work", "verify a detail", "interview an expert", "plan a site visit", "expert review".
 
 **Not for.** Invented world facts ([worldbuilding](#worldbuilding)) or continuity inside the story ([revision-continuity](#revision-continuity)).
 
@@ -472,7 +493,9 @@ It never fixes an audit finding by adding a speech or narration that explains th
 
 **Purpose.** Drafts chapters outline-first: gathers context, agrees a beat-by-beat outline with you, writes the prose, then updates every dependent record.
 
-**Triggers.** "Write a chapter", "next chapter", "chapter outline", "draft chapter", "continue the story", "write a scene", "outline a chapter".
+**Triggers.** "write a chapter".
+
+**Examples.** "next chapter", "chapter outline", "draft chapter", "continue the story", "write a scene", "outline a chapter".
 
 **Not for.** Planning a scene's structure, subtext, or outcome ([scene-craft](#scene-craft)), drafting without an outline ([discovery-drafting](#discovery-drafting)), or revising existing chapters ([revision-continuity](#revision-continuity)).
 
@@ -497,6 +520,7 @@ When `story.md` links other books, reveals the series depends on get a stable `f
 
 **References.**
 
+- [Check for a prose companion](../skills/chapter-writing/references/prose-companion.md).
 - [`chapter-template.md`](../skills/chapter-writing/references/chapter-template.md): chapter frontmatter, including the optional `hook`, plus the Outline and Chapter Text sections.
 - [`scene-template.md`](../skills/chapter-writing/references/scene-template.md): the scene record, including the optional `outcome`, with Purpose, Sequel, and Continuity Notes sections.
 - [`writing-guidelines.md`](../skills/chapter-writing/references/writing-guidelines.md): quick prose guidance on showing, POV consistency, dialogue, pacing, scene structure, sensory detail, chapter openings and endings, and continuity. [scene-craft](#scene-craft) covers these in depth.
@@ -505,7 +529,9 @@ When `story.md` links other books, reveals the series depends on get a stable `f
 
 **Purpose.** Drafting without an outline ("pantsing"). You start from a one-paragraph story kernel, write forward, and bring the bible up to date after each chapter. It is the counterpart to chapter-writing's outline-first approach.
 
-**Triggers.** "Pantsing", "discovery write", "write without an outline", "discovery draft", "write into the dark", "story kernel", "reconcile a chapter", "dead end", "drafting sprint", "writing cadence".
+**Triggers.** "pantsing".
+
+**Examples.** "discovery write", "write without an outline", "discovery draft", "write into the dark", "story kernel", "reconcile a chapter", "dead end", "drafting sprint", "writing cadence".
 
 **Not for.** Mysteries and other clue-dependent genres where setup has to come before payoff (use chapter-writing with [genre-craft](#genre-craft)), or revising existing chapters, including a reverse outline of an existing linear draft or cutting a subplot ([revision-continuity](#revision-continuity)). The reverse outline inside the reconcile loop, and cutting dead ends in a batch review, stay here. You can switch mode per project or per chapter.
 
@@ -540,7 +566,9 @@ When `story.md` links other books, reveals the series depends on get a stable `f
 
 **Purpose.** Planning and checking at the scene level, between plot beats and chapter prose. It adds to chapter-writing's outline-first workflow rather than replacing it.
 
-**Triggers.** "Plan a scene", "scene structure", "sequel scene", "dialogue subtext", "deep POV", "psychic distance", "try fail", "scene cards", "exposition", "info dump", "flashback", "time skip", "story opening", "first page hook", "introduce a character", "scene outcome", "yes-but no-and", "chapter hook".
+**Triggers.** "deep POV".
+
+**Examples.** "Plan a scene", "scene structure", "sequel scene", "dialogue subtext", "psychic distance", "try fail", "scene cards", "exposition", "info dump", "flashback", "time skip", "story opening", "first page hook", "introduce a character", "scene outcome", "yes-but no-and", "chapter hook".
 
 **Not for.** Book-level pacing or act structure ([plot-structure](#plot-structure)), or drafting the prose of a scene or chapter ([chapter-writing](#chapter-writing)).
 
@@ -585,7 +613,9 @@ When `story.md` links other books, reveals the series depends on get a stable `f
 
 **Purpose.** Records the book's voice and surface conventions in `style-sheet.md` and enforces them with `story prose`, so the voice holds across chapters, sessions, and agents.
 
-**Triggers.** "Create a style sheet", "style guide", "house style", "keep the voice consistent", "voice drift", "British or American spelling", "character voices", "lint the prose", "prose check", "filter words", "said-bookisms", "overused words", "repeated phrases", "similar character names", "voice fingerprints".
+**Triggers.** "character voices".
+
+**Examples.** "Create a style sheet", "style guide", "house style", "keep the voice consistent", "voice drift", "British or American spelling", "lint the prose", "prose check", "filter words", "said-bookisms", "overused words", "repeated phrases", "similar character names", "voice fingerprints".
 
 **Not for.** Character personality or arc ([character-management](#character-management)), scene craft such as deep POV ([scene-craft](#scene-craft)), or the line-by-line prose pass itself: line edit, copyedit, read-aloud, and proof belong to [line-editing](#line-editing), which reads this style sheet and runs the same checks. This skill records each character's voice and checks it; rewriting dialogue to make the voices distinct ("everyone sounds the same") goes to line-editing too.
 
@@ -619,7 +649,9 @@ It also uses line-editing's [`language-conventions.md`](../skills/line-editing/r
 
 **Purpose.** Writes, scans, and revises verse: fixed forms such as the limerick, sonnet, haiku, and villanelle; ballads and song lyrics; rhyming picture-book text; verse inside a story, such as a character's song or a prophecy; and a poetry collection kept as a story project. Every claim that a line scans is shown: the agent marks the stresses, counts the syllables, and labels the rhyme scheme so you can check the work.
 
-**Triggers.** "Write a poem", "write a limerick", "write a sonnet", "haiku", "villanelle", "ballad", "song lyrics", "a song for my character", "a rhyme", "rhyming couplets", "does this scan", "check the meter", "fix the rhythm of this poem", "rhyme scheme", "iambic pentameter", "a prophecy in verse", "a nursery rhyme", "rhyming picture book", "poetry collection", "book of poems".
+**Triggers.** "poetry collection".
+
+**Examples.** "Write a poem", "write a limerick", "write a sonnet", "haiku", "villanelle", "ballad", "song lyrics", "a song for my character", "a rhyme", "rhyming couplets", "does this scan", "check the meter", "fix the rhythm of this poem", "rhyme scheme", "iambic pentameter", "a prophecy in verse", "a nursery rhyme", "rhyming picture book", "book of poems".
 
 **Not for.** Accidental rhymes in prose ([line-editing](#line-editing)), permissions for quoting another writer's poem or song lyrics ([editorial-review](#editorial-review)), or a nonfiction book or essay collection, which the story project model does not cover.
 
@@ -651,7 +683,9 @@ It also uses line-editing's [`language-conventions.md`](../skills/line-editing/r
 
 **Purpose.** Plans, drafts, and revises a branching book: a project whose chapters are passages joined by `choices` in their frontmatter. It shapes the choice graph with you, drafts each passage so its prose holds on every path that reaches it, keeps continuity by path, and builds the book as Twine or ink. [`examples/the-gull-rock-light`](../examples/the-gull-rock-light/) is a small example.
 
-**Triggers.** "Write a branching story", "interactive fiction", "choose your own adventure", "plan the branches", "choice graph", "add a choice", "gamebook", "Twine", "Ink", "draft a branch", "where the branches rejoin", "add an ending", "unreachable chapter", "path continuity", "state-differs-by-path".
+**Triggers.** "interactive fiction", "choose your own adventure", "Ink", "Twine".
+
+**Examples.** "Write a branching story", "plan the branches", "choice graph", "add a choice", "gamebook", "draft a branch", "where the branches rejoin", "add an ending", "unreachable chapter", "path continuity", "state-differs-by-path".
 
 **Not for.** Turning a finished linear book into an interactive edition in Ink or Twine ([adaptation](#adaptation), which hands the edition project back here for drafting), drafting a linear chapter ([chapter-writing](#chapter-writing)), or a linear continuity audit ([revision-continuity](#revision-continuity)).
 
@@ -672,6 +706,7 @@ It also uses line-editing's [`language-conventions.md`](../skills/line-editing/r
 
 **References.**
 
+- [Repair and restructure branches](../skills/interactive-fiction/references/graph-edits.md).
 - [`choice-graph.md`](../skills/interactive-fiction/references/choice-graph.md): branching structures and their cost, designing choices, numbering, rejoins, endings, and the scope check.
 - [`path-continuity.md`](../skills/interactive-fiction/references/path-continuity.md): what `story continuity` follows by path and what still reads chapter numbers, `state-differs-by-path` and the other branching findings, and the hand checklist.
 
@@ -681,7 +716,9 @@ It also uses line-editing's [`language-conventions.md`](../skills/line-editing/r
 
 **Purpose.** Revises existing chapters without breaking continuity: targeted edits, audits, developmental and structural passes, and checks before the next chapter. It also tracks a full revision as a ladder of named passes. See [Continuity and analysis](continuity.md) for the checks it relies on.
 
-**Triggers.** "Revise a chapter", "continuity check", "check my latest changes", "check the prose against the story bible", "find inconsistencies", "audit character state", "check timeline consistency", "developmental edit", "structural revision", "reverse outline", "cut a subplot", "revision passes", "what pass next", "pacing check" (as a revision pass), "clue check", "cut to a word count", "length pass", or a request to prepare existing material for the next revision pass.
+**Triggers.** "reverse outline", "cut a subplot".
+
+**Examples.** "Revise a chapter", "continuity check", "check my latest changes", "check the prose against the story bible", "find inconsistencies", "audit character state", "check timeline consistency", "developmental edit", "structural revision", "revision passes", "what pass next", "pacing check" (as a revision pass), "clue check", "cut to a word count", "length pass", or a request to prepare existing material for the next revision pass.
 
 **Not for.** Planning book structure ([plot-structure](#plot-structure)), scene-level craft ([scene-craft](#scene-craft)), voice consistency ([voice-style](#voice-style)), or reconciling a chapter drafted by discovery ([discovery-drafting](#discovery-drafting)). It runs the sentence-level line edit, copyedit, and proof passes by handing them to [line-editing](#line-editing), which owns the "line edit" and "polish this chapter" triggers.
 
@@ -734,6 +771,8 @@ story compare . --against ../the-tide-room-draft-1
 
 **References.**
 
+- [Preview and apply structural edits](../skills/revision-continuity/references/structural-edits.md).
+- [Save, compare and restore drafts](../skills/revision-continuity/references/draft-versions.md).
 - [`prose-continuity.md`](../skills/revision-continuity/references/prose-continuity.md) covers new and changed prose, evidence from related passages and optional chapter review records.
 - [`pass-checklists.md`](../skills/revision-continuity/references/pass-checklists.md): one checklist per pass type (what to run, read, check, and update), mapped to the named passes, with a section template for adding a pass.
 
@@ -743,7 +782,9 @@ It also draws on the references of [scene-craft](#scene-craft), [theme-craft](#t
 
 **Purpose.** Owns the prose-quality passes that come after structure is settled: the line edit, character-voice differentiation, the copyedit against `style-sheet.md`, a read-aloud pass, and a proof pass on a built copy. Every change is proposed with a before/after and a one-line rationale so you can accept or reject it. Your voice is the standard, not the agent's taste.
 
-**Triggers.** "Line edit", "edit my prose", "polish this chapter", "tighten the prose", "improve the sentences", "copyedit", "proofread", "proof pass", "check grammar and punctuation", "dialogue punctuation", "make the voices distinct", "everyone sounds the same", "read it aloud", "read-aloud pass", "text to speech".
+**Triggers.** "make the voices distinct".
+
+**Examples.** "Line edit", "edit my prose", "polish this chapter", "tighten the prose", "improve the sentences", "copyedit", "proofread", "proof pass", "check grammar and punctuation", "dialogue punctuation", "everyone sounds the same", "read it aloud", "read-aloud pass", "text to speech".
 
 **Not for.** Structural, plot, or continuity revision ([revision-continuity](#revision-continuity); line-edit only after those passes, or the polish is wasted), setting house style, the voice description, or each character's recorded voice ([voice-style](#voice-style); this skill applies them), scene-level craft such as deep POV or subtext ([scene-craft](#scene-craft)), or acting on external reader notes ([feedback-triage](#feedback-triage)).
 
@@ -779,7 +820,9 @@ It also draws on the references of [scene-craft](#scene-craft), [theme-craft](#t
 
 **Purpose.** Runs structured persona reads of a chapter range before human readers see it, and writes each one as a feedback file in the shape feedback-triage reads, marked `source: simulated`, so the existing triage flow takes over unchanged. It is a cheap first read, never a substitute for people.
 
-**Triggers.** "Simulated beta read", "reader panel", "persona read", "first read before my beta readers", "how would a genre reader react", "would a reader keep going", "pre-beta read", "mock beta readers".
+**Triggers.** "reader panel".
+
+**Examples.** "Simulated beta read", "persona read", "first read before my beta readers", "how would a genre reader react", "would a reader keep going", "pre-beta read", "mock beta readers".
 
 **Not for.** Real reader feedback ([feedback-triage](#feedback-triage)), a paid sensitivity or authenticity read ([editorial-review](#editorial-review)), or the agent's own line edit ([line-editing](#line-editing)).
 
@@ -810,7 +853,9 @@ feedback-triage treats persona agreement as one signal, not convergence, confirm
 
 **Purpose.** Handles alpha and beta reader feedback in rounds: one file per reader, no revision until the round is complete, then a synthesis with a readiness verdict and a revision plan.
 
-**Triggers.** "Process beta reader feedback", "alpha reader feedback", "feedback round", "synthesize reader feedback", "reader notes", "beta feedback", "reader readiness check", "review copy", "send the draft to readers", "share with readers who don't use GitHub", "triage the reader panel".
+**Triggers.** "review copy".
+
+**Examples.** "Process beta reader feedback", "alpha reader feedback", "feedback round", "synthesize reader feedback", "reader notes", "beta feedback", "reader readiness check", "send the draft to readers", "share with readers who don't use GitHub", "triage the reader panel".
 
 **Not for.** Revising the manuscript ([revision-continuity](#revision-continuity) runs the plan), the agent's own critique of the draft, running the simulated reader panel itself ([reader-panel](#reader-panel)), rounds with a professional editor ([editorial-review](#editorial-review)), or checking a manuscript is ready to query or publish ([submission](#submission) or [publishing](#publishing)).
 
@@ -835,6 +880,8 @@ Anchors are paragraph positions, so a revision moves them. Rebuild and resend th
 
 **References.**
 
+- [Publish review copies](../skills/feedback-triage/references/review-copy.md).
+- [Freeze a reader round](../skills/feedback-triage/references/freeze-round.md).
 - [`feedback-template.md`](../skills/feedback-triage/references/feedback-template.md): the per-reader file, with `reader`, `round`, `chapters-read`, and `overall-verdict` frontmatter, paragraph-anchor citations, the note to send readers with the review copy, and the canon check.
 - [`synthesis-template.md`](../skills/feedback-triage/references/synthesis-template.md): the synthesis file, its four finding categories, the readiness verdict, and the revision plan.
 
@@ -842,7 +889,9 @@ Anchors are paragraph positions, so a revision moves them. Rebuild and resend th
 
 **Purpose.** Runs the workflows that involve people outside the agent: briefing sensitivity and authenticity readers, a real-people and defamation-risk pass, permissions for quoted material, an AI-use disclosure statement, rounds with a human editor, and collaboration between co-authors. It prepares materials, tracks state in frontmatter, and flags risks.
 
-**Triggers.** "Sensitivity reader", "authenticity reader", "cultural review", "is this portrayal okay", "real people in my novel", "defamation", "can I use song lyrics", "epigraph permission", "permissions", "quote permission", "fair use", "AI disclosure", "do I need to disclose AI", "send to my editor", "editorial round", "Word file for my editor", "editor review copy", "co-author", "collaborate on a book", "shared world", "back up my book", "does this echo my source", "similarity check", "check overlap with my earlier books".
+**Triggers.** "sensitivity reader".
+
+**Examples.** "authenticity reader", "cultural review", "is this portrayal okay", "real people in my novel", "defamation", "can I use song lyrics", "epigraph permission", "permissions", "quote permission", "fair use", "AI disclosure", "do I need to disclose AI", "send to my editor", "editorial round", "Word file for my editor", "editor review copy", "co-author", "collaborate on a book", "shared world", "back up my book", "does this echo my source", "similarity check", "check overlap with my earlier books".
 
 **Not for.** Contracts or selling rights ([publishing](#publishing)), synthesising reader notes or setting up review copies for readers ([feedback-triage](#feedback-triage); this skill hands notes to it), fact-checking ([research](#research); this skill adds the review layer on top), the agent's own prose edit ([line-editing](#line-editing)) or structural revision ([revision-continuity](#revision-continuity)), or query letters and retailer copy ([submission](#submission)).
 
@@ -880,7 +929,9 @@ Anchors are paragraph positions, so a revision moves them. Rebuild and resend th
 
 **Purpose.** Gets a finished manuscript ready to submit: a readiness check, the submission package (pitch, comp titles, query letter, synopses, blurb), a Shunn-format build, and a tracker of where the book has gone. For short fiction it covers magazine, anthology, and contest submissions and assembling a story collection. See [Import, export, and builds](manuscripts.md) for the build formats.
 
-**Triggers.** "Write a query letter", "query", "querying", "pitch", "blurb", "back cover copy", "jacket copy", "comp titles", "comparable titles", "synopsis for agents", "submit to agents", "submission tracker", "self-publishing description", "retailer description", "ready to query", "submission readiness check", "submit a short story", "magazine submission", "short-fiction markets", "simultaneous submission", "reprint rights", "order a short story collection".
+**Triggers.** "pitch", "retailer description".
+
+**Examples.** "Write a query letter", "query", "querying", "blurb", "back cover copy", "jacket copy", "comp titles", "comparable titles", "synopsis for agents", "submit to agents", "submission tracker", "self-publishing description", "ready to query", "submission readiness check", "submit a short story", "magazine submission", "short-fiction markets", "simultaneous submission", "reprint rights", "order a short story collection".
 
 **Not for.** Self-publishing production (ISBNs, retailer metadata, print interiors, launch, book rights deals): use [publishing](#publishing), which reuses the blurb and retailer description this skill drafts. The rights a short-fiction market buys, such as reprint rights, stay here. Also not for pitching a series of several books or writing its series overview ([series-continuity](#series-continuity); the query for book one is still drafted here), revising the manuscript ([revision-continuity](#revision-continuity)), or reader feedback rounds ([feedback-triage](#feedback-triage)).
 
@@ -904,6 +955,7 @@ Anchors are paragraph positions, so a revision moves them. Rebuild and resend th
 
 **References.**
 
+- [Build the manuscript or sample](../skills/submission/references/manuscript.md).
 - [`query-letter.md`](../skills/submission/references/query-letter.md): query structure, length, personalisation, and common mistakes.
 - [`blurb.md`](../skills/submission/references/blurb.md): back-cover and retailer description formulas, length, and taglines.
 - [`comp-titles.md`](../skills/submission/references/comp-titles.md): choosing and phrasing comparable titles, and the verification rule.
@@ -917,7 +969,9 @@ The query letter, Shunn format, word-count norms, and short-fiction practices ar
 
 **Purpose.** Takes a final manuscript into readers' hands: fills the publishing metadata in `story.md`, writes the copyright page, builds and checks the ebook and print interior, walks you through distribution, pricing, and launch, and keeps an inventory of the rights you hold. Planning files live under `publishing/`. You make every account, upload, purchase, payment, and signature; the skill prepares, checks, and records. See [Import, export, and builds](manuscripts.md) for the build formats.
 
-**Triggers.** "Self-publish", "publish my book", "ISBN", "copyright page", "book metadata", "BISAC", "keywords", "KDP", "IngramSpark", "Draft2Digital", "go wide", "Kindle Unlimited", "print interior", "trim size", "paperback", "ebook", "EPUB", "cover wrap", "spine width", "pricing", "launch plan", "ARC team", "advance readers", "newsletter", "reader magnet", "Amazon ads", "BookBub", "rights", "foreign rights", "audio rights", "film rights", "publishing contract".
+**Triggers.** "self-publish".
+
+**Examples.** "publish my book", "ISBN", "copyright page", "book metadata", "BISAC", "keywords", "KDP", "IngramSpark", "Draft2Digital", "go wide", "Kindle Unlimited", "print interior", "trim size", "paperback", "ebook", "EPUB", "cover wrap", "spine width", "pricing", "launch plan", "ARC team", "advance readers", "newsletter", "reader magnet", "Amazon ads", "BookBub", "rights", "foreign rights", "audio rights", "film rights", "publishing contract".
 
 **Not for.** Permission to quote lyrics, epigraphs, or other material in the book ([editorial-review](#editorial-review)), query letters, agent submission, synopsis, blurb, or retailer description drafting ([submission](#submission), which owns the retailer description), audiobook scripts, screenplays, translations, or other forms ([adaptation](#adaptation)), or revising the manuscript ([revision-continuity](#revision-continuity)). This skill owns contracts and rights sales.
 
@@ -945,6 +999,7 @@ One `story.md` holds one edition's metadata. When the ebook and print ISBNs diff
 
 **References.**
 
+- [EPUB, print and release builds](../skills/publishing/references/production.md).
 - [`metadata-checklist.md`](../skills/publishing/references/metadata-checklist.md): every publishing field, ISBN agencies (including outside the English-speaking markets) and trade-offs, keywords, BISAC and Thema subjects, descriptions, AI disclosure, and CIP or PCN notes. `subjects` holds BISAC only; Thema codes are recorded in `publishing/launch-plan.md`.
 - [`copyright-page.md`](../skills/publishing/references/copyright-page.md): the copyright page template, optional lines, permissions credits, and legal deposit notes.
 - [`print-interior.md`](../skills/publishing/references/print-interior.md): trim size choice, page-count estimates, rendering to PDF, printer checks, cover wrap, and proofs.
@@ -956,7 +1011,9 @@ One `story.md` holds one edition's metadata. When the ebook and print ISBNs diff
 
 **Purpose.** Turns a story project into another form or language: an audiobook narration script, a screenplay in Fountain, a picture-book pagination plan, a comics script, an interactive-fiction branch map, or a translated edition. The story project stays the source of truth. Adaptation files live in `adaptations/`, except translations, which become their own project folder with the same ids.
 
-**Triggers.** "Make an audiobook", "narration script", "narrator", "ACX", "Findaway", "pronunciation guide", "how long is the audiobook", "adapt to a screenplay", "Fountain", "screenplay", "picture book", "spreads", "illustration notes", "art notes", "comic script", "comics script", "graphic novel", "panels", "interactive edition", "turn the book into Ink or Twine", "translate the book", "translation", "foreign edition", "glossary for translators".
+**Triggers.** "Fountain", "turn the book into Ink or Twine".
+
+**Examples.** "Make an audiobook", "narration script", "narrator", "ACX", "Findaway", "pronunciation guide", "how long is the audiobook", "adapt to a screenplay", "screenplay", "picture book", "spreads", "illustration notes", "art notes", "comic script", "comics script", "graphic novel", "panels", "interactive edition", "translate the book", "translation", "foreign edition", "glossary for translators".
 
 **Not for.** Publishing metadata, print, ebook, launch, or rights deals ([publishing](#publishing); audio and film rights one-sheets live there), agent submission ([submission](#submission)), new prose in the source book ([chapter-writing](#chapter-writing)), or writing a new branching or choose-your-own-adventure story ([interactive-fiction](#interactive-fiction)). Verse, including rhyming picture-book text and a [poetry collection](series.md#poetry-collections), goes to [verse-craft](#verse-craft); nonfiction is outside the story project model, though a [short-story collection](series.md#short-story-collections-and-anthologies) fits.
 
@@ -992,7 +1049,9 @@ One `story.md` holds one edition's metadata. When the ebook and print ISBNs diff
 
 **Purpose.** Plans and maintains sequels, prequels, and companion books as linked projects, and checks the canon they share. Each book stays a standalone project. The books point at each other through `series`, `book-number`, `follows`, and `precedes` in `story.md`. See [Series](series.md) for the full model.
 
-**Triggers.** "Write a sequel", "write a prequel", "start book two", "continue the series", "companion novel", "spin-off", "link books in a series", "carry characters into the next book", "series continuity", "series bible", "pitch my series", "series pitch", "multi-book pitch".
+**Triggers.** "pitch my series".
+
+**Examples.** "Write a sequel", "write a prequel", "start book two", "continue the series", "companion novel", "spin-off", "link books in a series", "carry characters into the next book", "series continuity", "series bible", "series pitch", "multi-book pitch".
 
 **Not for.** A standalone book ([story-init](#story-init)), continuity within one book ([revision-continuity](#revision-continuity)), or the query letter, pitch, or synopsis of a single book ([submission](#submission)). A series pitch stays here: the series overview and the series line in book one's query. The structure of individual serial installments belongs to [genre-craft](#genre-craft).
 
@@ -1022,6 +1081,7 @@ One `story.md` holds one edition's metadata. When the ebook and print ISBNs diff
 
 **References.**
 
+- [Initialize or link books](../skills/series-continuity/references/link-books.md).
 - [`series-bible.md`](../skills/series-continuity/references/series-bible.md): where each part of the series bible lives across the linked books, writing `Series Notes`, keeping canon current, planning a multi-book series, and pitching it (a query line for book one and a `submission/series-pitch.md` overview).
 
 ## Maintenance
@@ -1030,7 +1090,9 @@ One `story.md` holds one edition's metadata. When the ebook and print ISBNs diff
 
 **Purpose.** Runs the deterministic side of a project through the CLI: validation, reindexing, word counts, links, continuity, prose linting, pacing, clue, voice, and name checks, revision-pass tracking, Mermaid diagrams, timeline, progress, comparison, series checks, reports, migration, entity operations, import, export, builds, knowledge queries, and synopses. The creative skills still own story decisions. The [CLI reference](cli-reference.md) documents every command and flag.
 
-**Triggers.** "Validate", "reindex", "repair registries", "check links", "run the continuity, pacing, clue, voice, or name checks", "count words", "summarize a story project", "import an existing manuscript", "export a manuscript", "run a build", "generate a diagram", "record revision-pass status with `story passes`", "run the story CLI".
+**Triggers.** "run the story CLI".
+
+**Examples.** "Validate", "reindex", "repair registries", "check links", "run the continuity, pacing, clue, voice, or name checks", "count words", "summarize a story project", "import an existing manuscript", "export a manuscript", "run a build", "generate a diagram", "record revision-pass status with `story passes`".
 
 **Not for.** Judging a finding or revising the story to fix it. Continuity errors and revision passes go to [revision-continuity](#revision-continuity), pacing to [plot-structure](#plot-structure), voices and prose to [voice-style](#voice-style), and clues and fair play to [genre-craft](#genre-craft). Sharing a review copy with readers, including the GitHub Pages workflow, goes to [feedback-triage](#feedback-triage). story-maintenance runs the CLI, reads its output, and fixes mechanical problems such as broken references and stale registries.
 

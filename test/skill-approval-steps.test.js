@@ -282,11 +282,9 @@ describe("skills and docs commit the book's folder only (#598)", () => {
     expect(MENTIONS.filter((entry, index) => !used.has(index))).toEqual([]);
     expect([...new Set(writes.filter((write) => write.scoped).map((write) => write.file))]).toEqual(expect.arrayContaining([
       "docs/writing-workflows.md",
-      "skills/editorial-review/SKILL.md",
       "skills/editorial-review/references/editor-rounds.md",
-      "skills/feedback-triage/SKILL.md",
-      "skills/reader-panel/SKILL.md",
-      "skills/revision-continuity/SKILL.md",
+      "skills/feedback-triage/references/freeze-round.md",
+      "skills/revision-continuity/references/draft-versions.md",
     ]));
   });
 
@@ -303,21 +301,34 @@ describe("skills and docs commit the book's folder only (#598)", () => {
         const before = section.slice(0, add).replace(/\s+/g, " ");
         expect(before, `${where} adds without checking that .gitignore lists dist/`).toMatch(/`\.gitignore` lists `dist\/`/);
         expect(before, `${where} adds without showing git status first`).toMatch(/`git status --untracked-files=all -- \.`/);
-        if (path.basename(file) === "SKILL.md") {
-          expect(before, where).toContain("Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit.");
-          expect(before, where).toContain("Ask separately before each commit or tag.");
-          expect(before, where).toContain("If the book folder is clean and matches HEAD, run only the final tag command with approval.");
-          expect(before, where).toContain("For changes, run the chain only with both approvals.");
-          expect(before, where).toContain("On older PowerShell run each command separately and stop on any nonzero exit code.");
-        } else {
-          expect(before, where).toContain("`.env`");
-          expect(before, where).toContain("unless the user says to commit one, add it to `.gitignore` first.");
-        }
+        expect(before, where).toContain("Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit.");
+        expect(before, where).toContain("Ask separately before each commit or tag.");
+        expect(before, where).toContain("If the book folder is clean and matches HEAD, run only the final tag command with approval.");
+        expect(before, where).toContain("For changes, run the chain only with both approvals.");
+        expect(before, where).toContain("On older PowerShell run each command separately and stop on any nonzero exit code.");
         checked.push(where.split("/")[1]);
       }
     }
-    expect(checked).toEqual(expect.arrayContaining(["editorial-review", "feedback-triage", "reader-panel", "revision-continuity"]));
+    expect(checked).toEqual(expect.arrayContaining(["editorial-review", "feedback-triage", "revision-continuity"]));
   });
+});
+
+test("chapter revisions update draft status without promoting audits or unapproved finals", () => {
+  const text = fs.readFileSync(path.join(skillsDir, "revision-continuity", "SKILL.md"), "utf8");
+  const edit = steps(text).find((step) => step.text.includes("Edit approved Markdown"))?.text.replace(/\s+/g, " ");
+  expect(edit).toContain("change `status: draft` to `status: revised`");
+  expect(edit).toContain("Leave status unchanged for audits");
+  expect(edit).toContain("`status: final` only when the author approves");
+});
+
+test("bounded drafts separate established facts from inventions and check implied clues", () => {
+  const dir = path.join(skillsDir, "chapter-writing");
+  const skill = fs.readFileSync(path.join(dir, "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const prose = fs.readFileSync(path.join(dir, "references", "writing-guidelines.md"), "utf8").replace(/\s+/g, " ");
+  expect(skill).toContain("separately from authorized inventions");
+  expect(skill).toContain("Check every sentence against both lists");
+  expect(skill).toContain("Cut unsupported facts and implications");
+  expect(prose).toContain("Never narrow the possibilities with invented clues");
 });
 
 test("manuscript imports require a reply from the writer for the full scope before edits", () => {
@@ -334,7 +345,7 @@ test("manuscript imports require a reply from the writer for the full scope befo
 });
 
 test("editor rounds use the saved snapshot for both apply and compare, even with a namesake tag", () => {
-  const text = fs.readFileSync(path.join(skillsDir, "editorial-review", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const text = fs.readFileSync(path.join(skillsDir, "editorial-review", "references", "editor-rounds.md"), "utf8").replace(/\s+/g, " ");
   const snapshot = text.indexOf("story snapshot sent-to-editor-1");
   const preview = text.indexOf("story apply <returned.docx>");
   expect(snapshot).toBeGreaterThan(0);
@@ -351,42 +362,47 @@ test("editor rounds use the saved snapshot for both apply and compare, even with
 // ignored files the build reads before it commits.
 
 describe("reader-panel saves its round under the name feedback-triage maps against (#556)", () => {
-  const read = (name) => unwrapInlineCode(fs.readFileSync(path.join(skillsDir, name, "SKILL.md"), "utf8")).replace(/\s+/g, " ");
+  const read = (name, file = "SKILL.md") => unwrapInlineCode(fs.readFileSync(path.join(skillsDir, name, file), "utf8")).replace(/\s+/g, " ");
   const panel = read("reader-panel");
   const triage = read("feedback-triage");
+  const freeze = read("feedback-triage", "references/freeze-round.md");
+
+  test("both workflows point to the guarded commands", () => {
+    expect(panel).toContain("`../feedback-triage/references/freeze-round.md` (simulated)");
+    expect(triage).toContain("`references/freeze-round.md` (human)");
+    expect(read("editorial-review")).toContain("`references/editor-rounds.md`");
+    expect(read("revision-continuity")).toContain("`references/draft-versions.md`");
+  });
 
   test("each snapshot preserves build assets separately, regardless of Git status", () => {
-    for (const [text, round] of [[panel, "panel-round-{N}"], [triage, "feedback-round-{N}"]]) {
-      const snapshot = text.indexOf(`story snapshot ${round} --path .`);
-      const build = text.indexOf(`story build . --format html --stamp ${round}`);
+    for (const round of ["panel-round-{N}", "feedback-round-{N}"]) {
+      const snapshot = freeze.indexOf(`story snapshot ${round} --path .`);
+      const build = freeze.indexOf(`story build . --format html --stamp ${round}`);
       expect(snapshot, round).toBeGreaterThan(0);
       expect(build, round).toBeGreaterThan(snapshot);
-      const fallback = text.slice(snapshot, build);
+      const fallback = freeze.slice(snapshot, build);
       expect(fallback, round).toContain("For every snapshot, get approval to preserve all referenced covers, stylesheets and other build assets separately under the round name, regardless of Git status.");
       expect(fallback, round).toContain("Save them before the build or stop.");
     }
   });
 
-  test("every stamp, tag, snapshot, and compare in reader-panel names panel-round-{N}", () => {
-    const names = {
-      stamp: [...panel.matchAll(/--stamp (\S+)/g)],
-      tag: [...panel.matchAll(/git tag (?!--)(\S+)/g)],
-      snapshot: [...panel.matchAll(/story snapshot (?!--)(\S+)/g)],
-      ref: [...panel.matchAll(/--(?:ref|snapshot) (\S+)/g)],
-    };
-    for (const [kind, matches] of Object.entries(names)) {
-      expect(matches.length, `reader-panel has no ${kind}`).toBeGreaterThan(0);
-      expect(matches.map((match) => match[1].replace(/[`.,]+$/, "")), kind).toEqual(matches.map(() => "panel-round-{N}"));
+  test("each mode uses its own name for every stamp, tag, snapshot and compare", () => {
+    const names = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1].replace(/[`.,]+$/, ""));
+    const rounds = ["feedback-round-{N}", "panel-round-{N}"];
+    for (const pattern of [/--stamp (\S+)/g, /git tag (?!--)(\S+)/g, /story snapshot (?!--)(\S+)/g]) {
+      expect(names(freeze, pattern)).toEqual(rounds);
+      expect(names(panel, pattern)).toEqual([]);
     }
+    expect(names(panel, /--(?:ref|snapshot) (\S+)/g)).toEqual([rounds[1], rounds[1]]);
     expect(triage).toContain("`panel-round-{N}`");
     expect(triage).toContain("`--snapshot feedback-round-{N}` in place of `--ref`");
   });
 
   test("reader-panel checks names, tracked private files, and ignored files before it commits", () => {
-    const add = panel.indexOf("git add -A -- .");
+    const add = freeze.indexOf("git add -A -- .");
     expect(add).toBeGreaterThan(0);
-    for (const check of ["git tag --list 'panel-round-*'", "story snapshot --list --path .", "git ls-files -- .", "git ls-files --others --ignored --exclude-standard -- ."]) {
-      const at = panel.indexOf(check);
+    for (const check of ["git tag --list 'feedback-round-*'", "git tag --list 'panel-round-*'", "story snapshot --list --path .", "git ls-files -- .", "git ls-files --others --ignored --exclude-standard -- ."]) {
+      const at = freeze.indexOf(check);
       expect(at, check).toBeGreaterThanOrEqual(0);
       expect(at, `${check} comes after git add`).toBeLessThan(add);
     }

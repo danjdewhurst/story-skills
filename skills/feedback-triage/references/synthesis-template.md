@@ -87,8 +87,7 @@ Hand this plan to the `revision-continuity` skill for execution.
 
 ## Synthesis checklist
 
-- [ ] Every expected reader file for the round is collected (no synthesis
-      on a partial set — see the discipline rule in `SKILL.md`)
+- [ ] Every expected reader responded or the user formally closed the round and missing readers are listed
 - [ ] Each finding appears in exactly one category
 - [ ] Every convergent finding has an action (fix or explicitly deferred)
 - [ ] Every divergent finding has a recorded adjudication with a reason

@@ -25,6 +25,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- All 25 skills now use shorter descriptions and direct agents to detailed guides for specific tasks.
+  - Compared with the previous revision, the combined `SKILL.md` files use about 54% fewer `o200k_base` tokens, including frontmatter. With every Markdown reference included, the reduction is about 17%.
+  - Chapter revisions move drafts to `revised`. Audits leave status alone. When a brief limits invention, the skills check for unsupported clues, motives and time gaps.
+  - Keep each skill's `references/` folder when you update a copied install. Reader panels also need `feedback-triage`.
 - `feedback-triage` now groups Pages notes by build stamp and checks proposed matches against the reader's note and the original passage. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
 - **Note** links in HTML review copies now omit the review site's address from the browser's referrer header. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
 - Artifact renames and removals preserve custom `target` fields outside scene state changes. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
