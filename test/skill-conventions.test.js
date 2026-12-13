@@ -51,7 +51,7 @@ describe("shared story conventions", () => {
 
 const repoRoot = path.join(import.meta.dir, "..");
 const FALLBACK_LEAD = "If `story` is not installed,";
-const FALLBACK = `${FALLBACK_LEAD} use \`node ../story-maintenance/scripts/story.js\` (relative to this skill) with the same arguments. Use \`node <checkout>/bin/story.js\` only for a Story Skills checkout the user names or you work in. Resolve either script to an absolute path. Keep the original working directory. Never use Bun (loads local config and secrets) or package scripts (change directory).`;
+const FALLBACK = `${FALLBACK_LEAD} use \`node ../story-maintenance/scripts/story.js\` (relative to this skill). Use \`node <checkout>/bin/story.js\` only for a Story Skills checkout you work in or the user names. Run either by absolute path with the same arguments from the directory where you would run \`story\`. Never use Bun (\`bunfig.toml\` can run code, \`.env\` can expose secrets) or package scripts (change directory).`;
 const FENCE = /^\s*(```|~~~)/;
 // A package manager running the `story` script, with or without `run` and
 // options such as `--cwd <dir>` before it.

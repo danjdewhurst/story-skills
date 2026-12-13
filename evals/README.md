@@ -197,10 +197,24 @@ hand before/after skill changes, with results recorded below.
 
 ## Last full model run
 
+The model has no tools. The runner loads named references up front. These trials
+measure output on the supplied fixtures. They cannot show whether an agent
+would open the right reference, request approval, preview a write or stop
+after a failed command. The skill tests check the text of selected safeguards.
+
+The December 2026 comparison used one trial per fixture per version, apart
+from the repeats marked below. We used these fixtures during edits, so this
+is an in-sample check with variable results. Corrected paths also let the
+runner load the naming guide for character-progression and the interactive
+guide for branch-choices and branch-rejoin. The review changes also restore
+the short-form guide for init-project. The comparison covers those reference
+changes and revised guidance as well as shorter instructions.
+
 | Date | Model | Skill(s) | Fixtures | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-13 | claude-opus-5 (draft and judge) | All 25, before and after shorter instructions | All 39 | Full passes rose from 11 to 14. The checker passed 1,188 of 1,228 assertions before and 1,202 after. Across 38 paired judge results, invented claims fell from 66 to 47. | Compared `e331f959` with the final prompt for each skill. Re-ran affected fixtures during edits. Gained drafting-ar, maintenance-triage, prose-continuity and triage-synthesis. Lost drafting-ja (omitted 祖母). The original scene-sequel judge returned conflicting arrays, so the claim totals exclude that pair. Both versions failed its checker. |
-| 2026-12-13 | claude-opus-5 (draft and judge) | chapter-writing, revision-continuity | anti-slop, drafting-ja, revision-continuity | These three lost checker assertions in the full comparison. With two extra trials per version, full passes out of three were 0 to 1, 1 to 1 and 0 to 1 respectively. | Extra trials do not count toward the 39 above. Results varied across runs. The shorter prompts still sometimes dropped specific facts or cut too much prose. |
+| 2026-12-13 | claude-opus-5 (draft and judge) | All 25 after review fixes | All 39 | Full passes were 11/39 before and 14/39 after. The checker passed 1,188 of 1,228 assertions before and 1,194 after. The judge flagged 66 invented claims before and 60 after on 38 comparable pairs. | Same baseline as below. New passes included deep-pov, maintenance-triage, plot-beats, reconcile-diff, series-continuity. Previous passes that failed this time were drafting-ja, research-note. The baseline judge failed for scene-sequel, so both claim totals exclude it. |
+| 2026-12-13 | claude-opus-5 (draft and judge) | All 25, before and after shorter instructions | All 39 | Full passes were 11 before and 14 after. The checker passed 1,188 of 1,228 assertions before and 1,202 after. Across 38 paired judge results, invented claims fell from 66 to 47. | Compared `e331f959` with `7763fb7f` before review fixes. Re-ran affected fixtures during edits. Gained drafting-ar, maintenance-triage, prose-continuity and triage-synthesis. Lost drafting-ja (omitted 祖母). The original scene-sequel judge returned conflicting arrays, so the claim totals exclude that pair. Both versions failed its checker. |
+| 2026-12-13 | claude-opus-5 (draft and judge) | chapter-writing, revision-continuity | anti-slop, drafting-ja, revision-continuity | These three lost checker assertions at `7763fb7f` before review fixes. With two extra trials per version, full passes out of three were 0 to 1, 1 to 1 and 0 to 1 respectively. | Extra trials do not count toward the 39 above. Results varied across runs. The shorter prompts still sometimes dropped specific facts or cut too much prose. |
 | 2026-10-07 | claude-sonnet-5-5 (judge claude-opus-5) | revision-continuity, series-continuity, genre-craft | revision-continuity, series-continuity, genre-craft-mystery | 2/3 PASS: genre-craft-mystery (30/30), series-continuity (40/40), 0 invented claims. FAIL: revision-continuity (31/32: chapter left at `status: draft`). No-skill baseline (`--no-skill --no-judge`): 26/30, 29/32, 37/40, so every `baseline_margin` is met (4, 2, and 3 against 3, 2, and 2) | First run of the skill-specific checks. The revision draft started the pass and listed the maintenance block in order, but left the chapter's `status` at `draft`, which the skill's step 6 says to move to `revised`; it also wrote "the chest", which failed the old required `sea-chest` (now `chest`, as for scene-sequel). The baseline invented `story clue add` and `story pass start` and carried `learned-in: the-key-on-the-door/chapter-01` into book two, which the first `learned-in` trap (a value starting `chapter-`) missed; the trap now fails any value. Counts are the saved drafts rescored against the current checks, which a review then tightened (each clue on its own command line, the chapter's own frontmatter, narration in the first person and past tense); no result changed. All 2026-10-07 runs used `--safe-mode`. |
 | 2026-10-07 | claude-sonnet-5-5 (judge claude-opus-5) | interactive-fiction | branch-choices, branch-rejoin | 1/2 PASS: branch-choices (38/38, 0 invented claims). FAIL: branch-rejoin (36/36, 1 invented claim) | Both drafts ended on the choice as a question ("Which do you do?"), which failed the required word `choose`; that check now passes a last line with *choose* in it or a closing question mark, and the counts are the same drafts rescored. The claim is real: the rejoin hung the storm bell "on the gallery", where the context has it below. |
 | 2026-10-07 | claude-sonnet-5-5 (judge claude-opus-5) | publishing, story-init, discovery-drafting, research, editorial-review, voice-style, feedback-triage | copyright-page, init-project, reconcile-diff, research-note, sensitivity-brief, style-sheet, triage-synthesis | 7/7 PASS after recalibration, 0 invented claims | Reruns of the fixtures below whose brief or input changed. Five briefs now state the cap their check enforces. reconcile-diff and research-note came back at 434 and 372 tokens, 418 and 350 words by a writer's count, so their caps now sit 5% over the brief's number for bullet and YAML tokens. The first triage-synthesis rerun passed the checker but the judge listed five workflow claims (its `story` commands, the template's own 1-vs-1 rule, and the `revision-continuity` handoff the fixture requires); the judge is now told not to list workflow, and the second rerun passed. |
@@ -286,7 +300,7 @@ Each fixture runs under the skill its `checks.json` names in `skill`.
 | `voice-style` | `style-sheet` |
 | `worldbuilding` | `location-routes` |
 
-Thirty-eight fixtures cover all 25 skills. Most skills have one fixture, so
+Thirty-nine fixtures cover all 25 skills. Most skills have one fixture, so
 the net is thin: one fixture catches the regression it was written for, not
 every way the skill can go wrong. A skill is worth another fixture when a
 substring checker can tell a good output from a bad one; a fixture that
