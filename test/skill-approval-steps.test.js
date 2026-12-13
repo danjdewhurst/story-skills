@@ -334,7 +334,10 @@ test("chapter deletion needs a fresh preview after scene removal and separate ap
   const preview = text.indexOf("story remove chapter <id> --path . --dry-run", removal);
   expect(removal).toBeGreaterThan(0);
   expect(preview).toBeGreaterThan(removal);
-  expect(text.indexOf("Get separate explicit approval", preview)).toBeGreaterThan(preview);
+  const approval = text.indexOf("Get separate explicit approval", preview);
+  expect(approval).toBeGreaterThan(preview);
+  expect(text.slice(preview, approval)).toContain("the book becomes linear and each chapter leads to the next");
+  expect(text.slice(approval)).toContain("Recheck the whole graph");
 });
 
 test("all revisions require a plan and report-only audits stop before writes", () => {
@@ -343,6 +346,10 @@ test("all revisions require a plan and report-only audits stop before writes", (
   expect(before).toContain("stop before pass tracking, edits or maintenance writes");
   expect(before).toMatch(/For every revision present .*affected files.*Wait for approval\./);
   expect(before).toContain("A single explicitly requested correction authorizes only that change");
+  const approval = before.indexOf("Wait for approval.");
+  for (const write of ["`status: revising`", "`story passes . --init`", "`story passes . --start <pass>`"]) {
+    expect(before.indexOf(write)).toBeGreaterThan(approval);
+  }
   expect(text).toContain("`story passes . --chapter <id> --done <pass>` for chapters");
 });
 
