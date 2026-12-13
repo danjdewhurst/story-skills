@@ -38135,7 +38135,7 @@ import { fileURLToPath as fileURLToPath2 } from "node:url";
 var ENV_LINE = /^(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*/;
 var GITLAB_CI = ".gitlab-ci.yml";
 var GITLAB_VARIABLES = /^variables\s*:\s*(?:&[^\s#]+\s*)?(?:#.*)?$/;
-var BLOCK_VALUE = /(?:^-[ \t]+|:[ \t]+)[|>][-+0-9]*[ \t]*(?:#.*)?$/;
+var BLOCK_VALUE = /(?:^-[ \t]+|:[ \t]+)(?:&\S+[ \t]+)?[|>][-+0-9]*[ \t]*$/;
 var VERSION_PATTERN = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 var MAX_LABEL = 64;
 var SHOWN_REF = /^[\w./@+-]{1,100}$/;
@@ -38280,7 +38280,7 @@ function envLines(text, gitlab) {
     }
     const line = content.slice(indent);
     const item = /^-\s+(?=\S)/.exec(line);
-    const block = BLOCK_VALUE.exec(line);
+    const block = BLOCK_VALUE.exec(line.split(/[ \t]#/, 1)[0]);
     blockIndent = block ? indent : null;
     if (block && item && block.index > 0) {
       blockIndent += item[0].length;
