@@ -379,8 +379,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # package.json declares engines.node >=18; keep the floor covered.
-        node: ["18", "20", "22"]
+        # Cover both the package's Node floor and the GitLab runner image.
+        node: ["18", "20", "22", "24"]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
