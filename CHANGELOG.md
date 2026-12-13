@@ -25,20 +25,21 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
-- `feedback-triage` now groups Pages notes by build stamp and checks proposed matches against the reader's note and the original passage.
-- **Note** links in HTML review copies now omit the review site's address from the browser's referrer header.
-- Artifact renames and removals preserve custom `target` fields outside scene state changes. Editor suggestions follow the same rule.
+- `feedback-triage` now groups Pages notes by build stamp and checks proposed matches against the reader's note and the original passage. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
+- **Note** links in HTML review copies now omit the review site's address from the browser's referrer header. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
+- Artifact renames and removals preserve custom `target` fields outside scene state changes. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
+  - Editor suggestions follow the same rule.
   - On disks that ignore letter case, `Scenes` and `scenes` identify the same folder. On other disks, edits leave a separate `Scenes` folder alone.
-- Link checks and chapter moves leave chapter and scene ids inside longer Unicode words and other books' link destinations alone.
+- Link checks and chapter moves leave chapter and scene ids inside longer Unicode words and other books' link destinations alone. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
   - A reference link can place the path on the next line. The editor follows the same links as the CLI.
   - Escaped quotes and parentheses in a reference title no longer expose the path to chapter moves or add words to the manuscript count.
   - The checks still recognise bare ids beside Japanese or Thai text and Korean particles, or after timeline labels such as `[Day 1]:` in prose.
-- If a finding lists several lines, the editor and CI reports now point to the first one.
+- If a finding lists several lines, the editor and CI reports now point to the first one. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
   - A filename or field value that contains `(line 12)` no longer sends the report to line 12.
   - Missing references point to the named character in a relationship or cast, even if a multiline note quotes the same name. A long cast or timeline is searched once per check.
   - `story check` reports an unreadable timeline once and advises a manual repair to preserve its events.
   - Reports on chapters with many broken footnotes or images and on long continuity lists are faster. Each check locates the findings in one read of the file.
-- `story doctor` now ignores version ranges and pins inside multiline CI scripts when it checks for outdated workflow versions.
+- `story doctor` now ignores version ranges and pins inside multiline CI scripts when it checks for outdated workflow versions. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
 - All 25 skills use shorter instructions and point to detailed references at the step that needs them. [#927](https://github.com/danjdewhurst/story-skills/pull/927)
   - The combined `SKILL.md` token count fell by about 59% with `o200k_base`. This includes the unchanged skill descriptions and excludes optional references and the bundled CLI.
   - When the brief limits invention, the skills check details against the supplied text. They also distinguish research leads from evidence, check every path at a rejoin and preserve unknown dates across books.
