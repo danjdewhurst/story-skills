@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
 import { readFileBytes, withOpenDocuments } from "../src/files.js";
-import { findingLocator, findingMessage } from "../src/finding-locations.js";
+import { findingLocator, findingMessage, withoutLineNumbers } from "../src/finding-locations.js";
 import { CHECK_DELAY_MS, ERROR_CODES, createLanguageServer, projectRootOf, projectsIn, uriPath } from "../src/language-server.js";
 import { frontmatterEnd, idAt, itemField, keyAt, lineKey, lineRange, linkTargetAt, listItemAt, minimalEdit, range, textLines, tokenColumns } from "../src/lsp-text.js";
 import { encodeMessage, messageReader } from "../src/lsp-transport.js";
@@ -237,6 +237,14 @@ describe("finding locations", () => {
 
   test("a parse error points at the line it names", () => {
     expect(at("has invalid frontmatter (line 3). Use key: value.", "unreadable-file")).toEqual(range(2, 0, 2, 11));
+  });
+
+  test("only a real source line is removed from the fingerprint", () => {
+    const file = "chapters/rough (line 12).md";
+    const message = `${file}: is missing YAML frontmatter`;
+    expect(withoutLineNumbers({ file, message, code: "unreadable-file" })).toBe(message);
+    const image = `${file} image chart (line 9).png`;
+    expect(withoutLineNumbers({ file, message: `${image} (lines 3, 7)`, code: "invalid-image" })).toBe(`${image} (line)`);
   });
 
   test("a finding that lists several lines points at the first one", () => {

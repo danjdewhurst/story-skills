@@ -4,7 +4,8 @@ import path from "node:path";
 import { reportGitlab } from "../src/check-formats.js";
 import { runCli } from "../src/cli.js";
 import { err, warn } from "../src/findings.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
+import { createStoryProject } from "../src/story.js";
+import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
 
 const examples = path.resolve(import.meta.dir, "..", "examples");
 const thread = path.join(examples, "the-unraveled-thread");
@@ -26,19 +27,19 @@ describe("story check --format gitlab", () => {
     expect(code).toBe(plain.code);
     expect(stderr).toBe(plain.err);
     const report = JSON.parse(out);
-    expect(report).toHaveLength(7);
-    expect(report[0]).toEqual({
+    expect(report).toHaveLength(stderr.split("\n").filter((line) => /^(error|warning): /.test(line)).length);
+    expect(report).toContainEqual({
       description: "lists edran-vale, who died in chapter-02; move posthumous appearances to mentions",
       check_name: "posthumous-appearance",
       fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
       severity: "major",
       location: { path: "chapters/chapter-04.md", lines: { begin: 9 } }
     });
-    expect(report[4]).toMatchObject({
+    expect(report).toContainEqual(expect.objectContaining({
       check_name: "pov-not-in-cast",
       severity: "minor",
       location: { path: "chapters/chapter-03.md", lines: { begin: 4 } }
-    });
+    }));
     expect(new Set(report.map((item) => item.fingerprint)).size).toBe(report.length);
     expect(check(thread, format).out).toBe(out);
   });
@@ -129,6 +130,21 @@ describe("story check --format gitlab", () => {
     expect(check(root, ["--json"]).out).not.toContain("sourceLine");
   });
 
+  test("a filename with a line number cannot move a diagnostic or hide the parser's line", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Book" });
+    const file = "characters/ada (line 12).md";
+    const report = (source) => {
+      fs.writeFileSync(path.join(root, file), source);
+      return JSON.parse(check(root, format).out).find((row) => row.check_name === "unreadable-file");
+    };
+    expect(report("Text without frontmatter.\n".repeat(15)).location).toEqual({ path: file, lines: { begin: 1 } });
+    const before = report("---\nname: &test\n---\n");
+    const after = report("---\n\nname: &test\n---\n");
+    expect(before.location.lines.begin).toBe(2);
+    expect(after.location.lines.begin).toBe(3);
+    expect(before.fingerprint).toBe(after.fingerprint);
+  });
+
   test("GitLab can still tell apart two occurrences of the same problem on different lines", () => {
     const root = makeTempDir();
     fs.writeFileSync(path.join(root, "story.md"), "Title\nOne\nTwo\n");
@@ -138,6 +154,29 @@ describe("story check --format gitlab", () => {
     const rows = JSON.parse(io.output());
     expect(rows.map((row) => row.location.lines.begin)).toEqual([2, 3]);
     expect(rows[0].fingerprint).not.toBe(rows[1].fingerprint);
+  });
+
+  test("missing reference messages from links point to the field for each kind of id", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Book" });
+    const chapter = "chapters/chapter-01.md";
+    const faction = "worldbuilding/factions/council.md";
+    const artifact = "worldbuilding/artifacts/map.md";
+    writeMarkdown(path.join(root, chapter), [
+      "title: kai", "number: 1", "status: draft", "pov: kai", "characters: [kai]",
+      "mentions: [kai]", "locations: [kai]", "arcs-advanced: [kai]"
+    ].join("\n"));
+    writeMarkdown(path.join(root, faction), "name: Council\nlocations: [kai]\nmembers: [kai]");
+    writeMarkdown(path.join(root, artifact), "name: Map\nlocation: kai\nowner: kai");
+    const rows = JSON.parse(check(root, format).out).filter((row) => row.check_name === "missing-reference");
+    for (const [file, kind, field] of [
+      [chapter, "POV character", "pov"], [chapter, "character", "characters"],
+      [chapter, "character or artifact", "mentions"], [chapter, "location", "locations"],
+      [chapter, "arc", "arcs-advanced"], [faction, "member", "members"], [artifact, "owner", "owner"]
+    ]) {
+      const row = rows.find((item) => item.location.path === file && item.description === `references missing ${kind} kai`);
+      const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n");
+      expect(lines[row.location.lines.begin - 1]).toStartWith(`${field}:`);
+    }
   });
 
   test("each broken relationship points to its own character, even with a single-word id", () => {

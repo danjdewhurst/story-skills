@@ -191,5 +191,5 @@ export function reportGitlab(io, projectRoot, result, { env = process.env, cwd =
     severity: level === "error" ? "major" : "minor",
     location: { path: line === null ? story : file, lines: { begin: line ?? 1 } }
   }));
-  io.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  io.stdout.write(`${JSON.stringify(report)}\n`);
 }

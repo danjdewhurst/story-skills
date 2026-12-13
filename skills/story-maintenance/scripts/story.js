@@ -22097,16 +22097,19 @@ var RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
 var MISSING_REFERENCE = "references missing ";
 var FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
 var COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
-function sourceLines({ code, message, sourceLine }) {
+function sourceLines(finding, message = findingMessage(finding)) {
+  const { code, sourceLine } = finding;
   if (sourceLine) {
     return sourceLine;
   }
   if (!NUMBERED_FINDINGS.has(code)) {
     return null;
   }
+  const offset = finding.message.length - message.length;
   let location = null;
   for (const match of message.matchAll(LINE_NUMBERS)) {
-    location = { number: Number(match[1]), start: match.index, end: match.index + match[0].length };
+    const start = offset + match.index;
+    location = { number: Number(match[1]), start, end: start + match[0].length };
   }
   return location;
 }
@@ -22124,7 +22127,7 @@ function findingLocator(textOf) {
 function findingRange(document, finding) {
   const { lines } = document;
   const message = findingMessage(finding);
-  const line = sourceLines(finding);
+  const line = sourceLines(finding, message);
   if (line !== null) {
     return lineRange(lines, line.number - 1);
   }
@@ -22135,7 +22138,7 @@ function findingRange(document, finding) {
     document.body = indexes.filter((index) => index === 0 || index >= end);
     document.lists = new Map;
   }
-  const { frontmatter, body, lists } = document;
+  const { frontmatter, lists } = document;
   const reference = missingReference(document, finding.code, message);
   if (reference) {
     return reference;
@@ -22159,7 +22162,7 @@ function findingRange(document, finding) {
         return lineRange(lines, item[0]);
       }
     } else {
-      const found = findIn(lines, frontmatter, token) ?? (isSpecific(token) ? findIn(lines, body, token) : null);
+      const found = findToken(document, token);
       if (found !== null) {
         return found;
       }
@@ -22243,10 +22246,20 @@ function findingMessage(finding) {
 function isSpecific(token) {
   return SPECIFIC.test(token) && !NUMBER.test(token);
 }
-function findIn(lines, indexes, token) {
+function findToken(document, token) {
+  const { lines, frontmatter, body } = document;
+  document.tokens ??= new Map;
+  if (!document.tokens.has(token)) {
+    const specific = isSpecific(token);
+    const found = findIn(lines, frontmatter, token, specific) ?? (specific ? findIn(lines, body, token, true) : null);
+    document.tokens.set(token, found);
+  }
+  return document.tokens.get(token);
+}
+function findIn(lines, indexes, token, specific = isSpecific(token)) {
   for (const index of indexes) {
     const lineText = lines[index];
-    if (isSpecific(token)) {
+    if (specific) {
       const [column] = tokenColumns(lineText, token);
       if (column !== undefined) {
         return range(index, column, index, column + token.length);
@@ -22412,7 +22425,7 @@ function reportGitlab(io, projectRoot, result, { env = process.env, cwd = proces
     severity: level === "error" ? "major" : "minor",
     location: { path: line === null ? story : file, lines: { begin: line ?? 1 } }
   }));
-  io.stdout.write(`${JSON.stringify(report, null, 2)}
+  io.stdout.write(`${JSON.stringify(report)}
 `);
 }
 
