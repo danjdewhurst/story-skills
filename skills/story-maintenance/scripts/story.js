@@ -14962,8 +14962,7 @@ var REFERENCE_FIELD_KINDS = {
   planted: ["chapter"],
   pov: ["character"],
   resolved: ["chapter"],
-  since: ["chapter"],
-  target: ["artifact"]
+  since: ["chapter"]
 };
 var KIND_ALIASES = {
   character: "character",
@@ -29588,6 +29587,15 @@ var ENTRY_IDENTITY_FIELDS = {
   choices: "to"
 };
 var NESTED_TO_KINDS = { routes: "location", distances: "location", choices: "chapter" };
+function referenceFieldKinds(key, listKey, root, file) {
+  if (key === "to") {
+    return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
+  }
+  if (key === "target") {
+    return listKey === "state-changes" && file && path29.dirname(file) === path29.join(root, "scenes") && path29.basename(file) !== "_index.md" ? ["artifact"] : undefined;
+  }
+  return Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : undefined;
+}
 function entityReferenceContext(root, kind, id) {
   const otherExists = new Map;
   const existsAs = (other) => {
@@ -29600,11 +29608,8 @@ function entityReferenceContext(root, kind, id) {
     id,
     kind,
     entityFile: path29.resolve(root, entityConfig(kind).dir, `${id}.md`),
-    isReferenceKey: (key, listKey = null) => {
-      if (key === "to") {
-        return listKey !== null && Object.hasOwn(NESTED_TO_KINDS, listKey) && NESTED_TO_KINDS[listKey] === kind;
-      }
-      const kinds = Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : [];
+    isReferenceKey: (key, listKey, file) => {
+      const kinds = referenceFieldKinds(key, listKey, root, file) ?? [];
       return kinds.includes(kind) && !kinds.some((other) => other !== kind && existsAs(other));
     }
   };
@@ -29689,7 +29694,7 @@ function planReferenceRewrites(root, context, overrides, transform, transformBod
           }
         }
         if (data !== null) {
-          let nextData = transformReferences(data, transform, context);
+          let nextData = transformReferences(data, transform, context, file);
           if (context.kind === "chapter") {
             nextData = reconcileChapterStatuses(data, nextData);
           }
@@ -29728,18 +29733,18 @@ function reconcileChapterStatuses(before, after) {
   }
   return next;
 }
-function transformReferences(data, transform, context, identityKey = null, listKey = null) {
+function transformReferences(data, transform, context, file, identityKey = null, listKey = null) {
   const next = {};
   const set = (key, value) => Object.defineProperty(next, key, { value, enumerable: true, configurable: true, writable: true });
   const progression = identityKey === "from";
-  const isReference = (key) => (progression && key === "value" ? typeof data.field === "string" && context.isReferenceKey(data.field) : context.isReferenceKey(key, listKey)) || key === "from" && progression && context.kind === "chapter";
+  const isReference = (key) => (progression && key === "value" ? typeof data.field === "string" && context.isReferenceKey(data.field) : context.isReferenceKey(key, listKey, file)) || key === "from" && progression && context.kind === "chapter";
   for (const [key, value] of Object.entries(data)) {
     if (Array.isArray(value)) {
       const items = [];
       const childIdentity = Object.hasOwn(ENTRY_IDENTITY_FIELDS, key) ? ENTRY_IDENTITY_FIELDS[key] : null;
       for (const item of value) {
         if (item && typeof item === "object" && !Array.isArray(item)) {
-          const mapped = transformReferences(item, transform, context, childIdentity, key);
+          const mapped = transformReferences(item, transform, context, file, childIdentity, key);
           if (mapped !== null) {
             items.push(mapped);
           }
@@ -31506,7 +31511,7 @@ function splitAt(paragraphs, index, marker, chapterId) {
   };
 }
 function withoutChoices(context) {
-  return { ...context, isReferenceKey: (key, listKey) => key !== "to" && context.isReferenceKey(key, listKey) };
+  return { ...context, isReferenceKey: (key, ...args) => key !== "to" && context.isReferenceKey(key, ...args) };
 }
 function chapterReferenceFiles(root, chapterId, excluded) {
   const context = withoutChoices(entityReferenceContext(root, "chapter", chapterId));
@@ -37502,7 +37507,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     }
     const project = scan(context.root);
     const linked = linkedFile(context, lineText, token.start);
-    const kinds = linked === null ? referenceKinds(context.lines, position.line, token.start) : undefined;
+    const kinds = linked === null ? referenceKinds(context, position.line, token.start) : undefined;
     const matches = (projectEntities(project).get(token.text) ?? []).filter((entry) => linked === null ? kinds === undefined || kinds.includes(entry.kind) : entry.file === linked);
     return matches.length === 0 ? null : { token, project, matches, line: position.line, explicit: linked !== null || kinds !== undefined };
   }
@@ -37530,11 +37535,11 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     const locations = params.context?.includeDeclaration ? reference.matches.map((entry) => ({ uri: uriFor(entry.file), range: range(0, 0) })) : [];
     for (const file of [...new Set([...underOpenDocuments(() => markdownFiles(context.root)), ...unsavedFiles(context.root)])].sort()) {
       const lines = textLines(textOf(file));
-      const fileContext = { ...context, file };
+      const fileContext = { root: context.root, file, lines };
       for (const [line, lineText] of lines.entries()) {
         for (const column of tokenColumns(lineText, id)) {
           const linked = linkedFile(fileContext, lineText, column);
-          if (linked === null ? (referenceKinds(lines, line, column) ?? []).some((kind) => kinds.has(kind)) : files.has(linked)) {
+          if (linked === null ? (referenceKinds(fileContext, line, column) ?? []).some((kind) => kinds.has(kind)) : files.has(linked)) {
             locations.push({ uri: uriFor(file), range: range(line, column, line, column + id.length) });
           }
         }
@@ -37566,7 +37571,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     const { line, character } = params.position;
     const typed = /[a-z0-9-]*$/.exec((context.lines[line] ?? "").slice(0, character))[0];
     const start = character - typed.length;
-    const kinds = referenceKinds(context.lines, line, start);
+    const kinds = referenceKinds(context, line, start);
     if (kinds === undefined) {
       return [];
     }
@@ -37879,26 +37884,20 @@ function projectEntities(project) {
 function frontmatterKey(lines, line, character) {
   return line > 0 && line < frontmatterEnd(lines) ? keyAt(lines, line, character) : null;
 }
-function referenceKinds(lines, line, character) {
+function referenceKinds({ root, file, lines }, line, character) {
   const key = frontmatterKey(lines, line, character);
   if (key === null) {
     return;
   }
   const item = listItemAt(lines, line, frontmatterEnd(lines));
   const listKey = item?.listKey ?? null;
-  if (key === "to") {
-    return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
-  }
   if (listKey === "progressions" && key === "from") {
     return ["chapter"];
   }
   if (listKey === "progressions" && key === "value") {
-    return fieldKinds(itemField(lines, item, "field"));
+    return referenceFieldKinds(itemField(lines, item, "field"));
   }
-  return fieldKinds(key);
-}
-function fieldKinds(key) {
-  return key !== null && Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : undefined;
+  return referenceFieldKinds(key, listKey, root, file);
 }
 function describeEntity(entry, root, chapter, project, sceneDate) {
   const lines = [`**${escapeMarkdown(entry.name)}** · ${entry.kind} · \`${portablePath(path43.relative(root, entry.file))}\``];

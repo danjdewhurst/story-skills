@@ -741,6 +741,25 @@ describe("reference handling in add, rename, remove, and move", () => {
     expect(read(root, "scenes", "chapter-01-scene-01.md")).toContain("  - target: \"\"\n    change: swung again");
   });
 
+  test("an artifact rename and removal leave custom target fields alone", () => {
+    const root = newProject();
+    createEntity(root, { kind: "chapter", name: "One" });
+    createEntity(root, { kind: "artifact", name: "Moon Blade" });
+    createEntity(root, { kind: "scene", name: "Use", chapter: "chapter-01" });
+    const scene = "scenes/chapter-01-scene-01.md";
+    const custom = "target: moon-blade\nplans:\n  - target: moon-blade\n  - target: sun-blade";
+    edit(root, scene, "state-changes: []", `${custom}\nstate-changes:\n  - target: moon-blade\n    change: swung again`);
+    const note = path.join(root, "notes", "goals.md");
+    writeMarkdown(note, "state-changes:\n  - target: moon-blade\n  - target: sun-blade");
+    const original = fs.readFileSync(note, "utf8");
+    renameEntity(root, { kind: "artifact", id: "moon-blade", name: "Sun Blade" });
+    expect(read(root, scene)).toContain(custom);
+    expect(fs.readFileSync(note, "utf8")).toBe(original);
+    removeEntity(root, { kind: "artifact", id: "sun-blade" });
+    expect(read(root, scene)).toContain(custom);
+    expect(fs.readFileSync(note, "utf8")).toBe(original);
+  });
+
   test("#86 a __proto__ key survives a rename and unrelated files are untouched", () => {
     const root = newProject();
     createEntity(root, { kind: "character", name: "Kael" });

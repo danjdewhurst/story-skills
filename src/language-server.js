@@ -7,7 +7,7 @@ import { portablePath, readTextFile, recordChanges, withOpenDocuments, writeFile
 import { findingLocator, findingMessage } from "./finding-locations.js";
 import { encodeMessage, messageReader } from "./lsp-transport.js";
 import { frontmatterEnd, idAt, itemField, keyAt, linkTargetAt, listItemAt, minimalEdit, range, textLines, tokenColumns } from "./lsp-text.js";
-import { NESTED_TO_KINDS, REFERENCE_FIELD_KINDS, resolveLinkTarget } from "./mutate.js";
+import { referenceFieldKinds, resolveLinkTarget } from "./mutate.js";
 import { previewChanges } from "./preview.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { SKIPPED_SCAN_DIRECTORIES, isKebabId, markdownFiles, scanProject } from "./scan.js";
@@ -244,7 +244,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     }
     const project = scan(context.root);
     const linked = linkedFile(context, lineText, token.start);
-    const kinds = linked === null ? referenceKinds(context.lines, position.line, token.start) : undefined;
+    const kinds = linked === null ? referenceKinds(context, position.line, token.start) : undefined;
     const matches = (projectEntities(project).get(token.text) ?? [])
       .filter((entry) => (linked === null ? kinds === undefined || kinds.includes(entry.kind) : entry.file === linked));
     return matches.length === 0 ? null : { token, project, matches, line: position.line, explicit: linked !== null || kinds !== undefined };
@@ -280,11 +280,11 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     const locations = params.context?.includeDeclaration ? reference.matches.map((entry) => ({ uri: uriFor(entry.file), range: range(0, 0) })) : [];
     for (const file of [...new Set([...underOpenDocuments(() => markdownFiles(context.root)), ...unsavedFiles(context.root)])].sort()) {
       const lines = textLines(textOf(file));
-      const fileContext = { ...context, file };
+      const fileContext = { root: context.root, file, lines };
       for (const [line, lineText] of lines.entries()) {
         for (const column of tokenColumns(lineText, id)) {
           const linked = linkedFile(fileContext, lineText, column);
-          if (linked === null ? (referenceKinds(lines, line, column) ?? []).some((kind) => kinds.has(kind)) : files.has(linked)) {
+          if (linked === null ? (referenceKinds(fileContext, line, column) ?? []).some((kind) => kinds.has(kind)) : files.has(linked)) {
             locations.push({ uri: uriFor(file), range: range(line, column, line, column + id.length) });
           }
         }
@@ -316,7 +316,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     const { line, character } = params.position;
     const typed = /[a-z0-9-]*$/.exec((context.lines[line] ?? "").slice(0, character))[0];
     const start = character - typed.length;
-    const kinds = referenceKinds(context.lines, line, start);
+    const kinds = referenceKinds(context, line, start);
     if (kinds === undefined) {
       return [];
     }
@@ -694,29 +694,20 @@ function frontmatterKey(lines, line, character) {
 // they sit in, as story rename reads them: a route's `to` names a location
 // and a choice's `to` a chapter, a progression's `from` names a chapter,
 // and its `value` takes what the field it changes takes.
-function referenceKinds(lines, line, character) {
+function referenceKinds({ root, file, lines }, line, character) {
   const key = frontmatterKey(lines, line, character);
   if (key === null) {
     return undefined;
   }
   const item = listItemAt(lines, line, frontmatterEnd(lines));
   const listKey = item?.listKey ?? null;
-  if (key === "to") {
-    return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
-  }
   if (listKey === "progressions" && key === "from") {
     return ["chapter"];
   }
   if (listKey === "progressions" && key === "value") {
-    return fieldKinds(itemField(lines, item, "field"));
+    return referenceFieldKinds(itemField(lines, item, "field"));
   }
-  return fieldKinds(key);
-}
-
-// The entity kinds a frontmatter field takes ids of, or undefined for a
-// field that takes none.
-function fieldKinds(key) {
-  return key !== null && Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : undefined;
+  return referenceFieldKinds(key, listKey, root, file);
 }
 
 function describeEntity(entry, root, chapter, project, sceneDate) {

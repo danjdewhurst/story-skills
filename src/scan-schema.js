@@ -208,10 +208,7 @@ export const REFERENCE_FIELD_KINDS = {
   planted: ["chapter"],
   pov: ["character"],
   resolved: ["chapter"],
-  since: ["chapter"],
-  // A scene's state-changes `target` names the artifact the prop custody
-  // check follows.
-  target: ["artifact"]
+  since: ["chapter"]
 };
 
 export const KIND_ALIASES = {
