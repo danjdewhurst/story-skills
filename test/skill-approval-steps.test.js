@@ -302,6 +302,10 @@ describe("skills and docs commit the book's folder only (#598)", () => {
         expect(before, `${where} adds without checking that .gitignore lists dist/`).toMatch(/`\.gitignore` lists `dist\/`/);
         expect(before, `${where} adds without showing git status first`).toMatch(/`git status --untracked-files=all -- \.`/);
         expect(before, where).toContain("Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit.");
+        const screening = before.split("Ask separately before each commit or tag.")[0];
+        expect(screening, where).toContain("`git ls-files -- .`");
+        expect(screening, where).toContain("`git ls-files --others --ignored --exclude-standard -- .`");
+        expect(screening, where).toContain("If any are ignored, skip the Git steps below and use the snapshot path.");
         expect(before, where).toContain("Ask separately before each commit or tag.");
         expect(before, where).toContain("If the book folder is clean and matches HEAD, run only the final tag command with approval.");
         expect(before, where).toContain("For changes, run the chain only with both approvals.");
@@ -350,7 +354,7 @@ test("plot moves require a successful backup and separate approval", () => {
 test("draft snapshots require consent even after a failed or declined Git step", () => {
   const guide = fs.readFileSync(path.join(skillsDir, "revision-continuity", "references", "draft-versions.md"), "utf8");
   const fallback = steps(guide).find((step) => step.text.includes("story snapshot draft-1"))?.text.replace(/\s+/g, " ");
-  expect(fallback).toMatch(/any Git step fails or the author declines it.*Get approval for every snapshot before running `story snapshot draft-1/);
+  expect(fallback).toMatch(/ignored inputs, unavailable Git or a failed or declined Git step.*Get approval for every snapshot before running `story snapshot draft-1/);
 });
 
 test("chapter passage checks use the book folder and private input", () => {
