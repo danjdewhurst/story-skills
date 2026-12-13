@@ -922,6 +922,14 @@ export function lstatIfExists(filePath) {
   return fs.lstatSync(filePath, { throwIfNoEntry: false }) ?? null;
 }
 
+// What a lookup of `file` finds, as its device and inode, or null for
+// nothing. Two names with the same identity are one file: a folder that
+// ignores letter case finds notes.md as Notes.md too.
+export function fileIdentity(file) {
+  const stats = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return stats === undefined ? null : `${stats.dev}:${stats.ino}`;
+}
+
 // A project path as story shows it in messages, --json output, and the
 // files it writes: forward slashes on every system, so output and
 // exemption entries are the same on Windows as elsewhere. `sep` is the

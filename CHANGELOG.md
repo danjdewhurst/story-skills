@@ -27,6 +27,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - **Note** links in HTML review copies now omit the review site's address from the browser's referrer header.
 - Artifact renames and removals preserve custom `target` fields outside scene state changes. Editor suggestions follow the same rule.
+  - On disks that ignore letter case, `Scenes` and `scenes` identify the same folder. On other disks, edits leave a separate `Scenes` folder alone.
 - Link checks and chapter moves leave chapter and scene ids inside longer Unicode words and other books' link destinations alone.
 - If a finding lists several lines, the editor and CI reports now point to the first one.
   - A filename or field value that contains `(line 12)` no longer sends the report to line 12.

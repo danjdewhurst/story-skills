@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { assertSafeProjectDirectory, assertWriteAllowed, currentText, forgetChanges, lstatIfExists, projectPath, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
+import { assertSafeProjectDirectory, assertWriteAllowed, currentText, fileIdentity, forgetChanges, lstatIfExists, projectPath, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { formatNumber } from "./compare.js";
 import { shellWord } from "./report.js";
@@ -389,14 +389,6 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
     .filter((file) => !reached.has(file))
     .map((file) => ({ path: file, original: readTextFile(path.join(projectRoot, ...file.split("/"))) }));
   return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity) };
-}
-
-// What a lookup of `file` finds, as its device and inode, or null for
-// nothing. Two names with the same identity are one file: a folder that
-// ignores letter case finds notes.md as Notes.md too.
-function fileIdentity(file) {
-  const stats = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
-  return stats === undefined ? null : `${stats.dev}:${stats.ino}`;
 }
 
 // Spells a snapshot path as the project does. A part its folder lists as

@@ -6,6 +6,7 @@ import { idText } from "./continuity.js";
 import { FRONTMATTER_PATTERN, parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import {
   assertSafeProjectPath,
+  fileIdentity,
   lstatIfExists,
   projectPath,
   readTextFile,
@@ -301,6 +302,24 @@ const ENTRY_IDENTITY_FIELDS = {
 // or distance leads to a location, a chapter's choice to a chapter.
 const NESTED_TO_KINDS = { routes: "location", distances: "location", choices: "chapter" };
 
+// A directory walk can return "Scenes" on a case-insensitive volume. On a
+// case-sensitive one that spelling can be a separate folder of notes.
+function isSceneFile(root, file) {
+  if (!file || path.basename(file) === "_index.md") {
+    return false;
+  }
+  const folder = path.dirname(file);
+  const scenes = path.join(root, "scenes");
+  if (folder === scenes) {
+    return true;
+  }
+  if (folder.toLowerCase() !== scenes.toLowerCase()) {
+    return false;
+  }
+  const actual = fileIdentity(folder);
+  return actual !== null && actual === fileIdentity(scenes);
+}
+
 // The editor and project edits must agree about which values are ids.
 // A custom target field is ordinary text outside a scene's state changes.
 export function referenceFieldKinds(key, listKey, root, file) {
@@ -308,8 +327,7 @@ export function referenceFieldKinds(key, listKey, root, file) {
     return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
   }
   if (key === "target") {
-    return listKey === "state-changes" && file && path.dirname(file) === path.join(root, "scenes") && path.basename(file) !== "_index.md"
-      ? ["artifact"] : undefined;
+    return listKey === "state-changes" && isSceneFile(root, file) ? ["artifact"] : undefined;
   }
   return Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : undefined;
 }

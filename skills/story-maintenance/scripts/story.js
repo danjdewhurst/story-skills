@@ -686,6 +686,10 @@ function rejectSymlinkTarget(filePath, action) {
 function lstatIfExists(filePath) {
   return fs.lstatSync(filePath, { throwIfNoEntry: false }) ?? null;
 }
+function fileIdentity(file) {
+  const stats = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  return stats === undefined ? null : `${stats.dev}:${stats.ino}`;
+}
 function portablePath(filePath, sep = path.sep) {
   return typeof filePath !== "string" || sep === "/" ? filePath : filePath.split(sep).join("/");
 }
@@ -29620,12 +29624,27 @@ var ENTRY_IDENTITY_FIELDS = {
   choices: "to"
 };
 var NESTED_TO_KINDS = { routes: "location", distances: "location", choices: "chapter" };
+function isSceneFile(root, file) {
+  if (!file || path29.basename(file) === "_index.md") {
+    return false;
+  }
+  const folder = path29.dirname(file);
+  const scenes = path29.join(root, "scenes");
+  if (folder === scenes) {
+    return true;
+  }
+  if (folder.toLowerCase() !== scenes.toLowerCase()) {
+    return false;
+  }
+  const actual = fileIdentity(folder);
+  return actual !== null && actual === fileIdentity(scenes);
+}
 function referenceFieldKinds(key, listKey, root, file) {
   if (key === "to") {
     return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
   }
   if (key === "target") {
-    return listKey === "state-changes" && file && path29.dirname(file) === path29.join(root, "scenes") && path29.basename(file) !== "_index.md" ? ["artifact"] : undefined;
+    return listKey === "state-changes" && isSceneFile(root, file) ? ["artifact"] : undefined;
   }
   return Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : undefined;
 }
@@ -32277,10 +32296,6 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   }
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readTextFile(path38.join(projectRoot, ...file.split("/"))) }));
   return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity) };
-}
-function fileIdentity(file) {
-  const stats = fs23.lstatSync(file, { bigint: true, throwIfNoEntry: false });
-  return stats === undefined ? null : `${stats.dev}:${stats.ino}`;
 }
 function projectSpelling(projectRoot, identity, id) {
   const listings = new Map;
