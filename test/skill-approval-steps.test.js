@@ -340,6 +340,13 @@ test("chapter deletion needs a fresh preview after scene removal and separate ap
   expect(text.slice(approval)).toContain("Recheck the whole graph");
 });
 
+test("plot moves require a successful backup and separate approval", () => {
+  const plan = fs.readFileSync(path.join(skillsDir, "plot-structure", "references", "chapter-plan.md"), "utf8");
+  const guard = plan.split("## Reordering")[1].split(/`story move (?:scene|chapter) /)[0].replace(/\s+/g, " ");
+  expect(guard).toContain("obtain approval and create a fresh Git tag or Story snapshot");
+  expect(guard).toMatch(/Stop without the guide or a successful backup\..*--dry-run.*separate move approval/);
+});
+
 test("draft snapshots require consent even after a failed or declined Git step", () => {
   const guide = fs.readFileSync(path.join(skillsDir, "revision-continuity", "references", "draft-versions.md"), "utf8");
   const fallback = steps(guide).find((step) => step.text.includes("story snapshot draft-1"))?.text.replace(/\s+/g, " ");

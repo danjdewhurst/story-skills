@@ -11,7 +11,9 @@ Maintain chronological `plot/timeline.md` rows (When | Event | Arc | Chapter). U
 
 ## Reordering
 
-Show proposed order and findings added or cleared in scratch previews such as `story impact move scene chapter-{NN}-scene-{MM} --chapter chapter-{NN} --path .` or `story impact die {character-id} chapter-{NN} --path .`. Get approval for the snapshot before creating it per `../../revision-continuity/references/draft-versions.md`. Wait for move approval before changing the order.
+Show proposed order and findings added or cleared in scratch previews such as `story impact move scene chapter-{NN}-scene-{MM} --chapter chapter-{NN} --path .` or `story impact die {character-id} chapter-{NN} --path .`.
+
+Before any move, obtain approval and create a fresh Git tag or Story snapshot per `../../revision-continuity/references/draft-versions.md`. Stop without the guide or a successful backup. Preview each move with `--dry-run` against the current files, show affected files and get separate move approval before applying it.
 
 - Move a scene to another chapter with `story move scene chapter-{NN}-scene-{MM} --chapter chapter-{NN} --path .` (next free number; add `--scene {M}` to place it), or reorder within its chapter with `--scene {M}` alone
 - Renumber a chapter with `story move chapter chapter-{NN} --number {N} --path .`. A taken number is refused, so to open a gap move the later chapters up one, highest first, then `story add chapter '{Title}' --number {N}`

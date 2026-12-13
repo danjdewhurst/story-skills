@@ -75,7 +75,7 @@ All the creative work:
 - Testing a premise, outlining, and planning structure
 - Creating characters, places, and the rules of your world
 - Drafting chapters and scenes in your voice and your genre
-- Revision passes, line editing, and reader-style feedback
+- Revision plans, single-chapter prose edits, and reader-style feedback
 - Query letters, synopses, and submission plans
 - Planning a series, a translation, or an audio or screen adaptation
 
@@ -106,4 +106,10 @@ Each release also lists a checksums file and signed build records, so you can ch
 
 ## Other chat assistants
 
-Assistants without a skills upload, such as ChatGPT, can still use the instructions. Unzip a skill and add its `SKILL.md` and the files in its `references` folder to a project as knowledge, or paste both into the project's instructions. For reader panels include both `reader-panel` and the matching `feedback-triage` skill with their references, especially `freeze-round.md` and `feedback-template.md`. For multi-chapter revisions and restores, include `revision-continuity/references/draft-versions.md`. For structural changes also include `structural-edits.md`. Stop if the assistant cannot read a required guide. The assistant reads them as guidance, but it won't pick the right skill for each request on its own, so tell it which one to follow.
+Assistants without a skills upload, such as ChatGPT, can still use the instructions. Unzip a skill and add its `SKILL.md` and the files in its `references` folder to a project as knowledge, or paste both into the project's instructions. Tell the assistant which skill to follow.
+
+- For reader panels include both `reader-panel` and the matching `feedback-triage` skill with their references, especially `freeze-round.md` and `feedback-template.md`.
+- For multi-chapter revisions and restores, include `revision-continuity/references/draft-versions.md`. Before edits across chapters, the assistant needs Git or the Story CLI to save an approved backup. It needs the Story CLI to restore a Story snapshot.
+- For structural edits, also include `structural-edits.md`. The assistant needs the Story CLI to preview and apply changes, plus an approved backup before edits.
+
+If the assistant lacks a required guide or tool, ask it to propose a plan and leave your files unchanged.
