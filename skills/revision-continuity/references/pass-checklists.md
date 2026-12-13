@@ -44,6 +44,15 @@ here unless it brings a procedure of its own.
 
 ## Continuity audit
 
+Use manuscript review for the requested scope and after prose changes for revised and affected passages. Check:
+
+- Knowledge, injuries, emotion, status, alliances, ownership, location and changes against scenes and `continuity/state.md`. Use `story knowledge <id> --at <chapter>`. Characters may act on unseen character-knowledge but never state facts marked do not reveal.
+- Deaths, revivals and progressions in story time. Date both chapters and assign dual timelines separate `strand` values. Keep planned deaths alive until drafted. Use mentions for memories, recordings and flashbacks. Retain posthumous POV plus mentions. Set `revived-in` on revival. Check post-death learning and cast.
+- Scene dates/times, sequence, cause, routes and elapsed travel with `story timeline .` and `story diagram timeline`. Confirm flashbacks. Verify world rules, scene POV, participants, location, arcs and state changes. Flag missing chapter references to actual cast, locations and advanced arcs, never emptiness alone.
+- Arc advancement or intentional pause, promises, clues and questions against actual plants, payoffs and withheld information. Reserve arc Foreshadowing rows for minor hints without records.
+- For intentional warnings or errors (backward flashback, sequel deferral), log `code`, file or chapter, and reason in `continuity/exemptions.md`. Never use code alone. Narrow with pattern for multiple threads on story.md. Rerun checks and verify dismissed.
+- If any chapter has choices use interactive-fiction. Recheck reachability, endings, path-dependent state and rejoins. Deaths, knowledge and progressions follow choices. Ledgers and clock still use chapter order.
+
 Find contradictions, stale references, timeline problems, missing
 backlinks, or word-count drift.
 
@@ -51,8 +60,7 @@ backlinks, or word-count drift.
   `story check .`: the first two correct registry and word-count drift,
   and `check` reports the deterministic continuity findings, missing
   backlinks, and validation errors.
-- **Check:** what the CLI cannot judge, using the Continuity Audit
-  Checklist in `SKILL.md`.
+- **Check:** the manual checks above.
 - **Update:** the chapter, and every dependent record listed in step 6 of
   the Revision Workflow.
 

@@ -1,5 +1,9 @@
 # Line Edit Checklist
 
+Use blue-pencil if available for general prose checks. Suggest author-approved sample chapters or an earlier book if no baseline exists.
+
+Check proposed rewrites via `story prose -` and `story voices -` before you edit the chapter.
+
 Work one paragraph at a time. For each check, the question comes first;
 the fix is a suggestion, and the author's voice overrides it. Match the
 edit weight the author chose (light, medium, heavy).
