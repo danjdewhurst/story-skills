@@ -346,13 +346,16 @@ test("chapter deletion needs a fresh preview after scene removal and separate ap
 
 test("plot previews respect an author's ban on temporary copies", () => {
   const plot = path.join(skillsDir, "plot-structure");
-  const skill = fs.readFileSync(path.join(plot, "SKILL.md"), "utf8").replace(/\s+/g, " ");
-  expect(skill).toContain("Both `story impact` and `--dry-run` copy the project to a temporary folder.");
-  expect(skill).toContain("If the author forbids copies, skip both and inspect the files in place.");
-
+  const skill = fs.readFileSync(path.join(plot, "SKILL.md"), "utf8");
   const plan = fs.readFileSync(path.join(plot, "references", "chapter-plan.md"), "utf8");
-  const beforePreview = plan.split("## Reordering")[1].split("`story impact")[0].replace(/\s+/g, " ");
-  expect(beforePreview).toContain("If the author forbids copies, inspect the files in place and stop before previews or moves.");
+  for (const [text, preview] of [[skill, "preview reordering with"], [plan, "story impact move scene"]]) {
+    const start = text.indexOf(preview);
+    expect(start).toBeGreaterThan(0);
+    const guard = text.slice(0, start).replace(/\s+/g, " ");
+    expect(guard).toContain("Both `story impact` and `story move --dry-run` copy the project to a temporary folder");
+    expect(guard).toContain("can copy linked books and translation sources");
+    expect(guard).toContain("If the author forbids copies of any affected book, inspect the files in place and stop before previews or moves.");
+  }
 });
 
 test("plot moves require a successful backup and separate approval", () => {
