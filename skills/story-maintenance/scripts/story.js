@@ -10761,7 +10761,7 @@ function linksAndUrls(body) {
   return spans;
 }
 var LINK_NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
-var titleText = (close) => String.raw`(?:[^${close}\n]|${LINK_NEXT_LINE}){0,1000}`;
+var titleText = (close) => String.raw`(?:\\[^\n]|[^${close}\\\n]|\\?${LINK_NEXT_LINE}){0,1000}`;
 var LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
 var DEFINITION_LABEL = String.raw`(?!\^|[ \t\r\n]*\])((?:[^[\]\\\r\n]|\\[^\r\n]|\r?\n(?![ \t]*$)){1,999})`;
 var DEFINITION_TARGET = String.raw`[ \t]*(?:\r?\n[ \t]*)?(<[^<>\r\n]*>|[^\s<]\S*)`;

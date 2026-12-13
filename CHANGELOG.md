@@ -31,6 +31,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - On disks that ignore letter case, `Scenes` and `scenes` identify the same folder. On other disks, edits leave a separate `Scenes` folder alone.
 - Link checks and chapter moves leave chapter and scene ids inside longer Unicode words and other books' link destinations alone.
   - A reference link can place the path on the next line. The editor follows the same links as the CLI.
+  - Escaped quotes and parentheses in a reference title no longer expose the path to chapter moves or add words to the manuscript count.
   - The checks still recognise bare ids beside Japanese or Thai text and Korean particles, or after timeline labels such as `[Day 1]:` in prose.
 - If a finding lists several lines, the editor and CI reports now point to the first one.
   - A filename or field value that contains `(line 12)` no longer sends the report to line 12.
