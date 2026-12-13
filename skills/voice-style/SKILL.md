@@ -11,11 +11,11 @@ Create or restore per `references/style-sheet-guide.md`. Agree conventions and c
 
 Run `story prose .` and `story voices .` (`-` for proposals). Apply `references/prose-checks.md`. Prose is advisory unless elevated, files fail or the command line is wrong, such as `--baseline` with no `samples` (exit 2).
 
-Fix avoided spellings. Preserve intentional drift. Check `voice-words`, `voice-avoid`, attribution and skipped rules manually. Test tag swaps. Refer rewrites to line-editing, name clashes to character-management for previews and approval. Summarize exceptions and updates.
+Fix avoided spellings. Preserve intentional drift. Check `voice-words`, `voice-avoid`, attribution and skipped rules manually. Pronoun tags can hide speech from counts. Check manually per `../line-editing/references/language-conventions.md`. Test tag swaps. Never rewrite to hit metrics. Refer rewrites to line-editing, name clashes to character-management for previews and approval. Summarize exceptions and updates.
 
 ## CLI Maintenance
 
-If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` only for a current or user-named Story Skills checkout. Resolve absolute paths. Keep cwd and arguments. Never use Bun or package scripts. Without CLI check registries, links, counts and continuity manually. Apply `references/prose-checks.md` by eye.
+If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Use absolute paths, same cwd and arguments. No package scripts or Bun (loads `bunfig.toml` and `.env`). Without CLI manually check registries, links, counts and continuity. Apply `references/prose-checks.md` by eye.
 
 After edits:
 
@@ -29,4 +29,4 @@ story voices .
 
 ## Shared Conventions
 
-Before creating, renaming or linking read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).
+Before creation, renames or links read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).

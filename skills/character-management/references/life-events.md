@@ -22,6 +22,6 @@ Before drafting or revising use `story knowledge {id} --at chapter-NN` for effec
 
 Preview each candidate with `story impact die {id} chapter-NN --path .` or cuts with `story impact remove character {id} --path .`. Show breakage first.
 
-- Record first `died-in`, even planned. Keep alive until drafted, then deceased. Remove `character-state` in `continuity/state.md` once death reaches current-chapter.
+- For impact and first `died-in` require an existing chapter file (outline allowed). Keep alive until drafted, then deceased. Remove `character-state` in `continuity/state.md` once death reaches current-chapter.
 - In later chapters and scenes move memory, letter and flashback-only appearances from cast and POV to mentions. For posthumous narrators retain POV plus mentions only. Check later appearances and knowledge. Date nonlinear chapters and assign `strand` for dual timelines.
 - Set `revived-in` to permit cast from revival. Mark alive when drafted. Counter any deceased progression with alive there. For second death keep original death/revival fields and add deceased status progression from second death, changing current status only once drafted.

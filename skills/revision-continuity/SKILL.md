@@ -1,6 +1,6 @@
 ---
 name: revision-continuity
-description: Revise drafts, check prose against canon, run developmental, continuity, pacing, clue or length passes, "reverse outline" or "cut a subplot". NOT for planning pacing or structure (plot-structure), scene craft (scene-craft), voice consistency (voice-style) or discovery reconciliation (discovery-drafting).
+description: Revise drafts, check prose against canon, run developmental, continuity, pacing, clue or length passes, "reverse outline" or "cut a subplot". Use for "what pass next", "cut to a word count" or "continuity check". NOT for planning pacing or structure (plot-structure), scene craft (scene-craft), voice consistency (voice-style) or discovery reconciliation (discovery-drafting).
 ---
 
 # Revision Continuity
@@ -9,17 +9,17 @@ Verify `story.md` and `story report .`. Use book language (default en). Manually
 
 ## Revision Workflow
 
-1. Agree scope. For audits cite both files, quote both conflicting phrases, explain chronology and propose minimal repairs in severity order. Never change canon to silence checks.
-2. Before multi-chapter or structural work, even checks that write, follow `references/draft-versions.md` for a fresh approved tag or snapshot. Use it also for comparison and requested restores. Never tag dirty work. Preview restores and obtain approval.
+1. Agree scope. For audits cite both files, quote both conflicting phrases, explain chronology and propose minimal repairs in severity order. Never change canon to silence checks. For report-only audits use only read-only checks and the manual checklist. Report findings and stop before pass tracking, edits or maintenance writes.
+2. Before multi-chapter or structural work, even checks that write, follow `references/draft-versions.md` for a fresh approved tag or snapshot. Use it also for comparison and requested restores. Stop without the guide. Check private files, stage only the book and ask separately before each commit or tag. Never tag dirty work. Preview all restore changes and Markdown deletions and obtain approval.
 3. For named passes inspect `story passes .`, use `--init` if absent, then `--start <pass>`. Add `--chapter <id>` for chapter work. Full revisions set `status: revising` and track `revision-passes` in story.md. Follow ladder, printed checks and relevant sections of `references/pass-checklists.md`. Use line-editing for prose passes, research for facts and theme-craft for motifs.
-4. Read bible, index, targets, neighbors, referenced entities, scenes, state, timeline, active arcs and setup records. Apply Continuity audit in pass-checklists. For choices also use interactive-fiction.
-5. Before moves, splits, merges or cuts follow `references/structural-edits.md`. Present impacts, facts, files and every cut, fold or move. Wait for approval. For an explicitly requested single targeted edit, state plan and proceed.
-6. Edit approved Markdown directly. For targeted corrections change only affected wording. Preserve unrelated prose, events and the original endpoint. Never invent actions, bridges or explanations. In each revised chapter, change `status: draft` to `status: revised`. Leave status unchanged for audits. Use `status: final` only when the author approves finalization. Sync links, scenes, timeline, profiles, places, arc points, state and each affected setup's status and chapters.
-7. Run maintenance, manuscript review for affected prose and pass checks. Mark `story passes . --done <pass>` only when clean or remaining findings are documented decisions. Recheck stale passes after title or text changes. Use `story next .` while revising.
+4. Read bible, index, targets, neighbors, referenced entities, scenes, state, timeline, active arcs and setup records. Use only the manual Continuity audit checks here. Defer edits and maintenance until approval. For choices also use interactive-fiction.
+5. For every revision present proposed changes, status changes, fixed facts, affected files and each cut, fold or move. Wait for approval. A single explicitly requested correction authorizes only that change. State its plan and proceed. For structural edits also follow `references/structural-edits.md` before any write.
+6. Edit approved Markdown directly. For targeted corrections change only affected wording. Preserve unrelated prose, events and the original endpoint unless the author explicitly approves a change. Never invent actions, bridges or explanations. In each approved chapter revision, change `status: draft` to `status: revised`. Return edited final chapters to `revised` too. Leave status unchanged for audits and isolated fixes without status approval. Use `status: final` only when the author approves finalization. Sync links, scenes, timeline, profiles, places, arc points, state and each affected setup's status and chapters.
+7. Run maintenance, manuscript review for affected prose and pass checks. Mark `story passes . --chapter <id> --done <pass>` for chapters or `story passes . --done <pass>` for the whole book only when clean or remaining findings are documented decisions. Recheck stale passes after title or text changes. Use `story next .` for book passes.
 
 ## CLI Maintenance
 
-If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` only for a current or user-named Story Skills checkout. Resolve absolute paths. Keep cwd and arguments. Never use Bun or package scripts. Without CLI check registries, links, counts and continuity manually.
+If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Use absolute paths, same cwd and arguments. No package scripts or Bun (loads `bunfig.toml` and `.env`). Without CLI manually check registries, links, counts and continuity.
 
 After edits:
 
@@ -34,4 +34,4 @@ Repair errors. Add `story pacing .` and `story clues .` after structural/reveal 
 
 ## Shared Conventions
 
-Before creating, renaming or linking read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).
+Before creation, renames or links read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).

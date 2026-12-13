@@ -42,6 +42,8 @@ You don't need all 25. This set covers starting a book, drafting it, and keeping
 
 The other skills cover line editing, voice and style, scenes, theme, genre, research, feedback, editors, submitting to agents and magazines, self-publishing, series, poetry, branching stories, and adaptation. The [skills catalogue](skills.md#which-skill-do-i-want) says what each one is for; every one has a zip of the same name on the release page.
 
+For `reader-panel`, also upload and enable `feedback-triage.zip` from the same release. The panel needs its freeze guide and feedback template. Confirm the assistant can read both before a round.
+
 The release also has `all-skills.zip`. That one holds every skill at once and is for coding agents such as Claude Code. Claude's website takes one skill per upload, so it won't accept `all-skills.zip`.
 
 ## 2. Upload a skill to Claude
@@ -104,4 +106,4 @@ Each release also lists a checksums file and signed build records, so you can ch
 
 ## Other chat assistants
 
-Assistants without a skills upload, such as ChatGPT, can still use the instructions. Unzip a skill and add its `SKILL.md` and the files in its `references` folder to a project as knowledge, or paste `SKILL.md` into the project's instructions. The assistant reads them as guidance, but it won't pick the right skill for each request on its own, so tell it which one to follow.
+Assistants without a skills upload, such as ChatGPT, can still use the instructions. Unzip a skill and add its `SKILL.md` and the files in its `references` folder to a project as knowledge, or paste both into the project's instructions. For multi-chapter revisions and restores, include `revision-continuity/references/draft-versions.md`. For structural changes also include `structural-edits.md`. Stop if the assistant cannot read a required guide. The assistant reads them as guidance, but it won't pick the right skill for each request on its own, so tell it which one to follow.

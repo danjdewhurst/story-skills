@@ -41,7 +41,7 @@ arcs: []
 ---
 ```
 
-- Use `--status planned` until the clue appears in prose. This is the default without a plant chapter file. Mark `planted` on appearance and `paid-off` on resolution.
+- Use `--status planned` until the clue appears in prose. This is the default without a plant chapter file. Mark `planted` on appearance and `paid-off` with `payoff: chapter-NN` on resolution.
 - Use `--significance-delayed` only for a visible clue understood later. Use `--red-herring` for misdirection.
 - Use `--character` and `--arc` for known links. Keep block lists. Include characters who could notice the clue and implicated or cleared suspects. Check each suspect with `story list clues --where characters={character-id}`.
 
@@ -59,6 +59,6 @@ Resolve or document each warning:
 
 - Payoff without plant, or plant in the payoff chapter or one chapter before.
 - No characters, or a red herring without payoff.
-- Three or more genuine, non-abandoned clues with no delayed significance.
+- Three or more live, non-red-herring clues with no delayed significance.
 
 Verify the first-third introduction, every elimination, reason for each clearance and visibility of all evidence before the reveal. Check the prose even if the ledger passes.

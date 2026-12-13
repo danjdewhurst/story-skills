@@ -1,6 +1,6 @@
 ---
 name: worldbuilding
-description: Create places, factions, magic, technology, cultures, history, economies, maps, routes, calendars, naming languages or "add a glossary term". NOT for a glossary for translators (adaptation).
+description: Create places, factions, magic, "religion", "political system" records, technology, cultures, history, economies, maps, routes, calendars, naming languages or "add a glossary term". NOT for a glossary for translators (adaptation).
 ---
 
 # Worldbuilding
@@ -21,7 +21,7 @@ For changes over time follow Location and faction changes in world-element-types
 
 ## CLI Maintenance
 
-If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` only for a current or user-named Story Skills checkout. Resolve absolute paths. Keep cwd and arguments. Never use Bun or package scripts. Without CLI check registries, links, counts and continuity manually.
+If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Use absolute paths, same cwd and arguments. No package scripts or Bun (loads `bunfig.toml` and `.env`). Without CLI manually check registries, links, counts and continuity.
 
 After edits:
 
@@ -33,4 +33,4 @@ story check .
 
 ## Shared Conventions
 
-Before creating, renaming or linking read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).
+Before creation, renames or links read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).

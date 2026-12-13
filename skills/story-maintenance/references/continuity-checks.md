@@ -60,7 +60,7 @@ Lost/destroyed `object-state` with `since` forbids later scene changes or mentio
 
 - Track latest moment per `strand` in reading order (unassigned chapters together). Use scenes or chapters without scenes. Impossible backward timestamps warn without resetting the clock. `travel-hours` gives minimum elapsed time.
 - Routes use scene date, time and location only. Count `characters` and `pov` (fallback chapter POV). On one strand, less than fastest route time or simultaneous exact times in different places error, even without a route for the latter.
-- Time is quoted HH:MM or dawn/morning/midday/afternoon/evening/night. Allow entire span (morning 05:00–11:59), whole day if untimed. Flag only impossible journeys. Without dates check malformed fields and positive travel hours.
+- Time is quoted HH:MM or dawn/morning/midday/afternoon/evening/night. Allow entire span (morning 05:00–11:59), whole day if untimed. Flag only impossible journeys. Undated positive travel warns. Negative values always warn (`negative-travel-hours`), even without dates. Check malformed fields too.
 
 ### Distance travel
 

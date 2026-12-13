@@ -12,7 +12,7 @@ Use `story <command> --help` for all flags. Examples follow the task notes.
 - `story context <chapter-or-scene-id> --budget 6000` for filtered drafting context, `story knowledge <character-id> --at <chapter-id>` for known facts. Respect do not reveal. Use timeline for story order, pacing for hooks and outcomes, clues for fair play, prose and voices for style and dialogue, series for linked books. Check skipped language rules manually.
 - `story diagram <kind>` for Mermaid relationships, locations, timeline, clues or arcs. Regenerate with `--out`. Use compare for draft changes and old paragraph labels, similarity for verbatim overlap only.
 
-Only by request set `cli-defaults` (list entries such as `- command: build` with `format: html`, explicit flags win), `severity` (list entries such as `- warning: todo-markers` with `level: error` or `level: off`, never override native errors) or `checks` in story.md. For custom checks supply id, kind, where filters as for list, level (warning/error) and message. Check and continuity report custom-<id>. Validate configuration first since invalid settings block commands. Run check to inspect results.
+Only by request set `cli-defaults` (list entries such as `- command: build` with `format: html`, explicit flags win), `severity` (list entries such as `- warning: todo-markers` with `level: error` or `level: off`, never override native errors) or `checks` in story.md. For custom checks supply id, kind, where filters as for list, level (warning/error) and message. Check and continuity report custom-<id>. Validate first. Invalid `cli-defaults` or `severity` block most commands. Continuity skips malformed custom checks. Run check to inspect results.
 
 <!-- command-reference -->
 ```shell

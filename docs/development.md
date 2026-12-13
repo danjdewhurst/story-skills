@@ -615,11 +615,11 @@ skills/research/
 ```markdown
 ---
 name: research
-description: Use to "fact-check" story details, track sources and chapter use, plan interviews, site visits and expert reviews for historical or technical accuracy.
+description: Use to "research" or "fact-check" story details, track sources and chapter use, plan interviews, site visits and expert reviews for historical or technical accuracy.
 ---
 ```
 
-`name` must equal the directory name. `description` is what an agent reads when deciding whether to load the skill, so list the phrases and situations that should trigger it.
+`name` must equal the directory name. `description` is what an agent reads when deciding whether to load the skill, so include distinctive requests and key terms in the description itself. Catalogue examples alone cannot trigger the skill.
 
 Conventions the existing skills follow:
 
@@ -854,7 +854,7 @@ The Windows executable is zipped with the CLI's own zip writer, and `verifyZip` 
 
 The collector job also runs [`scripts/build-skill-zips.js`](https://github.com/danjdewhurst/story-skills/blob/main/scripts/build-skill-zips.js), which packs every folder in `skills/` as `<skill>.zip` with that folder at the top of the archive, the shape claude.ai's **Customize > Skills** upload requires (`chapter-writing.zip` holds `chapter-writing/SKILL.md`), plus `all-skills.zip` with every folder side by side for agents that read a skills directory. The names carry no version, so `https://github.com/danjdewhurst/story-skills/releases/latest/download/<skill>.zip` always fetches the newest one, and [Writers: start here](writers-start-here.md) links them that way.
 
-The script uses the CLI's own zip writer (`writeZip` in `src/packaging.js`), so the archives are byte-identical between runs: sorted paths, a fixed 1980-01-01 timestamp, and no dotfiles. It refuses a skill claude.ai would reject: no `SKILL.md`, a `name` that does not match the folder or is not lowercase kebab-case within 64 characters, a description over 1,024 characters, more than 30 MB of files, or a symlink. A skill zip on its own loses links into sibling folders such as `../story-maintenance/references/conventions.md` and the bundled CLI; each skill already carries a summary of the conventions and falls back to manual checks, so the zips copy nothing in. `bun run build:skill-zips` writes them to `dist/skills/`, removing the zip of any skill that no longer exists, and `test/skill-zips.test.js` reads each one back.
+The script uses the CLI's own zip writer (`writeZip` in `src/packaging.js`), so the archives are byte-identical between runs: sorted paths, a fixed 1980-01-01 timestamp, and no dotfiles. It refuses a skill claude.ai would reject: no `SKILL.md`, a `name` that does not match the folder or is not lowercase kebab-case within 64 characters, a description over 1,024 characters, more than 30 MB of files, or a symlink. Reader panels require both `reader-panel.zip` and `feedback-triage.zip`. A skill zip on its own loses links into sibling folders such as `../story-maintenance/references/conventions.md` and the bundled CLI; each skill already carries a summary of the conventions and falls back to manual checks, so the zips copy nothing in. `bun run build:skill-zips` writes them to `dist/skills/`, removing the zip of any skill that no longer exists, and `test/skill-zips.test.js` reads each one back.
 
 ## See also
 

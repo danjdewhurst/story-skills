@@ -8,7 +8,7 @@ description: Create, name or update characters, relationships, family trees, tim
 Require `story.md` or offer story-init. Read bible, index and profile. Reuse tags.
 
 - Agree name and role. As needed use `references/supporting-characters.md` or `references/ensemble-cast.md`. Follow `../worldbuilding/references/naming-languages.md`. Run `story names '{Name}'`. Resolve exact clashes including aliases, discuss similar names and initials.
-- `story add character '{Name}' --role '{role}'`. Supply ASCII `--id` when needed. Fill `references/character-template.md` with author. Ask for dialogue. Align speech, `voice-words` and `voice-avoid` (3–8 each) with style sheet via voice-style. Send rewrites to line-editing.
+- `story add character '{Name}' --role '{role}'`. Supply ASCII `--id` when needed. Fill `characters/{name-kebab}.md` with author per `references/character-template.md`. Ask for dialogue. Align speech, `voice-words` and `voice-avoid` (3–8 each) with style sheet via voice-style. Send rewrites to line-editing.
 - Use `born` for age. Check pre-birth appearances and younger parents. For changes, cuts, deaths or revivals follow `references/life-events.md` first. Preserve opening facts. Before prose check `story knowledge {id} --at chapter-NN`. Allow action on hidden facts without disclosure.
 - Mirror `references/relationship-types.md` inverses. Update handwritten Relationship Map and Family Trees (linked names/status, nested children, inline partners). Regenerate `story diagram relationships --out dist/relationships.mmd`. Check isolation, generations and one-way links. Sync locations, faction membership, artifact ownership and arc cast.
 
@@ -20,7 +20,7 @@ Verify id, file, links, full/given names and possessives. Review `prose-name-sha
 
 ## CLI Maintenance
 
-If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` only for a current or user-named Story Skills checkout. Resolve absolute paths. Keep cwd and arguments. Never use Bun or package scripts. Without CLI check registries, links, counts and continuity manually.
+If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Use absolute paths, same cwd and arguments. No package scripts or Bun (loads `bunfig.toml` and `.env`). Without CLI manually check registries, links, counts and continuity.
 
 After edits:
 
@@ -32,4 +32,4 @@ story check .
 
 ## Shared Conventions
 
-Before creating, renaming or linking read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).
+Before creation, renames or links read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).

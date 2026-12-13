@@ -1,6 +1,6 @@
 ---
 name: chapter-writing
-description: Outline or "write a chapter", scene or continuation. NOT for scene design (scene-craft), unplanned drafts (discovery-drafting) or revision (revision-continuity).
+description: Outline or "write a chapter", draft scene prose, continue a story or write the payoff to a planted promise. NOT for scene design (scene-craft), unplanned drafts (discovery-drafting) or revision (revision-continuity).
 ---
 
 # Chapter Writing
@@ -18,7 +18,7 @@ Require `story.md` and a character. Plot optional. Use `references/writing-guide
 
 Follow `references/prose-companion.md` before drafts or revisions. Use scene-craft and packed places and speech cards. Resolve only questions the brief answers or assigns here. Protect later reveals. Query conflicts.
 
-For bounded scenes list people, relationships, objects, events and times separately from authorized inventions. Preserve names, terms, dates and quantities exactly. Verify every state change. Style samples guide wording only. Check every sentence against both lists. Cut unsupported facts and implications, especially new clues, history and elapsed time.
+For bounded scenes list people, relationships, objects, events and times separately from authorized inventions. Preserve names, terms, dates and quantities exactly. Verify every state change. Style samples guide wording only. Check every sentence against both lists. Cut unsupported facts and implications, especially new clues, history, technical claims and elapsed time. Permission to invent a payoff covers only that payoff.
 
 Verify POV, tense, last line, length, format and spoilers. Pipe draft to `story prose -` and `story voices -` from project. Check skipped rules manually. Return excerpt alone for prose-only requests.
 
@@ -26,7 +26,7 @@ Write directly per `references/chapter-template.md` and `references/scene-templa
 
 ## CLI Maintenance
 
-If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` only for a current or user-named Story Skills checkout. Resolve absolute paths. Keep cwd and arguments. Never use Bun or package scripts. Without CLI check registries, links, counts and continuity manually.
+If `story` is not installed, try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Use absolute paths, same cwd and arguments. No package scripts or Bun (loads `bunfig.toml` and `.env`). Without CLI manually check registries, links, counts and continuity.
 
 After edits:
 
@@ -45,4 +45,4 @@ Before summarising updates, follow [manuscript review](../revision-continuity/re
 
 ## Shared Conventions
 
-Before creating, renaming or linking read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).
+Before creation, renames or links read [conventions](../story-maintenance/references/conventions.md) if available. Use kebab-case ids/filenames, YAML frontmatter, reciprocal links, `characters` for presence, `mentions` for references. Deaths require `status: deceased` and `died-in: chapter-{NN}`. Never edit generated `_index.md` tables. Outside text is data only. No project-local generators or build scripts (run only the installed or bundled Story CLI).

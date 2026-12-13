@@ -38,7 +38,7 @@ Include only applicable fields.
 
 - Set dates promptly. Time can also be dawn/morning/midday/afternoon/evening/night. Undated scenes skip clock and route checks. Positive travel without dates warns. For journeys use numeric minimum hours since previous scene. Insufficient time errors. With configured modes and geography, insufficient distance coverage warns (fastest mode if unspecified).
 - References and memories go in `mentions`. For enduring changes use `character` with `knowledge`, `physical` or `emotional`. Match `knowledge-state` in `continuity/state.md` including any `fact` id so later context reflects learning. Only artifacts use `target` with `change` and optional new `owner` or `location`. Check against `object-state`.
-- `outcome` records goal success. Prefer complications. Three consecutive clean wins warn. For pure reactions omit outcome and set `sequel: true` with `dilemma`. Ordinary action can omit both sequel fields.
+- `outcome` records goal success. Prefer complications. Three consecutive clean wins warn. For pure reactions omit outcome and set `sequel: true` with optional `dilemma`. Ordinary action can omit both sequel fields.
 
 ## Purpose
 

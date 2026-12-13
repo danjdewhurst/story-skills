@@ -32,7 +32,7 @@ word-count: {N}
 ---
 ```
 
-Without scenes set chapter date/time for timeline and clock checks. Drafts need a hook. Three resolution endings warn. Use `mentions` for references, memories, recordings and flashbacks.
+Without scenes set chapter date/time for timeline and clock checks. Drafts need a hook. Three consecutive resolution endings warn. Use `mentions` for references, memories, recordings and flashbacks.
 
 ## Outline
 

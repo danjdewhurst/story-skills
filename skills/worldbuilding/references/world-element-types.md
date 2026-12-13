@@ -14,7 +14,7 @@ progressions:
     value: lord-maren
 ```
 
-Start at first applicable chapter (planned allowed). Use kebab-case scalar fields only and valid faction types/statuses. Describe events naturally in body. Apply only changes through target chapter. No system or artifact progressions. Use `object-state` and scene `state-changes` for artifacts.
+Start at first applicable chapter (planned allowed). Use kebab-case scalar fields only and valid faction types/statuses. Describe events naturally in body. Apply only changes through target chapter. Location `setting` must be `interior`, `exterior` or `both`. No system or artifact progressions. Use `object-state` and scene `state-changes` for artifacts.
 
 When building a world element, use these prompts to ensure thorough coverage for each type.
 

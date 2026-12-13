@@ -6,7 +6,7 @@ In `scenes/chapter-{NN}-scene-{NN}.md` record actual results:
 
 - For goals set `outcome` to yes, no, yes-but or no-and. Prefer complications. Set boolean `sequel`. For sequels include `dilemma` and reaction, dilemma and decision under `## Sequel`.
 - Use `mentions` for flashback-only, remembered or recorded characters. Scalar `flashback-to` describes the moment without suppressing checks. Keep dates and log intentional reversals in `continuity/exemptions.md`.
-- Set `date` (YYYY-MM-DD), `time` (quoted HH:MM or dawn/morning/midday/afternoon/evening/night), numeric `travel-hours` since previous scene when relevant and configured `travel-mode`. Use `story timeline` for gaps. Undated scenes skip clock and route checks. Positive travel warns.
+- Set `date` (YYYY-MM-DD), `time` (quoted HH:MM or dawn/morning/midday/afternoon/evening/night), numeric `travel-hours` since previous scene when relevant and configured `travel-mode`. Use `story timeline` for gaps. Undated scenes skip clock and route checks. Positive travel without a date warns.
 - Sync `state-changes` to `continuity/state.md` and affected records. At chapter end set chapter `hook` (cliffhanger, question, revelation, reversal, decision, emotional or resolution).
 
 ## Card contents

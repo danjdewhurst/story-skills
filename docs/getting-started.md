@@ -104,7 +104,7 @@ For Gemini CLI, link the cloned folder instead of copying it: `gemini skills lin
 
 Copy whole folders, not just `SKILL.md`. Each skill's `references/` files, and the bundled CLI at `story-maintenance/scripts/story.js` with the `package.json` beside it, have to stay next to it.
 
-On claude.ai, upload each skill's zip from the release page under **Customize > Skills**; [Writers: start here](writers-start-here.md) walks through it. Elsewhere, such as ChatGPT, you can add a skill's `SKILL.md` and reference files to a project as knowledge, or put them in a system prompt.
+On claude.ai, upload each skill's zip from the release page under **Customize > Skills**; [Writers: start here](writers-start-here.md) walks through it. Elsewhere, such as ChatGPT, you can add a skill's `SKILL.md` and reference files to a project as knowledge, or put them in a system prompt. Include the references for revisions and restores. Reader panels also require the matching `feedback-triage` skill.
 
 ### Let your agent install it
 
