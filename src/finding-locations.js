@@ -11,9 +11,13 @@ import { frontmatterEnd, lineKey, lineRange, range, textLines, tokenColumns } fr
 // rest of the message names inside it. With none of these, the finding is
 // about the file and points at its first line.
 
-// A parse error names one line. A repeated image, footnote or scene break
-// can name several, sometimes ending in ", and N more".
-const LINE_NUMBERS = /\(lines? (\d+)(?:, \d+)*(?:, and \d+ more)?\)/;
+// Only these checks insert line numbers. Other messages can quote a value
+// like "draft (line 12)" that is part of the problem, not its location.
+const NUMBERED_FINDINGS = new Set([
+  "unreadable-file", "ambiguous-scene-break", "missing-footnote", "unused-footnote",
+  "invalid-image", "remote-image", "image-left-out"
+]);
+const LINE_NUMBERS = /\(lines? (\d+)(?:, \d+)*(?:, and \d+ more)?\)/g;
 // A path may open with `./` or `../` and hold backslashes, as the link a
 // link-backslash error names does (`..\characters\sera.md`). The opening
 // `./` run is read only where a token can start, so a long run of `./` with
@@ -30,6 +34,23 @@ const LIST_ITEM = /^(\s*)-(?:\s|$)/;
 // A command a message suggests (`run story reindex`, `story wordcount
 // --write`), which names no place in the file.
 const COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
+
+// A parse error carries the exact location. Image and footnote checks
+// name their lines after the path or label. A path like "map (line 12).png"
+// must stay in the fingerprint.
+function sourceLines({ code, message, sourceLine }) {
+  if (sourceLine) {
+    return sourceLine;
+  }
+  if (!NUMBERED_FINDINGS.has(code)) {
+    return null;
+  }
+  let location = null;
+  for (const match of message.matchAll(LINE_NUMBERS)) {
+    location = { number: Number(match[1]), start: match.index, end: match.index + match[0].length };
+  }
+  return location;
+}
 
 // A check can report hundreds of problems in one chapter. Read and split
 // it once for that check. The next check gets a fresh view, including any
@@ -49,9 +70,9 @@ export function findingLocator(textOf) {
 function findingRange(document, finding) {
   const { lines } = document;
   const message = findingMessage(finding);
-  const line = LINE_NUMBERS.exec(message);
+  const line = sourceLines(finding);
   if (line !== null) {
-    return lineRange(lines, Number(line[1]) - 1);
+    return lineRange(lines, line.number - 1);
   }
   if (!document.frontmatter) {
     const end = frontmatterEnd(lines);
@@ -92,7 +113,11 @@ function findingRange(document, finding) {
 // A moved line must not make the same finding look new in a merge request.
 // A repeated footnote definition names the first definition separately.
 export function withoutLineNumbers(finding) {
-  const message = finding.message.replace(LINE_NUMBERS, "(line)");
+  const line = sourceLines(finding);
+  if (line === null) {
+    return finding.message;
+  }
+  const message = `${finding.message.slice(0, line.start)}(line)${finding.message.slice(line.end)}`;
   return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;
 }
 

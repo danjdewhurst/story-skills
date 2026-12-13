@@ -18,7 +18,7 @@ import {
   extractMarkdownLinkTargets,
   branchGraph,
   readMarkdown,
-  fileErrorMessage,
+  fileErrorFinding,
   relativePathError,
   asArray,
   relative
@@ -391,9 +391,9 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
         checkBodyLinkTarget(project, "plot/timeline.md", target, errors);
       }
     } catch (error) {
-      const message = fileErrorMessage("plot/timeline.md", relativePathError(error, timelinePath, project.root));
-      if (!hasMessage(errors, message)) {
-        errors.push(err("unreadable-file", message, "plot/timeline.md"));
+      const finding = fileErrorFinding("plot/timeline.md", relativePathError(error, timelinePath, project.root));
+      if (!hasMessage(errors, finding.message)) {
+        errors.push(finding);
       }
     }
   }
@@ -404,9 +404,9 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
     try {
       body = readMarkdown(arc.file, project.root).body ?? '';
     } catch (error) {
-      const message = fileErrorMessage(label, error);
-      if (!hasMessage(errors, message)) {
-        errors.push(err("unreadable-file", message, label));
+      const finding = fileErrorFinding(label, error);
+      if (!hasMessage(errors, finding.message)) {
+        errors.push(finding);
       }
       continue;
     }
@@ -427,9 +427,9 @@ function validateMatterBodyLinks(project, errors) {
       body = readMarkdown(matter.file, project.root).body ?? "";
     } catch (error) {
       // The file changed or went missing after the scan.
-      const message = fileErrorMessage(label, error);
-      if (!hasMessage(errors, message)) {
-        errors.push(err("unreadable-file", message, label));
+      const finding = fileErrorFinding(label, error);
+      if (!hasMessage(errors, finding.message)) {
+        errors.push(finding);
       }
       continue;
     }

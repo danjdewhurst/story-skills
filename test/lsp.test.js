@@ -214,7 +214,7 @@ describe("finding locations", () => {
     "See [Edran](../characters/edran-vale.md) at chapter-09."
   ].join("\n");
   const locate = findingLocator(() => text);
-  const at = (message) => locate("chapters/a.md", { code: "x", message: `chapters/a.md ${message}`, file: "chapters/a.md", chapter: null });
+  const at = (message, code = "x") => locate("chapters/a.md", { code, message: `chapters/a.md ${message}`, file: "chapters/a.md", chapter: null });
 
   test("reads each file once per check, including missing files, and sees edits on the next check", () => {
     const reads = [];
@@ -224,7 +224,7 @@ describe("finding locations", () => {
       return files.get(file) ?? null;
     };
     const first = findingLocator(reader);
-    const finding = { file: "a.md", message: "a.md has an error (line 2)" };
+    const finding = { code: "unreadable-file", file: "a.md", message: "a.md has an error (line 2). Use key: value." };
     expect(first("a.md", finding)).toEqual(range(1, 0, 1, 3));
     expect(first("b.md", finding)).toBeNull();
     expect(first("b.md", finding)).toBeNull();
@@ -235,12 +235,12 @@ describe("finding locations", () => {
   });
 
   test("a parse error points at the line it names", () => {
-    expect(at("has invalid frontmatter (line 3): bad")).toEqual(range(2, 0, 2, 11));
+    expect(at("has invalid frontmatter (line 3). Use key: value.", "unreadable-file")).toEqual(range(2, 0, 2, 11));
   });
 
   test("a finding that lists several lines points at the first one", () => {
-    expect(at("has a missing footnote (lines 3, 12)")).toEqual(range(2, 0, 2, 11));
-    expect(at("has an image (lines 4, 7, 8, and 6 more)")).toEqual(range(3, 2, 3, 14));
+    expect(at("has a missing footnote (lines 3, 12)", "missing-footnote")).toEqual(range(2, 0, 2, 11));
+    expect(at("has an image (lines 4, 7, 8, and 6 more)", "invalid-image")).toEqual(range(3, 2, 3, 14));
   });
 
   test("an id points where it is written, frontmatter before body", () => {

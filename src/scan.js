@@ -23,7 +23,6 @@ import { PROGRESS_FILE } from "./progress-file.js";
 import { languagePack, projectLanguage } from "./languages/index.js";
 import { withStyleLists } from "./languages/style.js";
 import { readBookFrontmatter } from "./series.js";
-import { err } from "./findings.js";
 import { parseExemptions } from "./exemptions.js";
 import { projectError } from "./exit-codes.js";
 import { STYLE_SHEET_FILE, MATTER_DIR, RESEARCH_DIR } from "./scan-schema.js";
@@ -33,7 +32,7 @@ import {
   requireStoryFile,
   readMarkdown,
   relativePathError,
-  fileErrorMessage
+  fileErrorFinding
 } from "./scan-files.js";
 import {
   chapterLength,
@@ -128,7 +127,7 @@ export {
   requireStoryFile,
   readMarkdown,
   relativePathError,
-  fileErrorMessage,
+  fileErrorFinding,
   safeRead,
   relative
 } from "./scan-files.js";
@@ -241,7 +240,7 @@ export function scanProject(root, { chapterHash } = {}) {
   try {
     story = readMarkdown(storyPath, projectRoot);
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage("story.md", error), "story.md"));
+    scanErrors.push(fileErrorFinding("story.md", error));
     story = { data: { title: path.basename(projectRoot) }, body: "", rawMarkdown: "", unreadable: true };
   }
   const storyId = deriveStoryId(story.data.title, projectRoot);
@@ -253,7 +252,7 @@ export function scanProject(root, { chapterHash } = {}) {
     try {
       continuity = readMarkdown(continuityPath, projectRoot);
     } catch (error) {
-      scanErrors.push(err("unreadable-file", fileErrorMessage("continuity/state.md", error), "continuity/state.md"));
+      scanErrors.push(fileErrorFinding("continuity/state.md", error));
       continuity = null;
     }
   }
@@ -573,7 +572,7 @@ function readEntityFiles(root, relativeDir, mapEntity, scanErrors) {
     } catch (error) {
       // Every caller passes a scanErrors array, so per-file failures are
       // always collected instead of thrown.
-      scanErrors.push(err("unreadable-file", fileErrorMessage(label, error), label));
+      scanErrors.push(fileErrorFinding(label, error));
     }
   }
   return entities;
@@ -592,7 +591,7 @@ function readExemptions(root, scanErrors) {
   } catch (error) {
     // A refused file (a symlink, say) must not silently drop every
     // exemption, so continuity reports it like a parse error.
-    scanErrors.push(err("unreadable-file", fileErrorMessage("continuity/exemptions.md", relativePathError(error, exemptionsPath, root)), "continuity/exemptions.md"));
+    scanErrors.push(fileErrorFinding("continuity/exemptions.md", relativePathError(error, exemptionsPath, root)));
     return [];
   }
 
@@ -619,7 +618,7 @@ function readOptionalRootFile(root, name, scanErrors) {
     const markdown = readMarkdown(filePath, root);
     return { file: filePath, data: markdown.data, rawMarkdown: markdown.rawMarkdown };
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage(name, error), name));
+    scanErrors.push(fileErrorFinding(name, error));
     return null;
   }
 }
@@ -635,7 +634,7 @@ function readStyleSheet(root, scanErrors) {
     const markdown = readMarkdown(filePath, root);
     return { file: filePath, data: markdown.data, body: markdown.body };
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage(STYLE_SHEET_FILE, error), STYLE_SHEET_FILE));
+    scanErrors.push(fileErrorFinding(STYLE_SHEET_FILE, error));
     return null;
   }
 }

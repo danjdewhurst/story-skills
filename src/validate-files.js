@@ -14,7 +14,7 @@ import {
   markdownFiles,
   MAX_SCAN_DEPTH,
   readMarkdown,
-  fileErrorMessage,
+  fileErrorFinding,
   ENTITY_SCAN_DIRS
 } from "./scan.js";
 import { hasMessage, warnNearMissKeys } from "./validate-fields.js";
@@ -91,8 +91,7 @@ export function readRegistryValidationData(file, root, label, errors) {
   const count = errors.length;
   const data = readValidationData(file, root, label, errors);
   if (data === null && errors.length > count) {
-    const last = errors[errors.length - 1];
-    errors[errors.length - 1] = { ...last, message: `${last.message}${REGISTRY_HINT}` };
+    errors.at(-1).message += REGISTRY_HINT;
   }
   return data;
 }
@@ -101,9 +100,9 @@ export function readValidationData(file, root, label, errors) {
   try {
     return readMarkdown(file, root).data;
   } catch (error) {
-    const message = fileErrorMessage(label, error);
-    if (!hasMessage(errors, message)) {
-      errors.push(err("unreadable-file", message, label));
+    const finding = fileErrorFinding(label, error);
+    if (!hasMessage(errors, finding.message)) {
+      errors.push(finding);
     }
     return null;
   }

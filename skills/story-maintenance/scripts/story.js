@@ -1783,7 +1783,10 @@ function parseYamlBlocks(source, firstLine = 2) {
   const texts = Object.create(null);
   const blocks = [];
   const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
-    throw projectError(`${problem} (line ${index + firstLine}). ${hint}`);
+    const number = index + firstLine;
+    const error = projectError(`${problem} (line ${number}). ${hint}`);
+    error.frontmatterLine = { number, hint };
+    throw error;
   };
   const strayReturn = lines.findIndex((line) => line.includes("\r"));
   if (strayReturn >= 0) {
@@ -15138,7 +15141,10 @@ function readMarkdown(filePath, root) {
   try {
     return { ...parseFrontmatter(rawMarkdown, filePath), rawMarkdown };
   } catch (error) {
-    throw projectError(error.message.startsWith(`${filePath} `) ? error.message.slice(filePath.length + 1) : error.message);
+    if (error.message.startsWith(`${filePath} `)) {
+      throw projectError(error.message.slice(filePath.length + 1));
+    }
+    throw error;
   }
 }
 function relativePathError(error, filePath, root) {
@@ -15147,16 +15153,31 @@ function relativePathError(error, filePath, root) {
   if (reason) {
     return projectError(`${relativePath}: Cannot read: ${reason}`);
   }
-  return projectError(error.message.split(filePath).join(relativePath).split(path8.resolve(root, filePath)).join(relativePath));
+  const shorten = (text) => text.split(filePath).join(relativePath).split(path8.resolve(root, filePath)).join(relativePath);
+  const relativeError = projectError(shorten(error.message));
+  if (error.frontmatterLine) {
+    const { number, hint } = error.frontmatterLine;
+    relativeError.frontmatterLine = { number, hint: shorten(hint) };
+  }
+  return relativeError;
 }
-function fileErrorMessage(rawLabel, error) {
+function fileErrorFinding(rawLabel, error) {
   const label = portablePath(rawLabel);
+  let message = error.message;
   for (const prefix of [`${label}: `, `${label} `]) {
-    if (error.message.startsWith(prefix)) {
-      return `${label}: ${error.message.slice(prefix.length)}`;
+    if (message.startsWith(prefix)) {
+      message = message.slice(prefix.length);
+      break;
     }
   }
-  return `${label}: ${error.message}`;
+  const finding = err("unreadable-file", `${label}: ${message}`, label);
+  if (error.frontmatterLine) {
+    const { number, hint } = error.frontmatterLine;
+    const marker = `(line ${number})`;
+    const start = finding.message.lastIndexOf(`${marker}. ${hint}`);
+    Object.defineProperty(finding, "sourceLine", { value: { number, start, end: start + marker.length } });
+  }
+  return finding;
 }
 function safeRead(filePath, root) {
   if (!fs3.existsSync(filePath)) {
@@ -18730,7 +18751,7 @@ function scanProject(root, { chapterHash } = {}) {
   try {
     story = readMarkdown(storyPath, projectRoot);
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage("story.md", error), "story.md"));
+    scanErrors.push(fileErrorFinding("story.md", error));
     story = { data: { title: path14.basename(projectRoot) }, body: "", rawMarkdown: "", unreadable: true };
   }
   const storyId = deriveStoryId(story.data.title, projectRoot);
@@ -18741,7 +18762,7 @@ function scanProject(root, { chapterHash } = {}) {
     try {
       continuity = readMarkdown(continuityPath, projectRoot);
     } catch (error) {
-      scanErrors.push(err("unreadable-file", fileErrorMessage("continuity/state.md", error), "continuity/state.md"));
+      scanErrors.push(fileErrorFinding("continuity/state.md", error));
       continuity = null;
     }
   }
@@ -19005,7 +19026,7 @@ function readEntityFiles(root, relativeDir, mapEntity, scanErrors) {
       Object.defineProperty(entity, "frontmatter", { value: markdown.data, enumerable: false });
       entities.push(entity);
     } catch (error) {
-      scanErrors.push(err("unreadable-file", fileErrorMessage(label, error), label));
+      scanErrors.push(fileErrorFinding(label, error));
     }
   }
   return entities;
@@ -19019,7 +19040,7 @@ function readExemptions(root, scanErrors) {
   try {
     raw = readTextFile(exemptionsPath);
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage("continuity/exemptions.md", relativePathError(error, exemptionsPath, root)), "continuity/exemptions.md"));
+    scanErrors.push(fileErrorFinding("continuity/exemptions.md", relativePathError(error, exemptionsPath, root)));
     return [];
   }
   let data;
@@ -19039,7 +19060,7 @@ function readOptionalRootFile(root, name, scanErrors) {
     const markdown = readMarkdown(filePath, root);
     return { file: filePath, data: markdown.data, rawMarkdown: markdown.rawMarkdown };
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage(name, error), name));
+    scanErrors.push(fileErrorFinding(name, error));
     return null;
   }
 }
@@ -19052,7 +19073,7 @@ function readStyleSheet(root, scanErrors) {
     const markdown = readMarkdown(filePath, root);
     return { file: filePath, data: markdown.data, body: markdown.body };
   } catch (error) {
-    scanErrors.push(err("unreadable-file", fileErrorMessage(STYLE_SHEET_FILE, error), STYLE_SHEET_FILE));
+    scanErrors.push(fileErrorFinding(STYLE_SHEET_FILE, error));
     return null;
   }
 }
@@ -21968,7 +21989,16 @@ function positionAt(text, offset) {
 }
 
 // src/finding-locations.js
-var LINE_NUMBERS = /\(lines? (\d+)(?:, \d+)*(?:, and \d+ more)?\)/;
+var NUMBERED_FINDINGS = new Set([
+  "unreadable-file",
+  "ambiguous-scene-break",
+  "missing-footnote",
+  "unused-footnote",
+  "invalid-image",
+  "remote-image",
+  "image-left-out"
+]);
+var LINE_NUMBERS = /\(lines? (\d+)(?:, \d+)*(?:, and \d+ more)?\)/g;
 var MESSAGE_TOKEN = /(?:(?<![.\\/])(?:\.{1,2}[\\/])+)?[\p{L}\p{N}][\p{L}\p{N}_./\\-]*(?:\[\d+\])?/gu;
 var TRAILING_PUNCTUATION = "./\\-";
 var MAX_MESSAGE_LENGTH = 2000;
@@ -21977,6 +22007,19 @@ var SPECIFIC = /[-\d/.\\]/;
 var NUMBER = /^\d+$/;
 var LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
 var COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
+function sourceLines({ code, message, sourceLine }) {
+  if (sourceLine) {
+    return sourceLine;
+  }
+  if (!NUMBERED_FINDINGS.has(code)) {
+    return null;
+  }
+  let location = null;
+  for (const match of message.matchAll(LINE_NUMBERS)) {
+    location = { number: Number(match[1]), start: match.index, end: match.index + match[0].length };
+  }
+  return location;
+}
 function findingLocator(textOf) {
   const documents = new Map;
   return (file, finding) => {
@@ -21991,9 +22034,9 @@ function findingLocator(textOf) {
 function findingRange(document, finding) {
   const { lines } = document;
   const message = findingMessage(finding);
-  const line = LINE_NUMBERS.exec(message);
+  const line = sourceLines(finding);
   if (line !== null) {
-    return lineRange(lines, Number(line[1]) - 1);
+    return lineRange(lines, line.number - 1);
   }
   if (!document.frontmatter) {
     const end = frontmatterEnd(lines);
@@ -22031,7 +22074,11 @@ function findingRange(document, finding) {
   return lineRange(lines, 0);
 }
 function withoutLineNumbers(finding) {
-  const message = finding.message.replace(LINE_NUMBERS, "(line)");
+  const line = sourceLines(finding);
+  if (line === null) {
+    return finding.message;
+  }
+  const message = `${finding.message.slice(0, line.start)}(line)${finding.message.slice(line.end)}`;
   return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;
 }
 function trimEnd(word) {
@@ -26208,8 +26255,7 @@ function readRegistryValidationData(file, root, label, errors) {
   const count = errors.length;
   const data = readValidationData(file, root, label, errors);
   if (data === null && errors.length > count) {
-    const last = errors[errors.length - 1];
-    errors[errors.length - 1] = { ...last, message: `${last.message}${REGISTRY_HINT}` };
+    errors.at(-1).message += REGISTRY_HINT;
   }
   return data;
 }
@@ -26217,9 +26263,9 @@ function readValidationData(file, root, label, errors) {
   try {
     return readMarkdown(file, root).data;
   } catch (error) {
-    const message = fileErrorMessage(label, error);
-    if (!hasMessage(errors, message)) {
-      errors.push(err("unreadable-file", message, label));
+    const finding = fileErrorFinding(label, error);
+    if (!hasMessage(errors, finding.message)) {
+      errors.push(finding);
     }
     return null;
   }
@@ -27679,9 +27725,9 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
         checkBodyLinkTarget(project, "plot/timeline.md", target, errors);
       }
     } catch (error) {
-      const message = fileErrorMessage("plot/timeline.md", relativePathError(error, timelinePath, project.root));
-      if (!hasMessage(errors, message)) {
-        errors.push(err("unreadable-file", message, "plot/timeline.md"));
+      const finding = fileErrorFinding("plot/timeline.md", relativePathError(error, timelinePath, project.root));
+      if (!hasMessage(errors, finding.message)) {
+        errors.push(finding);
       }
     }
   }
@@ -27691,9 +27737,9 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
     try {
       body = readMarkdown(arc.file, project.root).body ?? "";
     } catch (error) {
-      const message = fileErrorMessage(label, error);
-      if (!hasMessage(errors, message)) {
-        errors.push(err("unreadable-file", message, label));
+      const finding = fileErrorFinding(label, error);
+      if (!hasMessage(errors, finding.message)) {
+        errors.push(finding);
       }
       continue;
     }
@@ -27710,9 +27756,9 @@ function validateMatterBodyLinks(project, errors) {
     try {
       body = readMarkdown(matter.file, project.root).body ?? "";
     } catch (error) {
-      const message = fileErrorMessage(label, error);
-      if (!hasMessage(errors, message)) {
-        errors.push(err("unreadable-file", message, label));
+      const finding = fileErrorFinding(label, error);
+      if (!hasMessage(errors, finding.message)) {
+        errors.push(finding);
       }
       continue;
     }

@@ -12,6 +12,7 @@ import {
   readTextFile
 } from "./files.js";
 import { projectError } from "./exit-codes.js";
+import { err } from "./findings.js";
 
 // Folders that never hold project prose: build output, installed packages
 // (a local story-skills install ships its own examples), and dot-folders.
@@ -92,7 +93,10 @@ export function readMarkdown(filePath, root) {
   } catch (error) {
     // Callers label the file with its project-relative path, so drop the
     // absolute one the parser puts in front.
-    throw projectError(error.message.startsWith(`${filePath} `) ? error.message.slice(filePath.length + 1) : error.message);
+    if (error.message.startsWith(`${filePath} `)) {
+      throw projectError(error.message.slice(filePath.length + 1));
+    }
+    throw error;
   }
 }
 
@@ -106,20 +110,37 @@ export function relativePathError(error, filePath, root) {
   if (reason) {
     return projectError(`${relativePath}: Cannot read: ${reason}`);
   }
-  return projectError(error.message.split(filePath).join(relativePath).split(path.resolve(root, filePath)).join(relativePath));
+  const shorten = (text) => text.split(filePath).join(relativePath).split(path.resolve(root, filePath)).join(relativePath);
+  const relativeError = projectError(shorten(error.message));
+  if (error.frontmatterLine) {
+    const { number, hint } = error.frontmatterLine;
+    relativeError.frontmatterLine = { number, hint: shorten(hint) };
+  }
+  return relativeError;
 }
 
 // Labels a scan error with the file's project-relative path, once: a message
 // that already starts with that path (a read refusal, a non-UTF-8 file) drops
 // it rather than print it twice.
-export function fileErrorMessage(rawLabel, error) {
+export function fileErrorFinding(rawLabel, error) {
   const label = portablePath(rawLabel);
+  let message = error.message;
   for (const prefix of [`${label}: `, `${label} `]) {
-    if (error.message.startsWith(prefix)) {
-      return `${label}: ${error.message.slice(prefix.length)}`;
+    if (message.startsWith(prefix)) {
+      message = message.slice(prefix.length);
+      break;
     }
   }
-  return `${label}: ${error.message}`;
+  const finding = err("unreadable-file", `${label}: ${message}`, label);
+  // Record the span of the line label before a registry adds its own
+  // hint. Keep this position out of the public JSON finding.
+  if (error.frontmatterLine) {
+    const { number, hint } = error.frontmatterLine;
+    const marker = `(line ${number})`;
+    const start = finding.message.lastIndexOf(`${marker}. ${hint}`);
+    Object.defineProperty(finding, "sourceLine", { value: { number, start, end: start + marker.length } });
+  }
+  return finding;
 }
 
 export function safeRead(filePath, root) {

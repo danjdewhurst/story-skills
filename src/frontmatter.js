@@ -308,7 +308,12 @@ function parseYamlBlocks(source, firstLine = 2) {
 
   // Every parse error names the file line and says how to write it instead.
   const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
-    throw projectError(`${problem} (line ${index + firstLine}). ${hint}`);
+    const number = index + firstLine;
+    const error = projectError(`${problem} (line ${number}). ${hint}`);
+    // The bad line and the quoted example in the hint may both contain
+    // "(line N)". Keep the actual position for the editor and CI.
+    error.frontmatterLine = { number, hint };
+    throw error;
   };
 
   // YAML reads a carriage return with no line feed after it as a line break,
