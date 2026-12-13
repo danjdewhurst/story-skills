@@ -296,7 +296,16 @@ function templateSequences(text) {
     if (line.trim().startsWith("#")) {
       return;
     }
-    const commands = storyCommands(gitlab ? line.replace(/^\s*-\s+/, "") : line);
+    // A quoted script item is a YAML string. Decode its escapes and
+    // drop any trailing YAML comment before reading the shell command.
+    let command = line;
+    if (gitlab) {
+      const item = /^\s*-\s+(.+)$/.exec(line);
+      if (item) {
+        command = /^['"]/.test(item[1]) ? Bun.YAML.parse(item[1]) : item[1];
+      }
+    }
+    const commands = storyCommands(command);
     if (commands.length === 0) {
       return;
     }
@@ -572,10 +581,13 @@ describe("maintenance block order", () => {
     const job = ".draft:\n  before_script:\n    - story wordcount . --write\n  script:\n    - story reindex .\n";
     expect(templateProblems(job)).toEqual(["line 3: runs `story wordcount . --write`, `story reindex .`, not `story reindex .`, `story wordcount . --write`"]);
     expect(templateProblems(job.replace("  script:", "next:\n  script:"))).toEqual([]);
+    const quoted = ".draft:\n  script:\n    - 'story wordcount . --write' # counts\n    - \"story reindex .\"\n";
+    expect(templateProblems(quoted)).toEqual(templateProblems(job));
+    expect(templateProblems(".draft:\n  script: |\n    story wordcount . --write\n    story reindex .\n")).toEqual(templateProblems(job));
     const gitlab = fs.readFileSync(path.join(repoRoot, "templates/gitlab/.gitlab-ci.yml"), "utf8");
     const jobs = templateSequences(gitlab).map(({ commands }) => commands);
-    expect(jobs[0]).toEqual(['story check "$STORY_DIR"', 'story report "$STORY_DIR" --actionable']);
-    expect(jobs[1][0]).toStartWith('story build "$STORY_DIR" --format html');
+    expect(jobs[0]).toEqual(['story check --path="$STORY_DIR"', 'story report --path="$STORY_DIR" --actionable']);
+    expect(jobs[1][0]).toStartWith('story build --path="$STORY_DIR" --format html');
   });
 
   test("every maintenance run in docs/, the README, the contributor guides, and the eval answers keeps the block", () => {

@@ -10,20 +10,21 @@ variables:
   before_script:
     # Keep npm away from the manuscript's .npmrc and local packages.
     - story_cli=$(mktemp -d)
-    - (cd "$story_cli" && npm install --global --prefix "$story_cli" --ignore-scripts --no-audit --no-fund "story-skills@$STORY_VERSION")
+    - (cd "$story_cli" && npm install --global --prefix "$story_cli" --cache "$story_cli/.npm-cache" --ignore-scripts --no-audit --no-fund "story-skills@$STORY_VERSION")
     - export PATH="$story_cli/bin:$PATH"
 
 story-checks:
   extends: .story-cli
   stage: test
+  interruptible: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
     # Add --strict to fail on warnings too. For merge request reports,
     # see "GitLab Code Quality" in docs/automation.md.
-    - story check "$STORY_DIR"
-    - story report "$STORY_DIR" --actionable
+    - story check --path="$STORY_DIR"
+    - story report --path="$STORY_DIR" --actionable
 
 # Optional, GitLab 17.10 or later. Pages can make the entire manuscript
 # public. Check Pages access first, then remove the leading dot from
@@ -50,7 +51,7 @@ story-checks:
     # Start with an empty directory. Never add --include-pending here.
     # For optional Note links, see "Reader notes on GitLab" in docs/automation.md.
     - mkdir story-review-site
-    - story build "$STORY_DIR" --format html --stamp "$(date -u +%Y-%m-%d) $CI_COMMIT_SHORT_SHA" --out "$CI_PROJECT_DIR/story-review-site/index.html"
+    - story build --path="$STORY_DIR" --format html --stamp "$(date -u +%Y-%m-%d) $CI_COMMIT_SHORT_SHA" --out "$CI_PROJECT_DIR/story-review-site/index.html"
   # Readers use Pages. Disable direct downloads of the job archive.
   artifacts:
     access: none

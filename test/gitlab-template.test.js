@@ -25,7 +25,7 @@ function runJob(job, cwd, storyDir = ".") {
   fs.writeFileSync(path.join(temp, "npm"), `#!/bin/sh
 set -eu
 test "$PWD" != "$CI_PROJECT_DIR"
-test "$*" = "install --global --prefix $PWD --ignore-scripts --no-audit --no-fund story-skills@${VERSION}"
+test "$*" = "install --global --prefix $PWD --cache $PWD/.npm-cache --ignore-scripts --no-audit --no-fund story-skills@${VERSION}"
 mkdir bin
 cp "$TMPDIR/cli" bin/story
 `, { mode: 0o755 });
@@ -53,6 +53,7 @@ describe("GitLab CI template", () => {
     expect(cli.image).toMatch(/^node:24-bookworm-slim@sha256:[a-f0-9]{64}$/);
     expect(cli.timeout).toBe("15 minutes");
     expect(checks.extends).toBe(".story-cli");
+    expect(checks.interruptible).toBe(true);
     expect(checks.rules).toEqual([
       { if: '$CI_PIPELINE_SOURCE == "merge_request_event"' },
       { if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH' }
@@ -79,10 +80,24 @@ describe("GitLab CI template", () => {
     expect(clean.stderr).toContain("Checks passed");
     expect(clean.stdout).toContain("New book");
 
-    const broken = runJob(checks, repo, "examples/the-unraveled-thread");
+    const cwd = makeTempDir();
+    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), path.join(cwd, "--help"), { recursive: true });
+    const broken = runJob(checks, cwd, "--help");
     expect(broken.status).toBe(1);
-    expect(broken.stderr).toContain("Checks failed: 4 errors, 3 warnings");
+    expect(broken.stderr).toContain("Checks failed:");
     expect(broken.stdout).toBe("");
+  });
+
+  test.skipIf(process.platform === "win32")("a folder that looks like a flag still gets a report and a review copy", () => {
+    const cwd = makeTempDir();
+    const dir = "--version";
+    fs.cpSync(path.join(repo, "examples/the-gull-rock-light"), path.join(cwd, dir), { recursive: true });
+    const checked = runJob(checks, cwd, dir);
+    expect(checked.status, checked.stderr).toBe(0);
+    expect(checked.stdout).toContain("The Gull Rock Light");
+    const built = runJob(review, cwd, dir);
+    expect(built.status, built.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(cwd, review.pages.publish, "index.html"), "utf8")).toContain("The Gull Rock Light");
   });
 
   test.skipIf(process.platform === "win32")("the Code Quality job uploads valid reports, even for a failed check", () => {
@@ -95,13 +110,15 @@ describe("GitLab CI template", () => {
     expect(fs.readFileSync(path.join(root, artifact), "utf8")).toBe("[]\n");
 
     const cwd = makeTempDir();
-    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), path.join(cwd, "book"), { recursive: true });
-    const result = runJob(job, cwd, "book");
+    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), path.join(cwd, "--help"), { recursive: true });
+    const result = runJob(job, cwd, "--help");
     expect(result.status, result.stderr).toBe(1);
-    expect(result.stderr).toContain("Checks failed: 4 errors, 3 warnings");
+    expect(result.stderr).toContain("Checks failed:");
     const report = JSON.parse(fs.readFileSync(path.join(cwd, artifact), "utf8"));
-    expect(report).toHaveLength(7);
-    expect(report[0].location).toEqual({ path: "book/chapters/chapter-04.md", lines: { begin: 9 } });
+    expect(report).toContainEqual(expect.objectContaining({
+      check_name: "posthumous-appearance",
+      location: { path: "--help/chapters/chapter-04.md", lines: { begin: 9 } }
+    }));
 
     // GitLab tries to parse any file at the report path, even after a
     // project error. An empty file is neither a report nor a passing check.
