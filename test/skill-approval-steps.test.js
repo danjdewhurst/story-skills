@@ -350,7 +350,8 @@ test("chapter revisions update draft status without promoting audits or unapprov
   const text = fs.readFileSync(path.join(skillsDir, "revision-continuity", "SKILL.md"), "utf8");
   const edit = steps(text).find((step) => step.text.includes("Edit approved Markdown"))?.text.replace(/\s+/g, " ");
   expect(edit).toContain("change `status: draft` to `status: revised`");
-  expect(edit).toContain("Leave status unchanged for audits");
+  expect(edit).toContain("With approval return edited `final` or `complete` chapters to `revised`");
+  expect(edit).toContain("Leave status unchanged for audits and isolated fixes without status approval");
   expect(edit).toContain("`status: final` only when the author approves");
 });
 

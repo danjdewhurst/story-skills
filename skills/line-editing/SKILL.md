@@ -17,7 +17,7 @@ Propose highest impact first per `references/edit-note-format.md`. Only accepted
 4. `references/read-aloud-guide.md` with `story build . --format narration`. Ask before installing TTS.
 5. Proof HTML and print builds per copyedit checklist. Cite HTML labels.
 
-Summarize changes and exceptions. With consent (including an approved revision plan) set edited chapter frontmatter to `status: revised`. Finish each pass with `story passes . --done <pass>`. Include `--chapter <id>` at start and finish for chapter passes.
+Summarize changes and exceptions. With consent (including an approved revision plan) move edited `draft`, `final` or `complete` chapters to `status: revised`. Report unresolved research first. Finish each pass with `story passes . --done <pass>`. Include `--chapter <id>` at start and finish for chapter passes.
 
 ## CLI Maintenance
 
