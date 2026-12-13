@@ -11,7 +11,7 @@ Require drafted chapters and feedback-triage. Agree range (default all drafted c
 
 From the book folder containing `story.md`, choose the next integer N free under `feedback/`, `git tag --list 'panel-round-*'` and `story snapshot --list --path .`. Keep simulated and human rounds separate.
 
-Check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Inspect `git ls-files -- .` and stop to ask about tracked private files. Check `git ls-files --others --ignored --exclude-standard -- .` for Markdown outside dist/ and .snapshots/, cover and stylesheet. Use a snapshot for ignored manuscript Markdown. Snapshots omit non-Markdown assets. Preserve ignored covers and styles separately with approval or stop.
+For a Git round, check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Inspect `git ls-files -- .` and stop to ask about tracked private files. Check `git ls-files --others --ignored --exclude-standard -- .` for ignored build inputs, including manuscript Markdown, covers and stylesheets. If any are ignored, skip the Git steps below and use the snapshot path.
 
 Ask separately before each commit or tag. If the book folder is clean and matches HEAD, run only the final tag command with approval. For changes, run the chain only with both approvals. Use a POSIX shell or PowerShell 7+. On older PowerShell run each command separately and stop on any nonzero exit code.
 
@@ -19,7 +19,9 @@ Ask separately before each commit or tag. If the book folder is clean and matche
 git add -A -- . && git commit -m "Simulated reader panel round {N}" -- . && git tag panel-round-{N}
 ```
 
-With no git, ignored Markdown, declined tag or declined/failed commit, run `story snapshot panel-round-{N} --path .` or stop. Never reuse a round name. Require approval for any push or tag move or deletion. Build from exactly that text via `story build . --format html --stamp panel-round-{N}`.
+Without Git, with ignored build inputs or after a declined or failed commit or tag, run `story snapshot panel-round-{N} --path .` or stop. Snapshots save Markdown only. For every snapshot, get approval to preserve all referenced covers, stylesheets and other build assets separately under the round name, regardless of Git status. Save them before the build or stop.
+
+Never reuse a round name. Require approval for any push or tag move or deletion. Build from exactly that text via `story build . --format html --stamp panel-round-{N}`.
 
 Use whole-book HTML for labels only. Never give it to personas.
 
