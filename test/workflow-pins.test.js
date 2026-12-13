@@ -116,6 +116,29 @@ describe("story doctor workflow pins", () => {
     expect(lines[0]).toContain(`.gitlab-ci.yml:2 installs story-skills ${older},`);
   });
 
+  test("anchors can open a script block but an example in a comment cannot", () => {
+    const { root } = newRepo();
+    fs.writeFileSync(path.join(root, ".gitlab-ci.yml"), [
+      "variables: # example: |",
+      `  STORY_VERSION: "${older}"`,
+      "job:",
+      "  script: &setup | # write a file",
+      "    cat <<'EOF'",
+      "    variables:",
+      `      STORY_VERSION: "${newer}"`,
+      "    EOF",
+      "  after_script:",
+      "    - &example >-",
+      "      variables:",
+      `        STORY_VERSION: "${newer}"`
+    ].join("\r\n"));
+    writeWorkflow(root, "story.yml", `env: # values: >-\n  STORY_VERSION: ${older}\n`);
+    const lines = pinLines(invoke(root, ["doctor"]).out);
+    expect(lines).toHaveLength(2);
+    expect(lines.join("\n")).toContain(`.gitlab-ci.yml:2 installs story-skills ${older},`);
+    expect(lines.join("\n")).toContain(`.github/workflows/story.yml:2 installs story-skills ${older},`);
+  });
+
   test("a GitHub run block ends before the step's env, and ranges are not exact pins", () => {
     const { root } = newRepo();
     writeWorkflow(root, "review.yml", [

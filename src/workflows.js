@@ -17,7 +17,7 @@ import { VERSION } from "./version.js";
 const ENV_LINE = /^(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*/;
 const GITLAB_CI = ".gitlab-ci.yml";
 const GITLAB_VARIABLES = /^variables\s*:\s*(?:&[^\s#]+\s*)?(?:#.*)?$/;
-const BLOCK_VALUE = /(?:^-[ \t]+|:[ \t]+)[|>][-+0-9]*[ \t]*(?:#.*)?$/;
+const BLOCK_VALUE = /(?:^-[ \t]+|:[ \t]+)(?:&\S+[ \t]+)?[|>][-+0-9]*[ \t]*$/;
 // One exact release, as semver writes it: X.Y.Z with an optional "v", an
 // optional prerelease (-rc.1), and optional build metadata (+build), which
 // does not count when comparing. Numbers have no leading zeros and must be
@@ -230,8 +230,9 @@ function envLines(text, gitlab) {
     const line = content.slice(indent);
     const item = /^-\s+(?=\S)/.exec(line);
     // A script can quote a whole template. A block in "- run: |" ends
-    // at run's indentation, while "- |" ends at the dash.
-    const block = BLOCK_VALUE.exec(line);
+    // at run's indentation, while "- &setup |" ends at the dash. A
+    // comment such as "env: # values: |" cannot open a block.
+    const block = BLOCK_VALUE.exec(line.split(/[ \t]#/, 1)[0]);
     blockIndent = block ? indent : null;
     if (block && item && block.index > 0) {
       blockIndent += item[0].length;
