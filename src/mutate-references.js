@@ -19,6 +19,7 @@ import { projectError, usageError } from "./exit-codes.js";
 import {
   REGISTRY_FILES,
   mapOutsideLinks,
+  idTokenPattern,
   entityConfig,
   REFERENCE_FIELD_KINDS,
   isKebabId,
@@ -273,14 +274,12 @@ export function renameIdTokens(root, file, body, oldId, newId, rename = renameId
 // Replaces whole-token chapter id `oldId` in text, but not the scene ids
 // that start with it.
 export function renameChapterIdText(text, oldId, newId) {
-  return text.replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}(?![\\w-])`, "g"), newId);
+  return text.replace(idTokenPattern(escapeRegExp(oldId)), newId);
 }
 
 // Replaces whole-token `oldId` in text, and the scene ids of a chapter id.
 function renameIdText(text, oldId, newId) {
-  return text
-    .replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}-scene-(\\d+)(?![\\w-])`, "g"), `${newId}-scene-$1`)
-    .replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}(?![\\w-])`, "g"), newId);
+  return text.replace(idTokenPattern(`${escapeRegExp(oldId)}(-scene-\\d+)?`), `${newId}$1`);
 }
 
 // Nested mapping lists whose entries are identified by one reference key.

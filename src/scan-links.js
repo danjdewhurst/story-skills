@@ -6,19 +6,39 @@
 export function mapOutsideLinks(body, transform) {
   let result = "";
   let last = 0;
-  for (const [start, end] of linksAndUrls(body)) {
-    result += transform(body.slice(last, start), last) + body.slice(start, end);
+  for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {
+    const target = definition[3];
+    const end = definition.index + definition[0].length;
+    result += mapOutsideInlineLinks(body.slice(last, end - target.length), transform, last) + target;
     last = end;
   }
-  return result + transform(body.slice(last), last);
+  return result + mapOutsideInlineLinks(body.slice(last), transform, last);
 }
+
+function mapOutsideInlineLinks(body, transform, offset) {
+  let result = "";
+  let last = 0;
+  for (const [start, end] of linksAndUrls(body)) {
+    result += transform(body.slice(last, start), offset + last) + body.slice(start, end);
+    last = end;
+  }
+  return result + transform(body.slice(last), offset + last);
+}
+
+// Match the same whole ids when checking and moving chapters. A letter
+// or combining mark in any script can be part of the surrounding word.
+export function idTokenPattern(source) {
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_-])${source}(?![\\p{L}\\p{M}\\p{N}_-])`, "gu");
+}
+
+const CHAPTER_OR_SCENE = idTokenPattern("chapter-\\d+(-scene-\\d+)?");
 
 // The bare chapter and scene ids that links checks in timelines and arcs.
 // A path or URL may name another book's chapter. An id inside a longer
 // token (pre-chapter-01 or chapter-01-draft) is not a reference either.
 export function visitChapterAndSceneIds(body, visit) {
   mapOutsideLinks(body, (text, offset) => {
-    for (const match of text.matchAll(/(?<![\w-])chapter-\d+(-scene-\d+)?(?![\w-])/g)) {
+    for (const match of text.matchAll(CHAPTER_OR_SCENE)) {
       visit(match[1] ? "scene" : "chapter", match[0], offset + match.index);
     }
     return text;
