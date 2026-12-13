@@ -199,8 +199,10 @@ describe("skills guard commands that delete or freeze prose (#543)", () => {
     const tagged = skillSteps.filter((step) => step.text.match(TAG));
     expect(tagged.map((step) => step.where).some((where) => where.startsWith("feedback-triage/"))).toBe(true);
     for (const step of tagged) {
-      const beforeTag = step.text.slice(0, step.text.search(TAG));
-      expect(beforeTag, step.where).toMatch(/git add -A -- \. && git commit -m "[^"\n]+" -- \. && $/);
+      for (const tag of step.text.matchAll(TAG)) {
+        const beforeTag = step.text.slice(0, tag.index);
+        expect(beforeTag, step.where).toMatch(/git add -A -- \. && git commit -m "[^"\n]+" -- \. && $/);
+      }
     }
   });
 });
@@ -301,7 +303,16 @@ describe("skills and docs commit the book's folder only (#598)", () => {
         const before = section.slice(0, add).replace(/\s+/g, " ");
         expect(before, `${where} adds without checking that .gitignore lists dist/`).toMatch(/`\.gitignore` lists `dist\/`/);
         expect(before, `${where} adds without showing git status first`).toMatch(/`git status --untracked-files=all -- \.`/);
-        expect(before, `${where} must exclude private files before staging`).toMatch(/`\.env`[^\n]{0,120}add (?:it )?to `\.gitignore`|add untracked private files \([^)]*`\.env`[^)]*\) to `\.gitignore`/i);
+        if (path.basename(file) === "SKILL.md") {
+          expect(before, where).toContain("Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit.");
+          expect(before, where).toContain("Ask separately before each commit or tag.");
+          expect(before, where).toContain("If the book folder is clean and matches HEAD, run only the final tag command with approval.");
+          expect(before, where).toContain("For changes, run the chain only with both approvals.");
+          expect(before, where).toContain("On older PowerShell run each command separately and stop on any nonzero exit code.");
+        } else {
+          expect(before, where).toContain("`.env`");
+          expect(before, where).toContain("unless the user says to commit one, add it to `.gitignore` first.");
+        }
         checked.push(where.split("/")[1]);
       }
     }
@@ -319,6 +330,7 @@ test("manuscript imports require a reply from the writer for the full scope befo
   expect(proposal).toContain("Stay read-only until the writer replies in this conversation approving both batch and project-wide maintenance.");
   expect(proposal).toContain("Partial approval is insufficient.");
   expect(text.indexOf("story reindex .")).toBeGreaterThan(apply);
+  expect(text.slice(apply)).toContain("Report before/after `data.coverage`");
 });
 
 // reader-panel saves the text its labels come from as panel-round-{N}, a tag

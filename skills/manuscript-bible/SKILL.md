@@ -27,7 +27,7 @@ story wordcount . --write
 story check . --json
 ```
 
-Compare `data.coverage`. Report questions and errors by chapter. Never suppress findings.
+Report before/after `data.coverage`, questions and errors by chapter. Never suppress findings.
 
 ## Shared Conventions
 

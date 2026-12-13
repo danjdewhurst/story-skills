@@ -5,7 +5,7 @@ description: This skill should be used when the user asks to "write a branching 
 
 # Interactive Fiction
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Use story-init only for new books, adaptation for linear conversions. Read `story.md` (language, POV, tense, form, status, ifid), chapter index and all chapter choices. See [example](../../examples/the-gull-rock-light/). Agree every branch, choice and ending with user.
 

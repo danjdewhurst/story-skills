@@ -48,7 +48,7 @@ Report every result and `permission-pending-left-out` warning. Builds and export
 
 ## Metadata and matter
 
-Apply `references/metadata-checklist.md` to `story.md`. Include ISBN, publisher, publication-date, language, description, keywords, copyright, cover-alt, ai-disclosure and authors (anthology editor with chapter authors). Use BISAC only in `subjects`, Thema in launch plan. Explain local agencies and retailer ISBN trade-offs. Keep author, copyright owner, publisher and imprint distinct. Never invent a publisher, even for self-publication. Mark each missing copyright-page line `[TODO: author to supply]`. Set supplied `isbn` per edition and format before each build. Keep all in rights inventory and copyright page.
+Apply `references/metadata-checklist.md` to `story.md`. Include ISBN, publisher, publication-date, language, description, keywords, copyright, cover-alt, ai-disclosure and authors (anthology editor with chapter authors). Use BISAC only in `subjects`, Thema in launch plan. Explain local agencies and retailer ISBN trade-offs. Keep author, copyright owner, publisher and imprint distinct. Never invent a publisher, even for self-publication. Omit inapplicable lines, such as a paperback ISBN for an ebook-only release. Mark missing details on applicable copyright lines `[TODO: author to supply]`. Set supplied `isbn` per edition and format before each build. Keep all in rights inventory and copyright page.
 
 The retailer description has one draft, in `submission/blurb.md`, and the `submission` skill owns it. Use that skill for creation and changes. Sync description, check opening two lines and sheet character count. Keep only series copy (if applicable) and enhanced content in `publishing/retailer-copy.md` per `../submission/references/blurb.md`.
 
@@ -56,9 +56,9 @@ Follow `references/copyright-page.md` for custom credits and permissions beyond 
 
 ## Production
 
-Agree `build-style` for EPUB/HTML/print (classic default, modern or elegant). In `story.md` use a single list item under `build-style:`, e.g. `- preset: elegant`. Only use chosen fonts, which readers may override. Validate before builds. DOCX and Shunn ignore style. Rebuild disposable `dist/` artifacts after edits.
+Agree `build-style` for EPUB/HTML/print (classic default, modern or elegant). In `story.md` use a list, usually one item, under `build-style:`, e.g. `- preset: elegant`. Only use chosen fonts, which readers may override. Validate before builds. DOCX and Shunn ignore style. Rebuild disposable `dist/` artifacts after edits.
 
-- `story build . --format epub`. Check metadata, landmarks, cover and accessibility. Run installed EPUBCheck (`java -jar epubcheck.jar <file>.epub`) and Ace (`ace <file>.epub`), fix errors and request app and retailer previews.
+- `story build . --format epub`. Check metadata, landmarks, cover and accessibility. Use the actual build path with installed EPUBCheck and Ace, e.g. `java -jar epubcheck.jar dist/book.epub` and `ace dist/book.epub`. Fix errors and request app and retailer previews.
 - Use `references/print-interior.md` for trim and engine limits. Run `story build . --format print --trim 6x9`, then add `--pdf` with installed engine (optional `--pdf-engine`, exit 4 if absent). If output reports `(chrome)`, warn about missing recto blanks and contents page numbers. Use another engine for upload. Check printer specs, recalculate spine and wrap via printer template from actual page count after every revision. Request physical proof.
 
 ## Launch and rights

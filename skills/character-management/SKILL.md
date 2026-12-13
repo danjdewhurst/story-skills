@@ -16,7 +16,7 @@ If `story.md` is missing, stop and offer story-init. Read `story.md` (genre, the
 
 ## Changes over time
 
-Preserve opening values. Add ordered scalar changes from the first applicable chapter, even planned chapters without files:
+Preserve opening values. Record only established changes at the supplied level of detail. Use exact chapter ids, including leading zeros. Add ordered scalar changes from the first applicable chapter, even planned chapters without files:
 
 ```yaml
 progressions:
@@ -36,7 +36,7 @@ Before drafting or revising use `story knowledge {id} --at chapter-NN` for effec
 
 Check `story names '{New Name}'` and `story mentions character {id}`. Preview `story rename character {id} '{New Name}' --prose --dry-run`. Show replacements. Resolve shared full/given names including cut characters. Apply without dry run only on approval. Omit prose flag to leave chapter text unchanged.
 
-Check automatic id, file, link, full/given name and possessive changes. Review skipped ambiguous words and `prose-name-shared` manually. Preserve reference labels (`[Ruth][Ines]`). Check aliases, nicknames, outlines and hand-written family trees manually for true matches. Preserve initials, labels, URLs, comments, code and link targets.
+Check automatic id, file, link, full/given name and possessive changes. Review skipped ambiguous words and `prose-name-shared` manually. Preserve reference labels (`[Ruth][Ines]`). Check aliases, nicknames, outlines and hand-written family trees. Manually update every confirmed match within the approved scope. Preserve initials, labels, URLs, comments, code and link targets.
 
 ## Death and revival
 

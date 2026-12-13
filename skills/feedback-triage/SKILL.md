@@ -11,15 +11,15 @@ Require `story.md` and drafted chapters. Agree range and expected readers (typic
 
 From the book folder containing `story.md`, choose the next integer N free under `feedback/`, `git tag --list 'feedback-round-*'` and `story snapshot --list --path .`. Keep simulated and human rounds separate.
 
-Check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Add untracked private files (`.env`, keys, scans) to `.gitignore` before staging unless the user explicitly approves each file. Inspect `git ls-files -- .` and stop to ask about tracked private files. Check `git ls-files --others --ignored --exclude-standard -- .` for Markdown outside dist/ and .snapshots/, cover and stylesheet. Use a snapshot for ignored manuscript Markdown. Snapshots omit non-Markdown assets. Preserve untracked covers and styles separately with approval or stop.
+Check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Inspect `git ls-files -- .` and stop to ask about tracked private files. Check `git ls-files --others --ignored --exclude-standard -- .` for Markdown outside dist/ and .snapshots/, cover and stylesheet. Use a snapshot for ignored manuscript Markdown. Snapshots omit non-Markdown assets. Preserve ignored covers and styles separately with approval or stop.
 
-Get approval for commit and tag separately. Skip add and commit when clean. Tag only matching committed text:
+Ask separately before each commit or tag. If the book folder is clean and matches HEAD, run only the final tag command with approval. For changes, run the chain only with both approvals. Use a POSIX shell or PowerShell 7+. On older PowerShell run each command separately and stop on any nonzero exit code.
 
 ```shell
 git add -A -- . && git commit -m "Feedback round {N}" -- . && git tag feedback-round-{N}
 ```
 
-With no git, ignored Markdown or declined/failed commit, run `story snapshot feedback-round-{N} --path .` or stop. Never reuse a round name. Require approval for any push or tag move or deletion. Build from exactly that text via `story build . --format html --stamp feedback-round-{N}`.
+With no git, ignored Markdown, declined tag or declined/failed commit, run `story snapshot feedback-round-{N} --path .` or stop. Never reuse a round name. Require approval for any push or tag move or deletion. Build from exactly that text via `story build . --format html --stamp feedback-round-{N}`.
 
 Rebuild between rounds. Ask readers to cite build stamp, paragraph label and first words. Labels identify positions in one build and change with edits or moves. Create one `feedback/round-{N}/{reader-kebab}.md` per expected reader from `references/feedback-template.md`, frontmatter filled and body empty.
 

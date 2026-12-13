@@ -5,7 +5,7 @@ description: This skill should be used when the user asks about "pantsing", "dis
 
 # Discovery Drafting
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Start with `story.md` and one character. Build arcs after prose.
 

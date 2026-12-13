@@ -5,7 +5,7 @@ description: This skill should be used when the user asks to "brainstorm a story
 
 # Premise Workshop
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 The author chooses. Preserve their original spark and reasons for rejecting recommendations. Before a project exists, save only on request in `premise-notes.md` outside the future folder.
 

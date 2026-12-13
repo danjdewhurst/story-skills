@@ -5,7 +5,7 @@ description: This skill should be used when the user asks to "line edit", "edit 
 
 # Line Editing
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Work on drafted chapters once structure settles. Author voice governs. Keep intentional quirks and ask when unsure. No event, knowledge or fact changes. Stop and refer those to revision-continuity. Optional blue-pencil complements generic prose checks.
 
