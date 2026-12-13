@@ -381,7 +381,7 @@ For a local build, replace `$CI_PROJECT_URL` with the project's web address. Try
 
 The link [prefills a GitLab issue](https://docs.gitlab.com/user/project/issues/create_issues/#using-a-url-with-prefilled-values). The title starts with the paragraph label. The description contains the label, the stamp if present and the first six words, in place of any default issue template. Readers add their comments and submit the issue themselves.
 
-After a revision, a label can refer to a different paragraph. In your local copy of the book, use the short commit from the build stamp and the label from the note, for example `story compare . --ref a1b2c3d4 --anchor ch03-p12`. The [comparison](cli-reference.md#compare) tells you where the paragraph moved or whether it disappeared.
+After a revision, a label can refer to a different paragraph. Group notes by build stamp, even within a single round. For each group, use the short commit from its stamp and the label from the note, for example `story compare . --ref a1b2c3d4 --anchor ch03-p12`. The [comparison](cli-reference.md#compare) tells you where the paragraph moved or whether it disappeared.
 
 ## The GitHub Actions templates
 
@@ -631,7 +631,9 @@ Warning: ./matter/epigraph.md has permission pending. Story Skills releases afte
 
 ### Review rounds and changing labels
 
-A paragraph label is the paragraph's position in its chapter, so it changes when you add or remove paragraphs earlier in that chapter. Because this workflow republishes on every push, a note made last week may point at a paragraph that has since moved. Readers therefore quote the build stamp printed at the top of the copy and the paragraph's first few words along with the label; the issue form asks for both. Tag the commit when you send readers the link for a round, for example `beta-round-1`. To find where an old label's paragraph is now, run `story compare . --ref beta-round-1 --anchor ch03-p12` (repeat `--anchor` for several notes): it prints the paragraph's current label, whether its text changed, or its first few words when it is gone. A build stamp names a commit, so `--ref` can also take the short commit from the stamp. See [Import, export, and builds](manuscripts.md#html-review-copy) for how labels are numbered.
+A paragraph label gives the paragraph's position in its chapter. Add or remove an earlier paragraph and the label changes. Ask readers to quote the build stamp at the top of the copy, the label and the paragraph's first few words. The issue form asks for all three.
+
+A push can replace the Pages copy during a round. Run `story compare` once per build stamp, with the commit from that stamp as `--ref`. Repeat `--anchor` for several notes from the same build. If you tagged the commit as `beta-round-1`, you can use `story compare . --ref beta-round-1 --anchor ch03-p12` for notes from that commit only. The output shows the paragraph's current label, whether its text changed, or its first few words if it disappeared. See [Import, export, and builds](manuscripts.md#html-review-copy) for how labels are numbered.
 
 ### Story bible on GitHub Pages
 
