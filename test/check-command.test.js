@@ -113,20 +113,26 @@ describe("story check", () => {
   test("a broken timeline has one diagnostic and one repair hint across validate and links", () => {
     const root = sweepProject();
     const file = "plot/timeline.md";
-    fs.writeFileSync(path.join(root, file), "---\r\ntype: timeline\r\ntitle: &map (line 2). Paris\r\n---\r\n");
+    const timeline = "---\r\ntype: timeline\r\ntitle: &map (line 2). Paris\r\nstory: sweep\r\n---\r\nA ship arrives.\r\n";
+    fs.writeFileSync(path.join(root, file), timeline);
     const { code, envelope } = invokeJson(root, ["check", "--json"]);
     expect(code).toBe(1);
     expect(envelope.data.checks.validate.errors).toBe(1);
     expect(envelope.data.checks.links.errors).toBe(1);
     expect(envelope.data.errors).toBe(1);
     expect(envelope.diagnostics).toEqual([
-      expect.objectContaining({ code: "unreadable-file", check: "validate", file, message: expect.stringContaining("run story reindex") })
+      expect.objectContaining({ code: "unreadable-file", check: "validate", file, message: expect.stringContaining("repair the timeline by hand") })
     ]);
+    expect(envelope.diagnostics[0].message).not.toContain("reindex");
     const gitlab = invoke(root, ["check", "--format", "gitlab"]);
     expect(findingLines(gitlab.err)).toHaveLength(1);
     expect(JSON.parse(gitlab.out)).toEqual([
       expect.objectContaining({ location: { path: file, lines: { begin: 3 } } })
     ]);
+    expect(invoke(root, ["reindex"]).code).toBe(0);
+    expect(fs.readFileSync(path.join(root, file), "utf8")).toBe(timeline);
+    fs.writeFileSync(path.join(root, file), timeline.replace("&map (line 2). Paris", '"&map (line 2). Paris"'));
+    expect(invoke(root, ["check"]).code).toBe(0);
   });
 
   test("lists a file that fails to parse once, under validate", () => {

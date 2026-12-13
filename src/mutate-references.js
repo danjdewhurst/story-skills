@@ -23,7 +23,7 @@ import {
   REFERENCE_FIELD_KINDS,
   isKebabId,
   LINK_DEFINITION_PATTERN,
-  REGISTRY_HINT,
+  registryHint,
   markdownFiles,
   MAX_SCAN_FILE_BYTES,
   MAX_SCAN_FILES,
@@ -409,7 +409,8 @@ export function planReferenceRewrites(root, context, overrides, transform, trans
     }
     const match = FRONTMATTER_PATTERN.exec(text);
     if (!match && sourceFile) {
-      throw projectError(`${projectPath(root, file)} is missing YAML frontmatter${registryHint(root, file)}; nothing was changed`);
+      const label = projectPath(root, file);
+      throw projectError(`${label} is missing YAML frontmatter${registryHint(label)}; nothing was changed`);
     }
     let header = "";
     let body = text;
@@ -425,7 +426,8 @@ export function planReferenceRewrites(root, context, overrides, transform, trans
           // A note outside the project model may use YAML the CLI does not
           // parse; only its body links are rewritten.
           if (sourceFile) {
-            throw projectError(`${projectPath(root, file)}: ${error.message}${registryHint(root, file)}; nothing was changed`);
+            const label = projectPath(root, file);
+            throw projectError(`${label}: ${error.message}${registryHint(label)}; nothing was changed`);
           }
         }
         if (data !== null) {
@@ -460,11 +462,6 @@ const FRONTMATTER_FILES = new Set([
 ]);
 
 export { REFERENCE_FIELD_KINDS, REGISTRY_FILES };
-
-// Registries are generated, so a damaged one is rebuilt rather than fixed.
-function registryHint(root, file) {
-  return REGISTRY_FILES.has(projectPath(root, file)) ? REGISTRY_HINT : "";
-}
 
 function isProjectSourceFile(root, file) {
   const relativePath = projectPath(root, file);

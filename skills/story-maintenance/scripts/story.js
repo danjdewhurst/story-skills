@@ -15014,7 +15014,12 @@ var REGISTRY_FILES = new Set([
   `${MATTER_DIR}/_index.md`,
   `${RESEARCH_DIR}/_index.md`
 ]);
-var REGISTRY_HINT = " (it is a registry: run story reindex to rebuild it)";
+function registryHint(label) {
+  if (label === "plot/timeline.md") {
+    return " (repair the timeline by hand and keep its events)";
+  }
+  return REGISTRY_FILES.has(label) ? " (it is a registry: run story reindex to rebuild it)" : "";
+}
 var ENTITY_SCAN_DIRS = [
   "characters",
   "chapters",
@@ -15230,8 +15235,7 @@ function fileErrorFinding(rawLabel, error) {
       break;
     }
   }
-  const repair = REGISTRY_FILES.has(label) ? REGISTRY_HINT : "";
-  const finding = err("unreadable-file", `${label}: ${message}${repair}`, label);
+  const finding = err("unreadable-file", `${label}: ${message}${registryHint(label)}`, label);
   if (error.frontmatterLine) {
     const { number, hint } = error.frontmatterLine;
     const marker = `(line ${number})`;
@@ -29666,7 +29670,8 @@ function planReferenceRewrites(root, context, overrides, transform, transformBod
     }
     const match = FRONTMATTER_PATTERN.exec(text);
     if (!match && sourceFile) {
-      throw projectError(`${projectPath(root, file)} is missing YAML frontmatter${registryHint(root, file)}; nothing was changed`);
+      const label = projectPath(root, file);
+      throw projectError(`${label} is missing YAML frontmatter${registryHint(label)}; nothing was changed`);
     }
     let header = "";
     let body = text;
@@ -29679,7 +29684,8 @@ function planReferenceRewrites(root, context, overrides, transform, transformBod
           data = parseFrontmatter(text, file).data;
         } catch (error) {
           if (sourceFile) {
-            throw projectError(`${projectPath(root, file)}: ${error.message}${registryHint(root, file)}; nothing was changed`);
+            const label = projectPath(root, file);
+            throw projectError(`${label}: ${error.message}${registryHint(label)}; nothing was changed`);
           }
         }
         if (data !== null) {
@@ -29705,9 +29711,6 @@ var FRONTMATTER_FILES = new Set([
   "continuity/state.md",
   "continuity/exemptions.md"
 ]);
-function registryHint(root, file) {
-  return REGISTRY_FILES.has(projectPath(root, file)) ? REGISTRY_HINT : "";
-}
 function isProjectSourceFile(root, file) {
   const relativePath = projectPath(root, file);
   return SOURCE_ROOT_FILES.has(relativePath) || FRONTMATTER_FILES.has(relativePath) || REGISTRY_FILES.has(relativePath) || ENTITY_SCAN_DIRS.includes(path29.posix.dirname(relativePath));
