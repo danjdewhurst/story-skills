@@ -21,7 +21,6 @@ Primary paths:
 - `schemas/story.schema.json` - JSON schema for story project frontmatter; `test:examples` validates every example against it, so update both together. Its date and language-tag patterns are generated: run `bun run build:schema-patterns` after changing how validate reads them
 - `templates/github/` - files users copy into a story repository: GitHub Actions workflows for checks (`story-checks.yml`), scheduled chapter drafting (`draft-next-chapter.yml`), and an HTML review copy on GitHub Pages (`review-copy.yml`), plus the `ISSUE_TEMPLATE/manuscript-note.yml` reader-note form.
 - `templates/gitlab/.gitlab-ci.yml` - GitLab checks and an opt-in Pages review copy. The release script and `check:metadata` use `STORY_VERSION_FILES` in `scripts/doc-versions.js` to keep the GitHub and GitLab templates at the package version.
-- `templates/gitlab/` - GitLab CI checks and an opt-in Pages review copy. The release script and `check:metadata` also keep this template’s `STORY_VERSION` at the package version
 - `.codex-plugin/`, `.claude-plugin/`, `.agents/` - plugin and marketplace metadata
 - `plugins/story-skills` - symlink to the repo root. Codex marketplace entries must point at a child plugin directory, so keep it a symlink rather than a copy.
 
