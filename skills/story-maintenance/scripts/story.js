@@ -21977,23 +21977,49 @@ var SPECIFIC = /[-\d/.\\]/;
 var NUMBER = /^\d+$/;
 var LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
 var COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
-function findingRange(text, finding) {
-  const lines = textLines(text);
+function findingLocator(textOf) {
+  const documents = new Map;
+  return (file, finding) => {
+    if (!documents.has(file)) {
+      const text = textOf(file);
+      documents.set(file, text === null ? null : { lines: textLines(text) });
+    }
+    const document = documents.get(file);
+    return document === null ? null : findingRange(document, finding);
+  };
+}
+function findingRange(document, finding) {
+  const { lines } = document;
   const message = findingMessage(finding);
   const line = LINE_NUMBERS.exec(message);
   if (line !== null) {
     return lineRange(lines, Number(line[1]) - 1);
   }
-  const end = frontmatterEnd(lines);
-  const frontmatter = [...lines.keys()].filter((index) => index > 0 && index < end);
-  const body = [...lines.keys()].filter((index) => index === 0 || index >= end);
+  if (!document.frontmatter) {
+    const end = frontmatterEnd(lines);
+    const indexes = [...lines.keys()];
+    document.frontmatter = indexes.filter((index) => index > 0 && index < end);
+    document.body = indexes.filter((index) => index === 0 || index >= end);
+    document.lists = new Map;
+  }
+  const { frontmatter, body, lists } = document;
   const tokens = [...message.slice(0, MAX_MESSAGE_LENGTH).replace(COMMAND_HINT, " ").matchAll(MESSAGE_TOKEN)].map(([word]) => trimEnd(word));
   for (const [index, token] of tokens.entries()) {
     const fieldPath = FIELD_PATH.exec(token);
     if (fieldPath !== null) {
-      const item = listItem2(lines, frontmatter, fieldPath[1], Number(fieldPath[2]));
-      if (item !== null) {
-        return tokens.slice(index + 1).map((later) => findIn(lines, item, later)).find((found) => found !== null) ?? lineRange(lines, item[0]);
+      const [, key, number] = fieldPath;
+      if (!lists.has(key)) {
+        lists.set(key, listItems(lines, frontmatter, key));
+      }
+      const item = lists.get(key)[Number(number)];
+      if (item !== undefined) {
+        for (const later of tokens.slice(index + 1)) {
+          const found = findIn(lines, item, later);
+          if (found !== null) {
+            return found;
+          }
+        }
+        return lineRange(lines, item[0]);
       }
     } else {
       const found = findIn(lines, frontmatter, token) ?? (isSpecific(token) ? findIn(lines, body, token) : null);
@@ -22041,10 +22067,10 @@ function findIn(lines, indexes, token) {
   }
   return null;
 }
-function listItem2(lines, frontmatter, key, item) {
+function listItems(lines, frontmatter, key) {
   const keyIndex = frontmatter.find((index) => !/^\s/.test(lines[index]) && lineKey(lines[index]) === key);
   if (keyIndex === undefined) {
-    return null;
+    return [];
   }
   const items = [];
   let indent = null;
@@ -22060,7 +22086,7 @@ function listItem2(lines, frontmatter, key, item) {
       items[items.length - 1].push(index);
     }
   }
-  return items[item] ?? null;
+  return items;
 }
 
 // src/check-formats.js
@@ -22093,17 +22119,13 @@ function realPath(filePath) {
   }
 }
 function locate(projectRoot, workspace, findings) {
-  const texts = new Map;
-  const textOf = (file) => {
-    if (!texts.has(file)) {
-      let text = null;
-      try {
-        text = readTextFile(file);
-      } catch {}
-      texts.set(file, text);
+  const rangeOf = findingLocator((file) => {
+    try {
+      return readTextFile(file);
+    } catch {
+      return null;
     }
-    return texts.get(file);
-  };
+  });
   return findings.map(({ level, finding }) => {
     if (typeof finding.file !== "string" || finding.file === "") {
       return { level, finding, file: null, line: null, endLine: null };
@@ -22114,11 +22136,10 @@ function locate(projectRoot, workspace, findings) {
       return { level, finding, file: null, line: null, endLine: null };
     }
     const file = portablePath(relative);
-    const text = textOf(absolute);
-    if (text === null) {
+    const range = rangeOf(absolute, finding);
+    if (range === null) {
       return { level, finding, file, line: null, endLine: null };
     }
-    const range = findingRange(text, finding);
     return { level, finding, file, line: range.start.line + 1, endLine: range.end.line + 1 };
   });
 }
@@ -23741,7 +23762,7 @@ function parseCliConfig(data) {
 }
 function parseDefaults(raw, errors) {
   const defaults = {};
-  for (const [index, item] of listItems(raw, "cli-defaults", errors)) {
+  for (const [index, item] of listItems2(raw, "cli-defaults", errors)) {
     const label = `story.md cli-defaults[${index}]`;
     if (typeof item.command !== "string" || item.command.trim() === "") {
       errors.push(`${label} must name a command`);
@@ -23834,7 +23855,7 @@ function parseSeverity(raw, errors, checks) {
     guesses += 1;
     return suggestion(code, candidates.filter((candidate) => candidate.length <= MAX_GUESSED_CODE));
   };
-  for (const [index, item] of listItems(raw, "severity", errors)) {
+  for (const [index, item] of listItems2(raw, "severity", errors)) {
     const label = `story.md severity[${index}]`;
     const extra = Object.keys(item).filter((key) => key !== "warning" && key !== "level");
     if (extra.length > 0) {
@@ -23883,7 +23904,7 @@ function parseSeverity(raw, errors, checks) {
   }
   return severity;
 }
-function listItems(raw, field, errors) {
+function listItems2(raw, field, errors) {
   if (raw === undefined) {
     return [];
   }
@@ -37271,16 +37292,20 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
   }
   function checkProject(root) {
     const found = new Map;
+    const rangeOf = findingLocator(textOf);
     const add = (file, diagnostic) => {
       const uri = uriFor(file);
-      found.set(uri, [...found.get(uri) ?? [], diagnostic]);
+      if (!found.has(uri)) {
+        found.set(uri, []);
+      }
+      found.get(uri).push(diagnostic);
     };
     try {
       const result = underOpenDocuments(() => checkWithUnsaved(root));
       for (const [severity, findings] of [[SEVERITY.error, result.errors], [SEVERITY.warning, result.warnings]]) {
         for (const finding of findings) {
           const file = path43.join(root, finding.file ?? "story.md");
-          add(file, { range: findingRange(textOf(file), finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) });
+          add(file, { range: rangeOf(file, finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) });
         }
       }
     } catch (error) {
