@@ -2,15 +2,27 @@
 // URLs, and the file targets of inline and reference-style links.
 
 // Applies `transform` to the parts of `body` outside link destinations and
-// URLs, leaving those untouched.
+// URLs, leaving those untouched. The second argument is the offset in body.
 export function mapOutsideLinks(body, transform) {
   let result = "";
   let last = 0;
   for (const [start, end] of linksAndUrls(body)) {
-    result += transform(body.slice(last, start)) + body.slice(start, end);
+    result += transform(body.slice(last, start), last) + body.slice(start, end);
     last = end;
   }
-  return result + transform(body.slice(last));
+  return result + transform(body.slice(last), last);
+}
+
+// The bare chapter and scene ids that links checks in timelines and arcs.
+// A path or URL may name another book's chapter. An id inside a longer
+// token (pre-chapter-01 or chapter-01-draft) is not a reference either.
+export function visitChapterAndSceneIds(body, visit) {
+  mapOutsideLinks(body, (text, offset) => {
+    for (const match of text.matchAll(/(?<![\w-])chapter-\d+(-scene-\d+)?(?![\w-])/g)) {
+      visit(match[1] ? "scene" : "chapter", match[0], offset + match.index);
+    }
+    return text;
+  });
 }
 
 // Where a link, autolink, or bare URL can start: a `]`, a `<`, or a letter

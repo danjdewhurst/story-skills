@@ -27,6 +27,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - If a finding lists several lines, the editor and CI reports now point to the first one.
   - A filename or field value that contains `(line 12)` no longer sends the report to line 12.
+  - Missing references in a list of relationships now point to the named character. A long cast or timeline is searched once per check.
   - `story check` reports an unreadable timeline once, with the command to rebuild it.
   - Reports on chapters with many broken footnotes or images and on long continuity lists are faster. Each check locates the findings in one read of the file.
 - `story doctor` now ignores version ranges and pins inside multiline CI scripts when it checks for outdated workflow versions.

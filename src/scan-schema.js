@@ -179,6 +179,41 @@ export const MULTI_KIND_REFERENCE_FIELDS = {
   owner: ["character", "faction"]
 };
 
+// Frontmatter keys whose values are entity ids, mapped to the entity kinds
+// each key may point at. rename and remove touch only these keys (and only
+// when the key can point at the kind being changed) plus markdown link targets
+// that resolve to the entity's file, never prose or unrelated fields such as
+// status or tense that may happen to equal an id.
+export const REFERENCE_FIELD_KINDS = {
+  arc: ["arc"],
+  arcs: ["arc"],
+  "arcs-advanced": ["arc"],
+  artifact: ["artifact"],
+  chapter: ["chapter"],
+  character: ["character"],
+  characters: ["character"],
+  "controlled-by": MULTI_KIND_REFERENCE_FIELDS["controlled-by"],
+  "died-in": ["chapter"],
+  "revived-in": ["chapter"],
+  introduced: ["chapter"],
+  "learned-in": ["chapter"],
+  "used-in": ["chapter"],
+  location: ["location"],
+  locations: ["location"],
+  members: ["character"],
+  mentions: MULTI_KIND_REFERENCE_FIELDS.mentions,
+  "notable-characters": ["character"],
+  owner: MULTI_KIND_REFERENCE_FIELDS.owner,
+  payoff: ["chapter"],
+  planted: ["chapter"],
+  pov: ["character"],
+  resolved: ["chapter"],
+  since: ["chapter"],
+  // A scene's state-changes `target` names the artifact the prop custody
+  // check follows.
+  target: ["artifact"]
+};
+
 export const KIND_ALIASES = {
   character: 'character',
   characters: 'character',
