@@ -70,9 +70,9 @@ export function openingWords(text, count = 6) {
 // GitLab's new issue and work item pages take a title and a Markdown
 // description. Match the route so self-managed GitLab works too. Other
 // forms, including GitHub's, take separate fields for each value.
-function noteFields(base, label, stamp, quote) {
+function noteFields(gitlab, label, stamp, quote) {
   const title = `[${label}] `;
-  if (/\/-\/(?:issues|work_items)\/new\/?$/.test(base.split("?", 1)[0])) {
+  if (gitlab) {
     const where = [label, stamp].filter(Boolean).map(codeSpan).join(" · ");
     return [["issue[title]", title], ["issue[description]", `${where}\n\n> ${codeSpan(quote)}\n\n`]];
   }
@@ -84,14 +84,18 @@ function noteFields(base, label, stamp, quote) {
   return fields;
 }
 
-function noteHref(noteUrl, label, stamp, text) {
+function noteLinks(noteUrl, stamp) {
   // The prefill belongs in the query string, before any #fragment.
   const hash = noteUrl.indexOf("#");
   const base = hash === -1 ? noteUrl : noteUrl.slice(0, hash);
   const fragment = hash === -1 ? "" : noteUrl.slice(hash);
-  const fields = noteFields(base, label, stamp, openingWords(text));
-  const query = fields.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&");
-  return `${base}${base.includes("?") ? "&" : "?"}${query}${fragment}`;
+  const gitlab = /\/-\/(?:issues|work_items)\/new\/?$/.test(base.split("?", 1)[0]);
+  const prefix = base + (base.includes("?") ? "&" : "?");
+  return (label, text) => {
+    const fields = noteFields(gitlab, label, stamp, openingWords(text));
+    const query = fields.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&");
+    return `${prefix}${query}${fragment}`;
+  };
 }
 
 // Whether a build's stylesheet indents the first line of a paragraph
@@ -114,6 +118,7 @@ export function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STY
   const labels = book.labels;
   const label = (key, values) => fillLabel(labels, key, values);
   const contents = label("contents");
+  const noteHref = noteUrl === "" ? null : noteLinks(noteUrl, stamp);
   const type = typesetting(book.language, book.writingMode);
   const rtl = type.rtl;
   const fonts = styleFonts(style, type);
@@ -136,9 +141,9 @@ export function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STY
         continue;
       }
       const { label: anchor, paragraph } = entry;
-      const note = noteUrl === ""
+      const note = noteHref === null
         ? ""
-        : `<a class="note-link" href="${escapeHtml(noteHref(noteUrl, anchor, stamp, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener">${escapeHtml(label("note"))}</a>`;
+        : `<a class="note-link" href="${escapeHtml(noteHref(anchor, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener noreferrer">${escapeHtml(label("note"))}</a>`;
       body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
     }
     const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
