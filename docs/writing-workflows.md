@@ -704,7 +704,7 @@ state-changes: []
 
 The scaffold's body has only `## Purpose` and `## Continuity Notes`; the skill adds a `## Sequel` section with the reaction, dilemma, and decision beats.
 
-For flashbacks, the skill sets `flashback-to:` (a single free-text note that excludes the scene from distance checks while route and clock checks still apply) and moves characters who appear only in the flashback to `mentions`, so `story continuity` does not flag a dead character as present.
+For flashbacks, the skill sets `flashback-to:` (a single free-text note that excludes the scene from distance checks while route and clock checks still apply) and records each flashback appearance in that scene’s `mentions`. A character who also appears in person belongs in `characters` for the scene where that happens.
 
 Every goal-driven scene records its `outcome`: does the POV character get what they want? The [try/fail reference](../skills/scene-craft/references/try-fail.md) explains the four values:
 
