@@ -25,7 +25,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
-- `feedback-triage` now groups Pages notes by build stamp so a new push during a round cannot silently move feedback to another paragraph.
+- `feedback-triage` now groups Pages notes by build stamp and checks proposed matches against the reader's note and the original passage.
 - **Note** links in HTML review copies now omit the review site's address from the browser's referrer header.
 - Artifact renames and removals preserve custom `target` fields outside scene state changes. Editor suggestions follow the same rule.
   - On disks that ignore letter case, `Scenes` and `scenes` identify the same folder. On other disks, edits leave a separate `Scenes` folder alone.

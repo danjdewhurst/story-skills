@@ -45,7 +45,7 @@ For local copies use the saved tag or snapshot (`panel-round-{N}` for simulated 
 story compare . --ref feedback-round-{N} --anchor 'ch03-p12' --anchor 'ch07-p4'
 ```
 
-For snapshots use `--snapshot feedback-round-{N}` in place of `--ref`. Verify edited matches, search quoted words for missing ones and check stamp and spelling for nonexistent labels. In **Where**, keep the original label and build stamp in brackets after the current label, even if unchanged. Mark ambiguity explicitly. Check every problem against bible (verified, contradicts with file, outside scope).
+For snapshots use `--snapshot feedback-round-{N}` in place of `--ref`. Check each proposed match against the reader's note and original paragraph. Even unchanged text can repeat, and similar text can belong to a different scene. Search quoted words for missing matches and check stamp and spelling for nonexistent labels. If you cannot confirm the passage, mark the note ambiguous and ask before you assign a location. In **Where**, keep the original label and build stamp in brackets after the current label, even if unchanged. Check every problem against bible (verified, contradicts with file, outside scope).
 
 ## 3. Synthesize only a closed round
 
