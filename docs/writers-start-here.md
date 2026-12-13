@@ -42,7 +42,7 @@ You don't need all 25. This set covers starting a book, drafting it, and keeping
 
 The other skills cover line editing, voice and style, scenes, theme, genre, research, feedback, editors, submitting to agents and magazines, self-publishing, series, poetry, branching stories, and adaptation. The [skills catalogue](skills.md#which-skill-do-i-want) says what each one is for; every one has a zip of the same name on the release page.
 
-For `reader-panel`, also upload and enable `feedback-triage.zip` from the same release. The panel needs its freeze guide and feedback template. Confirm the assistant can read both before a round.
+For `reader-panel`, also upload and enable `feedback-triage.zip` from the same release. The panel needs its freeze guide and feedback template. Confirm the assistant can read both before a round. Without the Story CLI, the panel must stop unless the assistant can save the current book under a new Git tag with your approval.
 
 The release also has `all-skills.zip`. That one holds every skill at once and is for coding agents such as Claude Code. Claude's website takes one skill per upload, so it won't accept `all-skills.zip`.
 
@@ -108,7 +108,7 @@ Each release also lists a checksums file and signed build records, so you can ch
 
 Assistants without a skills upload, such as ChatGPT, can still use the instructions. Unzip a skill and add its `SKILL.md` and the files in its `references` folder to a project as knowledge, or paste both into the project's instructions. Tell the assistant which skill to follow.
 
-- For reader panels include both `reader-panel` and the matching `feedback-triage` skill with their references, especially `freeze-round.md` and `feedback-template.md`.
+- For reader panels include both `reader-panel` and the matching `feedback-triage` skill with their references, especially `freeze-round.md` and `feedback-template.md`. Each round needs a fresh Git tag or Story snapshot. Without the Story CLI, the assistant must follow the Git steps in `freeze-round.md` and stop if it cannot create an approved tag.
 - For multi-chapter revisions and restores, include `revision-continuity/references/draft-versions.md`. Before edits across chapters, the assistant needs Git or the Story CLI to save an approved backup. It needs the Story CLI to restore a Story snapshot.
 - For structural edits, also include `structural-edits.md`. The assistant needs the Story CLI to preview and apply changes, plus an approved backup before edits.
 
