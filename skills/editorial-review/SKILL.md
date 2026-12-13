@@ -33,15 +33,14 @@ Ask about idea, outline, prose, edits, research, art and translation stages and 
 
 Follow `references/editor-rounds.md`:
 
-1. Snapshot and tag the draft sent (`sent-to-editor-1`). From the
+1. Save the draft sent with a fresh tag or snapshot. Use the actual round name throughout (`sent-to-editor-1` below). Never replace an earlier baseline. From the
    book's folder (the one with `story.md`), check that `.gitignore`
    lists `dist/`. Show `git status --untracked-files=all -- .`.
    Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Stop and ask about tracked private files.
    Ask separately before each commit or tag. If the book folder is clean and matches HEAD, run only the final tag command with approval. For changes, run the chain only with both approvals. Use a POSIX shell or PowerShell 7+. On older PowerShell run each command separately and stop on any nonzero exit code.
    `git add -A -- . && git commit -m "…" -- . && git tag sent-to-editor-1`.
    If required approval is missing, a command fails or Git is unavailable,
-   stop or run `story snapshot sent-to-editor-1` and pass
-   `--snapshot sent-to-editor-1` to `story apply` instead of `--ref`. Then
+   stop or run `story snapshot sent-to-editor-1`. Record which method succeeded. For a snapshot, substitute `--snapshot sent-to-editor-1` for `--ref sent-to-editor-1` in every apply and compare command below and in the reference. Then
    build the Word file the editor wants: `story build . --format docx`
    (Word with Track Changes) or `story build . --format docx --shunn` for
    manuscript format. Only a Word build comes back through `story apply`;
@@ -57,11 +56,11 @@ Follow `references/editor-rounds.md`:
    `references/editor-rounds.md`). Never convert the whole DOCX back over
    the project. Queries that change events go to
    `revision-continuity`; editorial letters go through `feedback-triage`.
-3. Show how deep the round went: `story compare . --ref sent-to-editor-1`.
+3. Compare against the exact version sent. For a snapshot run `story compare . --snapshot sent-to-editor-1`, even if a tag has the same name. Only for a tagged round run `story compare . --ref sent-to-editor-1`.
 
 ## Review and collaboration
 
-Build `story build . --format html` for clickable paragraph labels. Resolve old labels with `story compare . --ref <round-tag> --anchor '<label>'`. Use feedback-triage for notes and Pages setup. Warn of public disclosure unless repository and Pages are private. Confirm visibility and ask before creating anything in `.github/`.
+Build `story build . --format html` for clickable paragraph labels. Resolve old labels with `story compare . --ref <round-tag> --anchor '<label>'` or substitute `--snapshot <name>` for a snapshot round. Use feedback-triage for notes and Pages setup. Warn of public disclosure unless repository and Pages are private. Confirm visibility and ask before creating anything in `.github/`.
 
 Follow `references/collaboration.md`. List `authors` in `story.md`, branch per author or chapter, take turns per file, use PRs to main and CODEOWNERS for shared canon. Recommend remote backup each session.
 
