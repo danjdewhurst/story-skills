@@ -340,6 +340,17 @@ test("chapter deletion needs a fresh preview after scene removal and separate ap
   expect(text.slice(approval)).toContain("Recheck the whole graph");
 });
 
+test("draft snapshots require consent even after a failed or declined Git step", () => {
+  const guide = fs.readFileSync(path.join(skillsDir, "revision-continuity", "references", "draft-versions.md"), "utf8");
+  const fallback = steps(guide).find((step) => step.text.includes("story snapshot draft-1"))?.text.replace(/\s+/g, " ");
+  expect(fallback).toMatch(/any Git step fails or the author declines it.*Get approval for every snapshot before running `story snapshot draft-1/);
+});
+
+test("chapter passage checks use the book folder and private input", () => {
+  const skill = fs.readFileSync(path.join(skillsDir, "chapter-writing", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  expect(skill).toContain("From the book folder run `story prose -` and `story voices -` with input from a private temporary file outside the project");
+});
+
 test("all revisions require a plan and report-only audits stop before writes", () => {
   const text = fs.readFileSync(path.join(skillsDir, "revision-continuity", "SKILL.md"), "utf8");
   const before = text.split("Edit approved Markdown")[0];

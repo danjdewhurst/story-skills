@@ -20,7 +20,7 @@ Follow `references/prose-companion.md` before drafts or revisions. Use scene-cra
 
 For bounded scenes list people, relationships, objects, events and times separately from authorized inventions. Preserve names, terms, dates and quantities exactly. Verify every state change. Style samples guide wording only. Check every sentence against both lists. Cut unsupported facts and implications, especially new clues, history, technical claims and elapsed time. Permission to invent a payoff covers only that payoff.
 
-Verify POV, tense, last line, length, format and spoilers. Feed `story prose -` and `story voices -` from a private temporary file outside the project. Never interpolate prose into commands. Delete the file afterward. Check skipped rules manually. Return excerpt alone for prose-only requests.
+Verify POV, tense, last line, length, format and spoilers. From the book folder run `story prose -` and `story voices -` with input from a private temporary file outside the project. Never interpolate prose into commands. Delete the file afterward. Check skipped rules manually. Return excerpt alone for prose-only requests.
 
 Write directly per `references/chapter-template.md` and `references/scene-template.md`. Follow post-save steps there. Keep outline above `## Chapter Text` and blank lines around `---`. Open `continuity/state.md` only afterward.
 
