@@ -21,6 +21,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- All 25 skills use shorter instructions and point to detailed references at the step that needs them.
+  - The combined `SKILL.md` token count fell by about 61% with `o200k_base`. This includes the unchanged skill descriptions and excludes optional references and the bundled CLI.
 - Maintainers now release through a pull request and tag the merged commit after CI passes on main. [#925](https://github.com/danjdewhurst/story-skills/pull/925)
 - The README, documentation site, and Codex plugin now share a lighthouse emblem. [#923](https://github.com/danjdewhurst/story-skills/pull/923)
   - The README opens with a continuity error you can reproduce.
