@@ -13,7 +13,7 @@ import {
   scanProject,
   canonicalChapterId,
   mayScheduleChapter,
-  mapOutsideLinks,
+  visitChapterAndSceneIds,
   extractMarkdownLinkTargets,
   branchGraph,
   readMarkdown,
@@ -368,12 +368,15 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
   const chapterIds = new Set(chapters.keys());
   const sceneIds = new Set(project.scenes.map((scene) => scene.id));
   const checkTokens = (label, body, hasChapterToken = (token) => chapterIds.has(token)) => {
-    for (const token of extractChapterIdTokens(body)) {
+    // Keep chapter errors before scene errors, as the CLI reports them.
+    const tokens = { chapter: [], scene: [] };
+    visitChapterAndSceneIds(body, (kind, id) => tokens[kind].push(id));
+    for (const token of tokens.chapter) {
       if (!hasChapterToken(token)) {
         errors.push(err("missing-reference", `${label} references missing chapter ${token}`, label));
       }
     }
-    for (const token of extractSceneIdTokens(body)) {
+    for (const token of tokens.scene) {
       if (!sceneIds.has(token)) {
         errors.push(err("missing-reference", `${label} references missing scene ${token}`, label));
       }
@@ -527,27 +530,6 @@ function checkIdReference(errors, label, value, kind, exists, file = label) {
   if (!exists(text)) {
     errors.push(err("missing-reference", `${label} references missing ${kind} ${text}`, file));
   }
-}
-
-// Bare chapter and scene ids, with the boundaries move uses when it rewrites
-// them: `chapter-01-draft` and `pre-chapter-01` are not ids. Link destinations
-// and URLs are skipped: links are checked as files, and a URL or a path into
-// another book does not name this book's chapter.
-function extractChapterIdTokens(body) {
-  return idTokensOutsideLinks(body, /(?<![\w-])chapter-\d+(?![\w-])/g);
-}
-
-function extractSceneIdTokens(body) {
-  return idTokensOutsideLinks(body, /(?<![\w-])chapter-\d+-scene-\d+(?![\w-])/g);
-}
-
-function idTokensOutsideLinks(body, pattern) {
-  const found = [];
-  mapOutsideLinks(body, (text) => {
-    found.push(...(text.match(pattern) ?? []));
-    return text;
-  });
-  return found;
 }
 
 function inverseRelationshipTypes(type) {

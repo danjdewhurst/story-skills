@@ -89,6 +89,7 @@ export {
   newerSchemaMessage,
   entityConfig,
   MULTI_KIND_REFERENCE_FIELDS,
+  REFERENCE_FIELD_KINDS,
   KIND_ALIASES,
   normalizeKind,
   REGISTRY_FILES,
@@ -142,6 +143,7 @@ export {
 
 export {
   mapOutsideLinks,
+  visitChapterAndSceneIds,
   LINK_DEFINITION_PATTERN,
   extractMarkdownLinkTargets
 } from "./scan-links.js";

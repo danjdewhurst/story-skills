@@ -263,6 +263,22 @@ describe("finding locations", () => {
     expect(at("missing-key[0] then pov")).toEqual(range(1, 0, 1, 3));
   });
 
+  test("missing ids point to values in lists and to whole chapter or scene tokens in prose", () => {
+    const lines = [
+      "---", "title: kai", "pov: kai # home", "characters: [kai-lin, 'kai']", "locations:", "  - kai", "---",
+      "pre-chapter-10 and [another book](../other/chapter-10.md). See chapter-10-scene-01.",
+      "See chapter-10."
+    ];
+    const find = findingLocator(() => lines.join("\n"));
+    const atId = (target) => find("a.md", { file: "a.md", code: "missing-reference", message: `a.md references missing ${target}` });
+    expect(atId("character kai")).toEqual(range(3, 23, 3, 26));
+    expect(atId("POV character kai")).toEqual(range(2, 5, 2, 8));
+    expect(atId("location kai")).toEqual(range(5, 4, 5, 7));
+    expect(atId("chapter chapter-10")).toEqual(range(8, 4, 8, 14));
+    const column = lines[7].indexOf("chapter-10-scene-01");
+    expect(atId("scene chapter-10-scene-01")).toEqual(range(7, column, 7, column + 19));
+  });
+
   test("a backslash link points at the whole target", () => {
     const linked = "---\ntitle: x\n---\n\nSee [Sera](..\\characters\\sera-voss.md).";
     const finding = { code: "link-backslash", message: "chapters/a.md links to ..\\characters\\sera-voss.md with a backslash; write ../characters/sera-voss.md so the link works on every system", file: "chapters/a.md", chapter: null };

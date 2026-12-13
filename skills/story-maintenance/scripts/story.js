@@ -14904,6 +14904,33 @@ var MULTI_KIND_REFERENCE_FIELDS = {
   mentions: ["character", "artifact"],
   owner: ["character", "faction"]
 };
+var REFERENCE_FIELD_KINDS = {
+  arc: ["arc"],
+  arcs: ["arc"],
+  "arcs-advanced": ["arc"],
+  artifact: ["artifact"],
+  chapter: ["chapter"],
+  character: ["character"],
+  characters: ["character"],
+  "controlled-by": MULTI_KIND_REFERENCE_FIELDS["controlled-by"],
+  "died-in": ["chapter"],
+  "revived-in": ["chapter"],
+  introduced: ["chapter"],
+  "learned-in": ["chapter"],
+  "used-in": ["chapter"],
+  location: ["location"],
+  locations: ["location"],
+  members: ["character"],
+  mentions: MULTI_KIND_REFERENCE_FIELDS.mentions,
+  "notable-characters": ["character"],
+  owner: MULTI_KIND_REFERENCE_FIELDS.owner,
+  payoff: ["chapter"],
+  planted: ["chapter"],
+  pov: ["character"],
+  resolved: ["chapter"],
+  since: ["chapter"],
+  target: ["artifact"]
+};
 var KIND_ALIASES = {
   character: "character",
   characters: "character",
@@ -18187,10 +18214,18 @@ function mapOutsideLinks(body, transform) {
   let result = "";
   let last = 0;
   for (const [start, end] of linksAndUrls(body)) {
-    result += transform(body.slice(last, start)) + body.slice(start, end);
+    result += transform(body.slice(last, start), last) + body.slice(start, end);
     last = end;
   }
-  return result + transform(body.slice(last));
+  return result + transform(body.slice(last), last);
+}
+function visitChapterAndSceneIds(body, visit) {
+  mapOutsideLinks(body, (text, offset) => {
+    for (const match of text.matchAll(/(?<![\w-])chapter-\d+(-scene-\d+)?(?![\w-])/g)) {
+      visit(match[1] ? "scene" : "chapter", match[0], offset + match.index);
+    }
+    return text;
+  });
 }
 var LINK_OR_URL_START = /[\]<]|(?<![A-Za-z0-9_])[A-Za-z]/g;
 var SCHEME_RUN = /[A-Za-z0-9+.-]*/y;
@@ -22006,6 +22041,10 @@ var FIELD_PATH = /^([A-Za-z0-9_-]+)\[(\d+)\]$/;
 var SPECIFIC = /[-\d/.\\]/;
 var NUMBER = /^\d+$/;
 var LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
+var RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
+var MISSING_REFERENCE = "references missing ";
+var FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
+var ID_WORD = /[\p{L}\p{N}_-]+/gu;
 var COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
 function sourceLines({ code, message, sourceLine }) {
   if (sourceLine) {
@@ -22046,6 +22085,10 @@ function findingRange(document, finding) {
     document.lists = new Map;
   }
   const { frontmatter, body, lists } = document;
+  const reference = missingReference(document, finding.code, message);
+  if (reference) {
+    return reference;
+  }
   const tokens = [...message.slice(0, MAX_MESSAGE_LENGTH).replace(COMMAND_HINT, " ").matchAll(MESSAGE_TOKEN)].map(([word]) => trimEnd(word));
   for (const [index, token] of tokens.entries()) {
     const fieldPath = FIELD_PATH.exec(token);
@@ -22072,6 +22115,68 @@ function findingRange(document, finding) {
     }
   }
   return lineRange(lines, 0);
+}
+function missingReference(document, code, message) {
+  let target;
+  if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
+    target = message.slice(MISSING_REFERENCE.length);
+  } else if (code === "missing-field" || code === "missing-backlink") {
+    const match = RELATIONSHIP_ID.exec(message);
+    if (match) {
+      target = `character ${match[1]}`;
+    }
+  }
+  if (!target) {
+    return null;
+  }
+  document.ids ??= referenceRanges(document);
+  const value = document.ids.get(target);
+  if (value || !/^(chapter|scene) chapter-/.test(target)) {
+    return value;
+  }
+  document.bodyIds ??= bodyReferenceRanges(document);
+  return document.bodyIds.get(target);
+}
+function referenceRanges({ lines, frontmatter }) {
+  const found = new Map;
+  let field;
+  for (const index of frontmatter) {
+    const line = lines[index];
+    const key = lineKey(line);
+    if (key !== null) {
+      field = key;
+    } else if (!LIST_ITEM2.test(line)) {
+      continue;
+    }
+    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, field)) {
+      continue;
+    }
+    const kind = FIELD_LABELS.get(field) ?? REFERENCE_FIELD_KINDS[field].join(" or ");
+    const start = line.indexOf(key === null ? "-" : ":") + 1;
+    const value = line.slice(start).split("#", 1)[0];
+    for (const match of value.matchAll(ID_WORD)) {
+      const target = `${kind} ${match[0]}`;
+      if (!found.has(target)) {
+        const column = start + match.index;
+        found.set(target, range(index, column, index, column + match[0].length));
+      }
+    }
+  }
+  return found;
+}
+function bodyReferenceRanges({ lines, body }) {
+  const found = new Map;
+  for (const index of body) {
+    if (lines[index].includes("chapter-")) {
+      visitChapterAndSceneIds(lines[index], (kind, id, column) => {
+        const target = `${kind} ${id}`;
+        if (!found.has(target)) {
+          found.set(target, range(index, column, index, column + id.length));
+        }
+      });
+    }
+  }
+  return found;
 }
 function withoutLineNumbers(finding) {
   const line = sourceLines(finding);
@@ -27696,12 +27801,14 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
   const chapterIds = new Set(chapters.keys());
   const sceneIds = new Set(project.scenes.map((scene) => scene.id));
   const checkTokens = (label, body, hasChapterToken = (token) => chapterIds.has(token)) => {
-    for (const token of extractChapterIdTokens(body)) {
+    const tokens = { chapter: [], scene: [] };
+    visitChapterAndSceneIds(body, (kind, id) => tokens[kind].push(id));
+    for (const token of tokens.chapter) {
       if (!hasChapterToken(token)) {
         errors.push(err("missing-reference", `${label} references missing chapter ${token}`, label));
       }
     }
-    for (const token of extractSceneIdTokens(body)) {
+    for (const token of tokens.scene) {
       if (!sceneIds.has(token)) {
         errors.push(err("missing-reference", `${label} references missing scene ${token}`, label));
       }
@@ -27834,20 +27941,6 @@ function checkIdReference(errors, label, value, kind, exists, file = label) {
   if (!exists(text)) {
     errors.push(err("missing-reference", `${label} references missing ${kind} ${text}`, file));
   }
-}
-function extractChapterIdTokens(body) {
-  return idTokensOutsideLinks(body, /(?<![\w-])chapter-\d+(?![\w-])/g);
-}
-function extractSceneIdTokens(body) {
-  return idTokensOutsideLinks(body, /(?<![\w-])chapter-\d+-scene-\d+(?![\w-])/g);
-}
-function idTokensOutsideLinks(body, pattern) {
-  const found = [];
-  mapOutsideLinks(body, (text) => {
-    found.push(...text.match(pattern) ?? []);
-    return text;
-  });
-  return found;
 }
 function inverseRelationshipTypes(type) {
   if (RELATIONSHIP_INVERSES.has(type)) {
@@ -29459,33 +29552,6 @@ function renameChapterIdText(text, oldId, newId) {
 function renameIdText(text, oldId, newId) {
   return text.replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}-scene-(\\d+)(?![\\w-])`, "g"), `${newId}-scene-$1`).replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}(?![\\w-])`, "g"), newId);
 }
-var REFERENCE_FIELD_KINDS = {
-  arc: ["arc"],
-  arcs: ["arc"],
-  "arcs-advanced": ["arc"],
-  artifact: ["artifact"],
-  chapter: ["chapter"],
-  character: ["character"],
-  characters: ["character"],
-  "controlled-by": MULTI_KIND_REFERENCE_FIELDS["controlled-by"],
-  "died-in": ["chapter"],
-  "revived-in": ["chapter"],
-  introduced: ["chapter"],
-  "learned-in": ["chapter"],
-  "used-in": ["chapter"],
-  location: ["location"],
-  locations: ["location"],
-  members: ["character"],
-  mentions: MULTI_KIND_REFERENCE_FIELDS.mentions,
-  "notable-characters": ["character"],
-  owner: MULTI_KIND_REFERENCE_FIELDS.owner,
-  payoff: ["chapter"],
-  planted: ["chapter"],
-  pov: ["character"],
-  resolved: ["chapter"],
-  since: ["chapter"],
-  target: ["artifact"]
-};
 var ENTRY_IDENTITY_FIELDS = {
   relationships: "character",
   "character-state": "character",

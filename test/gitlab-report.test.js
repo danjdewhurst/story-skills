@@ -140,6 +140,26 @@ describe("story check --format gitlab", () => {
     expect(rows[0].fingerprint).not.toBe(rows[1].fingerprint);
   });
 
+  test("each broken relationship points to its own character, even with a single-word id", () => {
+    const root = makeTempDir();
+    fs.cpSync(path.join(examples, "the-gull-rock-light"), root, { recursive: true });
+    const file = path.join(root, "characters/ada-fenn.md");
+    const source = fs.readFileSync(file, "utf8").replace("aliases: []", "aliases: [mara]").replace("locations:", [
+      "  - character: lin-shao # mara",
+      "    type: colleague",
+      '  - character: "mara"',
+      "locations:"
+    ].join("\n"));
+    fs.writeFileSync(file, source);
+    const lines = source.split("\n");
+    const rows = JSON.parse(check(root, format).out).filter((row) => row.location.path === "characters/ada-fenn.md");
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      const target = row.description.includes("lin-shao") ? "lin-shao" : '"mara"';
+      expect(lines[row.location.lines.begin - 1]).toContain(`character: ${target}`);
+    }
+  });
+
   test("places missing and project-wide findings on story.md without losing their labels", () => {
     const workspace = makeTempDir();
     const root = path.join(workspace, "book");

@@ -1,15 +1,16 @@
 import { frontmatterEnd, lineKey, lineRange, range, textLines, tokenColumns } from "./lsp-text.js";
+import { REFERENCE_FIELD_KINDS } from "./scan-schema.js";
+import { visitChapterAndSceneIds } from "./scan-links.js";
 
-// Where in its file a finding points, for an editor to underline. Findings
-// name a file, not a position, so the place is read from the message: the
-// first line a finding gives, else the first thing the message names that the
-// file holds, in the message's order. An id, path, or date (a word with a
-// `-`, `/`, `.`, or a digit beside letters) is where it is written, in the
-// frontmatter before the body; a plain word counts only as a frontmatter
-// key, so prose in a message cannot land on prose in the file. A field path
-// such as `knowledge-state[2]` is that list item, or the first thing the
-// rest of the message names inside it. With none of these, the finding is
-// about the file and points at its first line.
+// Where in its file a finding points, for an editor to underline. Use the
+// parser's position, a line the check names or a missing reference's id.
+// Otherwise use the first thing the message names that the file holds.
+// An id, path, or date (a word with a `-`, `/`, `.`, or a digit beside
+// letters) is where it is written, frontmatter before body. A plain word
+// counts only as a key, so prose in a message cannot land on prose in the
+// file. A field path such as `knowledge-state[2]` points to the item or
+// the first thing the rest of the message names inside it. A finding
+// about the file as a whole points at its first line.
 
 // Only these checks insert line numbers. Other messages can quote a value
 // like "draft (line 12)" that is part of the problem, not its location.
@@ -31,6 +32,11 @@ const FIELD_PATH = /^([A-Za-z0-9_-]+)\[(\d+)\]$/;
 const SPECIFIC = /[-\d/.\\]/;
 const NUMBER = /^\d+$/;
 const LIST_ITEM = /^(\s*)-(?:\s|$)/;
+const RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
+const MISSING_REFERENCE = "references missing ";
+// Three reference fields have their own name in links diagnostics.
+const FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
+const ID_WORD = /[\p{L}\p{N}_-]+/gu;
 // A command a message suggests (`run story reindex`, `story wordcount
 // --write`), which names no place in the file.
 const COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
@@ -82,6 +88,10 @@ function findingRange(document, finding) {
     document.lists = new Map();
   }
   const { frontmatter, body, lists } = document;
+  const reference = missingReference(document, finding.code, message);
+  if (reference) {
+    return reference;
+  }
   const tokens = [...message.slice(0, MAX_MESSAGE_LENGTH).replace(COMMAND_HINT, " ").matchAll(MESSAGE_TOKEN)].map(([word]) => trimEnd(word));
   for (const [index, token] of tokens.entries()) {
     const fieldPath = FIELD_PATH.exec(token);
@@ -108,6 +118,78 @@ function findingRange(document, finding) {
     }
   }
   return lineRange(lines, 0);
+}
+
+// "references missing character ada" means the value ada, not the first
+// character: key in a list. Match the kind too: a location and a character
+// can share an id. A field path before "references" still takes precedence.
+function missingReference(document, code, message) {
+  let target;
+  if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
+    target = message.slice(MISSING_REFERENCE.length);
+  } else if (code === "missing-field" || code === "missing-backlink") {
+    const match = RELATIONSHIP_ID.exec(message);
+    if (match) {
+      target = `character ${match[1]}`;
+    }
+  }
+  if (!target) {
+    return null;
+  }
+  document.ids ??= referenceRanges(document);
+  const value = document.ids.get(target);
+  if (value || !/^(chapter|scene) chapter-/.test(target)) {
+    return value;
+  }
+  document.bodyIds ??= bodyReferenceRanges(document);
+  return document.bodyIds.get(target);
+}
+
+// Index a long cast once. As for editor navigation, a word in a title,
+// comment or key is not a reference. Plain list items inherit the key.
+function referenceRanges({ lines, frontmatter }) {
+  const found = new Map();
+  let field;
+  for (const index of frontmatter) {
+    const line = lines[index];
+    const key = lineKey(line);
+    if (key !== null) {
+      field = key;
+    } else if (!LIST_ITEM.test(line)) {
+      continue;
+    }
+    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, field)) {
+      continue;
+    }
+    const kind = FIELD_LABELS.get(field) ?? REFERENCE_FIELD_KINDS[field].join(" or ");
+    const start = line.indexOf(key === null ? "-" : ":") + 1;
+    const value = line.slice(start).split("#", 1)[0];
+    for (const match of value.matchAll(ID_WORD)) {
+      const target = `${kind} ${match[0]}`;
+      if (!found.has(target)) {
+        const column = start + match.index;
+        found.set(target, range(index, column, index, column + match[0].length));
+      }
+    }
+  }
+  return found;
+}
+
+// In the body only bare chapter and scene ids can be missing references.
+// Use the same scanner as links so a URL cannot take the underline.
+function bodyReferenceRanges({ lines, body }) {
+  const found = new Map();
+  for (const index of body) {
+    if (lines[index].includes("chapter-")) {
+      visitChapterAndSceneIds(lines[index], (kind, id, column) => {
+        const target = `${kind} ${id}`;
+        if (!found.has(target)) {
+          found.set(target, range(index, column, index, column + id.length));
+        }
+      });
+    }
+  }
+  return found;
 }
 
 // A moved line must not make the same finding look new in a merge request.

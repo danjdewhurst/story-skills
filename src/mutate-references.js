@@ -20,7 +20,7 @@ import {
   REGISTRY_FILES,
   mapOutsideLinks,
   entityConfig,
-  MULTI_KIND_REFERENCE_FIELDS,
+  REFERENCE_FIELD_KINDS,
   isKebabId,
   LINK_DEFINITION_PATTERN,
   REGISTRY_HINT,
@@ -283,41 +283,6 @@ function renameIdText(text, oldId, newId) {
     .replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}(?![\\w-])`, "g"), newId);
 }
 
-// Frontmatter keys whose values are entity ids, mapped to the entity kinds
-// each key may point at. rename and remove touch only these keys (and only
-// when the key can point at the kind being changed) plus markdown link targets
-// that resolve to the entity's file, never prose or unrelated fields such as
-// status or tense that may happen to equal an id.
-export const REFERENCE_FIELD_KINDS = {
-  arc: ["arc"],
-  arcs: ["arc"],
-  "arcs-advanced": ["arc"],
-  artifact: ["artifact"],
-  chapter: ["chapter"],
-  character: ["character"],
-  characters: ["character"],
-  "controlled-by": MULTI_KIND_REFERENCE_FIELDS["controlled-by"],
-  "died-in": ["chapter"],
-  "revived-in": ["chapter"],
-  introduced: ["chapter"],
-  "learned-in": ["chapter"],
-  "used-in": ["chapter"],
-  location: ["location"],
-  locations: ["location"],
-  members: ["character"],
-  mentions: MULTI_KIND_REFERENCE_FIELDS.mentions,
-  "notable-characters": ["character"],
-  owner: MULTI_KIND_REFERENCE_FIELDS.owner,
-  payoff: ["chapter"],
-  planted: ["chapter"],
-  pov: ["character"],
-  resolved: ["chapter"],
-  since: ["chapter"],
-  // A scene's state-changes `target` names the artifact the prop custody
-  // check follows.
-  target: ["artifact"]
-};
-
 // Nested mapping lists whose entries are identified by one reference key.
 // Removing the entity named by that key drops the whole entry; removing an
 // entity named by any other key only clears that field.
@@ -494,7 +459,7 @@ const FRONTMATTER_FILES = new Set([
   "continuity/exemptions.md"
 ]);
 
-export { REGISTRY_FILES };
+export { REFERENCE_FIELD_KINDS, REGISTRY_FILES };
 
 // Registries are generated, so a damaged one is rebuilt rather than fixed.
 function registryHint(root, file) {
