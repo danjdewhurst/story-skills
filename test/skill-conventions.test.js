@@ -796,16 +796,17 @@ describe("review skill instructions match the CLI", () => {
     expect(text).not.toContain("no answer is left blank");
   });
 
-  test("reader-panel takes language only from the story context output", () => {
+  test("reader-panel uses the context language with CLI and author settings without it", () => {
     const text = read("reader-panel/SKILL.md");
     expect(text).toContain("Take `language` only from the Language contract in that same `story context` output");
     expect(text).not.toContain("or from `story.md` frontmatter only");
     expect(text).toContain("What <name> knows that the reader has not seen (do not reveal)");
     expect(text).toContain("Never use previous notes");
+    expect(text).toContain("pass the author’s language, genre, subgenre, form, POV and tense to each persona as filtered context");
   });
 
   test("reader-panel gives the line editor the style sheet and the prose findings", () => {
-    expect(read("reader-panel/SKILL.md")).toContain("The line editor's subagent also gets `style-sheet.md` (when the project has one) and the `story prose .` findings for the chapters in range.");
+    expect(read("reader-panel/SKILL.md")).toContain("Only the line editor also gets `style-sheet.md` if available and, with CLI, the `story prose .` findings for the chapters in range.");
     expect(read("reader-panel/references/line-editor.md")).toContain("Your inputs include `style-sheet.md` when there is one");
   });
 
