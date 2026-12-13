@@ -6,7 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
 import { readFileBytes, withOpenDocuments } from "../src/files.js";
-import { findingMessage, findingRange } from "../src/finding-locations.js";
+import { findingLocator, findingMessage } from "../src/finding-locations.js";
 import { CHECK_DELAY_MS, ERROR_CODES, createLanguageServer, projectRootOf, projectsIn, uriPath } from "../src/language-server.js";
 import { frontmatterEnd, idAt, itemField, keyAt, lineKey, lineRange, linkTargetAt, listItemAt, minimalEdit, range, textLines, tokenColumns } from "../src/lsp-text.js";
 import { encodeMessage, messageReader } from "../src/lsp-transport.js";
@@ -213,7 +213,26 @@ describe("finding locations", () => {
     "",
     "See [Edran](../characters/edran-vale.md) at chapter-09."
   ].join("\n");
-  const at = (message) => findingRange(text, { code: "x", message: `chapters/a.md ${message}`, file: "chapters/a.md", chapter: null });
+  const locate = findingLocator(() => text);
+  const at = (message) => locate("chapters/a.md", { code: "x", message: `chapters/a.md ${message}`, file: "chapters/a.md", chapter: null });
+
+  test("reads each file once per check, including missing files, and sees edits on the next check", () => {
+    const reads = [];
+    const files = new Map([["a.md", "one\ntwo"]]);
+    const reader = (file) => {
+      reads.push(file);
+      return files.get(file) ?? null;
+    };
+    const first = findingLocator(reader);
+    const finding = { file: "a.md", message: "a.md has an error (line 2)" };
+    expect(first("a.md", finding)).toEqual(range(1, 0, 1, 3));
+    expect(first("b.md", finding)).toBeNull();
+    expect(first("b.md", finding)).toBeNull();
+    expect(first("a.md", finding)).toEqual(range(1, 0, 1, 3));
+    expect(reads).toEqual(["a.md", "b.md"]);
+    files.set("a.md", "one\nchanged");
+    expect(findingLocator(reader)("a.md", finding)).toEqual(range(1, 0, 1, 7));
+  });
 
   test("a parse error points at the line it names", () => {
     expect(at("has invalid frontmatter (line 3): bad")).toEqual(range(2, 0, 2, 11));
@@ -236,7 +255,9 @@ describe("finding locations", () => {
 
   test("a field path points inside its list item", () => {
     expect(at("knowledge-state[0] references missing chapter chapter-05")).toEqual(range(7, 16, 7, 26));
+    expect(at("characters[0] lists jonas-reed")).toEqual(range(3, 4, 3, 14));
     expect(at("knowledge-state[1] status active conflicts")).toEqual(range(9, 4, 9, 10));
+    expect(at("knowledge-state[0] lists jonas-reed")).toEqual(range(5, 15, 5, 25));
     expect(at("knowledge-state[1] says nothing findable")).toEqual(range(8, 2, 8, 26));
     expect(at("knowledge-state[7] is out of range")).toEqual(range(0, 0, 0, 3));
     expect(at("missing-key[0] then pov")).toEqual(range(1, 0, 1, 3));
@@ -245,7 +266,7 @@ describe("finding locations", () => {
   test("a backslash link points at the whole target", () => {
     const linked = "---\ntitle: x\n---\n\nSee [Sera](..\\characters\\sera-voss.md).";
     const finding = { code: "link-backslash", message: "chapters/a.md links to ..\\characters\\sera-voss.md with a backslash; write ../characters/sera-voss.md so the link works on every system", file: "chapters/a.md", chapter: null };
-    expect(findingRange(linked, finding)).toEqual(range(4, 11, 4, 37));
+    expect(findingLocator(() => linked)(finding.file, finding)).toEqual(range(4, 11, 4, 37));
   });
 
   test("a long message that a project wrote is read in linear time", () => {

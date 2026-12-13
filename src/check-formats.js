@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { usageError } from "./exit-codes.js";
 import { contentHash, isPathInside, portablePath, projectPath, readTextFile } from "./files.js";
-import { findingMessage, findingRange, withoutLineNumbers } from "./finding-locations.js";
+import { findingLocator, findingMessage, withoutLineNumbers } from "./finding-locations.js";
 import { outputText } from "./findings.js";
 import { codeSpan } from "./markdown.js";
 
@@ -67,19 +67,14 @@ function realPath(filePath) {
 // An unreadable file has no line. A finding with no file or a file outside
 // the workspace has neither.
 function locate(projectRoot, workspace, findings) {
-  const texts = new Map();
-  const textOf = (file) => {
-    if (!texts.has(file)) {
-      let text = null;
-      try {
-        text = readTextFile(file);
-      } catch {
-        // A missing or unreadable file still gets its annotation, unplaced.
-      }
-      texts.set(file, text);
+  const rangeOf = findingLocator((file) => {
+    try {
+      return readTextFile(file);
+    } catch {
+      // A missing or unreadable file still gets its annotation, unplaced.
+      return null;
     }
-    return texts.get(file);
-  };
+  });
   return findings.map(({ level, finding }) => {
     if (typeof finding.file !== "string" || finding.file === "") {
       return { level, finding, file: null, line: null, endLine: null };
@@ -90,11 +85,10 @@ function locate(projectRoot, workspace, findings) {
       return { level, finding, file: null, line: null, endLine: null };
     }
     const file = portablePath(relative);
-    const text = textOf(absolute);
-    if (text === null) {
+    const range = rangeOf(absolute, finding);
+    if (range === null) {
       return { level, finding, file, line: null, endLine: null };
     }
-    const range = findingRange(text, finding);
     return { level, finding, file, line: range.start.line + 1, endLine: range.end.line + 1 };
   });
 }

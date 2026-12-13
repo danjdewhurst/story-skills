@@ -26,6 +26,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 ### Changed
 
 - If a finding lists several lines, the editor and CI reports now point to the first one.
+  - Reports on chapters with many broken footnotes or images and on long continuity lists are faster. Each check locates the findings in one read of the file.
 - `story doctor` now ignores version ranges and pins inside multiline CI scripts when it checks for outdated workflow versions.
 - All 25 skills use shorter instructions and point to detailed references at the step that needs them. [#927](https://github.com/danjdewhurst/story-skills/pull/927)
   - The combined `SKILL.md` token count fell by about 59% with `o200k_base`. This includes the unchanged skill descriptions and excludes optional references and the bundled CLI.

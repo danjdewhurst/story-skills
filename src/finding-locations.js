@@ -31,23 +31,53 @@ const LIST_ITEM = /^(\s*)-(?:\s|$)/;
 // --write`), which names no place in the file.
 const COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
 
-export function findingRange(text, finding) {
-  const lines = textLines(text);
+// A check can report hundreds of problems in one chapter. Read and split
+// it once for that check. The next check gets a fresh view, including any
+// unsaved edits. A reader may return null for a file it cannot open.
+export function findingLocator(textOf) {
+  const documents = new Map();
+  return (file, finding) => {
+    if (!documents.has(file)) {
+      const text = textOf(file);
+      documents.set(file, text === null ? null : { lines: textLines(text) });
+    }
+    const document = documents.get(file);
+    return document === null ? null : findingRange(document, finding);
+  };
+}
+
+function findingRange(document, finding) {
+  const { lines } = document;
   const message = findingMessage(finding);
   const line = LINE_NUMBERS.exec(message);
   if (line !== null) {
     return lineRange(lines, Number(line[1]) - 1);
   }
-  const end = frontmatterEnd(lines);
-  const frontmatter = [...lines.keys()].filter((index) => index > 0 && index < end);
-  const body = [...lines.keys()].filter((index) => index === 0 || index >= end);
+  if (!document.frontmatter) {
+    const end = frontmatterEnd(lines);
+    const indexes = [...lines.keys()];
+    document.frontmatter = indexes.filter((index) => index > 0 && index < end);
+    document.body = indexes.filter((index) => index === 0 || index >= end);
+    document.lists = new Map();
+  }
+  const { frontmatter, body, lists } = document;
   const tokens = [...message.slice(0, MAX_MESSAGE_LENGTH).replace(COMMAND_HINT, " ").matchAll(MESSAGE_TOKEN)].map(([word]) => trimEnd(word));
   for (const [index, token] of tokens.entries()) {
     const fieldPath = FIELD_PATH.exec(token);
     if (fieldPath !== null) {
-      const item = listItem(lines, frontmatter, fieldPath[1], Number(fieldPath[2]));
-      if (item !== null) {
-        return tokens.slice(index + 1).map((later) => findIn(lines, item, later)).find((found) => found !== null) ?? lineRange(lines, item[0]);
+      const [, key, number] = fieldPath;
+      if (!lists.has(key)) {
+        lists.set(key, listItems(lines, frontmatter, key));
+      }
+      const item = lists.get(key)[Number(number)];
+      if (item !== undefined) {
+        for (const later of tokens.slice(index + 1)) {
+          const found = findIn(lines, item, later);
+          if (found !== null) {
+            return found;
+          }
+        }
+        return lineRange(lines, item[0]);
       }
     } else {
       const found = findIn(lines, frontmatter, token) ?? (isSpecific(token) ? findIn(lines, body, token) : null);
@@ -109,12 +139,12 @@ function findIn(lines, indexes, token) {
   return null;
 }
 
-// The lines of item `item` (from 0) of the list under top-level key `key`,
-// or null when the frontmatter has no such item.
-function listItem(lines, frontmatter, key, item) {
+// Group line numbers by list item once per key. Several findings can
+// point at different items of a long knowledge-state or object-state.
+function listItems(lines, frontmatter, key) {
   const keyIndex = frontmatter.find((index) => !/^\s/.test(lines[index]) && lineKey(lines[index]) === key);
   if (keyIndex === undefined) {
-    return null;
+    return [];
   }
   const items = [];
   let indent = null;
@@ -131,5 +161,5 @@ function listItem(lines, frontmatter, key, item) {
       items[items.length - 1].push(index);
     }
   }
-  return items[item] ?? null;
+  return items;
 }

@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatKnowledgeMark } from "./chronology.js";
 import { findingOverrides, readCliConfig } from "./config.js";
 import { portablePath, readTextFile, recordChanges, withOpenDocuments, writeFile } from "./files.js";
-import { findingMessage, findingRange } from "./finding-locations.js";
+import { findingLocator, findingMessage } from "./finding-locations.js";
 import { encodeMessage, messageReader } from "./lsp-transport.js";
 import { frontmatterEnd, idAt, itemField, keyAt, linkTargetAt, listItemAt, minimalEdit, range, textLines, tokenColumns } from "./lsp-text.js";
 import { NESTED_TO_KINDS, REFERENCE_FIELD_KINDS, resolveLinkTarget } from "./mutate.js";
@@ -130,16 +130,20 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
 
   function checkProject(root) {
     const found = new Map();
+    const rangeOf = findingLocator(textOf);
     const add = (file, diagnostic) => {
       const uri = uriFor(file);
-      found.set(uri, [...(found.get(uri) ?? []), diagnostic]);
+      if (!found.has(uri)) {
+        found.set(uri, []);
+      }
+      found.get(uri).push(diagnostic);
     };
     try {
       const result = underOpenDocuments(() => checkWithUnsaved(root));
       for (const [severity, findings] of [[SEVERITY.error, result.errors], [SEVERITY.warning, result.warnings]]) {
         for (const finding of findings) {
           const file = path.join(root, finding.file ?? "story.md");
-          add(file, { range: findingRange(textOf(file), finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) });
+          add(file, { range: rangeOf(file, finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) });
         }
       }
     } catch (error) {
