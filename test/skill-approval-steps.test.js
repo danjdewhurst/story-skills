@@ -333,6 +333,17 @@ test("manuscript imports require a reply from the writer for the full scope befo
   expect(text.slice(apply)).toContain("Report before/after `data.coverage`");
 });
 
+test("editor rounds use the saved snapshot for both apply and compare, even with a namesake tag", () => {
+  const text = fs.readFileSync(path.join(skillsDir, "editorial-review", "SKILL.md"), "utf8").replace(/\s+/g, " ");
+  const snapshot = text.indexOf("story snapshot sent-to-editor-1");
+  const preview = text.indexOf("story apply <returned.docx>");
+  expect(snapshot).toBeGreaterThan(0);
+  expect(preview).toBeGreaterThan(snapshot);
+  expect(text.slice(snapshot, preview)).toContain("substitute `--snapshot sent-to-editor-1` for `--ref sent-to-editor-1` in every apply and compare command");
+  expect(text.slice(preview)).toContain("story compare . --snapshot sent-to-editor-1");
+  expect(text.slice(preview)).toContain("story compare . --ref sent-to-editor-1");
+});
+
 // reader-panel saves the text its labels come from as panel-round-{N}, a tag
 // or a snapshot, and feedback-triage maps the panel's labels against that
 // name (#556). The panel picks a name no tag or snapshot has yet, and, since

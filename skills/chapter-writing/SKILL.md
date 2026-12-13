@@ -41,9 +41,9 @@ Adapt craft advice to the book's language. Use scene-craft for sequel, subtext a
 Write directly to `chapters/chapter-{NN}.md` per `references/chapter-template.md`. Keep the approved outline above `## Chapter Text` for counts. Separate scenes with `---` surrounded by blank lines. Remove any temporary mechanical helpers outside the project.
 
 **When the brief limits invention** (including bounded continuations and new scenes from supplied facts):
-- List the people, relationships, objects, events and time cues the brief establishes. Preserve exact names, named objects, dates, quantities and terms in the story language. Style examples govern wording only.
+- List the people, relationships, objects, events and time cues the brief establishes. Separately note what the author explicitly asks you to invent. Preserve exact names, named objects, dates, quantities and terms in the story language. Style examples govern wording only.
 - Stay inside the requested moment. Build texture from the POV character’s actions with the supplied details. Leave open questions unanswered.
-- Check each sentence against the list. Cut any new prop, exchange, backstory, cause or implied fact, even if plausible.
+- Check each sentence against both lists. Allow the requested inventions within their stated limits. Cut other unsupported props, exchanges, backstory, causes and implied facts, even if plausible.
 
 For prose-only requests return just the excerpt.
 
