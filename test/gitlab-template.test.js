@@ -50,7 +50,10 @@ cp "$TMPDIR/cli" bin/story
 describe("GitLab CI template", () => {
   test("checks merge requests and default branch pushes with one shared, pinned install per job", () => {
     expect(pipeline.variables).toEqual({ STORY_DIR: ".", STORY_VERSION: VERSION });
-    expect(cli.image).toMatch(/^node:24-bookworm-slim@sha256:[a-f0-9]{64}$/);
+    const image = /^node:(\d+)-bookworm-slim@sha256:[a-f0-9]{64}$/.exec(cli.image);
+    expect(image).not.toBeNull();
+    const ci = Bun.YAML.parse(fs.readFileSync(path.join(repo, ".github/workflows/ci.yml"), "utf8"));
+    expect(ci.jobs.node.strategy.matrix.node).toContain(image[1]);
     expect(cli.timeout).toBe("15 minutes");
     expect(checks.extends).toBe(".story-cli");
     expect(checks.interruptible).toBe(true);
