@@ -1,5 +1,6 @@
 // Markdown links in a record body: the parts outside link destinations and
 // URLs, and the file targets of inline and reference-style links.
+import { UNSPACED_LETTERS } from "./words.js";
 
 // Applies `transform` to the parts of `body` outside link destinations and
 // URLs, leaving those untouched. The second argument is the offset in body.
@@ -25,10 +26,19 @@ function mapOutsideInlineLinks(body, transform, offset) {
   return result + transform(body.slice(last), offset + last);
 }
 
-// Match the same whole ids when checking and moving chapters. A letter
-// or combining mark in any script can be part of the surrounding word.
+// Keep ids inside longer words intact. In scripts written without
+// spaces, a word or a Korean particle can sit right against a bare id.
+const ID_NEIGHBOUR = `[\\p{N}_-]|(?![${UNSPACED_LETTERS}\\p{Script=Hangul}])[\\p{L}\\p{M}]`;
 export function idTokenPattern(source) {
-  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_-])${source}(?![\\p{L}\\p{M}\\p{N}_-])`, "gu");
+  return new RegExp(`(?<!${ID_NEIGHBOUR})${source}(?!${ID_NEIGHBOUR})`, "gu");
+}
+
+// At a UTF-16 editor column, test the whole code point even when the
+// preceding letter occupies two code units.
+const ID_CHARACTER = new RegExp(ID_NEIGHBOUR, "uy");
+export function isIdCharacterAt(text, column) {
+  ID_CHARACTER.lastIndex = column;
+  return ID_CHARACTER.test(text);
 }
 
 const CHAPTER_OR_SCENE = idTokenPattern("chapter-\\d+(-scene-\\d+)?");
@@ -107,8 +117,21 @@ function linksAndUrls(body) {
   return spans;
 }
 
-// A reference-style link definition: indent, label, target.
-export const LINK_DEFINITION_PATTERN = /^( {0,3}\[)([^\]\n]+)\]:[ \t]*(<[^>\n]*>|[^\s]+)/gm;
+// Link titles and prose counts allow a line break inside a title,
+// but no blank line. Bound the search for an unclosed quote.
+export const LINK_NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
+const titleText = (close) => String.raw`(?:[^${close}\n]|${LINK_NEXT_LINE}){0,1000}`;
+export const LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+
+// A reference label can wrap, and its destination may start on the next
+// line. Only a title may follow it, so "[Day 1]: chapter-01 opens here"
+// and footnotes remain prose. Keep the title outside the match so the
+// last capture ends exactly at the destination for edits and offsets.
+const DEFINITION_LABEL = String.raw`(?!\^|[ \t\r\n]*\])((?:[^[\]\\\r\n]|\\[^\r\n]|\r?\n(?![ \t]*$)){1,999})`;
+const DEFINITION_TARGET = String.raw`[ \t]*(?:\r?\n[ \t]*)?(<[^<>\r\n]*>|[^\s<]\S*)`;
+export const LINK_DEFINITION_PATTERN = new RegExp(
+  String.raw`^( {0,3}\[)${DEFINITION_LABEL}\]:${DEFINITION_TARGET}(?=(?:[ \t]+${LINK_TITLE})?[ \t]*$)`, "gm"
+);
 
 // The file targets of a body's inline and reference-style links, without
 // any #fragment or ?query: validate checks them, and a dry run copies what

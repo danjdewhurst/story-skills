@@ -817,8 +817,11 @@ describe("reference handling in add, rename, remove, and move", () => {
     createEntity(root, { kind: "chapter", name: "One" });
     createEntity(root, { kind: "character", name: "Bo" });
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\nMeet [Bo][bo-link].\n\n[bo-link]: ../characters/bo.md\n");
+    const other = "[other]:\n  <../characters/bo.md notes.md>";
+    fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), `${other}\n`);
     renameEntity(root, { kind: "character", id: "bo", name: "Bob Ray" });
     expect(read(root, "chapters", "chapter-01.md")).toContain("[bo-link]: ../characters/bob-ray.md\n");
+    expect(read(root, "chapters", "chapter-01.md")).toContain(other);
 
     fs.appendFileSync(path.join(root, "plot", "timeline.md"), "\n[gone]: ../characters/ghost.md\n");
     expect(messages(validateLinks(root).errors)).toContain("plot/timeline.md links to missing file ../characters/ghost.md");
@@ -893,7 +896,7 @@ describe("reference handling in add, rename, remove, and move", () => {
     expect(messages(checkProjectContinuity(root).errors)).toEqual([]);
   });
 
-  test("chapter moves preserve words in other scripts and reference links to a prequel", () => {
+  test("chapter moves preserve longer words and reference links to a prequel", () => {
     const cwd = makeTempDir();
     const prequel = createStoryProject({ cwd, title: "Prequel" }).root;
     const root = createStoryProject({ cwd, title: "Sequel" }).root;
@@ -902,14 +905,26 @@ describe("reference handling in add, rename, remove, and move", () => {
     createEntity(root, { kind: "scene", name: "Home", chapter: "chapter-01" });
     edit(root, "story.md", "title: Sequel", "title: Sequel\nfollows: [../prequel]");
     edit(prequel, "story.md", "title: Prequel", "title: Prequel\nprecedes: [../sequel]");
-    const external = "[first]: ../../prequel/chapters/chapter-01.md";
-    const words = "échapter-01 chapter-01é chapter-01\u0301 ١chapter-01 chapter-01-scene-01章";
+    const external = "[first]: ../../prequel/chapters/chapter-01.md\n[other]:\n  ../../prequel/chapters/chapter-01.md";
+    const words = "échapter-01 chapter-01é chapter-01\u0301 ١chapter-01 chapter-01-scene-01ß";
     const timeline = path.join(root, "plot", "timeline.md");
-    fs.appendFileSync(timeline, `\n${external}\n${words}\n[local]: ../chapters/chapter-01.md\nSee chapter-01 and chapter-01-scene-01.\n`);
+    fs.appendFileSync(timeline, `\n${external}\n${words}\n[local]:\n  ../chapters/chapter-01.md\nSee chapter-01 and chapter-01-scene-01.\n`);
     moveEntity(root, { kind: "chapter", id: "chapter-01", number: 2 });
     const text = fs.readFileSync(timeline, "utf8");
-    expect(text).toContain(`${external}\n${words}\n[local]: ../chapters/chapter-02.md`);
+    expect(text).toContain(`${external}\n${words}\n[local]:\n  ../chapters/chapter-02.md`);
     expect(text).toContain("See chapter-02 and chapter-02-scene-01.");
+    expect(messages(validateLinks(root).errors)).toEqual([]);
+  });
+
+  test("links and moves read ids beside unspaced text, Korean particles and timeline labels", () => {
+    const root = newProject();
+    const timeline = path.join(root, "plot", "timeline.md");
+    const prose = "第一幕はchapter-01で始まる。chapter-01에서\nฉากchapter-01จบ\n[Day 1]: chapter-01 opens at the docks.";
+    fs.appendFileSync(timeline, `\n${prose}\n`);
+    expect(messages(validateLinks(root).errors)).toEqual(Array(4).fill("plot/timeline.md references missing chapter chapter-01"));
+    createEntity(root, { kind: "chapter", name: "One" });
+    moveEntity(root, { kind: "chapter", id: "chapter-01", number: 2 });
+    expect(fs.readFileSync(timeline, "utf8")).toContain(prose.replaceAll("chapter-01", "chapter-02"));
     expect(messages(validateLinks(root).errors)).toEqual([]);
   });
 });

@@ -130,12 +130,17 @@ describe("lsp text positions", () => {
   test("idAt reads a kebab-case id, and nothing else", () => {
     expect(idAt("pov: sera-voss", 7)).toEqual({ text: "sera-voss", start: 5, end: 14 });
     expect(idAt("[Sera](../characters/sera-voss.md)", 25)).toEqual({ text: "sera-voss", start: 21, end: 30 });
+    expect(idAt("第一幕はchapter-09で始まる", 8)).toEqual({ text: "chapter-09", start: 4, end: 14 });
+    expect(idAt("chapter-09\u0301", 4)).toBeNull();
+    expect(idAt("𐐷chapter-09", 5)).toBeNull();
     expect(idAt("Sera Voss", 2)).toBeNull();
     expect(idAt("", 0)).toBeNull();
   });
 
   test("tokenColumns finds a token only where it stands alone", () => {
     expect(tokenColumns("sera, sera-voss, sera", "sera")).toEqual([0, 17]);
+    expect(tokenColumns("ésera 漢sera에서 sera\u0301", "sera")).toEqual([7]);
+    expect(tokenColumns("𐐷sera sera𐐷", "sera")).toEqual([]);
     expect(tokenColumns("nothing here", "sera")).toEqual([]);
   });
 
@@ -178,10 +183,14 @@ describe("lsp list items, links, and edits", () => {
 
   test("linkTargetAt reads inline links and link definitions", () => {
     const line = "See [a](../x/sera.md) and [b](z.md)";
-    expect(linkTargetAt(line, line.indexOf("sera"))).toBe("../x/sera.md");
-    expect(linkTargetAt(line, line.indexOf("z.md"))).toBe("z.md");
-    expect(linkTargetAt(line, 1)).toBeNull();
-    expect(linkTargetAt("[sera]: ../characters/sera.md", 12)).toBe("../characters/sera.md");
+    const document = { lines: [line, "[sera]: ../characters/sera.md", "[other", "book]:", "  <../Other book/sera.md> \"Sera\"", "[Day 1]: sera walks home."] };
+    expect(linkTargetAt(document, 0, line.indexOf("sera"))).toBe("../x/sera.md");
+    expect(linkTargetAt(document, 0, line.indexOf("z.md"))).toBe("z.md");
+    expect(linkTargetAt(document, 0, 1)).toBeNull();
+    expect(linkTargetAt(document, 1, 12)).toBe("../characters/sera.md");
+    expect(linkTargetAt(document, 4, 2)).toBe("<../Other book/sera.md>");
+    expect(linkTargetAt(document, 4, 28)).toBeNull();
+    expect(linkTargetAt(document, 5, 11)).toBeNull();
   });
 
   test("minimalEdit changes only what differs, splitting no pair or line end", () => {
@@ -286,6 +295,14 @@ describe("finding locations", () => {
     expect(atId("chapter chapter-10")).toEqual(range(8, 4, 8, 14));
     const column = lines[7].indexOf("chapter-10-scene-01");
     expect(atId("scene chapter-10-scene-01")).toEqual(range(7, column, 7, column + 19));
+  });
+
+  test("a reference destination on the next line cannot take a bare id's underline", () => {
+    const lines = ["---", "type: timeline", "---", "[first]:", "  ../../book/chapters/chapter-09.md", "", "第一幕はchapter-09で始まる"];
+    const locate = findingLocator(() => lines.join("\r\n"));
+    const file = "plot/timeline.md";
+    const missing = { code: "missing-reference", file, message: `${file} references missing chapter chapter-09` };
+    expect(locate(file, missing)).toEqual(range(6, 4, 6, 14));
   });
 
   test("an example inside a block scalar cannot take a missing reference's underline", () => {
@@ -736,6 +753,23 @@ describe("language server navigation", () => {
     expect(client.result("textDocument/definition", { ...chapterOneDocument, position: at(chapterOne, "[e]: ../characters/edran-vale.md", 20) })).toEqual([{ uri: uri(root, "characters/edran-vale.md"), range: range(0, 0) }]);
     expect(client.result("textDocument/prepareRename", { ...chapterOneDocument, position: at(chapterOne, "[e]: ../characters/edran-vale.md", 20) }).placeholder).toBe("edran-vale");
     expect(client.result("textDocument/prepareRename", { ...chapterOneDocument, position: at(chapterOne, "example.com/edran-vale.md", 14) })).toBeNull();
+  });
+
+  test("navigation distinguishes a wrapped local definition from the previous book's file", () => {
+    const root = storyProject();
+    const client = startServer();
+    const file = "plot/timeline.md";
+    const textDocument = { uri: uri(root, file) };
+    const text = client.open(root, file, [
+      "---", "type: timeline", "---", "[other", "book]:", "  ../../prequel/chapters/chapter-01.md", "",
+      "[local]:", "  ../chapters/chapter-01.md", "", "第一幕はchapter-01で始まる"
+    ].join("\r\n"));
+    const definition = (i) => client.result("textDocument/definition", { textDocument, position: at(text, "chapter-01", 4, i) });
+    expect(definition(0)).toBeNull();
+    expect(definition(1)).toEqual([{ uri: uri(root, "chapters/chapter-01.md"), range: range(0, 0) }]);
+    expect(definition(2)).toEqual(definition(1));
+    const found = client.result("textDocument/references", { textDocument, position: at(text, "chapter-01", 4, 1) });
+    expect(found.filter((entry) => entry.uri === textDocument.uri).map((entry) => entry.range.start)).toEqual([at(text, "chapter-01", 0, 1)]);
   });
 
   test("completes ids of the kinds a field takes", () => {
