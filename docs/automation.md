@@ -296,15 +296,17 @@ git diff --exit-code
 
 Copy [`templates/gitlab/.gitlab-ci.yml`](../templates/gitlab/.gitlab-ci.yml) to `.gitlab-ci.yml` at the root of the repository that holds your book. **Only the checks run by default.** You need a Linux runner that supports container images and can reach npm. No agent or API key is required.
 
+Before the first push, check [who can see your pipelines](https://docs.gitlab.com/ci/pipelines/settings/#change-which-users-can-view-your-pipelines). Job logs and Code Quality reports can quote filenames, character names and other details from the book. Keep them private for an unpublished manuscript.
+
 1. Leave `STORY_DIR` as `"."` if `story.md` sits next to `.gitlab-ci.yml`. For `books/first/story.md`, use `"books/first"` without a leading `./` or a final slash.
 2. Commit the file and open a merge request. The `story-checks` job installs the pinned CLI outside the checkout, runs `story check --path="$STORY_DIR"`, then prints `story report --path="$STORY_DIR" --actionable` if the check passes. Errors fail the job. Add `--strict` to the check to fail on warnings too.
 3. To block a merge on failure, enable [Pipelines must succeed](https://docs.gitlab.com/user/project/merge_requests/auto_merge/#require-a-successful-pipeline-for-merge) in the project's merge checks.
 
-The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
+The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. Manual, scheduled and API pipelines get no jobs from this template. If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
 
 ### GitLab Code Quality
 
-To see new findings on merge requests, use a Story Skills release that lists `gitlab` in `story help check` (after 0.27.0). In `story-checks`, keep `extends`, `stage` and `rules`. Replace its `script` block with the following two keys.
+To see new findings on merge requests, set `STORY_VERSION` to a release after 0.27.0 that lists `gitlab` in `story help check`. In `story-checks`, replace just the `script` block with the following two keys.
 
 ```yaml
   script:
@@ -346,19 +348,29 @@ Each job checks one book. For a single review site, set the top-level `STORY_DIR
 
 **Check [Pages access](https://docs.gitlab.com/user/project/pages/pages_access_control/) before you publish.** Even a private repository can have a public site. Choose **Only Project Members** for a private round. If you cannot restrict access, leave the job disabled and share a [local HTML build](manuscripts.md#html-review-copy) privately. If the project already hosts a Pages site, this job can replace it.
 
-On GitLab 17.10 or later, change `.story-review-copy:` to `story-review-copy:` in the template. The leading dot keeps the job disabled. On a push to the default branch, the job waits for `story-checks` to pass. It skips a book that has only a chapter registry. Merge requests never run the Pages job.
+On GitLab 17.10 or later, change `.story-review-copy:` to `story-review-copy:` in the template. The leading dot keeps the job disabled. On a push to the default branch, the job waits for `story-checks` to pass. Merge requests never run the Pages job.
+
+The job looks for a chapter file so a book with only a registry can skip publication. In very large repositories GitLab treats a pattern as a match after [50,000 file checks](https://docs.gitlab.com/ci/yaml/#rulesexists). Leave publication disabled until you have a chapter.
+
+Only one review job can publish at a time. If a newer pipeline publishes first, GitLab Pages can reject the older job with `build SHA is outdated for this ref`. Check the stamp on the live copy before you retry any job.
 
 The job builds a single `index.html` in a fresh `story-review-site` folder. Reserve that name for the job. The build leaves out matter marked `permission: pending`. [GitLab Pages](https://docs.gitlab.com/ci/yaml/#pagespublish) publishes that folder. Find the link under **Deploy > Pages**. Ask readers to quote the date, short commit and paragraph label (such as `ch03-p12`) so you can [locate their notes](#review-rounds-and-changing-labels).
 
 GitLab also stores a job archive of the review copy. The template sets [`artifacts:access: none`](https://docs.gitlab.com/ci/yaml/#artifactsaccess) to disable direct downloads from the GitLab interface and API. Pages access is separate. Other CI jobs can still use artifacts, so keep the project and its pipelines private for a private round.
 
-Restoring the leading dot stops future builds. It does not take down a published copy. To withdraw it, [delete the deployment](https://docs.gitlab.com/user/project/pages/#delete-a-deployment) under **Deploy > Pages**.
+**To withdraw the copy**, stop publication before you remove the site. A job that finishes later could put the book back online.
+
+1. Restore the dot in `.story-review-copy:` and push that change to the default branch. Confirm that the new pipeline has no review job.
+2. Under **Build > Pipelines**, check earlier default-branch pipelines, including those still on `story-checks`. [Cancel any outstanding review jobs](https://docs.gitlab.com/ci/jobs/#cancel-a-job) or let the pipelines finish. Verify that no review job can still start and that any Pages deployment has finished. Do not retry old publication jobs.
+3. Under **Deploy > Pages**, [delete the deployment](https://docs.gitlab.com/user/project/pages/#delete-a-deployment). Confirm that no active deployment serves the book. Open the original URL in a fresh session with reader access and check that the manuscript is gone.
+
+Site removal cannot recall copies readers saved or quotes they submitted in issues. Job artifacts have a separate lifetime.
 
 ### Reader notes on GitLab
 
 If readers can open issues, you can put a **Note** link beside each paragraph. Check who can see issues separately from Pages. The link itself contains a short quote and sends it to GitLab when a reader follows it.
 
-With a Story Skills release after 0.27.0, add `--note-url` to the Pages job's `story build` command. Use the path of the project's issue list, without filters, followed by `/new`.
+Set `STORY_VERSION` to a Story Skills release after 0.27.0 before you add `--note-url` to the Pages job's `story build` command. Use the path of the project's issue list, without filters, followed by `/new`.
 
 - For `/-/work_items`, use `--note-url "$CI_PROJECT_URL/-/work_items/new"`.
 - For `/-/issues`, as on GitLab 17.10, use `--note-url "$CI_PROJECT_URL/-/issues/new"`.
@@ -771,7 +783,7 @@ Templates from 0.21.0 and earlier pinned a git tag with `STORY_REF: "v0.20.0"` a
 
 ### Getting reminders
 
-`story doctor` reads `.gitlab-ci.yml` and the workflows in `.github/workflows/` in both the story project and the git repository root above it. For GitLab it checks only a `STORY_VERSION` line directly under `variables:`, as in the template. It does not follow `include` or resolve variables from GitLab settings. It adds a low-priority action for each `STORY_VERSION` older or newer than the CLI you are running, and for each legacy `STORY_REF`, naming the file, the line, and what to change, where `<old>` and `<new>` are the pinned release and `<cli>` the one you are running:
+`story doctor` reads `.gitlab-ci.yml` and the workflows in `.github/workflows/` in both the story project and the git repository root above it. For GitLab it checks a single-line `STORY_VERSION` value directly under `variables:`, as in the template. It skips nested `value:` keys and inline maps. It does not follow `include` or resolve variables from GitLab settings. It adds a low-priority action for each `STORY_VERSION` older or newer than the CLI you are running, and for each legacy `STORY_REF`, naming the file, the line, and what to change, where `<old>` and `<new>` are the pinned release and `<cli>` the one you are running:
 
 ```text
 - [P3] Update workflow CLI version: .github/workflows/story-checks.yml:30 installs story-skills <old>, older than this CLI (<cli>); after story check passes locally, change the line to STORY_VERSION: "<cli>".
