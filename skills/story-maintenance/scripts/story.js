@@ -18250,15 +18250,30 @@ function listOption(options, ...names) {
 function mapOutsideLinks(body, transform) {
   let result = "";
   let last = 0;
-  for (const [start, end] of linksAndUrls(body)) {
-    result += transform(body.slice(last, start), last) + body.slice(start, end);
+  for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {
+    const target = definition[3];
+    const end = definition.index + definition[0].length;
+    result += mapOutsideInlineLinks(body.slice(last, end - target.length), transform, last) + target;
     last = end;
   }
-  return result + transform(body.slice(last), last);
+  return result + mapOutsideInlineLinks(body.slice(last), transform, last);
 }
+function mapOutsideInlineLinks(body, transform, offset) {
+  let result = "";
+  let last = 0;
+  for (const [start, end] of linksAndUrls(body)) {
+    result += transform(body.slice(last, start), offset + last) + body.slice(start, end);
+    last = end;
+  }
+  return result + transform(body.slice(last), offset + last);
+}
+function idTokenPattern(source) {
+  return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_-])${source}(?![\\p{L}\\p{M}\\p{N}_-])`, "gu");
+}
+var CHAPTER_OR_SCENE = idTokenPattern("chapter-\\d+(-scene-\\d+)?");
 function visitChapterAndSceneIds(body, visit) {
   mapOutsideLinks(body, (text, offset) => {
-    for (const match of text.matchAll(/(?<![\w-])chapter-\d+(-scene-\d+)?(?![\w-])/g)) {
+    for (const match of text.matchAll(CHAPTER_OR_SCENE)) {
       visit(match[1] ? "scene" : "chapter", match[0], offset + match.index);
     }
     return text;
@@ -29571,10 +29586,10 @@ function renameIdTokens(root, file, body, oldId, newId, rename = renameIdText) {
   return mapOutsideLinks(body, (text) => rename(text, oldId, newId));
 }
 function renameChapterIdText(text, oldId, newId) {
-  return text.replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}(?![\\w-])`, "g"), newId);
+  return text.replace(idTokenPattern(escapeRegExp(oldId)), newId);
 }
 function renameIdText(text, oldId, newId) {
-  return text.replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}-scene-(\\d+)(?![\\w-])`, "g"), `${newId}-scene-$1`).replace(new RegExp(`(?<![\\w-])${escapeRegExp(oldId)}(?![\\w-])`, "g"), newId);
+  return text.replace(idTokenPattern(`${escapeRegExp(oldId)}(-scene-\\d+)?`), `${newId}$1`);
 }
 var ENTRY_IDENTITY_FIELDS = {
   relationships: "character",

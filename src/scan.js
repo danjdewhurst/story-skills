@@ -143,6 +143,7 @@ export {
 
 export {
   mapOutsideLinks,
+  idTokenPattern,
   visitChapterAndSceneIds,
   LINK_DEFINITION_PATTERN,
   extractMarkdownLinkTargets

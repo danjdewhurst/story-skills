@@ -870,6 +870,26 @@ describe("reference handling in add, rename, remove, and move", () => {
     expect(messages(validateLinks(root).errors)).toEqual(["plot/timeline.md references missing scene chapter-02-scene-09"]);
     expect(messages(checkProjectContinuity(root).errors)).toEqual([]);
   });
+
+  test("chapter moves preserve words in other scripts and reference links to a prequel", () => {
+    const cwd = makeTempDir();
+    const prequel = createStoryProject({ cwd, title: "Prequel" }).root;
+    const root = createStoryProject({ cwd, title: "Sequel" }).root;
+    createEntity(prequel, { kind: "chapter", name: "Start" });
+    createEntity(root, { kind: "chapter", name: "Return" });
+    createEntity(root, { kind: "scene", name: "Home", chapter: "chapter-01" });
+    edit(root, "story.md", "title: Sequel", "title: Sequel\nfollows: [../prequel]");
+    edit(prequel, "story.md", "title: Prequel", "title: Prequel\nprecedes: [../sequel]");
+    const external = "[first]: ../../prequel/chapters/chapter-01.md";
+    const words = "échapter-01 chapter-01é chapter-01\u0301 ١chapter-01 chapter-01-scene-01章";
+    const timeline = path.join(root, "plot", "timeline.md");
+    fs.appendFileSync(timeline, `\n${external}\n${words}\n[local]: ../chapters/chapter-01.md\nSee chapter-01 and chapter-01-scene-01.\n`);
+    moveEntity(root, { kind: "chapter", id: "chapter-01", number: 2 });
+    const text = fs.readFileSync(timeline, "utf8");
+    expect(text).toContain(`${external}\n${words}\n[local]: ../chapters/chapter-02.md`);
+    expect(text).toContain("See chapter-02 and chapter-02-scene-01.");
+    expect(messages(validateLinks(root).errors)).toEqual([]);
+  });
 });
 
 describe("add, rename, and scan limits", () => {

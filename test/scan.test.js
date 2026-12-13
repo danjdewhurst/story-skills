@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "../src/cli.js";
-import { characterIndex, extractMarkdownLinkTargets, mapOutsideLinks } from "../src/scan.js";
+import { characterIndex, extractMarkdownLinkTargets, mapOutsideLinks, visitChapterAndSceneIds } from "../src/scan.js";
 import {
   buildBook,
   computeWordCounts,
@@ -57,6 +57,22 @@ function sweepProject(title = "Sweep") {
 }
 
 describe("link and URL scans", () => {
+  test("reference definitions preserve their targets and the offsets of later ids", () => {
+    const body = [
+      "See chapter-01.",
+      "[prequel]: ../../other/chapters/chapter-02.md",
+      "  [next]: <../Another book/chapter-03-scene-04.md> \"Elsewhere\"",
+      "Read [this](chapter-05.md), then chapter-06-scene-07."
+    ].join("\r\n");
+    const ids = [];
+    visitChapterAndSceneIds(body, (kind, id, offset) => ids.push([kind, id, offset]));
+    expect(ids).toEqual([
+      ["chapter", "chapter-01", body.indexOf("chapter-01")],
+      ["scene", "chapter-06-scene-07", body.indexOf("chapter-06-scene-07")]
+    ]);
+    expect(upper(body)).toContain('  [NEXT]: <../Another book/chapter-03-scene-04.md> "ELSEWHERE"');
+  });
+
   test("text outside link destinations and URLs is mapped, in linear time", () => {
     expect(upper("See [a](chapter-01.md) and https://x.test/chapter-02 or <mailto:chapter-03@x> chapter-04.")).toBe("SEE [A](chapter-01.md) AND https://x.test/chapter-02 OR <mailto:chapter-03@x> CHAPTER-04.");
     // Each of these fails fast, so the text is longer.
