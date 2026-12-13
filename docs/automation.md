@@ -297,7 +297,7 @@ git diff --exit-code
 Copy [`templates/gitlab/.gitlab-ci.yml`](../templates/gitlab/.gitlab-ci.yml) to `.gitlab-ci.yml` at the root of the repository that holds your book. **Only the checks run by default.** You need a Linux runner that supports container images and can reach npm. No agent or API key is required.
 
 1. Leave `STORY_DIR` as `"."` if `story.md` sits next to `.gitlab-ci.yml`. For `books/first/story.md`, use `"books/first"` without a leading `./` or a final slash.
-2. Commit the file and open a merge request. The `story-checks` job installs the pinned CLI outside the checkout, runs `story check "$STORY_DIR"`, then prints `story report "$STORY_DIR" --actionable` if the check passes. Errors fail the job. Add `--strict` to the check to fail on warnings too.
+2. Commit the file and open a merge request. The `story-checks` job installs the pinned CLI outside the checkout, runs `story check --path="$STORY_DIR"`, then prints `story report --path="$STORY_DIR" --actionable` if the check passes. Errors fail the job. Add `--strict` to the check to fail on warnings too.
 3. To block a merge on failure, enable [Pipelines must succeed](https://docs.gitlab.com/user/project/merge_requests/auto_merge/#require-a-successful-pipeline-for-merge) in the project's merge checks.
 
 The job runs on [merge requests](https://docs.gitlab.com/ci/pipelines/merge_request_pipelines/) and pushes to the default branch, whatever its name. If you already have a pipeline, merge the variables and jobs into it. Keep the merge request rule in the root file and make sure your workflow permits those pipelines. The jobs use GitLab's standard `test` and `deploy` stages.
@@ -311,12 +311,12 @@ To see new findings on merge requests, use a Story Skills release that lists `gi
     - mkdir story-reports
     - |
       status=0
-      story check "$STORY_DIR" --format gitlab > story-reports/output || status=$?
+      story check --path="$STORY_DIR" --format gitlab > story-reports/output || status=$?
       if [ -s story-reports/output ]; then
         mv story-reports/output story-reports/quality.json
       fi
       if [ "$status" -ne 0 ]; then exit "$status"; fi
-    - story report "$STORY_DIR" --actionable
+    - story report --path="$STORY_DIR" --actionable
   artifacts:
     reports:
       codequality: story-reports/quality.json
@@ -871,8 +871,8 @@ repos:
 Any CI system with Node 18 or newer can run the checks.
 
 ```shell
-npm install -g story-skills@0.27.0
-story check .
+npm install -g story-skills@0.27.0 || exit $?
+story check . || exit $?
 ```
 
 `story check` runs validation, link checks and continuity checks in one scan. It exits 1 on errors, and 2, 3 or 4 when it cannot run. Add `story report . --actionable` at the end for a readable summary in the log.
