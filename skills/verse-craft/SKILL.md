@@ -5,7 +5,7 @@ description: This skill should be used when the user asks to "write a poem", "wr
 
 # Verse Craft
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Agree task (write, critique, repair, story verse or collection). Ask only for missing constraints: language, form, meter, rhyme, lines, stanzas, refrain, subject, tone and required words. State applicable `references/forms.md` rules unless asked for verse only. Standalone poems need no project. Save as Markdown where requested.
 
@@ -13,7 +13,7 @@ Never reproduce copyrighted lyrics or poems, even one stanza. Allude or create o
 
 ## Draft and verify
 
-1. For story verse read `story.md` (language default en, era, setting, tone), chapter and speaker profile (education, voice, signature and avoided words). For source-bound verse check details against the supplied facts. Change a rhyme pair rather than invent facts for the rhyme.
+1. For story verse read `story.md` (language default en, era, setting, tone), chapter and speaker profile (education, voice, signature and avoided words). For any story verse, list established names, objects, events and world rules. Test each line against that list, including what it implies. Ask before adding facts. If a rhyme needs a new detail, choose a different rhyme pair.
 2. Use `references/meter-and-scansion.md` and `references/rhyme.md` in the tradition's units (syllables, quantity, morae, tones or stresses). Admit uncertain scans. Agree accent and dialect where relevant.
 3. Start with speakable meaning. Build toward meaningful rhyme words. Rewrite padding, clichés and inversions unless stylistically intentional.
 4. Scan every line, including critiques. Show stresses or local units, syllable counts and rhyme letters in a table before claiming a fit. Distinguish deliberate variations from faults, slant from eye rhyme. Check exact refrains, volta, counts and punchline. For poem-only requests scan privately and return only verse. Fix broken end rhymes and beats before delivery.

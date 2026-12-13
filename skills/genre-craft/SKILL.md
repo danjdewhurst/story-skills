@@ -5,7 +5,7 @@ description: This skill should be used when the user asks about "mystery", "fair
 
 # Genre Craft
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Read genre and sub-genre in `story.md` and the developing plot. Apply each relevant pack from planning through revision. Agree which contract dominates each conflicting section and record reasons for that choice and deliberate exceptions in `story.md`.
 

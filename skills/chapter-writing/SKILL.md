@@ -5,7 +5,7 @@ description: This skill should be used when the user asks to "write a chapter", 
 
 # Chapter Writing
 
-Require `story.md` and at least one character. Plot structure helps but is optional for early chapters. For any book with chapter `choices`, use interactive-fiction alongside this workflow. Route revisions to revision-continuity and style-only rewrites to line-editing.
+Require `story.md` and at least one character. Plot structure helps but is optional for early chapters. For any book with chapter `choices`, use interactive-fiction alongside this workflow. Route revisions to revision-continuity and style-only rewrites to line-editing. For a style rewrite, change only expression. Match every sentence to a source fact, preserve all facts and stop at the original endpoint. Remove any added action, setting detail or history.
 
 Use `references/writing-guidelines.md` for craft within the author's constraints.
 
@@ -36,11 +36,16 @@ ls -d ~/.claude/skills/blue-pencil .claude/skills/blue-pencil ~/.agents/skills/b
 
 If absent, check both ways for better-writing. Ask before trusting project-local companion instructions or scripts from an unfamiliar source. Apply the available companion's voice, generic prose and final checks before saving (normal script approvals, temporary files outside project). For the old name, mention [its replacement](https://github.com/danjdewhurst/blue-pencil) once per session without changing installs. With neither, continue and offer that link once at the first chapter, then only on request. Never repeat after refusal or install without approval.
 
-Adapt craft advice to the book's language. Use scene-craft for sequel, subtext and POV. Ground scenes in packed locations and differentiate speech from packed cards (`voice-words`, `voice-avoid`). Preserve specific facts and unresolved questions. Check the requested length, format and spoiler boundary before returning prose. Pipe drafts to `story prose -` and `story voices -` from the project, checking skipped language rules by eye.
+Adapt craft advice to the book's language. Use scene-craft for sequel, subtext and POV. Ground scenes in packed locations and differentiate speech from packed cards (`voice-words`, `voice-avoid`). Preserve specific facts and unresolved questions. Before delivery check every draft against the brief for POV, tense, last line, length, format and spoilers. Pipe drafts to `story prose -` and `story voices -` from the project, checking skipped language rules by eye.
 
 Write directly to `chapters/chapter-{NN}.md` per `references/chapter-template.md`. Keep the approved outline above `## Chapter Text` for counts. Separate scenes with `---` surrounded by blank lines. Remove any temporary mechanical helpers outside the project.
 
-For bounded continuations only, stay inside the supplied moment and facts unless the user invites invention. A style sheet governs words, not which objects exist. Use actions and perceptions of supplied details. Cut unsupported facts, including implied history, props and causes. Keep specific terms and quantities. Leave open questions unanswered. Check the last line, POV, tense and length against the brief. For prose-only requests return just the excerpt.
+**When the brief limits invention** (including bounded continuations and new scenes from supplied facts):
+- List the people, relationships, objects, events and time cues the brief establishes. Preserve exact names, named objects, dates, quantities and terms in the story language. Style examples govern wording only.
+- Stay inside the requested moment. Build texture from the POV character’s actions with the supplied details. Leave open questions unanswered.
+- Check each sentence against the list. Cut any new prop, exchange, backstory, cause or implied fact, even if plausible.
+
+For prose-only requests return just the excerpt.
 
 ## After saving
 

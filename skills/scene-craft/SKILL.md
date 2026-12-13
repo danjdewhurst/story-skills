@@ -5,7 +5,7 @@ description: This skill should be used when the user asks to "plan a scene", "sc
 
 # Scene Craft
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Require project, cast and plot. Determine scene purpose, POV, location, intended canon changes and craft problem from files. Ask about gaps and wait before edits. Plan in `story.md` language (default `en`). Adapt English word lists and tag advice to equivalent effects and use style sheet punctuation.
 

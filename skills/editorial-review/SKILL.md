@@ -35,13 +35,12 @@ Follow `references/editor-rounds.md`:
 
 1. Snapshot and tag the draft sent (`sent-to-editor-1`). From the
    book's folder (the one with `story.md`), check that `.gitignore`
-   lists `dist/`, show the user `git status --untracked-files=all -- .`,
-   and add untracked private files (a `.env`, keys, scans) to `.gitignore` unless individually approved. Stop and ask about tracked private files. With
-   the user's approval, commit the book's folder only and tag it:
+   lists `dist/`. Show `git status --untracked-files=all -- .`.
+   Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Stop and ask about tracked private files.
+   Ask separately before each commit or tag. If the book folder is clean and matches HEAD, run only the final tag command with approval. For changes, run the chain only with both approvals. Use a POSIX shell or PowerShell 7+. On older PowerShell run each command separately and stop on any nonzero exit code.
    `git add -A -- . && git commit -m "…" -- . && git tag sent-to-editor-1`.
-   When the status lists nothing, run only the tag; if the user declines
-   the commit, or it fails, never tag over the uncommitted tree; without
-   git, run `story snapshot sent-to-editor-1` and pass
+   If required approval is missing, a command fails or Git is unavailable,
+   stop or run `story snapshot sent-to-editor-1` and pass
    `--snapshot sent-to-editor-1` to `story apply` instead of `--ref`. Then
    build the Word file the editor wants: `story build . --format docx`
    (Word with Track Changes) or `story build . --format docx --shunn` for

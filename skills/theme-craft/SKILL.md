@@ -5,7 +5,7 @@ description: This skill should be used when the user asks about "theme", "contro
 
 # Theme Craft
 
-Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check implied facts against the source.
+Respect requested format and length. For work constrained to supplied canon, preserve specifics, leave gaps open and check every fact, explicit or implied, against the source.
 
 Work from the project's genre, themes, cast and plot in progress. Dramatize theme through costly choices and consequences. Never explain it through commentary or speeches.
 

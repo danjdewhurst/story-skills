@@ -19,7 +19,7 @@ Follow `references/audiobook.md`. Add `pronunciation` for tricky characters, loc
 
 Follow `references/fountain.md`. Set location `setting` (interior/exterior/both) and scene overrides. Ask if unclear. Validate. Map records to sluglines by location, setting, time and cast in reading order or `story timeline .` order. Mark keep/merge/cut/externalize in `adaptations/screenplay/scene-list.md` (`scene-list`).
 
-Run `story build . --format fountain --out adaptations/screenplay/{story-id}.fountain`. Fix forced headings from missing settings. Write filmable action and dialogue act by act on the skeleton, retaining each `[[Source: ...]]` note. Use the recorded location name alone in the slugline. For a faithful excerpt, show only visible action from the text without invented beats. For a full adaptation, agree how to externalize thoughts. Keep action lines lean. Budget a page per minute.
+Run `story build . --format fountain --out adaptations/screenplay/{story-id}.fountain`. Fix forced headings from missing settings. Write filmable action and dialogue act by act on the skeleton, retaining each `[[Source: ...]]` note. Keep the slugline’s INT./EXT. prefix and time. Use the recorded name for the location portion only. For a faithful excerpt, first list visible actions and objects in order. Match each screen direction to that list. Cut added props, gestures and intervening business. Preserve the starting and ending action. For a full adaptation, agree how to externalize thoughts. Keep action lines lean. Budget a page per minute.
 
 ## Illustrated books
 
@@ -39,7 +39,7 @@ After choice changes rebuild in `dist/` (omit `--out`), compare and merge approv
 
 ## Translation
 
-Apply `references/translation.md`. Add glossary `## Translations` and useful pronunciation. Test names via `story names`. Copy without `dist/`, retaining ids. Give edition its own language, metadata, ISBN and style sheet. Remove series, book-number, follows and precedes. Set `translation-of` relative to copy. Record initial source hashes via `story translation ../book-es --record`.
+Translation requires the CLI for source hashes and comparison. Without it, stop before creating or updating the edition. Apply `references/translation.md`. Add glossary `## Translations` and useful pronunciation. Test names via `story names`. Copy without `dist/`, retaining ids. Give edition its own language, metadata, ISBN and style sheet. Remove series, book-number, follows and precedes. Set `translation-of` relative to copy. Record initial source hashes via `story translation ../book-es --record`.
 
 After each batch of translated chapters, run the checks in the
 translation and compare it with the source:
