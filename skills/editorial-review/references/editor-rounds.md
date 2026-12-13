@@ -15,7 +15,7 @@ Run `story reindex .`, `story wordcount . --write` and `story check .`.
 
 Save the draft sent with a fresh tag or snapshot. Use the actual round name throughout (`sent-to-editor-1` below). Never replace an earlier baseline. Require approval to push, move or delete tags.
 
-From the book's folder (the one with `story.md`), check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Stop and ask about tracked or staged private files.
+From the book's folder (the one with `story.md`), check that `.gitignore` lists `dist/` (add if missing). Show `git status --untracked-files=all -- .`. Ask about each private file (`.env`, keys, scans). Add untracked private paths to `.gitignore` before staging unless individually approved for commit. Inspect `git ls-files -- .` and stop to ask about tracked or staged private files. Check `git ls-files --others --ignored --exclude-standard -- .` for ignored build inputs, including manuscript Markdown, covers and stylesheets. If any are ignored, skip the Git steps below and use the snapshot path.
 
 Ask separately before each commit or tag. If the book folder is clean and matches HEAD, run only the final tag command with approval. For changes, run the chain only with both approvals. Use a POSIX shell or PowerShell 7+. On older PowerShell run each command separately and stop on any nonzero exit code.
 
@@ -23,7 +23,7 @@ Ask separately before each commit or tag. If the book folder is clean and matche
 git add -A -- . && git commit -m "Manuscript sent to editor, round 1" -- . && git tag sent-to-editor-1
 ```
 
-If required approval is missing, a command fails or Git is unavailable, stop or run `story snapshot sent-to-editor-1`. Record which method succeeded. For a snapshot, substitute `--snapshot sent-to-editor-1` for `--ref sent-to-editor-1` in every apply and compare command below.
+For ignored inputs, unavailable Git or a failed or declined Git step, get approval to run `story snapshot sent-to-editor-1` or stop. Snapshots save Markdown only. With approval, preserve required assets separately outside the project under the round name or stop. Record which method succeeded. For a snapshot, substitute `--snapshot sent-to-editor-1` for `--ref sent-to-editor-1` in every apply and compare command below.
 
 Use `story build . --format docx` for Track Changes. Add `--shunn` for manuscript format. Plain `--format shunn` gives Markdown, unsuitable for apply. Identify the `dist/` output, style sheet, synopsis and queries for the author to send.
 
