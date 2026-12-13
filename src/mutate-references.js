@@ -300,7 +300,20 @@ const ENTRY_IDENTITY_FIELDS = {
 
 // The kind a nested `to` names, by the list it sits in: a location's route
 // or distance leads to a location, a chapter's choice to a chapter.
-export const NESTED_TO_KINDS = { routes: "location", distances: "location", choices: "chapter" };
+const NESTED_TO_KINDS = { routes: "location", distances: "location", choices: "chapter" };
+
+// The editor and project edits must agree about which values are ids.
+// A custom target field is ordinary text outside a scene's state changes.
+export function referenceFieldKinds(key, listKey, root, file) {
+  if (key === "to") {
+    return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
+  }
+  if (key === "target") {
+    return listKey === "state-changes" && file && path.dirname(file) === path.join(root, "scenes") && path.basename(file) !== "_index.md"
+      ? ["artifact"] : undefined;
+  }
+  return Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : undefined;
+}
 
 // Describes the entity being renamed or removed. A frontmatter key counts as
 // a reference to it only when the key can point at its kind. A key that may
@@ -319,11 +332,8 @@ export function entityReferenceContext(root, kind, id) {
     id,
     kind,
     entityFile: path.resolve(root, entityConfig(kind).dir, `${id}.md`),
-    isReferenceKey: (key, listKey = null) => {
-      if (key === "to") {
-        return listKey !== null && Object.hasOwn(NESTED_TO_KINDS, listKey) && NESTED_TO_KINDS[listKey] === kind;
-      }
-      const kinds = Object.hasOwn(REFERENCE_FIELD_KINDS, key) ? REFERENCE_FIELD_KINDS[key] : [];
+    isReferenceKey: (key, listKey, file) => {
+      const kinds = referenceFieldKinds(key, listKey, root, file) ?? [];
       return kinds.includes(kind) && !kinds.some((other) => other !== kind && existsAs(other));
     }
   };
@@ -431,7 +441,7 @@ export function planReferenceRewrites(root, context, overrides, transform, trans
           }
         }
         if (data !== null) {
-          let nextData = transformReferences(data, transform, context);
+          let nextData = transformReferences(data, transform, context, file);
           if (context.kind === "chapter") {
             nextData = reconcileChapterStatuses(data, nextData);
           }
@@ -487,7 +497,7 @@ function reconcileChapterStatuses(before, after) {
   return next;
 }
 
-function transformReferences(data, transform, context, identityKey = null, listKey = null) {
+function transformReferences(data, transform, context, file, identityKey = null, listKey = null) {
   const next = {};
   // A `__proto__:` key is kept as an own property, as the parser keeps it.
   const set = (key, value) => Object.defineProperty(next, key, { value, enumerable: true, configurable: true, writable: true });
@@ -496,7 +506,7 @@ function transformReferences(data, transform, context, identityKey = null, listK
   // its `value` is a reference when the field it changes is one (a
   // character's arc, a location's controlled-by).
   const progression = identityKey === "from";
-  const isReference = (key) => (progression && key === "value" ? typeof data.field === "string" && context.isReferenceKey(data.field) : context.isReferenceKey(key, listKey))
+  const isReference = (key) => (progression && key === "value" ? typeof data.field === "string" && context.isReferenceKey(data.field) : context.isReferenceKey(key, listKey, file))
     || (key === "from" && progression && context.kind === "chapter");
   for (const [key, value] of Object.entries(data)) {
     if (Array.isArray(value)) {
@@ -504,7 +514,7 @@ function transformReferences(data, transform, context, identityKey = null, listK
       const childIdentity = Object.hasOwn(ENTRY_IDENTITY_FIELDS, key) ? ENTRY_IDENTITY_FIELDS[key] : null;
       for (const item of value) {
         if (item && typeof item === "object" && !Array.isArray(item)) {
-          const mapped = transformReferences(item, transform, context, childIdentity, key);
+          const mapped = transformReferences(item, transform, context, file, childIdentity, key);
           if (mapped !== null) {
             items.push(mapped);
           }

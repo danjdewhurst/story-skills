@@ -25,6 +25,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- Artifact renames and removals preserve custom `target` fields outside scene state changes. Editor suggestions follow the same rule.
 - If a finding lists several lines, the editor and CI reports now point to the first one.
   - A filename or field value that contains `(line 12)` no longer sends the report to line 12.
   - Missing references point to the named character in a relationship or cast, even if a multiline note quotes the same name. A long cast or timeline is searched once per check.

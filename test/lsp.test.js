@@ -691,6 +691,21 @@ describe("language server navigation", () => {
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, chapterTwoFile) }, position: at(chapterTwo, "to: chapter-03", 6) })).toEqual([{ uri: uri(root, "chapters/chapter-03.md"), range: range(0, 0) }]);
   });
 
+  test("only scene state changes offer artifact ids for target", () => {
+    const root = storyProject();
+    const client = startServer();
+    const scene = "scenes/chapter-01-scene-01.md";
+    const fields = "target: vales-compass\nplans:\n  - target: vales-compass\nstate-changes:\n  - target: vales-compass";
+    const text = client.open(root, scene, fs.readFileSync(path.join(root, scene), "utf8").replace("state-changes: []", fields));
+    const textDocument = { uri: uri(root, scene) };
+    const complete = (index) => client.result("textDocument/completion", { textDocument, position: at(text, "vales-compass", 4, index) });
+    expect(complete(0)).toEqual([]);
+    expect(complete(1)).toEqual([]);
+    expect(complete(2).map((item) => item.label)).toEqual(["vales-compass"]);
+    const found = client.result("textDocument/references", { textDocument, position: at(text, "vales-compass", 3, 2) });
+    expect(found.filter((entry) => entry.uri === textDocument.uri).map((entry) => entry.range.start)).toEqual([at(text, "vales-compass", 0, 2)]);
+  });
+
   test("counts a link only when it resolves to the entity's file", () => {
     const root = storyProject();
     fs.mkdirSync(path.join(root, "notes"));

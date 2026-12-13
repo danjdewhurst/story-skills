@@ -8,7 +8,7 @@
 // The commands live in the mutate-*.js modules; this file re-exports their
 // public names, so callers keep importing from mutate.js.
 
-export { REFERENCE_FIELD_KINDS, NESTED_TO_KINDS, resolveLinkTarget } from "./mutate-references.js";
+export { referenceFieldKinds, resolveLinkTarget } from "./mutate-references.js";
 export {
   reindexProject,
   computeWordCounts,

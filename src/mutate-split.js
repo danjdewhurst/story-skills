@@ -159,7 +159,7 @@ function splitAt(paragraphs, index, marker, chapterId) {
 
 // A chapter's reference context without the `to` of choices.
 function withoutChoices(context) {
-  return { ...context, isReferenceKey: (key, listKey) => key !== "to" && context.isReferenceKey(key, listKey) };
+  return { ...context, isReferenceKey: (key, ...args) => key !== "to" && context.isReferenceKey(key, ...args) };
 }
 
 // The files besides `excluded` that name `chapterId` in a reference field, a
