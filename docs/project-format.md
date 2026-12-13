@@ -1116,7 +1116,7 @@ state-changes:
 | `time` | string | no | Story time (see [Dates and times](#dates-and-times)). |
 | `travel-hours` | number | no | Minimum travel time into this scene; `story continuity` errors when the timestamps allow less, and warns when the hours cannot cover the distance from the previous scene (see [Distance travel](#distance-travel)). |
 | `travel-mode` | string | no | How the journey into this scene was made, one of the `story.md` [`travel-modes`](#geography), such as `horse`. Without it, the distance check uses the fastest mode. |
-| `flashback-to` | string | no | Free-form note of the moment flashed back to. Kept but not checked; continuity checks use `mentions`. |
+| `flashback-to` | string | no | Free-form note of the earlier moment. Distance checks skip the scene. Route errors and backward-time warnings still apply. Use `mentions` for flashback-only characters. |
 | `setting` | enum | no | `interior`, `exterior`, or `both`, for a scene whose place differs from its location's `setting` (on the harbor wall rather than inside the harbor office). Read only by `story build --format fountain`. |
 
 `state-changes` entries are free-form mappings: each must be a mapping, but the CLI does not require particular keys. Two shapes are in use, and the [scene template](../skills/chapter-writing/references/scene-template.md) shows both. A change to a character names them with `character` and records `knowledge`, `physical`, or `emotional`, mirroring `continuity/state.md`; a change to an object names the artifact with `target` and describes it in `change`:

@@ -2,9 +2,9 @@
 
 Snapshot first. Compare scratch previews for each option, e.g. `story impact move scene chapter-03-scene-02 --chapter chapter-05 --path .`, `story impact split chapter-07 --at '<marker>' --path .`, `story impact merge chapter-07 chapter-08 --path .` or `story impact remove character <id> --path .`. Present added and cleared findings. Agree repairs before proceeding.
 
-Use CLI to preserve ids and links. Review dry runs before approved writes.
+Use CLI to preserve ids and links. Preview each step against the current files after any previous write. Show affected files, get approval and rerun without `--dry-run` before the next preview.
 
-- To insert at 8, move each occupied chapter up one, highest first. If 9 is last, preview each step **after** the previous write. Show affected files, get approval and rerun without `--dry-run` before the next preview.
+- To insert at 8, move each occupied chapter up one, highest first. Example with 9 last:
   1. `story move chapter chapter-09 --number 10 --path . --dry-run`
   2. `story move chapter chapter-08 --number 9 --path . --dry-run`
   3. `story add chapter 'Title' --number 8 --path . --dry-run`

@@ -1,6 +1,6 @@
 # Initialize or link books
 
-Use identical kebab-case `series` id and optional retail `series-title`. Separate publication `book-number` (unique, 0 or decimals allowed) from story chronology. For linked init or manual links, show both books’ `story.md` edits (backlinks, series and other fields). Obtain approval for both before writing. Run one from the **parent** directory:
+Reuse the existing kebab-case `series` id or agree one before linking. Use the same id and optional retail `series-title`. Separate publication `book-number` (unique, 0 or decimals allowed) from story chronology. For linked init or manual links, show both books’ `story.md` edits (backlinks, series and other fields). Obtain approval for both before writing. Run one from the **parent** directory:
 
 ```shell
 # Sequel: set after book one

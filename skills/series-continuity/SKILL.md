@@ -7,7 +7,7 @@ description: Plan sequels, prequels and spin-offs, link books, maintain a series
 
 For plans, notes, manual checks or pitches use `references/series-bible.md`. Save `submission/series-pitch.md` in book one. Use submission for single books, genre-craft for episodes.
 
-Read bible, cast and world indexes, timeline, state, open threads and final chapters. Agree title, synopsis, relationship, gap, returning people and places. Ask before changing any existing book, including linked init. Run `story series .` before and after earlier-book revisions. Follow `references/link-books.md`. Separate release order from chronology.
+Read bible, cast and world indexes, timeline, state, open threads and final chapters. Agree series id, title, synopsis, relationship, gap, returning people and places. Ask before changing any existing book, including linked init. Run `story series .` before and after earlier-book revisions. Follow `references/link-books.md`. Separate release order from chronology.
 
 ## Carry canon
 

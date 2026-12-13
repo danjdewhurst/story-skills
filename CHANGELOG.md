@@ -27,7 +27,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - All 25 skills now use shorter descriptions and more compact task instructions. [#929](https://github.com/danjdewhurst/story-skills/pull/929)
   - Compared with #927, the combined `SKILL.md` files use about 51% fewer `o200k_base` tokens, including frontmatter. With every Markdown reference included, the reduction is about 16%.
-  - Approved chapter revisions move drafts to `revised`. Audits and isolated corrections without status approval leave status alone. When a brief limits invention, the skills check for unsupported clues, motives and time gaps.
+  - Approved revisions move `draft`, `final` or `complete` chapters to `revised`. This can clear research warnings tied to the previous status. Audits and isolated corrections without status approval leave status alone. When a brief limits invention, the skills check for unsupported clues, motives and time gaps.
   - Keep each skill's `references/` folder when you update a copied install. Reader panels also need `feedback-triage`.
 - `feedback-triage` now groups Pages notes by build stamp and checks proposed matches against the reader's note and the original passage. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
 - **Note** links in HTML review copies now omit the review site's address from the browser's referrer header. [#926](https://github.com/danjdewhurst/story-skills/pull/926)
