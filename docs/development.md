@@ -620,8 +620,8 @@ description: This skill should be used when the user asks to "research", "fact-c
 
 Conventions the existing skills follow:
 
-- Write for the agent, not the reader: what to read, what to edit, which checks to run, and when to stop and ask the user. The usual sections are Overview, Prerequisites, When to Use, a numbered Workflow, Conventions, CLI Maintenance, and Reference Files (see [`skills/research/SKILL.md`](../skills/research/SKILL.md)).
-- Put long templates and craft material in `references/` and list each file with a one-line description under "Reference Files". Keep `SKILL.md` itself operational.
+- Tell the agent what to read and edit, which checks to run and when to stop for approval. Keep safety rules and the main workflow in `SKILL.md`. Avoid repeating the description or summarizing the same workflow twice.
+- Put long templates and craft material in `references/`. Name each file at the step that needs it, as in [research](../skills/research/SKILL.md). An agent can then open just the relevant files. The model evals load every direct reference because the model has no file tools.
 - Use kebab-case ids for story entities and keep bidirectional links where the format requires them (relationships, faction members, series links, and so on).
 - After any step that adds, removes, renames, or revises story entities, tell the agent to run the canonical maintenance block, in this order:
 
@@ -644,6 +644,23 @@ When you add, rename, or remove a skill:
 2. Update the [Skills catalogue](skills.md) and the skills table in the README.
 3. Check cross-references: other skills name each other by directory name (for example, `chapter-writing` hands off to `revision-continuity`).
 4. If the skill changes drafting behaviour, run the model evals before and after, and consider a fixture whose `skill` names it.
+
+To compare instruction sizes, run this from each revision with the same tokenizer. It uses optional Python tooling outside the package. It counts each skill separately, including frontmatter. Actual context also depends on which skills and references the agent opens.
+
+```shell
+uv run --no-project --with tiktoken==0.14.0 python - <<'PY'
+from pathlib import Path
+import tiktoken
+
+encoding = tiktoken.get_encoding("o200k_base")
+total = 0
+for file in sorted(Path("skills").glob("*/SKILL.md")):
+    count = len(encoding.encode(file.read_text(encoding="utf-8")))
+    print(file.parent.name, count)
+    total += count
+print("Total", total)
+PY
+```
 
 Both plugin manifests pick up new skills automatically: `.codex-plugin/plugin.json` points at `./skills/`, and Claude Code loads the skills directory of the plugin root.
 

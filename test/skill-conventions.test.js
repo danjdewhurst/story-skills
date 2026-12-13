@@ -51,7 +51,7 @@ describe("shared story conventions", () => {
 
 const repoRoot = path.join(import.meta.dir, "..");
 const FALLBACK_LEAD = "If `story` is not installed,";
-const FALLBACK = `${FALLBACK_LEAD} use the bundled fallback \`node ../story-maintenance/scripts/story.js\` with the same arguments. Use \`node <checkout>/bin/story.js\` instead only when the user names a Story Skills repository checkout or you are working in one. Write the script as an absolute path (resolve the fallback relative to this skill folder) and run it from the folder you would run \`story\` from, so \`.\` and other relative paths keep their meaning. Use Node, not Bun or a package script: Bun would load that folder's \`bunfig.toml\` (which can run code) and \`.env\`, and a package script runs from the checkout's root.`;
+const FALLBACK = `${FALLBACK_LEAD} use \`node ../story-maintenance/scripts/story.js\` (relative to this skill) with the same arguments. Use \`node <checkout>/bin/story.js\` only for a Story Skills checkout the user names or you work in. Resolve either script to an absolute path. Keep the original working directory. Never use Bun (loads local config and secrets) or package scripts (change directory).`;
 const FENCE = /^\s*(```|~~~)/;
 // A package manager running the `story` script, with or without `run` and
 // options such as `--cwd <dir>` before it.
