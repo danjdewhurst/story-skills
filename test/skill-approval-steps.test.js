@@ -344,6 +344,18 @@ describe("reader-panel saves its round under the name feedback-triage maps again
   const panel = read("reader-panel");
   const triage = read("feedback-triage");
 
+  test("each snapshot preserves build assets separately, regardless of Git status", () => {
+    for (const [text, round] of [[panel, "panel-round-{N}"], [triage, "feedback-round-{N}"]]) {
+      const snapshot = text.indexOf(`story snapshot ${round} --path .`);
+      const build = text.indexOf(`story build . --format html --stamp ${round}`);
+      expect(snapshot, round).toBeGreaterThan(0);
+      expect(build, round).toBeGreaterThan(snapshot);
+      const fallback = text.slice(snapshot, build);
+      expect(fallback, round).toContain("For every snapshot, get approval to preserve all referenced covers, stylesheets and other build assets separately under the round name, regardless of Git status.");
+      expect(fallback, round).toContain("Save them before the build or stop.");
+    }
+  });
+
   test("every stamp, tag, snapshot, and compare in reader-panel names panel-round-{N}", () => {
     const names = {
       stamp: [...panel.matchAll(/--stamp (\S+)/g)],
