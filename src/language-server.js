@@ -188,7 +188,11 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     }
     return previewChanges(root, (copyRoot) => {
       writeUnsaved(root, copyRoot);
-      return projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
+      const { errors, warnings } = projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
+      // The preview remaps paths in enumerable fields only. Carry the
+      // parser's private sourceLine through in the editor's own result.
+      const forEditor = ({ code, file, message, sourceLine }) => ({ code, file, message, sourceLine });
+      return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }
 

@@ -497,6 +497,16 @@ describe("language server diagnostics", () => {
     expect(fs.existsSync(path.join(root, file))).toBe(false);
   });
 
+  test("a new file keeps the parser's line when the repair hint also quotes a line number", () => {
+    const root = storyProject();
+    const client = startServer({ folders: [root] });
+    const file = "characters/mara-quill.md";
+    const text = client.open(root, file, "---\nname: Mara Quill\nrole: supporting\nstatus: &alive (line 2)\n---\n");
+    const error = client.diagnostics(root, file).find((diagnostic) => diagnostic.code === "unreadable-file");
+    expect(error.range.start).toEqual(at(text, "status:"));
+    expect(fs.existsSync(path.join(root, file))).toBe(false);
+  });
+
   test.if(SYMLINKS_SUPPORTED)("never writes an unsaved file through a symlink out of the project", () => {
     const root = storyProject();
     const outside = makeTempDir("story-lsp-outside-");
