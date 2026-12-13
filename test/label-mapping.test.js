@@ -271,6 +271,36 @@ describe("build --format html --note-url", () => {
     }
   });
 
+  test("the same label in two GitLab builds maps to the paragraph each reader saw", () => {
+    const skill = fs.readFileSync(path.join(import.meta.dir, "../skills/feedback-triage/SKILL.md"), "utf8");
+    const urls = [...skill.matchAll(/--note-url '([^']+\/-\/[^']+)'/g)].map((match) => match[1]);
+    expect(urls.map((url) => new URL(url).pathname.split("/-/").at(-1)).sort()).toEqual(["issues/new", "work_items/new"]);
+    const root = project();
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "round one");
+    git(root, "tag", "feedback-round-1");
+    const firstNote = (noteUrl) => {
+      const ref = git(root, "rev-parse", "--short=8", "HEAD").trim();
+      const stamp = `2026-12-13 ${ref}`;
+      const html = fs.readFileSync(buildBook(root, { format: "html", noteUrl, stamp }).outFile, "utf8");
+      const link = new URL(/class="note-link" href="([^"]+)"/.exec(html)[1].replaceAll("&amp;", "&"));
+      expect(link.searchParams.get("issue[title]")).toBe("[ch01-p1] ");
+      expect(link.searchParams.get("issue[description]")).toContain(stamp);
+      return ref;
+    };
+    const first = firstNote(urls[0]);
+    const revised = "The wind had fallen.\n\nThe bell was ringing under the reef.";
+    writeChapter(root, 1, revised);
+    git(root, "commit", "-qm", "new opening", "--", "chapters/chapter-01.md");
+    const second = firstNote(urls[1]);
+    writeChapter(root, 1, `Mara surfaced.\n\n${revised}`);
+    const current = (ref) => compareProject(root, { ref, anchors: ["ch01-p1"] }).anchors[0].to;
+    expect(current(first)).toBe("ch01-p3");
+    expect(current(second)).toBe("ch01-p2");
+    expect(current("feedback-round-1")).toBe("ch01-p3");
+  });
+
   test("GitLab quotes are literal, and a route inside a query or fragment does not change a custom form", () => {
     const paragraph = { html: "Hi", text: "Été `word` & @reader\n/next", quote: false };
     const book = { title: "T", authors: [], language: "fr", parts: [{ key: "ch01", kind: "chapter", title: "One", heading: true, paragraphs: [paragraph] }] };
