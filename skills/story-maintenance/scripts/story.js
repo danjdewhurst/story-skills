@@ -37458,7 +37458,9 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     }
     return previewChanges(root, (copyRoot) => {
       writeUnsaved(root, copyRoot);
-      return projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
+      const { errors, warnings } = projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
+      const forEditor = ({ code, file, message, sourceLine }) => ({ code, file, message, sourceLine });
+      return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }
   function clearProject(root) {
