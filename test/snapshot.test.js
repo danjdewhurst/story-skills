@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { MAX_READ_BYTES } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { createEntity, createStoryProject } from "../src/story.js";
-import { listSnapshots, nextSnapshotId, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "../src/snapshots.js";
+import { MAX_MANIFEST_BYTES, listSnapshots, nextSnapshotId, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "../src/snapshots.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { CHMOD_IGNORED, git, makeTempDir, memoryIo, treeSnapshot, whileWriting, writeMarkdown } from "./helpers.js";
 
@@ -209,6 +209,20 @@ describe("story snapshot", () => {
     expect(replaced.out).toContain(` characters; `);
     expect(fs.existsSync(path.join(root, ".snapshots", "chars", "notes"))).toBe(false);
     expect(listSnapshots(root).snapshots[0].characters).toBe(taken.characters);
+  });
+
+  test.skipIf(process.platform !== "linux")("long paths can take the manifest past the per-file limit", () => {
+    const { root } = project();
+    // Linux allows long paths and control characters in names. Each control
+    // takes six bytes in JSON, so a few hundred real files exercise the limit.
+    const dir = path.join(root, ...Array(9).fill("a" + "\u0001".repeat(180)));
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 550; i++) fs.writeFileSync(path.join(dir, i + ".md"), "Note.");
+    snapshotProject(root, { name: "Long paths" });
+    const manifest = path.join(root, ".snapshots", "long-paths", "snapshot.json");
+    expect(fs.statSync(manifest).size).toBeGreaterThan(MAX_READ_BYTES);
+    expect(listSnapshots(root).snapshots[0].name).toBe("Long paths");
+    expect(planRestore(root, "Long paths")).toMatchObject({ verified: true, writes: [], deletes: [] });
   });
 
   test("rolls back a snapshot whose manifest exceeds the read limit in UTF-8 bytes", () => {
@@ -560,6 +574,21 @@ describe("story snapshot --restore", () => {
     }
   }
 
+  test("a missing path from the manifest cannot start another diagnostic line", () => {
+    const { root, cwd } = revised();
+    const file = path.join(root, ".snapshots", "draft-one", "snapshot.json");
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    manifest.sha256["missing\nsecond line.md"] = manifest.sha256["chapters/chapter-01.md"];
+    delete manifest.sha256["chapters/chapter-01.md"];
+    fs.writeFileSync(file, JSON.stringify(manifest));
+    for (const flags of [["--dry-run"], []]) {
+      const result = invoke(cwd, ["snapshot", "--restore", "draft-one", "--path", root, ...flags]);
+      expect(result.code).toBe(4);
+      expect(result.err.trim().split("\n")).toHaveLength(1);
+      expect(result.err).toContain("missing\\u000asecond line.md");
+    }
+  });
+
   test("refuses a missing chapter, even if another file replaces it in the count", () => {
     const book = revised();
     const dir = path.join(book.root, ".snapshots", "draft-one");
@@ -664,9 +693,10 @@ describe("story snapshot --restore", () => {
       expectRefusal(book, "snapshot.json");
     }
     // --list still accepts an unreadable manifest by folder name (#548).
-    fs.writeFileSync(file, " ".repeat(5 * 1024 * 1024 + 1));
-    expect(listSnapshots(book.root).snapshots.map((snapshot) => snapshot.id)).toEqual(["draft-one"]);
-    expectRefusal(book, "snapshot.json");
+    fs.writeFileSync(file, JSON.stringify(manifest));
+    fs.truncateSync(file, MAX_MANIFEST_BYTES + 1);
+    expect(listSnapshots(book.root).snapshots[0]).toMatchObject({ id: "draft-one", created: null });
+    expect(() => planRestore(book.root, "draft-one")).toThrow("snapshot.json");
   });
 
   test("checks older snapshots by count and labels previews, restores and no-ops unverified", () => {

@@ -26,6 +26,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 ### Changed
 
 - `story snapshot --restore` and its preview now check saved files before a damaged snapshot can overwrite or delete live chapters.
+  - Snapshot inventories have a separate size allowance for long paths. Restore errors escape line breaks in paths.
   - New snapshots record SHA-256 hashes. Use `--only` to recover an intact file. Older snapshots show as unverified and a full restore checks their file count.
   - `--force` preserves case changes within the snapshot and requires the folder name to match the ID exactly. New snapshots require a nonblank name even with `--id`.
   - A missing, unreadable or invalid `snapshot.json` now stops the restore. See [snapshot recovery](docs/cli-reference.md#restoring-a-snapshot).
