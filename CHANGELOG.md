@@ -25,12 +25,12 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- `story snapshot <name>` now records a SHA-256 hash for each Markdown file.
+  - New snapshots require a nonblank name even with `--id`. The inventory has a separate size allowance for long paths.
+  - To replace a snapshot, use `story snapshot <name> --force`. The folder name must match the ID exactly. The replacement preserves case changes in file and folder names.
 - `story snapshot --restore` and its preview now check saved files before a damaged snapshot can overwrite or delete live chapters.
-  - Snapshot inventories have a separate size allowance for long paths. Restore errors escape line breaks in paths.
-  - New snapshots record SHA-256 hashes. Use `--only` to recover an intact file. Older snapshots show as unverified and a full restore checks their file count.
-  - `--force` preserves case changes within the snapshot and requires the folder name to match the ID exactly. New snapshots require a nonblank name even with `--id`.
+  - Use `--only` to recover an intact file. Older snapshots show as unverified and a full restore checks their file count. Restore errors escape line breaks in paths.
   - A missing, unreadable or invalid `snapshot.json` now stops the restore. See [snapshot recovery](docs/cli-reference.md#restoring-a-snapshot).
-
 - The plot-structure skill now stops before previews or moves if you forbid copies of the project, a linked book or a translation source.
 - All 25 skills now use shorter descriptions and more compact task instructions. [#929](https://github.com/danjdewhurst/story-skills/pull/929)
   - Compared with #927, the combined `SKILL.md` files use 50.3% fewer `o200k_base` tokens, including frontmatter. With every Markdown reference included, the reduction is about 16%.
