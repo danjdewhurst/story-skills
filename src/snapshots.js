@@ -75,6 +75,15 @@ export function nextSnapshotId(root, prefix) {
   return `${prefix}${next}`;
 }
 
+// A case-insensitive disk can find draft under a renamed folder Draft.
+// Replacing its contents would leave a manifest with the wrong folder ID.
+export function assertSnapshotSpelling(target) {
+  const id = path.basename(target);
+  if (!fs.readdirSync(path.dirname(target)).includes(id)) {
+    throw refusedError(`Cannot replace snapshot ${id}: its folder has a different spelling. Choose another name`);
+  }
+}
+
 // Saves every markdown file a scan reads (the files `markdownFiles` walks:
 // not dist/, node_modules/, dot-folders, or nested projects) to
 // .snapshots/<id>/ under the same paths, with a snapshot.json manifest. An
@@ -106,6 +115,7 @@ export function snapshotProject(root, options = {}) {
   // The backup and the rollback below are not made through writeFile, so a
   // project whose lock could not be made is refused before them.
   assertWriteAllowed(target);
+  if (existing) assertSnapshotSpelling(target);
   const previous = existing ? snapshotFiles(target, projectRoot) : null;
   // The snapshot being replaced is kept aside until the new one is whole,
   // so a failed write (a full disk, an unreadable file) leaves it as it was.
@@ -225,7 +235,7 @@ function removeEmptyFolders(folder) {
 
 // The project's snapshots, oldest first, each as its manifest says. A
 // folder without a readable manifest is still listed, by its folder name.
-export function listSnapshots(root) {
+export function listSnapshots(root, { withHash = false } = {}) {
   const projectRoot = path.resolve(root);
   requireStoryFile(projectRoot);
   const folder = path.join(projectRoot, SNAPSHOTS_DIR);
@@ -239,10 +249,12 @@ export function listSnapshots(root) {
     .map((entry) => {
       const blank = { name: entry.name, id: entry.name, created: null, chapters: null, words: null };
       try {
-        const manifest = JSON.parse(readTextFile(path.join(folder, entry.name, SNAPSHOT_MANIFEST)));
+        const text = readTextFile(path.join(folder, entry.name, SNAPSHOT_MANIFEST));
+        const manifest = JSON.parse(text);
         return {
           ...blank,
-          ...(typeof manifest.name === "string" ? { name: manifest.name } : {}),
+          ...(withHash ? { manifestHash: contentHash(text) } : {}),
+          ...(typeof manifest.name === "string" && manifest.name.trim() ? { name: manifest.name } : {}),
           ...(typeof manifest.created === "string" ? { created: manifest.created } : {}),
           ...(Number.isInteger(manifest.chapters) ? { chapters: manifest.chapters } : {}),
           ...(Number.isInteger(manifest.words) ? { words: manifest.words } : {}),
@@ -269,10 +281,10 @@ function bySnapshotAge(a, b) {
 
 // The folder of an existing snapshot, for compare --snapshot: `value` is
 // its name as given when it was taken, its id, or a name with that id.
-export function existingSnapshot(root, value) {
+export function existingSnapshot(root, value, { withHash = false } = {}) {
   const projectRoot = path.resolve(root);
   const text = String(value).trim();
-  const { snapshots } = listSnapshots(projectRoot);
+  const { snapshots } = listSnapshots(projectRoot, { withHash });
   let derived = null;
   try {
     derived = snapshotId(text);
@@ -287,7 +299,7 @@ export function existingSnapshot(root, value) {
   }
   const directory = path.join(projectRoot, SNAPSHOTS_DIR, found.id);
   assertSafeProjectDirectory(directory, projectRoot);
-  return { directory, id: found.id };
+  return { directory, id: found.id, manifestHash: found.manifestHash };
 }
 
 // story snapshot --restore <name>: puts the project's markdown back as the
@@ -368,8 +380,9 @@ export function restoreSnapshot(root, options = {}) {
 // anything changes.
 export function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path.resolve(root);
-  const { id, saved, directory } = restoreSources(projectRoot, name, only);
-  const { name: savedName, hashes } = restoreInventory(directory, id, saved, only);
+  const sources = restoreSources(projectRoot, name, only);
+  const { id, saved } = sources;
+  const { name: savedName, hashes } = restoreInventory(sources, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map();
@@ -406,16 +419,22 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
 
 // A missing copy must not become an instruction to delete the live file.
 // Manifest keys are for comparison only. Only the scan supplies paths to open.
-function restoreInventory(directory, id, saved, only) {
+function restoreInventory({ directory, id, saved, manifestHash }, only) {
   const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
-  let manifest;
+  let manifest, text;
   try {
-    manifest = JSON.parse(readTextFile(path.join(directory, SNAPSHOT_MANIFEST)));
+    text = readTextFile(path.join(directory, SNAPSHOT_MANIFEST));
+    manifest = JSON.parse(text);
   } catch {
     throw invalid();
   }
+  // The lookup chose this folder by its display name or ID. A sync tool
+  // may have replaced it under that same ID during the scan.
+  if (contentHash(text) !== manifestHash) {
+    throw refusedError(`Cannot restore snapshot ${id}: snapshot.json changed during lookup. Nothing was changed`);
+  }
   if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" ||
-      !manifest.name.trim() || manifest.id !== id || typeof manifest.created !== "string" ||
+      manifest.id !== id || typeof manifest.created !== "string" ||
       !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
     throw invalid();
   }
@@ -425,9 +444,10 @@ function restoreInventory(directory, id, saved, only) {
     if (only === undefined && files !== saved.size) {
       throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
     }
-    return { name, hashes: null };
+    // Legacy --id allowed a blank display name. Use its folder ID.
+    return { name: name.trim() || id, hashes: null };
   }
-  if (version !== 2 || !sha256 || typeof sha256 !== "object" || Array.isArray(sha256)) throw invalid();
+  if (version !== 2 || !name.trim() || !sha256 || typeof sha256 !== "object" || Array.isArray(sha256)) throw invalid();
   const hashes = new Map(Object.entries(sha256));
   if (hashes.size !== files) throw invalid();
   if (only === undefined) {
@@ -556,7 +576,7 @@ function removeEmptiedFolders(projectRoot, folders, warnings) {
 // project, so a --dry-run refuses these too, though its copy leaves nested
 // projects out.
 function restoreSources(projectRoot, name, only) {
-  const { directory, id } = existingSnapshot(projectRoot, name);
+  const { directory, id, manifestHash } = existingSnapshot(projectRoot, name, { withHash: true });
   if (lstatIfExists(path.join(directory, "story.md"))?.isFile() !== true) {
     throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
   }
@@ -582,7 +602,7 @@ function restoreSources(projectRoot, name, only) {
       }
     }
   }
-  return { id, saved, directory };
+  return { id, saved, directory, manifestHash };
 }
 
 // before-restore-<id>-<n>: one more than the highest n a safety snapshot of

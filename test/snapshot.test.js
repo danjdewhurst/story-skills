@@ -402,6 +402,28 @@ describe("story compare --snapshot", () => {
 });
 
 describe("story snapshot --force", () => {
+  test("refuses to replace a folder the disk finds under another spelling", () => {
+    const { root, cwd } = project();
+    snapshotProject(root, { name: "draft" });
+    const folder = path.join(root, ".snapshots");
+    const before = treeSnapshot(root);
+    const readdir = fs.readdirSync;
+    const listing = spyOn(fs, "readdirSync").mockImplementation((dir, ...args) => {
+      if (dir === folder && !args.length) return ["Draft"];
+      return readdir(dir, ...args);
+    });
+    try {
+      for (const flags of [["--dry-run"], []]) {
+        const result = invoke(cwd, ["snapshot", "draft", "--force", "--path", root, ...flags]);
+        expect(result.code).toBe(4);
+        expect(result.err).toContain("different spelling");
+      }
+    } finally {
+      listing.mockRestore();
+    }
+    expect(treeSnapshot(root)).toEqual(before);
+  });
+
   test("a replacement preserves new spellings after a case-only rename", () => {
     const { root } = project();
     writeMarkdown(path.join(root, "Notes", "Page.md"), "title: Page");
@@ -597,6 +619,25 @@ describe("story snapshot --restore", () => {
     }
   });
 
+  test("stops when another manifest takes the same ID during lookup", () => {
+    const { root } = revised();
+    const dir = path.join(root, ".snapshots", "draft-one");
+    const file = path.join(dir, "snapshot.json");
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    const readdir = fs.readdirSync;
+    const listing = spyOn(fs, "readdirSync").mockImplementation((folder, ...args) => {
+      if (folder === dir) fs.writeFileSync(file, JSON.stringify({ ...manifest, name: "Other" }));
+      return readdir(folder, ...args);
+    });
+    try {
+      expect(() => restoreSnapshot(root, { name: "Draft One" })).toThrow("snapshot.json changed during lookup");
+    } finally {
+      listing.mockRestore();
+    }
+    expect(fs.existsSync(path.join(root, "chapters", "chapter-03.md"))).toBe(true);
+    expect(listSnapshots(root).snapshots).toHaveLength(1);
+  });
+
   test("the verified plan keeps its snapshot identity if another draft takes its display name", () => {
     const { root } = revised();
     const plan = planRestore(root, "Draft One");
@@ -641,6 +682,8 @@ describe("story snapshot --restore", () => {
     const unchanged = invoke(book.cwd, args);
     expect(unchanged.out).toContain("is unverified");
     expect(unchanged.out).toContain("nothing to restore");
+    fs.writeFileSync(file, JSON.stringify({ ...legacy, name: "" }));
+    expect(json(invoke(book.cwd, [...args, "--json"])).data.restored).toEqual({ name: "draft-one", id: "draft-one", verified: false });
     fs.unlinkSync(path.join(dir, "chapters", "chapter-01.md"));
     expectRefusal(book, "snapshot.json lists");
   });
