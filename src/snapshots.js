@@ -1,6 +1,7 @@
+import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { assertSafeProjectDirectory, assertWriteAllowed, currentText, fileIdentity, forgetChanges, lstatIfExists, projectPath, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
+import { MAX_READ_BYTES, assertSafeProjectDirectory, assertWriteAllowed, contentHash, currentText, fileIdentity, forgetChanges, lstatIfExists, projectPath, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { formatNumber } from "./compare.js";
 import { shellWord } from "./report.js";
@@ -152,13 +153,15 @@ function writeSnapshot(project, target, id, options, previous) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
   const written = new Set();
+  const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path.join(target, path.relative(projectRoot, file));
-    writeFile(copy, readTextFile(file), { root: projectRoot, mode: (fs.statSync(file).mode & 0o777) | 0o600 });
+    const text = readTextFile(file);
+    writeFile(copy, text, { root: projectRoot, mode: (fs.statSync(file).mode & 0o777) | 0o600 });
+    sha256[projectPath(projectRoot, file)] = contentHash(text);
     written.add(copy);
   }
-  const copied = new Set(files.map((file) => projectPath(projectRoot, file)));
-  const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => copied.has(file))).size;
+  const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => Object.hasOwn(sha256, file))).size;
   const characters = project.unit?.name === "characters";
   const manifest = {
     name: String(options.name).trim(),
@@ -171,7 +174,13 @@ function writeSnapshot(project, target, id, options, previous) {
     ...(unparsed > 0 ? { unparsed } : {})
   };
   const manifestPath = path.join(target, SNAPSHOT_MANIFEST);
-  writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, { root: projectRoot });
+  // Keep the inventory on disk only. It can name private notes, and a
+  // manifest too large for readTextFile would make the backup unusable.
+  const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}\n`;
+  if (Buffer.byteLength(contents) > MAX_READ_BYTES) {
+    throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the ${MAX_READ_BYTES} byte limit`);
+  }
+  writeFile(manifestPath, contents, { root: projectRoot, mode: 0o600 });
   written.add(manifestPath);
 
   // A replaced snapshot keeps nothing from the old one.
@@ -302,7 +311,7 @@ export function restoreSnapshot(root, options = {}) {
   const { directory, id } = existingSnapshot(projectRoot, options.name);
   const manifest = listSnapshots(projectRoot).snapshots.find((snapshot) => snapshot.id === id);
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
-  const restored = { name: manifest?.name ?? id, id };
+  const restored = { name: manifest?.name ?? id, id, verified: plan.verified };
   if (options.only !== undefined) restored.only = options.only;
   let parses = true;
   if (plan.writes.length === 0 && plan.deletes.length === 0) {
@@ -349,7 +358,7 @@ export function restoreSnapshot(root, options = {}) {
 
 // What restoring snapshot `name` changes, read from the project without
 // changing anything: { writes: [{ path, text, created, original }],
-// deletes: [{ path, original }], folders }, every path relative to the
+// deletes: [{ path, original }], folders, verified }, every path relative to the
 // project and spelled as the project spells it, and `original` the text
 // the change replaces (null for none), so one saved meanwhile is refused.
 // Each snapshot file goes to the project file its path reaches, which a
@@ -361,7 +370,8 @@ export function restoreSnapshot(root, options = {}) {
 // anything changes.
 export function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path.resolve(root);
-  const { id, saved } = restoreSources(projectRoot, name, only);
+  const { id, saved, directory } = restoreSources(projectRoot, name, only);
+  const hashes = restoreHashes(directory, id, saved, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map();
@@ -373,6 +383,10 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
     reached.set(spelled, relative);
     const target = path.join(projectRoot, ...spelled.split("/"));
     const text = readTextFile(source);
+    // Verify the very text the plan will write, even on a no-op restore.
+    if (hashes && hashes.get(relative) !== contentHash(text)) {
+      throw refusedError(`Cannot restore snapshot ${id}: ${relative} differs from its saved SHA-256 hash. Nothing was changed`);
+    }
     const existing = lstatIfExists(target);
     // A file that cannot be read as text (swapped for a symlink or a FIFO
     // since the check, say) is written rather than followed or read whole.
@@ -388,7 +402,48 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
     .map((file) => projectPath(projectRoot, file))
     .filter((file) => !reached.has(file))
     .map((file) => ({ path: file, original: readTextFile(path.join(projectRoot, ...file.split("/"))) }));
-  return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity) };
+  return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity), verified: hashes !== null };
+}
+
+// A missing copy must not become an instruction to delete the live file.
+// Manifest keys are for comparison only. Only the scan supplies paths to open.
+function restoreHashes(directory, id, saved, only) {
+  const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
+  let manifest;
+  try {
+    manifest = JSON.parse(readTextFile(path.join(directory, SNAPSHOT_MANIFEST)));
+  } catch {
+    throw invalid();
+  }
+  if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" ||
+      typeof manifest.id !== "string" || typeof manifest.created !== "string" ||
+      !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
+    throw invalid();
+  }
+  const { version, sha256, files } = manifest;
+  if (version === undefined && sha256 === undefined) {
+    // Older manifests recorded a count but no paths or hashes.
+    if (only === undefined && files !== saved.size) {
+      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
+    }
+    return null;
+  }
+  if (version !== 2 || !sha256 || typeof sha256 !== "object" || Array.isArray(sha256)) throw invalid();
+  const hashes = new Map(Object.entries(sha256));
+  if (hashes.size !== files) throw invalid();
+  if (only === undefined) {
+    for (const file of hashes.keys()) {
+      if (!saved.has(file)) {
+        throw refusedError(`Cannot restore snapshot ${id}: the snapshot lacks ${file} listed in snapshot.json. Nothing was changed`);
+      }
+    }
+  }
+  for (const file of saved.keys()) {
+    if (!hashes.has(file)) {
+      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json does not list ${file}. Nothing was changed`);
+    }
+  }
+  return hashes;
 }
 
 // Spells a snapshot path as the project does. A part its folder lists as
@@ -532,7 +587,7 @@ function restoreSources(projectRoot, name, only) {
       }
     }
   }
-  return { id, saved };
+  return { id, saved, directory };
 }
 
 // before-restore-<id>-<n>: one more than the highest n a safety snapshot of
@@ -549,8 +604,9 @@ function restoreUndo(id, restored, created) {
 }
 
 export function formatRestore(result) {
+  const note = verificationNote(result.restored);
   if (result.safety === null) {
-    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore\n`;
+    return `${note}${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore\n`;
   }
   const lines = [
     `Saved the project as it was in snapshot ${result.safety.id} (${result.safety.dir}/)`,
@@ -562,16 +618,20 @@ export function formatRestore(result) {
     ...(result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"]),
     `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length)}`
   ];
-  return `${lines.join("\n")}\n`;
+  return `${note}${lines.join("\n")}\n`;
+}
+
+function verificationNote(restored) {
+  return restored.verified ? "" : `Snapshot ${restored.id} is unverified: this older snapshot has no file hashes.\n`;
 }
 
 // What a --dry-run restore says above its list of changes.
 export function formatRestorePreview(result) {
   if (result.safety === null) {
-    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore\n`;
+    return formatRestore(result);
   }
   const deleted = result.deleted.length === 0 ? "" : `; it would delete ${result.deleted.length === 1 ? "1 markdown file" : `${result.deleted.length} markdown files`} the snapshot does not have${result.removedFolders.length === 0 ? "" : `, and ${plural(result.removedFolders.length, "folder")} they leave empty`}`;
-  return `Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}\n`;
+  return `${verificationNote(result.restored)}Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}\n`;
 }
 
 export function formatSnapshot(result) {

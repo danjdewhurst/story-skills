@@ -1,7 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
+import { MAX_READ_BYTES } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { createEntity, createStoryProject } from "../src/story.js";
 import { listSnapshots, nextSnapshotId, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "../src/snapshots.js";
@@ -96,6 +98,12 @@ describe("story snapshot", () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8"));
     expect(manifest).toMatchObject({ name: "Before Line Edit", id: "before-line-edit", chapters: 2, words: 7, files: 16 });
     expect(Number.isNaN(Date.parse(manifest.created))).toBe(false);
+    expect(manifest.version).toBe(2);
+    expect(Object.keys(manifest.sha256)).toHaveLength(manifest.files);
+    for (const [file, hash] of Object.entries(manifest.sha256)) {
+      expect(hash).toBe(createHash("sha256").update(fs.readFileSync(path.join(dir, file))).digest("hex"));
+    }
+    if (!CHMOD_IGNORED) expect(fs.statSync(path.join(dir, "snapshot.json")).mode & 0o777).toBe(0o600);
   });
 
   test("refuses to overwrite a snapshot without --force, and --force replaces it whole", () => {
@@ -201,6 +209,13 @@ describe("story snapshot", () => {
     expect(replaced.out).toContain(` characters; `);
     expect(fs.existsSync(path.join(root, ".snapshots", "chars", "notes"))).toBe(false);
     expect(listSnapshots(root).snapshots[0].characters).toBe(taken.characters);
+  });
+
+  test("rolls back a snapshot whose manifest exceeds the read limit in UTF-8 bytes", () => {
+    const { root } = project();
+    const name = "é".repeat(MAX_READ_BYTES / 2);
+    expect(() => snapshotProject(root, { name, id: "large" })).toThrow("snapshot.json exceeds");
+    expect(fs.existsSync(path.join(root, ".snapshots"))).toBe(false);
   });
 
   test("a failed --force leaves the old snapshot as it was, and a failed first snapshot leaves nothing", () => {
@@ -477,6 +492,7 @@ describe("story snapshot --restore", () => {
     expect(preview.code).toBe(0);
     const planned = json(preview).data;
     expect(planned.dryRun).toBe(true);
+    expect(planned.restored.verified).toBe(true);
     expect(planned.changes).toContainEqual({ action: "delete", path: "chapters/chapter-03.md" });
     expect(planned.changes).toContainEqual({ action: "create", path: ".snapshots/before-restore-draft-one-1/snapshot.json" });
     // A removed folder is listed after the files it held.
@@ -494,15 +510,81 @@ describe("story snapshot --restore", () => {
     expect(real.data).toMatchObject({ restored: { name: "Draft One", id: "draft-one" }, safety: { id: "before-restore-draft-one-1" }, deleted: ["chapters/chapter-03.md", "notes/idea.md"], removedFolders: ["notes"] });
   });
 
-  test("--dry-run goes on past a manifest --list cannot read, as the real run does (#548)", () => {
-    const { cwd, root } = revised();
-    // Over the 5 MiB read limit, so --list names the snapshot by its folder.
-    fs.writeFileSync(path.join(root, ".snapshots", "draft-one", "snapshot.json"), " ".repeat(5 * 1024 * 1024 + 1));
-    expect(listSnapshots(root).snapshots.map((snapshot) => snapshot.id)).toEqual(["draft-one"]);
-    const preview = json(invoke(cwd, ["snapshot", "--restore", "draft-one", "--dry-run", "--json", "--path", root]));
-    expect(preview.data.restored).toEqual({ name: "draft-one", id: "draft-one" });
-    const real = json(invoke(cwd, ["snapshot", "--restore", "draft-one", "--json", "--path", root]));
-    expect(real.data.changes).toEqual(preview.data.changes);
+  function expectRefusal({ cwd, root }, message, extra = []) {
+    const before = treeSnapshot(root);
+    for (const flags of [["--dry-run"], []]) {
+      const result = invoke(cwd, ["snapshot", "--restore", "draft-one", "--path", root, "--json", ...flags, ...extra]);
+      expect(result.code).toBe(4);
+      const report = json(result);
+      expect(report.writes).toEqual([]);
+      expect(report.diagnostics[0].message).toContain(message);
+      expect(treeSnapshot(root)).toEqual(before);
+    }
+  }
+
+  test("refuses a missing chapter, even if another file replaces it in the count", () => {
+    const book = revised();
+    const dir = path.join(book.root, ".snapshots", "draft-one");
+    fs.unlinkSync(path.join(dir, "chapters", "chapter-01.md"));
+    expectRefusal(book, "lacks chapters/chapter-01.md");
+    fs.writeFileSync(path.join(dir, "extra.md"), "Another page");
+    expectRefusal(book, "lacks chapters/chapter-01.md");
+  });
+
+  test("refuses extra or changed files, even when the saved text now matches the live chapter", () => {
+    const book = revised();
+    const dir = path.join(book.root, ".snapshots", "draft-one");
+    fs.writeFileSync(path.join(dir, "extra.md"), "Another page");
+    expectRefusal(book, "does not list extra.md");
+    fs.unlinkSync(path.join(dir, "extra.md"));
+    const file = "chapters/chapter-01.md";
+    fs.copyFileSync(path.join(book.root, file), path.join(dir, file));
+    expectRefusal(book, file + " differs");
+    expectRefusal(book, file + " differs", ["--only", file]);
+
+    // A sound chapter can still be recovered without the damaged one.
+    const other = "chapters/chapter-02.md";
+    const args = ["snapshot", "--restore", "draft-one", "--path", book.root, "--only", other, "--json"];
+    for (const flags of [["--dry-run"], []]) {
+      const restored = json(invoke(book.cwd, [...args, ...flags])).data;
+      expect(restored.restored.verified).toBe(true);
+      expect(restored.created).toEqual([other]);
+    }
+    expect(fs.readFileSync(path.join(book.root, other), "utf8")).toContain("Cut me later.");
+  });
+
+  test("a lost or invalid manifest cannot downgrade a restore to an older snapshot", () => {
+    const book = revised();
+    const file = path.join(book.root, ".snapshots", "draft-one", "snapshot.json");
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.unlinkSync(file);
+    expectRefusal(book, "snapshot.json");
+    for (const text of ["{", "null", "{}", JSON.stringify({ ...manifest, sha256: null }),
+      JSON.stringify({ ...manifest, version: 3 }), JSON.stringify({ ...manifest, sha256: {} })]) {
+      fs.writeFileSync(file, text);
+      expectRefusal(book, "snapshot.json");
+    }
+    // --list still accepts an unreadable manifest by folder name (#548).
+    fs.writeFileSync(file, " ".repeat(5 * 1024 * 1024 + 1));
+    expect(listSnapshots(book.root).snapshots.map((snapshot) => snapshot.id)).toEqual(["draft-one"]);
+    expectRefusal(book, "snapshot.json");
+  });
+
+  test("checks older snapshots by count and labels previews, restores and no-ops unverified", () => {
+    const book = revised();
+    const dir = path.join(book.root, ".snapshots", "draft-one");
+    const file = path.join(dir, "snapshot.json");
+    const { version, sha256, ...legacy } = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, JSON.stringify(legacy));
+    const args = ["snapshot", "--restore", "draft-one", "--path", book.root];
+    expect(invoke(book.cwd, [...args, "--dry-run"]).out).toContain("is unverified");
+    expect(json(invoke(book.cwd, [...args, "--dry-run", "--json"])).data.restored.verified).toBe(false);
+    expect(invoke(book.cwd, args).out).toContain("is unverified");
+    const unchanged = invoke(book.cwd, args);
+    expect(unchanged.out).toContain("is unverified");
+    expect(unchanged.out).toContain("nothing to restore");
+    fs.unlinkSync(path.join(dir, "chapters", "chapter-01.md"));
+    expectRefusal(book, "snapshot.json lists");
   });
 
   test("a restore that fails part way names the safety snapshot", () => {
@@ -764,8 +846,9 @@ describe("story snapshot --restore", () => {
   test.skipIf(IGNORES_CASE)("refuses a snapshot whose two spellings are one file in the project (#581)", () => {
     const { root } = project();
     writeMarkdown(path.join(root, "notes", "notes.md"), "title: Notes");
+    writeMarkdown(path.join(root, "notes", "Notes.md"), "title: Other Notes");
     snapshotProject(root, { name: "base" });
-    writeMarkdown(path.join(root, ".snapshots", "base", "notes", "Notes.md"), "title: Other Notes");
+    fs.unlinkSync(path.join(root, "notes", "Notes.md"));
     expect(() => restoreSnapshot(root, { name: "base", identity: caseless(root) })).toThrow("Cannot restore snapshot base: its notes/Notes.md and notes/notes.md are one file in this project (notes/notes.md), whose folder does not tell the two spellings apart. Nothing was changed");
     // Where the folder tells them apart, both are restored.
     expect(restoreSnapshot(root, { name: "base" }).created).toEqual(["notes/Notes.md"]);
