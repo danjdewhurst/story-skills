@@ -973,7 +973,8 @@ export const COMMANDS = [
       "Save a named copy of the project's markdown in",
       ".snapshots/ to compare with later (compare",
       "--snapshot); --list shows the saved snapshots;",
-      "--restore puts one back, saving the project first.",
+      "--restore checks the saved hashes when available,",
+      "saves the project and puts the snapshot back.",
       "Use --only to recover a single file"
     ],
     project: "flag",

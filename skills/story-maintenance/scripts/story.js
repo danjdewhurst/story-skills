@@ -24217,7 +24217,7 @@ import fs28 from "node:fs";
 import path42 from "node:path";
 
 // src/import.js
-import { Buffer as Buffer11 } from "node:buffer";
+import { Buffer as Buffer12 } from "node:buffer";
 import fs27 from "node:fs";
 import path41 from "node:path";
 
@@ -29470,6 +29470,7 @@ function realPath3(target) {
 }
 
 // src/snapshots.js
+import { Buffer as Buffer9 } from "node:buffer";
 import fs23 from "node:fs";
 import path38 from "node:path";
 
@@ -32147,13 +32148,15 @@ function writeSnapshot(project, target, id, options, previous) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
   const written = new Set;
+  const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path38.join(target, path38.relative(projectRoot, file));
-    writeFile(copy, readTextFile(file), { root: projectRoot, mode: fs23.statSync(file).mode & 511 | 384 });
+    const text = readTextFile(file);
+    writeFile(copy, text, { root: projectRoot, mode: fs23.statSync(file).mode & 511 | 384 });
+    sha256[projectPath(projectRoot, file)] = contentHash(text);
     written.add(copy);
   }
-  const copied = new Set(files.map((file) => projectPath(projectRoot, file)));
-  const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => copied.has(file))).size;
+  const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => Object.hasOwn(sha256, file))).size;
   const characters = project.unit?.name === "characters";
   const manifest = {
     name: String(options.name).trim(),
@@ -32166,8 +32169,12 @@ function writeSnapshot(project, target, id, options, previous) {
     ...unparsed > 0 ? { unparsed } : {}
   };
   const manifestPath = path38.join(target, SNAPSHOT_MANIFEST);
-  writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}
-`, { root: projectRoot });
+  const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}
+`;
+  if (Buffer9.byteLength(contents) > MAX_READ_BYTES) {
+    throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the ${MAX_READ_BYTES} byte limit`);
+  }
+  writeFile(manifestPath, contents, { root: projectRoot, mode: 384 });
   written.add(manifestPath);
   for (const file of previous) {
     if (!written.has(file)) {
@@ -32263,7 +32270,7 @@ function restoreSnapshot(root, options = {}) {
   const { directory, id } = existingSnapshot(projectRoot, options.name);
   const manifest = listSnapshots(projectRoot).snapshots.find((snapshot) => snapshot.id === id);
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
-  const restored = { name: manifest?.name ?? id, id };
+  const restored = { name: manifest?.name ?? id, id, verified: plan.verified };
   if (options.only !== undefined)
     restored.only = options.only;
   let parses = true;
@@ -32309,7 +32316,8 @@ ${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the proje
 }
 function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path38.resolve(root);
-  const { id, saved } = restoreSources(projectRoot, name, only);
+  const { id, saved, directory } = restoreSources(projectRoot, name, only);
+  const hashes = restoreHashes(directory, id, saved, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map;
@@ -32321,6 +32329,9 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     reached.set(spelled, relative);
     const target = path38.join(projectRoot, ...spelled.split("/"));
     const text = readTextFile(source);
+    if (hashes && hashes.get(relative) !== contentHash(text)) {
+      throw refusedError(`Cannot restore snapshot ${id}: ${relative} differs from its saved SHA-256 hash. Nothing was changed`);
+    }
     const existing = lstatIfExists(target);
     const current = existing?.isFile() ? currentText(target) : null;
     if (current === text) {
@@ -32329,7 +32340,44 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     writes.push({ path: spelled, text, created: existing === null, original: current });
   }
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readTextFile(path38.join(projectRoot, ...file.split("/"))) }));
-  return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity) };
+  return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity), verified: hashes !== null };
+}
+function restoreHashes(directory, id, saved, only) {
+  const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
+  let manifest;
+  try {
+    manifest = JSON.parse(readTextFile(path38.join(directory, SNAPSHOT_MANIFEST)));
+  } catch {
+    throw invalid();
+  }
+  if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" || typeof manifest.id !== "string" || typeof manifest.created !== "string" || !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
+    throw invalid();
+  }
+  const { version, sha256, files } = manifest;
+  if (version === undefined && sha256 === undefined) {
+    if (only === undefined && files !== saved.size) {
+      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
+    }
+    return null;
+  }
+  if (version !== 2 || !sha256 || typeof sha256 !== "object" || Array.isArray(sha256))
+    throw invalid();
+  const hashes = new Map(Object.entries(sha256));
+  if (hashes.size !== files)
+    throw invalid();
+  if (only === undefined) {
+    for (const file of hashes.keys()) {
+      if (!saved.has(file)) {
+        throw refusedError(`Cannot restore snapshot ${id}: the snapshot lacks ${file} listed in snapshot.json. Nothing was changed`);
+      }
+    }
+  }
+  for (const file of saved.keys()) {
+    if (!hashes.has(file)) {
+      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json does not list ${file}. Nothing was changed`);
+    }
+  }
+  return hashes;
 }
 function projectSpelling(projectRoot, identity, id) {
   const listings = new Map;
@@ -32440,7 +32488,7 @@ function restoreSources(projectRoot, name, only) {
       }
     }
   }
-  return { id, saved };
+  return { id, saved, directory };
 }
 function nextSafetyId(projectRoot, id) {
   return nextSnapshotId(projectRoot, `before-restore-${id}-`);
@@ -32451,8 +32499,9 @@ function restoreUndo(id, restored, created) {
   return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}`;
 }
 function formatRestore(result) {
+  const note = verificationNote(result.restored);
   if (result.safety === null) {
-    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore
+    return `${note}${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore
 `;
   }
   const lines = [
@@ -32465,17 +32514,20 @@ function formatRestore(result) {
     ...result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"],
     `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length)}`
   ];
-  return `${lines.join(`
+  return `${note}${lines.join(`
 `)}
+`;
+}
+function verificationNote(restored) {
+  return restored.verified ? "" : `Snapshot ${restored.id} is unverified: this older snapshot has no file hashes.
 `;
 }
 function formatRestorePreview(result) {
   if (result.safety === null) {
-    return `${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore
-`;
+    return formatRestore(result);
   }
   const deleted = result.deleted.length === 0 ? "" : `; it would delete ${result.deleted.length === 1 ? "1 markdown file" : `${result.deleted.length} markdown files`} the snapshot does not have${result.removedFolders.length === 0 ? "" : `, and ${plural(result.removedFolders.length, "folder")} they leave empty`}`;
-  return `Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}
+  return `${verificationNote(result.restored)}Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}
 `;
 }
 function formatSnapshot(result) {
@@ -32511,7 +32563,7 @@ function unparsedNote(snapshot) {
 }
 
 // src/stdin.js
-import { Buffer as Buffer9 } from "node:buffer";
+import { Buffer as Buffer10 } from "node:buffer";
 import fs24 from "node:fs";
 import tty from "node:tty";
 var STDIN_ARG = "-";
@@ -32523,7 +32575,7 @@ function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs24.readS
     throw usageError(`story ${command} - reads from stdin, but stdin is a terminal: pipe the text in, such as story ${command} - < draft.md`);
   }
   const chunks = [];
-  const buffer = Buffer9.alloc(CHUNK_BYTES);
+  const buffer = Buffer10.alloc(CHUNK_BYTES);
   let total = 0;
   for (;; ) {
     let read;
@@ -32549,9 +32601,9 @@ function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs24.readS
     if (total > maxBytes) {
       throw usageError(`Refusing to read more than ${maxBytes} bytes from stdin`);
     }
-    chunks.push(Buffer9.from(buffer.subarray(0, read)));
+    chunks.push(Buffer10.from(buffer.subarray(0, read)));
   }
-  return Buffer9.concat(chunks);
+  return Buffer10.concat(chunks);
 }
 function stdinText(command, bytes) {
   const zipAdvice = command === "import" ? "story import reads a Word document, an OpenDocument text, or an EPUB only from a .docx, .odt, or .epub file, not from stdin: pass the file's path instead" : "Save or export it as markdown or plain text first";
@@ -33867,7 +33919,7 @@ ${body.filter((part) => part !== "").join(`
 var CODEX_GENERATOR = "story build --format codex";
 
 // src/ics.js
-import { Buffer as Buffer10 } from "node:buffer";
+import { Buffer as Buffer11 } from "node:buffer";
 var LAST_DAY2 = Date.UTC(9999, 11, 31) / 86400000;
 var ICS_LINE_OCTETS = 75;
 var BYDAY = { mon: "MO", tue: "TU", wed: "WE", thu: "TH", fri: "FR", sat: "SA", sun: "SU" };
@@ -33884,7 +33936,7 @@ function foldLine(line) {
   let current = "";
   let octets = 0;
   for (const char of line.match(/\\[^]|[^]/gu) ?? []) {
-    const size = Buffer10.byteLength(char, "utf8");
+    const size = Buffer11.byteLength(char, "utf8");
     if (octets + size > ICS_LINE_OCTETS) {
       parts.push(current);
       current = " ";
@@ -36297,7 +36349,7 @@ function importManuscript(options) {
       const title = chapter.title || `Chapter ${number}`;
       const name = `chapter-${String(number).padStart(2, "0")}.md`;
       const text = chapterMarkdown(title, number, counts, chapter.prose, chapter.unnumbered, chapter.authors);
-      const bytes = Buffer11.byteLength(text, "utf8");
+      const bytes = Buffer12.byteLength(text, "utf8");
       if (bytes > MAX_READ_BYTES) {
         throw usageError(`Cannot import: ${name} would be ${bytes} bytes, over the ${MAX_READ_BYTES} byte limit story reads. Split the manuscript with chapter headings first`);
       }
@@ -36520,7 +36572,7 @@ function readSourceDocument(name, filePath, rules) {
   } catch (error) {
     throw error instanceof ArchiveError ? usageError(`Cannot import ${filePath}: ${error.message}`) : error;
   }
-  const size = Buffer11.byteLength(converted.text, "utf8");
+  const size = Buffer12.byteLength(converted.text, "utf8");
   if (size > MAX_IMPORT_FILE_BYTES) {
     throw usageError(`Cannot import ${filePath}: its text is ${size} bytes as markdown, over the ${MAX_IMPORT_FILE_BYTES} byte limit; split it into several documents and import the folder`);
   }
@@ -37376,21 +37428,21 @@ import path43 from "node:path";
 import { fileURLToPath, pathToFileURL as pathToFileURL2 } from "node:url";
 
 // src/lsp-transport.js
-import { Buffer as Buffer12 } from "node:buffer";
-var HEADER_END = Buffer12.from(`\r
+import { Buffer as Buffer13 } from "node:buffer";
+var HEADER_END = Buffer13.from(`\r
 \r
 `, "ascii");
 var CONTENT_LENGTH = /^content-length:[ \t]*(\d+)[ \t]*$/im;
 function encodeMessage(message) {
-  const body = Buffer12.from(JSON.stringify(message), "utf8");
-  return Buffer12.concat([Buffer12.from(`Content-Length: ${body.length}\r
+  const body = Buffer13.from(JSON.stringify(message), "utf8");
+  return Buffer13.concat([Buffer13.from(`Content-Length: ${body.length}\r
 \r
 `, "ascii"), body]);
 }
 function messageReader(onMessage, onProblem) {
-  let pending = Buffer12.alloc(0);
+  let pending = Buffer13.alloc(0);
   return (chunk) => {
-    pending = Buffer12.concat([pending, chunk]);
+    pending = Buffer13.concat([pending, chunk]);
     for (let headerEnd = pending.indexOf(HEADER_END);headerEnd !== -1; headerEnd = pending.indexOf(HEADER_END)) {
       const header = pending.subarray(0, headerEnd).toString("ascii");
       const length = CONTENT_LENGTH.exec(header);
@@ -42214,7 +42266,8 @@ var COMMANDS = [
       "Save a named copy of the project's markdown in",
       ".snapshots/ to compare with later (compare",
       "--snapshot); --list shows the saved snapshots;",
-      "--restore puts one back, saving the project first.",
+      "--restore checks the saved hashes when available,",
+      "saves the project and puts the snapshot back.",
       "Use --only to recover a single file"
     ],
     project: "flag",
