@@ -34,7 +34,7 @@ import { formatSeriesReport } from "./series.js";
 import { assertTranslationLink, formatTranslationReport } from "./translation.js";
 import { formatSimilarity } from "./similarity.js";
 import { followUpDays, formatSubmissions, recountOverdue, submissionsReport } from "./submissions.js";
-import { SNAPSHOTS_DIR, formatRestore, formatRestorePreview, formatSnapshot, formatSnapshotList, listSnapshots, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "./snapshots.js";
+import { SNAPSHOTS_DIR, assertSnapshotSpelling, formatRestore, formatRestorePreview, formatSnapshot, formatSnapshotList, listSnapshots, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "./snapshots.js";
 import { formatTimeline } from "./timeline.js";
 import { formatVoices } from "./voices.js";
 import {
@@ -1031,6 +1031,7 @@ export const COMMANDS = [
           return;
         }
         assertSafeProjectDirectory(existing, projectRoot);
+        if (force) assertSnapshotSpelling(existing);
         const copy = path.join(target, path.relative(projectRoot, existing));
         assertExistingAncestorInsideRoot(path.dirname(copy), target);
         fs.cpSync(existing, copy, { recursive: true });
