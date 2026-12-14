@@ -1,15 +1,15 @@
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { MAX_READ_BYTES, assertSafeProjectDirectory, assertWriteAllowed, contentHash, currentText, fileIdentity, forgetChanges, lstatIfExists, projectPath, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
+import { MAX_READ_BYTES, assertSafeProjectDirectory, assertWriteAllowed, contentHash, currentText, decodeUtf8, fileIdentity, forgetChanges, lstatIfExists, projectPath, readFileBytes, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { formatNumber } from "./compare.js";
 import { shellWord } from "./report.js";
 import { plural } from "./plural.js";
 import { EXIT_CODES, exitCodeFor, refusedError, usageError } from "./exit-codes.js";
-import { warn } from "./findings.js";
+import { outputText, warn } from "./findings.js";
 import { reindexProject } from "./mutate.js";
-import { PROJECT_DIRECTORIES, assertProjectParses, markdownFiles, requireStoryFile, scanProject } from "./scan.js";
+import { MAX_SCAN_DEPTH, MAX_SCAN_FILES, PROJECT_DIRECTORIES, assertProjectParses, markdownFiles, requireStoryFile, scanProject } from "./scan.js";
 
 // Named snapshots: `story snapshot <name>` copies the project's markdown to
 // .snapshots/<name>/, so a writer without git can keep a draft and compare
@@ -17,6 +17,16 @@ import { PROJECT_DIRECTORIES, assertProjectParses, markdownFiles, requireStoryFi
 // dot-folders, so a snapshot is never read as part of the project.
 export const SNAPSHOTS_DIR = ".snapshots";
 export const SNAPSHOT_MANIFEST = "snapshot.json";
+
+// The ordinary text limit covers the metadata. Allow every scanned path
+// too, with up to 255 characters per component, six bytes per JSON escape,
+// a slash per component and 80 bytes for the SHA-256 and JSON punctuation.
+const MAX_INVENTORY_BYTES = MAX_SCAN_FILES * ((MAX_SCAN_DEPTH + 1) * (255 * 6 + 1) + 80);
+export const MAX_MANIFEST_BYTES = MAX_READ_BYTES + MAX_INVENTORY_BYTES;
+
+function readManifest(file) {
+  return decodeUtf8(readFileBytes(file, MAX_MANIFEST_BYTES), file);
+}
 
 // Written into .snapshots/ when a snapshot makes the folder: a snapshot
 // copies every markdown file, including ones the project's .gitignore keeps
@@ -191,11 +201,11 @@ function writeSnapshot(project, target, id, options, previous) {
     files: files.length,
     ...(unparsed > 0 ? { unparsed } : {})
   };
-  // Keep the inventory on disk only. It can name private notes, and a
-  // manifest too large for readTextFile would make the backup unusable.
+  // Keep private paths out of the command result. A backup must fit the
+  // same limit at creation as it will at lookup and restore.
   const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}\n`;
-  if (Buffer.byteLength(contents) > MAX_READ_BYTES) {
-    throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the ${MAX_READ_BYTES} byte limit`);
+  if (Buffer.byteLength(JSON.stringify(manifest)) > MAX_READ_BYTES || Buffer.byteLength(contents) > MAX_MANIFEST_BYTES) {
+    throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the size limit for metadata or file hashes`);
   }
   writeFile(manifestPath, contents, { root: projectRoot, mode: 0o600 });
   return manifest;
@@ -249,7 +259,7 @@ export function listSnapshots(root, { withHash = false } = {}) {
     .map((entry) => {
       const blank = { name: entry.name, id: entry.name, created: null, chapters: null, words: null };
       try {
-        const text = readTextFile(path.join(folder, entry.name, SNAPSHOT_MANIFEST));
+        const text = readManifest(path.join(folder, entry.name, SNAPSHOT_MANIFEST));
         const manifest = JSON.parse(text);
         return {
           ...blank,
@@ -389,14 +399,14 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
   for (const [relative, source] of saved) {
     const spelled = spell(relative);
     if (reached.has(spelled)) {
-      throw refusedError(`Cannot restore snapshot ${id}: its ${reached.get(spelled)} and ${relative} are one file in this project (${spelled}), whose folder does not tell the two spellings apart. Nothing was changed`);
+      throw restoreRefusal(id, `its ${reached.get(spelled)} and ${relative} are one file in this project (${spelled}), whose folder does not tell the two spellings apart`);
     }
     reached.set(spelled, relative);
     const target = path.join(projectRoot, ...spelled.split("/"));
     const text = readTextFile(source);
     // Verify the very text the plan will write, even on a no-op restore.
     if (hashes && hashes.get(relative) !== contentHash(text)) {
-      throw refusedError(`Cannot restore snapshot ${id}: ${relative} differs from its saved SHA-256 hash. Nothing was changed`);
+      throw restoreRefusal(id, `${relative} differs from its saved SHA-256 hash`);
     }
     const existing = lstatIfExists(target);
     // A file that cannot be read as text (swapped for a symlink or a FIFO
@@ -417,13 +427,19 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
   return { id, name: savedName, verified: hashes !== null, writes, deletes, folders };
 }
 
+// Both filenames and manifest keys can contain line breaks. Keep every
+// refusal on one line even when the outer CLI message permits several.
+function restoreRefusal(id, reason) {
+  return refusedError(outputText(`Cannot restore snapshot ${id}: ${reason}. Nothing was changed`));
+}
+
 // A missing copy must not become an instruction to delete the live file.
 // Manifest keys are for comparison only. Only the scan supplies paths to open.
 function restoreInventory({ directory, id, saved, manifestHash }, only) {
-  const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
+  const invalid = () => restoreRefusal(id, `snapshot.json is missing, unreadable or invalid`);
   let manifest, text;
   try {
-    text = readTextFile(path.join(directory, SNAPSHOT_MANIFEST));
+    text = readManifest(path.join(directory, SNAPSHOT_MANIFEST));
     manifest = JSON.parse(text);
   } catch {
     throw invalid();
@@ -431,7 +447,7 @@ function restoreInventory({ directory, id, saved, manifestHash }, only) {
   // The lookup chose this folder by its display name or ID. A sync tool
   // may have replaced it under that same ID during the scan.
   if (contentHash(text) !== manifestHash) {
-    throw refusedError(`Cannot restore snapshot ${id}: snapshot.json changed during lookup. Nothing was changed`);
+    throw restoreRefusal(id, `snapshot.json changed during lookup`);
   }
   if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" ||
       manifest.id !== id || typeof manifest.created !== "string" ||
@@ -442,7 +458,7 @@ function restoreInventory({ directory, id, saved, manifestHash }, only) {
   if (version === undefined && sha256 === undefined) {
     // Older manifests recorded a count but no paths or hashes.
     if (only === undefined && files !== saved.size) {
-      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
+      throw restoreRefusal(id, `snapshot.json lists ${files} files but the snapshot holds ${saved.size}`);
     }
     // Legacy --id allowed a blank display name. Use its folder ID.
     return { name: name.trim() || id, hashes: null };
@@ -453,13 +469,13 @@ function restoreInventory({ directory, id, saved, manifestHash }, only) {
   if (only === undefined) {
     for (const file of hashes.keys()) {
       if (!saved.has(file)) {
-        throw refusedError(`Cannot restore snapshot ${id}: the snapshot lacks ${file} listed in snapshot.json. Nothing was changed`);
+        throw restoreRefusal(id, `the snapshot lacks ${file} listed in snapshot.json`);
       }
     }
   }
   for (const file of saved.keys()) {
     if (!hashes.has(file)) {
-      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json does not list ${file}. Nothing was changed`);
+      throw restoreRefusal(id, `snapshot.json does not list ${file}`);
     }
   }
   return { name, hashes };
@@ -501,7 +517,7 @@ function projectSpelling(projectRoot, identity, id) {
         }
         const same = names.filter((name) => identityOf(path.join(folder, name)) === found);
         if (same.length !== 1) {
-          throw refusedError(`Cannot restore snapshot ${id}: the project finds ${relative} under another spelling, but cannot tell which of its files that is${same.length > 1 ? ` (${same.join(", ")})` : ""}. Nothing was changed`);
+          throw restoreRefusal(id, `the project finds ${relative} under another spelling, but cannot tell which of its files that is${same.length > 1 ? ` (${same.join(", ")})` : ""}`);
         }
         parts[index] = same[0];
       }
@@ -578,7 +594,7 @@ function removeEmptiedFolders(projectRoot, folders, warnings) {
 function restoreSources(projectRoot, name, only) {
   const { directory, id, manifestHash } = existingSnapshot(projectRoot, name, { withHash: true });
   if (lstatIfExists(path.join(directory, "story.md"))?.isFile() !== true) {
-    throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
+    throw restoreRefusal(id, `${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project`);
   }
   const files = markdownFiles(directory, { only: only?.split("/") });
   const saved = new Map(files.map((file) => [projectPath(directory, file), file]));
@@ -595,10 +611,10 @@ function restoreSources(projectRoot, name, only) {
       const full = path.join(projectRoot, ...folder.split("/"));
       const stats = lstatIfExists(full);
       if (stats?.isSymbolicLink()) {
-        throw refusedError(`Cannot restore snapshot ${id}: ${folder}/ is a symlink, and ${relative} would be written through it. Nothing was changed`);
+        throw restoreRefusal(id, `${folder}/ is a symlink, and ${relative} would be written through it`);
       }
       if (stats !== null && fs.existsSync(path.join(full, "story.md"))) {
-        throw refusedError(`Cannot restore snapshot ${id}: ${relative} would be written into ${folder}/, which is now a story project of its own. Nothing was changed`);
+        throw restoreRefusal(id, `${relative} would be written into ${folder}/, which is now a story project of its own`);
       }
     }
   }

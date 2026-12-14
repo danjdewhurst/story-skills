@@ -32056,6 +32056,11 @@ function mergedChapter(first, second, project, firstId, secondId) {
 // src/snapshots.js
 var SNAPSHOTS_DIR = ".snapshots";
 var SNAPSHOT_MANIFEST = "snapshot.json";
+var MAX_INVENTORY_BYTES = MAX_SCAN_FILES * ((MAX_SCAN_DEPTH + 1) * (255 * 6 + 1) + 80);
+var MAX_MANIFEST_BYTES = MAX_READ_BYTES + MAX_INVENTORY_BYTES;
+function readManifest(file) {
+  return decodeUtf8(readFileBytes(file, MAX_MANIFEST_BYTES), file);
+}
 var SNAPSHOTS_GITIGNORE = ".gitignore";
 var SNAPSHOTS_GITIGNORE_TEXT = `# Snapshots copy every markdown file, including ones git ignores, so git
 # ignores them. Delete this file to commit your snapshots.
@@ -32187,8 +32192,8 @@ function writeSnapshot(project, target, id, options, previous) {
   };
   const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}
 `;
-  if (Buffer9.byteLength(contents) > MAX_READ_BYTES) {
-    throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the ${MAX_READ_BYTES} byte limit`);
+  if (Buffer9.byteLength(JSON.stringify(manifest)) > MAX_READ_BYTES || Buffer9.byteLength(contents) > MAX_MANIFEST_BYTES) {
+    throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the size limit for metadata or file hashes`);
   }
   writeFile(manifestPath, contents, { root: projectRoot, mode: 384 });
   return manifest;
@@ -32233,7 +32238,7 @@ function listSnapshots(root, { withHash = false } = {}) {
   const snapshots = fs23.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => {
     const blank = { name: entry.name, id: entry.name, created: null, chapters: null, words: null };
     try {
-      const text = readTextFile(path38.join(folder, entry.name, SNAPSHOT_MANIFEST));
+      const text = readManifest(path38.join(folder, entry.name, SNAPSHOT_MANIFEST));
       const manifest = JSON.parse(text);
       return {
         ...blank,
@@ -32336,13 +32341,13 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   for (const [relative, source] of saved) {
     const spelled = spell(relative);
     if (reached.has(spelled)) {
-      throw refusedError(`Cannot restore snapshot ${id}: its ${reached.get(spelled)} and ${relative} are one file in this project (${spelled}), whose folder does not tell the two spellings apart. Nothing was changed`);
+      throw restoreRefusal(id, `its ${reached.get(spelled)} and ${relative} are one file in this project (${spelled}), whose folder does not tell the two spellings apart`);
     }
     reached.set(spelled, relative);
     const target = path38.join(projectRoot, ...spelled.split("/"));
     const text = readTextFile(source);
     if (hashes && hashes.get(relative) !== contentHash(text)) {
-      throw refusedError(`Cannot restore snapshot ${id}: ${relative} differs from its saved SHA-256 hash. Nothing was changed`);
+      throw restoreRefusal(id, `${relative} differs from its saved SHA-256 hash`);
     }
     const existing = lstatIfExists(target);
     const current = existing?.isFile() ? currentText(target) : null;
@@ -32355,17 +32360,20 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const folders = emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity);
   return { id, name: savedName, verified: hashes !== null, writes, deletes, folders };
 }
+function restoreRefusal(id, reason) {
+  return refusedError(outputText(`Cannot restore snapshot ${id}: ${reason}. Nothing was changed`));
+}
 function restoreInventory({ directory, id, saved, manifestHash }, only) {
-  const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
+  const invalid = () => restoreRefusal(id, `snapshot.json is missing, unreadable or invalid`);
   let manifest, text;
   try {
-    text = readTextFile(path38.join(directory, SNAPSHOT_MANIFEST));
+    text = readManifest(path38.join(directory, SNAPSHOT_MANIFEST));
     manifest = JSON.parse(text);
   } catch {
     throw invalid();
   }
   if (contentHash(text) !== manifestHash) {
-    throw refusedError(`Cannot restore snapshot ${id}: snapshot.json changed during lookup. Nothing was changed`);
+    throw restoreRefusal(id, `snapshot.json changed during lookup`);
   }
   if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" || manifest.id !== id || typeof manifest.created !== "string" || !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
     throw invalid();
@@ -32373,7 +32381,7 @@ function restoreInventory({ directory, id, saved, manifestHash }, only) {
   const { name, version, sha256, files } = manifest;
   if (version === undefined && sha256 === undefined) {
     if (only === undefined && files !== saved.size) {
-      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
+      throw restoreRefusal(id, `snapshot.json lists ${files} files but the snapshot holds ${saved.size}`);
     }
     return { name: name.trim() || id, hashes: null };
   }
@@ -32385,13 +32393,13 @@ function restoreInventory({ directory, id, saved, manifestHash }, only) {
   if (only === undefined) {
     for (const file of hashes.keys()) {
       if (!saved.has(file)) {
-        throw refusedError(`Cannot restore snapshot ${id}: the snapshot lacks ${file} listed in snapshot.json. Nothing was changed`);
+        throw restoreRefusal(id, `the snapshot lacks ${file} listed in snapshot.json`);
       }
     }
   }
   for (const file of saved.keys()) {
     if (!hashes.has(file)) {
-      throw refusedError(`Cannot restore snapshot ${id}: snapshot.json does not list ${file}. Nothing was changed`);
+      throw restoreRefusal(id, `snapshot.json does not list ${file}`);
     }
   }
   return { name, hashes };
@@ -32426,7 +32434,7 @@ function projectSpelling(projectRoot, identity, id) {
         }
         const same = names.filter((name) => identityOf(path38.join(folder, name)) === found);
         if (same.length !== 1) {
-          throw refusedError(`Cannot restore snapshot ${id}: the project finds ${relative} under another spelling, but cannot tell which of its files that is${same.length > 1 ? ` (${same.join(", ")})` : ""}. Nothing was changed`);
+          throw restoreRefusal(id, `the project finds ${relative} under another spelling, but cannot tell which of its files that is${same.length > 1 ? ` (${same.join(", ")})` : ""}`);
         }
         parts[index] = same[0];
       }
@@ -32477,7 +32485,7 @@ function removeEmptiedFolders(projectRoot, folders, warnings) {
 function restoreSources(projectRoot, name, only) {
   const { directory, id, manifestHash } = existingSnapshot(projectRoot, name, { withHash: true });
   if (lstatIfExists(path38.join(directory, "story.md"))?.isFile() !== true) {
-    throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
+    throw restoreRefusal(id, `${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project`);
   }
   const files = markdownFiles(directory, { only: only?.split("/") });
   const saved = new Map(files.map((file) => [projectPath(directory, file), file]));
@@ -32494,10 +32502,10 @@ function restoreSources(projectRoot, name, only) {
       const full = path38.join(projectRoot, ...folder.split("/"));
       const stats = lstatIfExists(full);
       if (stats?.isSymbolicLink()) {
-        throw refusedError(`Cannot restore snapshot ${id}: ${folder}/ is a symlink, and ${relative} would be written through it. Nothing was changed`);
+        throw restoreRefusal(id, `${folder}/ is a symlink, and ${relative} would be written through it`);
       }
       if (stats !== null && fs23.existsSync(path38.join(full, "story.md"))) {
-        throw refusedError(`Cannot restore snapshot ${id}: ${relative} would be written into ${folder}/, which is now a story project of its own. Nothing was changed`);
+        throw restoreRefusal(id, `${relative} would be written into ${folder}/, which is now a story project of its own`);
       }
     }
   }
