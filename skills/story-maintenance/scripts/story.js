@@ -15274,13 +15274,15 @@ function fileStem(storyId) {
 import fs3 from "node:fs";
 import path8 from "node:path";
 var SKIPPED_SCAN_DIRECTORIES = new Set(["dist", "node_modules"]);
-function markdownFiles(root, { maxFiles = MAX_SCAN_FILES } = {}, depth = 0, collected = null) {
+function markdownFiles(root, { maxFiles = MAX_SCAN_FILES, only } = {}, depth = 0, collected = null) {
   const files = collected ?? [];
   for (const entry of fs3.readdirSync(root, { withFileTypes: true })) {
+    if (only && (entry.name !== only[depth] || entry.isDirectory() !== depth < only.length - 1))
+      continue;
     const fullPath = path8.join(root, entry.name);
     if (entry.isDirectory() && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".")) {
       if (depth < MAX_SCAN_DEPTH && !fs3.existsSync(path8.join(fullPath, "story.md"))) {
-        markdownFiles(fullPath, { maxFiles }, depth + 1, files);
+        markdownFiles(fullPath, { maxFiles, only }, depth + 1, files);
       }
     } else if (entry.isFile() && entry.name.endsWith(".md") && !entry.name.startsWith(".")) {
       files.push(fullPath);
@@ -32061,16 +32063,16 @@ var SNAPSHOTS_GITIGNORE_TEXT = `# Snapshots copy every markdown file, including 
 `;
 var KEBAB_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 function snapshotId(name, id) {
+  const text = String(name ?? "").trim();
+  if (text === "") {
+    throw usageError('story snapshot needs a name, such as story snapshot "before line edit"');
+  }
   if (id !== undefined) {
     const explicit = String(id).trim();
     if (!KEBAB_ID.test(explicit)) {
       throw usageError(`Snapshot --id must be kebab-case, such as first-draft: got ${explicit}`);
     }
     return explicit;
-  }
-  const text = String(name ?? "").trim();
-  if (text === "") {
-    throw usageError('story snapshot needs a name, such as story snapshot "before line edit"');
   }
   const unspelled = [...text].filter((character) => /[\p{L}\p{N}]/u.test(character) && character !== "ʼ" && kebabCase(character) === "");
   const derived = kebabCase(text);
@@ -32113,7 +32115,7 @@ function snapshotProject(root, options = {}) {
     throw refusedError(`Snapshot ${id} already exists in ${SNAPSHOTS_DIR}/${id}: choose another name, or add --force to replace it`);
   }
   assertWriteAllowed(target);
-  const previous = existing ? snapshotFiles(target, projectRoot) : [];
+  const previous = existing ? snapshotFiles(target, projectRoot) : null;
   const backup = existing ? path38.join(projectRoot, SNAPSHOTS_DIR, `.${id}.story-${process.pid}.backup`) : null;
   if (backup !== null) {
     fs23.rmSync(backup, { recursive: true, force: true });
@@ -32147,14 +32149,21 @@ function snapshotProject(root, options = {}) {
 function writeSnapshot(project, target, id, options, previous) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
-  const written = new Set;
+  const manifestPath = path38.join(target, SNAPSHOT_MANIFEST);
+  if (previous) {
+    const copies = new Set(files.map((file) => path38.join(target, path38.relative(projectRoot, file))));
+    for (const file of previous) {
+      if (file !== manifestPath && !copies.has(file))
+        removeFile(file);
+    }
+    removeEmptyFolders(target);
+  }
   const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path38.join(target, path38.relative(projectRoot, file));
     const text = readTextFile(file);
     writeFile(copy, text, { root: projectRoot, mode: fs23.statSync(file).mode & 511 | 384 });
     sha256[projectPath(projectRoot, file)] = contentHash(text);
-    written.add(copy);
   }
   const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => Object.hasOwn(sha256, file))).size;
   const characters = project.unit?.name === "characters";
@@ -32168,20 +32177,12 @@ function writeSnapshot(project, target, id, options, previous) {
     files: files.length,
     ...unparsed > 0 ? { unparsed } : {}
   };
-  const manifestPath = path38.join(target, SNAPSHOT_MANIFEST);
   const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}
 `;
   if (Buffer9.byteLength(contents) > MAX_READ_BYTES) {
     throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the ${MAX_READ_BYTES} byte limit`);
   }
   writeFile(manifestPath, contents, { root: projectRoot, mode: 384 });
-  written.add(manifestPath);
-  for (const file of previous) {
-    if (!written.has(file)) {
-      removeFile(file);
-    }
-  }
-  removeEmptyFolders(target);
   return manifest;
 }
 function snapshotFiles(directory, root) {
@@ -32267,10 +32268,10 @@ function existingSnapshot(root, value) {
 function restoreSnapshot(root, options = {}) {
   const projectRoot = path38.resolve(root);
   requireStoryFile(projectRoot);
-  const { directory, id } = existingSnapshot(projectRoot, options.name);
-  const manifest = listSnapshots(projectRoot).snapshots.find((snapshot) => snapshot.id === id);
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
-  const restored = { name: manifest?.name ?? id, id, verified: plan.verified };
+  const { id, name, verified } = plan;
+  const directory = path38.join(projectRoot, SNAPSHOTS_DIR, id);
+  const restored = { name, id, verified };
   if (options.only !== undefined)
     restored.only = options.only;
   let parses = true;
@@ -32317,7 +32318,7 @@ ${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the proje
 function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path38.resolve(root);
   const { id, saved, directory } = restoreSources(projectRoot, name, only);
-  const hashes = restoreHashes(directory, id, saved, only);
+  const { name: savedName, hashes } = restoreInventory(directory, id, saved, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map;
@@ -32340,9 +32341,10 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     writes.push({ path: spelled, text, created: existing === null, original: current });
   }
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readTextFile(path38.join(projectRoot, ...file.split("/"))) }));
-  return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity), verified: hashes !== null };
+  const folders = emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity);
+  return { id, name: savedName, verified: hashes !== null, writes, deletes, folders };
 }
-function restoreHashes(directory, id, saved, only) {
+function restoreInventory(directory, id, saved, only) {
   const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
   let manifest;
   try {
@@ -32350,15 +32352,15 @@ function restoreHashes(directory, id, saved, only) {
   } catch {
     throw invalid();
   }
-  if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" || typeof manifest.id !== "string" || typeof manifest.created !== "string" || !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
+  if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" || !manifest.name.trim() || manifest.id !== id || typeof manifest.created !== "string" || !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
     throw invalid();
   }
-  const { version, sha256, files } = manifest;
+  const { name, version, sha256, files } = manifest;
   if (version === undefined && sha256 === undefined) {
     if (only === undefined && files !== saved.size) {
       throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
     }
-    return null;
+    return { name, hashes: null };
   }
   if (version !== 2 || !sha256 || typeof sha256 !== "object" || Array.isArray(sha256))
     throw invalid();
@@ -32377,7 +32379,7 @@ function restoreHashes(directory, id, saved, only) {
       throw refusedError(`Cannot restore snapshot ${id}: snapshot.json does not list ${file}. Nothing was changed`);
     }
   }
-  return hashes;
+  return { name, hashes };
 }
 function projectSpelling(projectRoot, identity, id) {
   const listings = new Map;
@@ -32462,14 +32464,10 @@ function restoreSources(projectRoot, name, only) {
   if (lstatIfExists(path38.join(directory, "story.md"))?.isFile() !== true) {
     throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
   }
-  const saved = new Map(markdownFiles(directory).map((file) => [projectPath(directory, file), file]));
-  if (only !== undefined) {
-    if (!saved.has(only)) {
-      throw usageError(`Snapshot ${id} has no file ${only}: give its exact project-relative path`, "only");
-    }
-    const file = saved.get(only);
-    saved.clear();
-    saved.set(only, file);
+  const files = markdownFiles(directory, { only: only?.split("/") });
+  const saved = new Map(files.map((file) => [projectPath(directory, file), file]));
+  if (only !== undefined && !saved.has(only)) {
+    throw usageError(`Snapshot ${id} has no file ${only}: give its exact project-relative path`, "only");
   }
   const checked = new Set;
   for (const relative of saved.keys()) {
@@ -42838,21 +42836,14 @@ function runRestore(context, name) {
     }
     const plan = planRestore(projectRoot, restore, { only });
     const folder = path47.join(projectRoot, SNAPSHOTS_DIR);
-    const { directory } = existingSnapshot(projectRoot, restore);
-    for (const entry of fs33.readdirSync(folder, { withFileTypes: true })) {
-      const copy = path47.join(target, SNAPSHOTS_DIR, entry.name);
-      if (entry.isDirectory()) {
-        fs33.mkdirSync(copy, { recursive: true });
-        const manifest = path47.join(folder, entry.name, SNAPSHOT_MANIFEST);
-        const text = currentText(manifest);
-        if (text !== null) {
-          fs33.writeFileSync(path47.join(copy, SNAPSHOT_MANIFEST), text, "utf8");
-        }
-      }
+    for (const entry of fs33.readdirSync(folder)) {
+      fs33.mkdirSync(path47.join(target, SNAPSHOTS_DIR, entry), { recursive: true });
     }
-    const copy = path47.join(target, SNAPSHOTS_DIR, path47.basename(directory));
-    assertExistingAncestorInsideRoot(path47.dirname(copy), target);
-    fs33.cpSync(directory, copy, { recursive: true });
+    if (only === undefined) {
+      const copy = path47.join(target, SNAPSHOTS_DIR, plan.id);
+      assertExistingAncestorInsideRoot(path47.dirname(copy), target);
+      fs33.cpSync(path47.join(folder, plan.id), copy, { recursive: true });
+    }
     return plan;
   };
   return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target) }), formatRestore, formatRestorePreview);

@@ -22,14 +22,17 @@ export const SKIPPED_SCAN_DIRECTORIES = new Set(["dist", "node_modules"]);
 // Markdown files a rename or remove may rewrite. Folders deeper than the
 // scan limit are skipped rather than fatal, so an unrelated deep notes tree
 // cannot block the command.
-export function markdownFiles(root, { maxFiles = MAX_SCAN_FILES } = {}, depth = 0, collected = null) {
+// With an exact path split into components, visit only its ancestors. The
+// directory entries still decide what can be opened, never a supplied path.
+export function markdownFiles(root, { maxFiles = MAX_SCAN_FILES, only } = {}, depth = 0, collected = null) {
   const files = collected ?? [];
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (only && (entry.name !== only[depth] || entry.isDirectory() !== (depth < only.length - 1))) continue;
     const fullPath = path.join(root, entry.name);
     if (entry.isDirectory() && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && !entry.name.startsWith('.')) {
       // A subfolder with its own story.md is another project: never rewrite it.
       if (depth < MAX_SCAN_DEPTH && !fs.existsSync(path.join(fullPath, "story.md"))) {
-        markdownFiles(fullPath, { maxFiles }, depth + 1, files);
+        markdownFiles(fullPath, { maxFiles, only }, depth + 1, files);
       }
     } else if (entry.isFile() && entry.name.endsWith('.md') && !entry.name.startsWith('.')) {
       files.push(fullPath);
