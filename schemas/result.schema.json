@@ -1107,7 +1107,7 @@
             "properties": {
               "restored": {
                 "type": "object",
-                "required": ["name", "id"],
+                "required": ["name", "id", "verified"],
                 "description": "The snapshot put back: its name as taken and its id.",
                 "properties": {
                   "verified": { "type": "boolean", "description": "True when the saved hashes match the files in the restore, limited to the selected file with --only. False for older snapshots without hashes." },

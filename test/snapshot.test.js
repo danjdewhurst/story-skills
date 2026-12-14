@@ -330,6 +330,7 @@ describe("story snapshot", () => {
     const { cwd, root } = project();
     expect(invoke(cwd, ["snapshot", "--path", root]).code).toBe(2);
     expect(invoke(cwd, ["snapshot", " ", "--path", root]).err).toContain("story snapshot needs a name");
+    expect(() => snapshotId(" ", "valid")).toThrow("story snapshot needs a name");
     expect(() => snapshotId("!!!")).toThrow("has no letters or digits");
     expect(invoke(cwd, ["snapshot", "x", "--list", "--path", root]).err).toContain("--list takes no name");
     expect(invoke(cwd, ["snapshot", "--list", "--force", "--path", root]).err).toContain("--force does not apply to story snapshot --list");
@@ -401,6 +402,21 @@ describe("story compare --snapshot", () => {
 });
 
 describe("story snapshot --force", () => {
+  test("a replacement preserves new spellings after a case-only rename", () => {
+    const { root } = project();
+    writeMarkdown(path.join(root, "Notes", "Page.md"), "title: Page");
+    writeMarkdown(path.join(root, "Notes", "old.md"), "title: Old");
+    snapshotProject(root, { name: "draft" });
+    renameCase(path.join(root, "Notes"), path.join(root, "notes"));
+    renameCase(path.join(root, "notes", "Page.md"), path.join(root, "notes", "page.md"));
+    fs.renameSync(path.join(root, "notes", "old.md"), path.join(root, "notes", "new.md"));
+    snapshotProject(root, { name: "draft", force: true });
+    const copy = path.join(root, ".snapshots", "draft");
+    expect(fs.readdirSync(copy)).toContain("notes");
+    expect(fs.readdirSync(path.join(copy, "notes")).sort()).toEqual(["new.md", "page.md"]);
+    expect(planRestore(root, "draft")).toMatchObject({ verified: true, writes: [], deletes: [] });
+  });
+
   test("leaves the snapshot it would replace untouched when the project lock cannot be made (#601)", () => {
     const { cwd, root } = project();
     expect(invoke(cwd, ["snapshot", "First", "--path", root]).code).toBe(0);
@@ -553,13 +569,55 @@ describe("story snapshot --restore", () => {
     expect(fs.readFileSync(path.join(book.root, other), "utf8")).toContain("Cut me later.");
   });
 
+  test("single-file preview and restore never visit unrelated snapshot subtrees", () => {
+    const { cwd, root } = revised();
+    const dir = path.join(root, ".snapshots", "draft-one");
+    const unrelated = path.join(dir, "characters");
+    const readdir = fs.readdirSync;
+    const copy = fs.cpSync;
+    const listing = spyOn(fs, "readdirSync").mockImplementation((folder, ...args) => {
+      if (folder === unrelated) throw new Error("unreadable sibling");
+      return readdir(folder, ...args);
+    });
+    const copying = spyOn(fs, "cpSync").mockImplementation((source, ...args) => {
+      if (source === dir) throw new Error("cannot copy unreadable sibling");
+      return copy(source, ...args);
+    });
+    try {
+      const args = ["snapshot", "--restore", "draft-one", "--path", root, "--only"];
+      for (const flags of [["--dry-run"], []]) {
+        expect(invoke(cwd, [...args, "chapters/chapter-02.md", ...flags]).code).toBe(0);
+      }
+      for (const invalid of ["../story.md", "chapters/../story.md", "chapters", "story.md/extra.md"]) {
+        expect(invoke(cwd, [...args, invalid]).code).toBe(2);
+      }
+    } finally {
+      copying.mockRestore();
+      listing.mockRestore();
+    }
+  });
+
+  test("the verified plan keeps its snapshot identity if another draft takes its display name", () => {
+    const { root } = revised();
+    const plan = planRestore(root, "Draft One");
+    snapshotProject(root, { name: "Draft One", id: "other", now: new Date(0) });
+    const result = restoreSnapshot(root, { name: "Draft One", plan });
+    expect(result.restored).toEqual({ name: "Draft One", id: "draft-one", verified: true });
+    expect(result.safety.id).toBe("before-restore-draft-one-1");
+  });
+
   test("a lost or invalid manifest cannot downgrade a restore to an older snapshot", () => {
     const book = revised();
     const file = path.join(book.root, ".snapshots", "draft-one", "snapshot.json");
     const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+    const { sha256, version, ...legacy } = manifest;
+    for (const contents of [manifest, legacy]) {
+      fs.writeFileSync(file, JSON.stringify({ ...contents, id: "other" }));
+      expectRefusal(book, "snapshot.json");
+    }
     fs.unlinkSync(file);
     expectRefusal(book, "snapshot.json");
-    for (const text of ["{", "null", "{}", JSON.stringify({ ...manifest, sha256: null }),
+    for (const text of ["{", "null", "{}", JSON.stringify({ ...manifest, name: "" }), JSON.stringify({ ...manifest, sha256: null }),
       JSON.stringify({ ...manifest, version: 3 }), JSON.stringify({ ...manifest, sha256: {} })]) {
       fs.writeFileSync(file, text);
       expectRefusal(book, "snapshot.json");

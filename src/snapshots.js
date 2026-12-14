@@ -32,16 +32,16 @@ const KEBAB_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // scripts kebabCase drops) needs `id`, so "初稿 v2" and "改稿 v2" never
 // share the folder v2.
 export function snapshotId(name, id) {
+  const text = String(name ?? "").trim();
+  if (text === "") {
+    throw usageError("story snapshot needs a name, such as story snapshot \"before line edit\"");
+  }
   if (id !== undefined) {
     const explicit = String(id).trim();
     if (!KEBAB_ID.test(explicit)) {
       throw usageError(`Snapshot --id must be kebab-case, such as first-draft: got ${explicit}`);
     }
     return explicit;
-  }
-  const text = String(name ?? "").trim();
-  if (text === "") {
-    throw usageError("story snapshot needs a name, such as story snapshot \"before line edit\"");
   }
   const unspelled = [...text].filter((character) => /[\p{L}\p{N}]/u.test(character) && character !== "\u02bc" && kebabCase(character) === "");
   const derived = kebabCase(text);
@@ -106,7 +106,7 @@ export function snapshotProject(root, options = {}) {
   // The backup and the rollback below are not made through writeFile, so a
   // project whose lock could not be made is refused before them.
   assertWriteAllowed(target);
-  const previous = existing ? snapshotFiles(target, projectRoot) : [];
+  const previous = existing ? snapshotFiles(target, projectRoot) : null;
   // The snapshot being replaced is kept aside until the new one is whole,
   // so a failed write (a full disk, an unreadable file) leaves it as it was.
   const backup = existing ? path.join(projectRoot, SNAPSHOTS_DIR, `.${id}.story-${process.pid}.backup`) : null;
@@ -152,14 +152,22 @@ export function snapshotProject(root, options = {}) {
 function writeSnapshot(project, target, id, options, previous) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
-  const written = new Set();
+  const manifestPath = path.join(target, SNAPSHOT_MANIFEST);
+  if (previous) {
+    // Remove stale spellings first. A case-insensitive disk would otherwise
+    // keep an old folder name or delete a newly written file via its alias.
+    const copies = new Set(files.map((file) => path.join(target, path.relative(projectRoot, file))));
+    for (const file of previous) {
+      if (file !== manifestPath && !copies.has(file)) removeFile(file);
+    }
+    removeEmptyFolders(target);
+  }
   const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path.join(target, path.relative(projectRoot, file));
     const text = readTextFile(file);
     writeFile(copy, text, { root: projectRoot, mode: (fs.statSync(file).mode & 0o777) | 0o600 });
     sha256[projectPath(projectRoot, file)] = contentHash(text);
-    written.add(copy);
   }
   const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => Object.hasOwn(sha256, file))).size;
   const characters = project.unit?.name === "characters";
@@ -173,7 +181,6 @@ function writeSnapshot(project, target, id, options, previous) {
     files: files.length,
     ...(unparsed > 0 ? { unparsed } : {})
   };
-  const manifestPath = path.join(target, SNAPSHOT_MANIFEST);
   // Keep the inventory on disk only. It can name private notes, and a
   // manifest too large for readTextFile would make the backup unusable.
   const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}\n`;
@@ -181,15 +188,6 @@ function writeSnapshot(project, target, id, options, previous) {
     throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the ${MAX_READ_BYTES} byte limit`);
   }
   writeFile(manifestPath, contents, { root: projectRoot, mode: 0o600 });
-  written.add(manifestPath);
-
-  // A replaced snapshot keeps nothing from the old one.
-  for (const file of previous) {
-    if (!written.has(file)) {
-      removeFile(file);
-    }
-  }
-  removeEmptyFolders(target);
   return manifest;
 }
 
@@ -308,10 +306,10 @@ export function existingSnapshot(root, value) {
 export function restoreSnapshot(root, options = {}) {
   const projectRoot = path.resolve(root);
   requireStoryFile(projectRoot);
-  const { directory, id } = existingSnapshot(projectRoot, options.name);
-  const manifest = listSnapshots(projectRoot).snapshots.find((snapshot) => snapshot.id === id);
   const plan = options.plan ?? planRestore(projectRoot, options.name, options);
-  const restored = { name: manifest?.name ?? id, id, verified: plan.verified };
+  const { id, name, verified } = plan;
+  const directory = path.join(projectRoot, SNAPSHOTS_DIR, id);
+  const restored = { name, id, verified };
   if (options.only !== undefined) restored.only = options.only;
   let parses = true;
   if (plan.writes.length === 0 && plan.deletes.length === 0) {
@@ -357,7 +355,7 @@ export function restoreSnapshot(root, options = {}) {
 }
 
 // What restoring snapshot `name` changes, read from the project without
-// changing anything: { writes: [{ path, text, created, original }],
+// changing anything: { id, name, writes: [{ path, text, created, original }],
 // deletes: [{ path, original }], folders, verified }, every path relative to the
 // project and spelled as the project spells it, and `original` the text
 // the change replaces (null for none), so one saved meanwhile is refused.
@@ -371,7 +369,7 @@ export function restoreSnapshot(root, options = {}) {
 export function planRestore(root, name, { identity = fileIdentity, only } = {}) {
   const projectRoot = path.resolve(root);
   const { id, saved, directory } = restoreSources(projectRoot, name, only);
-  const hashes = restoreHashes(directory, id, saved, only);
+  const { name: savedName, hashes } = restoreInventory(directory, id, saved, only);
   const spell = projectSpelling(projectRoot, identity, id);
   const writes = [];
   const reached = new Map();
@@ -402,12 +400,13 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
     .map((file) => projectPath(projectRoot, file))
     .filter((file) => !reached.has(file))
     .map((file) => ({ path: file, original: readTextFile(path.join(projectRoot, ...file.split("/"))) }));
-  return { writes, deletes, folders: emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity), verified: hashes !== null };
+  const folders = emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity);
+  return { id, name: savedName, verified: hashes !== null, writes, deletes, folders };
 }
 
 // A missing copy must not become an instruction to delete the live file.
 // Manifest keys are for comparison only. Only the scan supplies paths to open.
-function restoreHashes(directory, id, saved, only) {
+function restoreInventory(directory, id, saved, only) {
   const invalid = () => refusedError(`Cannot restore snapshot ${id}: snapshot.json is missing, unreadable or invalid. Nothing was changed`);
   let manifest;
   try {
@@ -416,17 +415,17 @@ function restoreHashes(directory, id, saved, only) {
     throw invalid();
   }
   if (!Number.isInteger(manifest?.files) || manifest.files < 1 || typeof manifest.name !== "string" ||
-      typeof manifest.id !== "string" || typeof manifest.created !== "string" ||
+      !manifest.name.trim() || manifest.id !== id || typeof manifest.created !== "string" ||
       !Number.isInteger(manifest.chapters) || !Number.isInteger(manifest.words)) {
     throw invalid();
   }
-  const { version, sha256, files } = manifest;
+  const { name, version, sha256, files } = manifest;
   if (version === undefined && sha256 === undefined) {
     // Older manifests recorded a count but no paths or hashes.
     if (only === undefined && files !== saved.size) {
       throw refusedError(`Cannot restore snapshot ${id}: snapshot.json lists ${files} files but the snapshot holds ${saved.size}. Nothing was changed`);
     }
-    return null;
+    return { name, hashes: null };
   }
   if (version !== 2 || !sha256 || typeof sha256 !== "object" || Array.isArray(sha256)) throw invalid();
   const hashes = new Map(Object.entries(sha256));
@@ -443,7 +442,7 @@ function restoreHashes(directory, id, saved, only) {
       throw refusedError(`Cannot restore snapshot ${id}: snapshot.json does not list ${file}. Nothing was changed`);
     }
   }
-  return hashes;
+  return { name, hashes };
 }
 
 // Spells a snapshot path as the project does. A part its folder lists as
@@ -561,14 +560,10 @@ function restoreSources(projectRoot, name, only) {
   if (lstatIfExists(path.join(directory, "story.md"))?.isFile() !== true) {
     throw refusedError(`Cannot restore snapshot ${id}: ${SNAPSHOTS_DIR}/${id} has no story.md, so it is not a whole project. Nothing was changed`);
   }
-  const saved = new Map(markdownFiles(directory).map((file) => [projectPath(directory, file), file]));
-  if (only !== undefined) {
-    if (!saved.has(only)) {
-      throw usageError(`Snapshot ${id} has no file ${only}: give its exact project-relative path`, "only");
-    }
-    const file = saved.get(only);
-    saved.clear();
-    saved.set(only, file);
+  const files = markdownFiles(directory, { only: only?.split("/") });
+  const saved = new Map(files.map((file) => [projectPath(directory, file), file]));
+  if (only !== undefined && !saved.has(only)) {
+    throw usageError(`Snapshot ${id} has no file ${only}: give its exact project-relative path`, "only");
   }
   const checked = new Set();
   for (const relative of saved.keys()) {

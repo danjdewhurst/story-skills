@@ -12,7 +12,7 @@ import { FINDING_CODES, isCustomCode, outputText, warn } from "./findings.js";
 import { collectStories, formatCollect } from "./collect.js";
 import { importManuscript } from "./import.js";
 import { serveLanguageServer } from "./language-server.js";
-import { assertExistingAncestorInsideRoot, assertSafeProjectDirectory, currentText, lstatIfExists, planChanges, recordChanges } from "./files.js";
+import { assertExistingAncestorInsideRoot, assertSafeProjectDirectory, lstatIfExists, planChanges, recordChanges } from "./files.js";
 import { diagnostic, diagnosticsFrom, resultData, wantsJson, writeJsonResult } from "./json.js";
 import { previewChanges, previewNewProject } from "./preview.js";
 import { markDeath, projectImpact } from "./impact.js";
@@ -34,7 +34,7 @@ import { formatSeriesReport } from "./series.js";
 import { assertTranslationLink, formatTranslationReport } from "./translation.js";
 import { formatSimilarity } from "./similarity.js";
 import { followUpDays, formatSubmissions, recountOverdue, submissionsReport } from "./submissions.js";
-import { SNAPSHOTS_DIR, SNAPSHOT_MANIFEST, existingSnapshot, formatRestore, formatRestorePreview, formatSnapshot, formatSnapshotList, listSnapshots, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "./snapshots.js";
+import { SNAPSHOTS_DIR, formatRestore, formatRestorePreview, formatSnapshot, formatSnapshotList, listSnapshots, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "./snapshots.js";
 import { formatTimeline } from "./timeline.js";
 import { formatVoices } from "./voices.js";
 import {
@@ -1592,10 +1592,8 @@ function passageRoot(parsed, cwd, required) {
   return required || fs.existsSync(path.join(cwd, "story.md")) ? path.resolve(cwd) : null;
 }
 
-// story snapshot --restore <name>. The --dry-run copy leaves out
-// .snapshots/, so the snapshot being restored is copied in first, with
-// every other snapshot's folder and manifest: the preview then finds it by
-// the same name, and numbers its safety snapshot, as the real run does.
+// The preview needs snapshot folder names to number its safety copy. Only
+// a full restore also scans the saved book to decide whether to reindex.
 function runRestore(context, name) {
   const { parsed } = context;
   if (name !== undefined) {
@@ -1620,24 +1618,14 @@ function runRestore(context, name) {
     }
     const plan = planRestore(projectRoot, restore, { only });
     const folder = path.join(projectRoot, SNAPSHOTS_DIR);
-    const { directory } = existingSnapshot(projectRoot, restore);
-    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-      const copy = path.join(target, SNAPSHOTS_DIR, entry.name);
-      if (entry.isDirectory()) {
-        fs.mkdirSync(copy, { recursive: true });
-        const manifest = path.join(folder, entry.name, SNAPSHOT_MANIFEST);
-        // Only a manifest --list can read, read as it reads one. One it
-        // cannot (oversized, or not a regular file) is left out, and --list
-        // names that snapshot by its folder, in the copy as in the project.
-        const text = currentText(manifest);
-        if (text !== null) {
-          fs.writeFileSync(path.join(copy, SNAPSHOT_MANIFEST), text, "utf8");
-        }
-      }
+    for (const entry of fs.readdirSync(folder)) {
+      fs.mkdirSync(path.join(target, SNAPSHOTS_DIR, entry), { recursive: true });
     }
-    const copy = path.join(target, SNAPSHOTS_DIR, path.basename(directory));
-    assertExistingAncestorInsideRoot(path.dirname(copy), target);
-    fs.cpSync(directory, copy, { recursive: true });
+    if (only === undefined) {
+      const copy = path.join(target, SNAPSHOTS_DIR, plan.id);
+      assertExistingAncestorInsideRoot(path.dirname(copy), target);
+      fs.cpSync(path.join(folder, plan.id), copy, { recursive: true });
+    }
     return plan;
   };
   return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target) }), formatRestore, formatRestorePreview);
