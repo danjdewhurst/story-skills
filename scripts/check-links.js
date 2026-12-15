@@ -357,7 +357,7 @@ function realPath(file, paths) {
 
 // O_NOFOLLOW covers only the final component. Check the opened file,
 // then read that descriptor even if a directory changes again.
-function readMarkdown(file, root) {
+export function readMarkdown(file, root) {
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
   const fd = fs.openSync(file, flags);
   try {

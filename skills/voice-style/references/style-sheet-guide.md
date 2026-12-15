@@ -33,6 +33,8 @@ allow-words:
 
 ## Sections
 
+Record only what the samples or approved context establish. Quote the exact form. Never infer what a name means or expand an unexplained term. Ask about inconsistent usage.
+
 - **Voice** — distance, rhythm, register and exclusions. Quote two or three representative sentences.
 - **Spelling And Usage** — dialect, rationale, exceptions and preferences (*all right*, *OK*).
 - **Capitalisation** — ranks, institutions, deities, regions and invented terms. Add terms via worldbuilding and `story add term`. Then run `story reindex .`, `story wordcount . --write` and `story check .`.

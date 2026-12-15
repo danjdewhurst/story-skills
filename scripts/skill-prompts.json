@@ -13,7 +13,7 @@
   "plot-structure/three-act-beats": ["references/structure-models.md#Three-Act Structure", "references/arc-template.md"],
   "premise-workshop/logline": ["../story-init/references/title-logline.md", "references/premise-tests.md"],
   "publishing/copyright-page": ["references/copyright-page.md"],
-  "reader-panel/line-editor": ["references/line-editor.md", "../feedback-triage/references/feedback-template.md"],
+  "reader-panel/line-editor": ["../feedback-triage/references/freeze-round.md", "references/line-editor.md", "../feedback-triage/references/feedback-template.md"],
   "research/note": ["references/research-practice.md"],
   "revision-continuity/chapter-revision": ["references/pass-checklists.md#Continuity audit", "references/prose-continuity.md"],
   "revision-continuity/latest-changes": ["references/prose-continuity.md"],
@@ -25,6 +25,6 @@
   "submission/query": ["references/query-letter.md"],
   "theme-craft/motif": ["references/motif-symbolism.md"],
   "verse-craft/limerick": ["references/forms.md#Limerick", "references/meter-and-scansion.md#Scansion table", "references/rhyme.md#Checking a scheme"],
-  "voice-style/style-sheet": ["references/style-sheet-guide.md"],
+  "voice-style/style-sheet": ["references/style-sheet-guide.md", "../line-editing/references/language-conventions.md", "references/prose-checks.md"],
   "worldbuilding/route-change": ["references/maps-and-routes.md#Recording routes", "references/world-element-types.md#Location and faction changes"]
 }

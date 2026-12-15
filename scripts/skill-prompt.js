@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readMarkdown } from "./check-links.js";
 import { extractSection } from "../src/markdown.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -74,10 +75,19 @@ function resolveNamed(file, name, realSkills) {
  * in the run log. With a focus list select only the requested direct
  * references and level-two sections, in list order.
  */
-export function skillReferences(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_REFERENCE_CHARS, focus } = {}) {
+export function skillReferences(skillDir, options) {
+  return loadSkill(skillDir, options).references;
+}
+
+function loadSkill(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_REFERENCE_CHARS, focus } = {}) {
   const realSkills = fs.realpathSync(skillsDir);
   const home = fs.realpathSync(skillDir);
   const skillFile = path.join(home, "SKILL.md");
+  // Use the same checked entry for link discovery and the final prompt.
+  if (!isInside(realSkills, home) || !fs.lstatSync(skillFile).isFile()) {
+    throw new Error("Expected a regular SKILL.md inside the skills folder");
+  }
+  const entry = readMarkdown(skillFile, realSkills);
   const label = (file) => path.relative(home, file).split(path.sep).join("/");
   const unresolved = [];
   const named = (file, text, noteMisses = true) => {
@@ -97,7 +107,7 @@ export function skillReferences(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_RE
   const loaded = [];
   const leftOut = [];
   let chars = 0;
-  let level = named(skillFile, fs.readFileSync(skillFile, "utf8"));
+  let level = named(skillFile, entry);
   // Select from resolved direct links only. A reading list cannot introduce
   // a new path or pull a linked guide's entire reference tree into a task.
   if (focus !== undefined) {
@@ -107,7 +117,7 @@ export function skillReferences(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_RE
       if (extra !== undefined || heading === "") throw new Error(`Invalid reference section: ${target}`);
       const file = direct.get(name);
       if (!file) throw new Error(`Not a direct skill reference: ${target}`);
-      let text = fs.readFileSync(file, "utf8");
+      let text = readMarkdown(file, realSkills);
       if (heading !== undefined) {
         const section = extractSection(text, heading);
         if (!section) throw new Error(`Missing reference section: ${target}`);
@@ -116,14 +126,14 @@ export function skillReferences(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_RE
       loaded.push({ label: target, text });
       chars += text.length;
     }
-    return { loaded, leftOut: [], unresolved, chars };
+    return { entry, references: { loaded, leftOut, unresolved, chars } };
   }
   for (let depth = 1; level.length > 0; depth++) {
     const next = [];
     for (const file of level) {
       if (seen.has(file)) continue;
       seen.add(file);
-      const text = fs.readFileSync(file, "utf8");
+      const text = readMarkdown(file, realSkills);
       if (depth > 1 && chars + text.length > cap) {
         leftOut.push(file);
         continue;
@@ -137,13 +147,13 @@ export function skillReferences(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_RE
   // Every loaded file is seen by now, so what a left-out file leads to and
   // nothing loaded names is left out with it.
   for (let i = 0; i < leftOut.length; i++) {
-    for (const file of named(leftOut[i], fs.readFileSync(leftOut[i], "utf8"), false)) {
+    for (const file of named(leftOut[i], readMarkdown(leftOut[i], realSkills), false)) {
       if (seen.has(file)) continue;
       seen.add(file);
       leftOut.push(file);
     }
   }
-  return { loaded, leftOut: leftOut.map(label), unresolved, chars };
+  return { entry, references: { loaded, leftOut: leftOut.map(label), unresolved, chars } };
 }
 
 export function taskReferences(task, skill) {
@@ -158,8 +168,8 @@ export function skillPrompt(skillName, focus) {
   if (!fs.existsSync(path.join(skillDir, "SKILL.md"))) {
     throw new Error(`unknown skill "${skillName}": no ${path.join("skills", skillName, "SKILL.md")}`);
   }
-  const references = skillReferences(skillDir, { focus });
-  const parts = [fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8")];
+  const { entry, references } = loadSkill(skillDir, { focus });
+  const parts = [entry];
   for (const ref of references.loaded) {
     parts.push(`\n\n<!-- ${ref.label} -->\n\n` + ref.text);
   }
@@ -174,7 +184,7 @@ export function main(args) {
   return skillPrompt(skill, taskReferences(task, skill)).text;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     process.stdout.write(main(process.argv.slice(2)));
   } catch (err) {
