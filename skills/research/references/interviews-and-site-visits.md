@@ -42,7 +42,9 @@ Under `## Visit Plan` list distances, walking times, sightlines, sounds, smells,
 
 ## Recording a site visit
 
-Under `## Visit Notes` record the date, time, conditions and observations. Store photos outside the repository. Record walking or travel times on the location's `routes` so `story continuity` can check journeys between scenes (see worldbuilding).
+Under `## Visit Notes` record the date, time, conditions and observations. Store photos outside the repository.
+
+For `story continuity`, record each direct trip (including walks). Add a list entry to the origin location’s `routes` in frontmatter. Set `to` (destination location id), `hours` (positive number, minutes divided by 60) and optional `mode` (text). Routes are two-way. Add a return route at the destination only if it differs.
 
 ## Site visit example
 

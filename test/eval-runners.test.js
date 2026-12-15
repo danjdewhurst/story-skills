@@ -308,7 +308,11 @@ describe("the reference files a skill loads", () => {
     expect(note).toContain("8 to 12 open questions");
     expect(note).toContain("## Planning a site visit");
     expect(note).toContain("## Recording a site visit");
-    expect(note).toContain("Record walking or travel times on the location's `routes`");
+    expect(note).toContain("origin location’s `routes`");
+    expect(note).toContain("`to` (destination location id)");
+    expect(note).toContain("`hours` (positive number, minutes divided by 60)");
+    expect(note).toContain("optional `mode` (text)");
+    expect(note).toContain("Routes are two-way. Add a return route at the destination only if it differs.");
     expect(note).not.toContain("## Site visit example");
     const route = promptMain(["worldbuilding/route-change"]);
     expect(route).toContain("## Travel speeds by mode");
