@@ -12,6 +12,7 @@ import { withProjectLock } from "./lock.js";
 import { assertNoInterruptedChange } from "./undo.js";
 
 export { isTruthy, parseArgs };
+export { handleOutputError } from "./output-error.js";
 
 const COMMANDS_BY_NAME = new Map(COMMANDS.map((command) => [command.name, command]));
 const COMMAND_COLUMN = 21;
@@ -265,26 +266,6 @@ function jsonRequested(argv) {
     }
   }
   return requested;
-}
-
-// Called for an 'error' event on stdout/stderr or an uncaught exception in
-// bin/story.js. A closed pipe (`story prose | head`) exits quietly, keeping
-// any exit code already set, like `ls | head`; any other write failure (a
-// full disk) gets one line on stderr instead of a stack trace. Anything that
-// is not an output error is reported with its stack, as Node would.
-export function handleOutputError(error, proc) {
-  if (error?.code === "EPIPE") {
-    proc.exit(proc.exitCode ?? 0);
-    return;
-  }
-  const reason = FILE_ERROR_REASONS[error?.code];
-  const message = error?.syscall === "write" && reason ? `Cannot write output: ${reason}` : error?.stack ?? String(error);
-  try {
-    proc.stderr.write(`${message}\n`);
-  } catch {
-    // stderr is gone too; the exit code still reports the failure.
-  }
-  proc.exit(1);
 }
 
 const FILE_ERROR_ACTIONS = { open: "open", scandir: "list", stat: "check", statx: "check", lstat: "check", rename: "replace", mkdir: "create the folder", unlink: "delete", rmdir: "delete", copyfile: "copy", access: "write to", write: "write to", rm: "delete" };

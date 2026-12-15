@@ -6,7 +6,7 @@ import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart } from "./markdow
 import { existingNames, givenName } from "./names.js";
 import { readMarkdown } from "./scan.js";
 import { nfc } from "./unicode.js";
-import { wholeWords, wordMatcher } from "./words.js";
+import { wordMatcher } from "./words.js";
 
 // Where chapter prose names the bible's entities: `story mentions` lists
 // each place, and `story continuity` compares them with each chapter's
@@ -102,7 +102,7 @@ function namePattern(name, pack) {
     const unique = [...new Set(variants)].map(escapeRegExp);
     return `${unique.length === 1 ? unique[0] : `(?:${unique.join("|")})`}${rest}`;
   }).join("(?:[^\\S\\n]+|[^\\S\\n]*\\n[^\\S\\n]*)");
-  return new RegExp(wholeWords(body, name), "gu");
+  return new RegExp(body, "gu");
 }
 
 // The chapter's prose as it sits in its file, and `offset`, where the
@@ -135,7 +135,7 @@ export function findMentions(text, names) {
   const find = wordMatcher(text);
   const spans = new Map();
   for (const entry of names) {
-    for (const [start, end] of find(entry.pattern)) {
+    for (const [start, end] of find(entry.pattern, { name: entry.name })) {
       const key = `${start}:${end}`;
       const span = spans.get(key) ?? { start, end, entities: [] };
       if (!span.entities.some((entity) => entity.kind === entry.kind && entity.id === entry.id)) {
@@ -145,13 +145,15 @@ export function findMentions(text, names) {
     }
   }
   const ordered = [...spans.values()].sort((left, right) => (right.end - right.start) - (left.end - left.start) || left.start - right.start);
-  const taken = [];
+  // Mark occupied offsets rather than comparing each match against all
+  // earlier matches. A chapter can repeat a name thousands of times.
+  const taken = new Uint8Array(text.length);
   const kept = [];
   for (const span of ordered) {
-    if (taken.some(([start, end]) => span.start < end && start < span.end)) {
+    if (taken.subarray(span.start, span.end).includes(1)) {
       continue;
     }
-    taken.push([span.start, span.end]);
+    taken.fill(1, span.start, span.end);
     kept.push({ ...span, text: text.slice(span.start, span.end) });
   }
   return kept.sort((left, right) => left.start - right.start);
@@ -179,7 +181,7 @@ function wordUse(text) {
   const known = new Map();
   return (word) => {
     if (!known.has(word)) {
-      known.set(word, find(new RegExp(wholeWords(escapeRegExp(word), word), "gu"), { first: true }).length > 0);
+      known.set(word, find(new RegExp(escapeRegExp(word), "gu"), { first: true, name: word }).length > 0);
     }
     return known.get(word);
   };

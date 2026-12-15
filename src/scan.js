@@ -12,7 +12,6 @@ import {
   chapterProse,
   countTodoMarkers,
   footnoteUses,
-  hasUnclosedComment,
   imageLines,
   outlineRunsIntoProse,
   setextSceneBreakLines,
@@ -383,9 +382,7 @@ export function scanProject(root, { chapterHash } = {}) {
       // measure (progress, pacing, form ranges, registries) uses, and in a
       // verse chapter lineCount.
       ...chapterLength(unit, data, markdown, isVerseChapter(story.data, data)),
-      unclosedComment: hasUnclosedComment(chapterProse(markdown.body)),
       outlineRunsOn: outlineRunsIntoProse(markdown.body),
-      todoMarkers: countTodoMarkers(chapterProse(markdown.body)),
       setextBreaks: fileLines(markdown, setextSceneBreakLines(markdown.body)),
       footnotes: fileFootnotes(markdown),
       images: fileImages(markdown),
