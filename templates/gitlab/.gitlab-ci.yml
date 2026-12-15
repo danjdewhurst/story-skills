@@ -2,7 +2,7 @@
 # Use a Linux runner that supports image:. No API token is needed.
 variables:
   STORY_DIR: "." # Or a folder such as "books/first", without ./ or a final slash.
-  STORY_VERSION: "0.27.0"
+  STORY_VERSION: "0.28.0"
 
 .story-cli:
   image: node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8

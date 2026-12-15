@@ -517,7 +517,7 @@ bun run check:metadata
 ```
 
 ```text
-Metadata is aligned for story-skills@0.27.0.
+Metadata is aligned for story-skills@0.28.0.
 ```
 
 `scripts/check-metadata.js` fails if any of these drift:
