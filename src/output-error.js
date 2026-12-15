@@ -12,10 +12,11 @@ export function handleOutputError(error, proc) {
   }
   const reason = FILE_ERROR_REASONS[error?.code];
   const message = error?.syscall === "write" && reason ? `Cannot write output: ${reason}` : error?.stack ?? String(error);
+  proc.exitCode = 1;
   try {
-    proc.stderr.write(`${message}\n`);
+    proc.stderr.write(`${message}\n`, () => proc.exit(1));
   } catch {
     // stderr is gone too; the exit code still reports the failure.
+    proc.exit(1);
   }
-  proc.exit(1);
 }

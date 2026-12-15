@@ -740,11 +740,13 @@ function handleOutputError(error, proc) {
   }
   const reason = FILE_ERROR_REASONS[error?.code];
   const message = error?.syscall === "write" && reason ? `Cannot write output: ${reason}` : error?.stack ?? String(error);
+  proc.exitCode = 1;
   try {
     proc.stderr.write(`${message}
-`);
-  } catch {}
-  proc.exit(1);
+`, () => proc.exit(1));
+  } catch {
+    proc.exit(1);
+  }
 }
 var init_output_error = __esm(() => {
   init_files();
@@ -10826,7 +10828,9 @@ function wordMatcher(text, cased = null) {
     while ((match = pattern.exec(searched)) !== null) {
       const end = match.index + match[0].length;
       if (name && !nameEdges(searched, name, match.index, end)) {
-        pattern.lastIndex = nextCharacter(searched, match.index);
+        const next = nextCharacter(searched, match.index);
+        NEXT_NAME_START.lastIndex = next;
+        pattern.lastIndex = UNSPACED_START.test(name) ? next : NEXT_NAME_START.exec(searched)?.index ?? searched.length;
         continue;
       }
       const span = view.original(match.index, end);
@@ -10862,7 +10866,7 @@ function joinedEdge(text, offset) {
 function nextCharacter(text, index) {
   return index + (text.codePointAt(index) > 65535 ? 2 : 1);
 }
-var WORD_CHARS = "\\p{L}\\p{M}\\p{N}\\u200C\\u200D\\u00AD", JOINING_MARKS = "'\\u2019\\u2010\\u2011\\-\\u05BE\\u05F3\\u05F4\\u055A-\\u055C\\u055E\\u055F", WORD_PATTERN, CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u30FC", SOUTHEAST_ASIAN = "\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}", JOINER = "\\u00AD\\u200C\\u200D", UNSPACED_LETTERS, UNSPACED, CJK_START, WINDOW = 1e4, RESTART_WORDS = 4, segmenter, SPACED_LETTER, UNSPACED_LETTER, UNSPACED_START, UNSPACED_END, JOINER_CHARACTER, NAME_START, NAME_END, NO_MARK;
+var WORD_CHARS = "\\p{L}\\p{M}\\p{N}\\u200C\\u200D\\u00AD", JOINING_MARKS = "'\\u2019\\u2010\\u2011\\-\\u05BE\\u05F3\\u05F4\\u055A-\\u055C\\u055E\\u055F", WORD_PATTERN, CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u30FC", SOUTHEAST_ASIAN = "\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}", JOINER = "\\u00AD\\u200C\\u200D", UNSPACED_LETTERS, UNSPACED, CJK_START, WINDOW = 1e4, RESTART_WORDS = 4, segmenter, SPACED_LETTER, UNSPACED_LETTER, UNSPACED_START, UNSPACED_END, JOINER_CHARACTER, NAME_START, NEXT_NAME_START, NAME_END, NO_MARK;
 var init_words = __esm(() => {
   init_unicode();
   WORD_PATTERN = new RegExp(`[\\p{L}\\p{N}][${WORD_CHARS}]*(?:(?:[${JOINING_MARKS}]|_+|(?<=\\p{Script=Hebrew})"(?=\\p{Script=Hebrew})|(?<=\\p{N})[.,:](?=\\p{N}))[\\p{L}\\p{N}][${WORD_CHARS}]*)*`, "gu");
@@ -10875,6 +10879,7 @@ var init_words = __esm(() => {
   UNSPACED_END = new RegExp(`[${UNSPACED_LETTERS}]$`, "u");
   JOINER_CHARACTER = new RegExp(`[${JOINER}]`, "u");
   NAME_START = new RegExp(`(?<!${SPACED_LETTER})`, "uy");
+  NEXT_NAME_START = new RegExp(NAME_START.source, "gu");
   NAME_END = new RegExp(`(?!${SPACED_LETTER})`, "uy");
   NO_MARK = /(?!\p{M})/uy;
 });
@@ -11593,6 +11598,8 @@ function footnoteUses(markdownBody) {
     return { definitions: [], markers: [] };
   const masked = maskMarkup(body);
   const start = proseStart(body, masked);
+  if (start && !body.includes("[^", start))
+    return { definitions: [], markers: [] };
   const first = masked.slice(0, start).split(`
 `).length - 1;
   const prose = body.slice(start);
@@ -44471,5 +44478,5 @@ if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v")) {
       stdout: process.stdout,
       stderr: process.stderr
     });
-  });
+  }).catch((error) => handleOutputError(error, process));
 }

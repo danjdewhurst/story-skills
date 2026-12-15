@@ -8,7 +8,7 @@ import { openingWords } from "../src/html.js";
 import { splitWords, wordCount } from "../src/markdown.js";
 import { tokenizeDocument } from "../src/similarity.js";
 import { createStoryProject, synopsisBook } from "../src/story.js";
-import { WORD_PATTERN, segmentRun, wordSpans } from "../src/words.js";
+import { WORD_PATTERN, segmentRun, wordMatcher, wordSpans } from "../src/words.js";
 import { expectLinearTime, makeTempDir, NODE_ON_PATH } from "./helpers.js";
 
 // Sentences whose dictionary segmentation is the same under Bun and Node 18,
@@ -17,6 +17,21 @@ const THAI = "ฉันรักแมว";
 const LAO = "ຂ້ອຍຮັກແມວ";
 const KHMER = "ខ្ញុំស្រលាញ់ឆ្មា";
 const BURMESE = "ကျွန်တော်ကြောင်ကိုချစ်တယ်";
+
+test("rejected aliases skip invalid starts but keep overlapping whole names", () => {
+  const name = "a".repeat(1024);
+  const pattern = new RegExp(name, "gu");
+  const starts = [];
+  pattern.exec = function (text) {
+    starts.push(this.lastIndex);
+    return RegExp.prototype.exec.call(this, text);
+  };
+  const text = "a".repeat(8192);
+  expect(wordMatcher(text)(pattern, { name })).toEqual([]);
+  expect(starts.length).toBeLessThanOrEqual(2);
+  expect(wordMatcher("xAda Ada Ada")(/Ada Ada/gu, { name: "Ada Ada" })).toEqual([[5, 12]]);
+  expect(wordMatcher("𐐀Ada Ada")(/Ada/gu, { name: "Ada" })).toEqual([[6, 9]]);
+});
 
 test("the count and the word list agree across fast paths and repeated calls", () => {
   for (const text of ["", "Cafe\u0301 2,030 a_b don't", "«海» mail@example.org", "www.example.com # one", "漢字 &amp; [a](b)", "plain text again"]) {

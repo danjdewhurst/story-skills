@@ -204,6 +204,7 @@ describe("footnote parsing", () => {
 
   test("footnoteUses finds definitions and markers in the prose only, with their body lines", () => {
     const body = "# One\n\n## Outline\n\n- A note[^x]\n\n## Chapter Text\n\nText.[^1] [x](y[^2]) <!-- [^3] --> [^5](https://example.com) ![see [^6]](a.png)\n\n[^1]: Note [^4].\n";
+    expect(footnoteUses("Outline[^1]\n\n## Chapter Text\n\nProse.")).toEqual({ definitions: [], markers: [] });
     expect(footnoteUses(body)).toEqual({ definitions: [{ label: "1", line: 10 }], markers: [{ label: "1", line: 8 }] });
   });
 });

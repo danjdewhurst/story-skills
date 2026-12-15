@@ -49,7 +49,7 @@ function fakeProcess(exitCode) {
   return {
     exitCode,
     exits: [],
-    stderr: { write: (text) => written.push(text) },
+    stderr: { write(text, done) { written.push(text); done(); } },
     exit(code) {
       this.exits.push(code);
     },
@@ -788,6 +788,21 @@ word-count: 9
     expect(validation.out).not.toContain("warning:");
   });
 
+  test.skipIf(!NODE_ON_PATH)("a missing command module fails even if Node ignores unhandled rejections", () => {
+    const root = makeTempDir();
+    const repo = path.resolve(import.meta.dir, "..");
+    fs.mkdirSync(path.join(root, "bin"));
+    fs.mkdirSync(path.join(root, "src"));
+    for (const file of ["package.json", "bin/story.js", "src/version.js", "src/output-error.js", "src/files.js", "src/exit-codes.js"]) {
+      fs.copyFileSync(path.join(repo, file), path.join(root, file));
+    }
+    const probe = spawnSync("node", ["bin/story.js", "--version"], { cwd: root, encoding: "utf8" });
+    expect(probe.status).toBe(0);
+    const result = spawnSync("node", ["--unhandled-rejections=none", "bin/story.js", "--help"], { cwd: root, encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("cli.js");
+  });
+
   test.skipIf(!NODE_ON_PATH)("runs the bundled story-maintenance fallback script under Node", () => {
     const repoRoot = path.resolve(import.meta.dirname, "..");
     const bundle = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
@@ -863,6 +878,21 @@ describe("#66 output errors", () => {
     const failing = fakeProcess(1);
     handleOutputError(Object.assign(new Error("write EPIPE"), { code: "EPIPE", syscall: "write" }), failing);
     expect(failing.exits).toEqual([1]);
+  });
+
+  test("the diagnostic drains before exit, even under backpressure", () => {
+    const proc = fakeProcess(0);
+    let flush;
+    proc.stderr.write = (_, done) => { flush = done; return false; };
+    handleOutputError(new Error("boom"), proc);
+    expect(proc.exitCode).toBe(1);
+    expect(proc.exits).toEqual([]);
+    flush();
+    expect(proc.exits).toEqual([1]);
+    const broken = fakeProcess(0);
+    broken.stderr.write = () => { throw new Error("closed"); };
+    handleOutputError(new Error("boom"), broken);
+    expect(broken.exits).toEqual([1]);
   });
 
   test("another write failure is one line, and other errors keep their stack", () => {

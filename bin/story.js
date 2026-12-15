@@ -22,5 +22,5 @@ if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v")) {
       stdout: process.stdout,
       stderr: process.stderr
     });
-  });
+  }).catch((error) => handleOutputError(error, process));
 }
