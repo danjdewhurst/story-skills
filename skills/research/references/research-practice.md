@@ -24,7 +24,7 @@ Under `## Findings` answer each question briefly. Cite author or institution, ti
 
 ## Interviews, visits and expert reviews
 
-- For interviews, confirm consent to notes or recordings, storage, attribution and passage review before use, even with supplied transcripts. Record terms under `## Consent`. Stop if unclear. Keep private details and recordings out of the repository. Give timestamps or page numbers for quotes. Label paraphrases.
+- Before an interview or use of a supplied transcript, confirm consent to notes or recordings, storage and attribution. Stop if those terms are unclear. Ask whether the interviewee wants to review passages. Record their preference and the agreed terms under `## Consent`. A refusal to review does not prevent agreed use. Keep private details and recordings out of the repository. Give timestamps or page numbers for quotes. Label paraphrases.
 - For visits, respect access and photography restrictions. Log dates, routes and observations. Store photos separately.
 - For expert reviews, set `method: expert-review`. List chapter ids in `used-in`, identify the passages and corrections under `## Findings` and record the approved reviewer in `reviewed-by` after review. Route feedback to feedback-triage.
 
