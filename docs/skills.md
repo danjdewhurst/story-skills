@@ -39,7 +39,7 @@ node scripts/skill-prompt.js chapter-writing/passage
 
 Copy the Markdown output into your assistant. Supply your brief and the approved story context separately. For example, use `chapter-writing/passage` with the packed chapter context, or `line-editing/passage` with a passage and its style sheet. Both passage tasks assume agreed dialogue and punctuation rules. If these are missing, supply the relevant row from the [language guide](../skills/line-editing/references/language-conventions.md) and agree on the rules first. The script reads the skill and its guides. It never reads your book, calls a model or writes files.
 
-Use `research/note` for desk research or interview plans. For transcripts, visits or expert reviews, also supply the [fieldwork guide](../skills/research/references/interviews-and-site-visits.md). Remove private details before you share material.
+Use `research/note` for desk research, interview plans and site visits. For transcripts or expert reviews, also supply the [fieldwork guide](../skills/research/references/interviews-and-site-visits.md). Remove private details before you share material.
 
 Each prompt includes the entire skill, including approval and maintenance rules. The selected guides cover only the named task. If you expand the scope, give the assistant the additional guides before it continues. Use the full installation for project work that requires file access. Installed agents can already read individual sections, so the savings depend on what they would otherwise open.
 

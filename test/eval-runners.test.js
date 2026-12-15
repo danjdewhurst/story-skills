@@ -301,11 +301,14 @@ describe("the reference files a skill loads", () => {
     expect(research).toContain("A refusal to review does not prevent agreed use");
   });
 
-  test("focused guides include interview plans and travel estimates without unrelated sections", () => {
+  test("focused guides include interview plans, site visits and travel estimates without unrelated sections", () => {
     const note = promptMain(["research/note"]);
     expect(note).toContain("## Preparing an interview");
     expect(note).toContain("8 to 12 open questions");
-    expect(note).not.toContain("## Planning a site visit");
+    expect(note).toContain("## Planning a site visit");
+    expect(note).toContain("## Recording a site visit");
+    expect(note).toContain("Record walking or travel times on the location's `routes`");
+    expect(note).not.toContain("## Site visit example");
     const route = promptMain(["worldbuilding/route-change"]);
     expect(route).toContain("## Travel speeds by mode");
     expect(route).toContain("hours = distance in km / km/h");
