@@ -58,6 +58,11 @@ describe("run-skill with a stubbed model", () => {
     fs.writeFileSync(previous, "old draft");
     expect(() => runSkillMain(["--focused", "--out", out, "canon-keeping", "reader-panel"],
       { spawn: stub.spawn, taskMap })).toThrow("Unknown task");
+    for (const invalid of [null, false, 0, "", []]) {
+      fs.writeFileSync(taskMap, JSON.stringify(invalid));
+      expect(() => runSkillMain(["--focused", "--out", out, "canon-keeping"],
+        { spawn: stub.spawn, taskMap })).toThrow("Expected a focused task map object");
+    }
     expect(stub.calls).toHaveLength(0);
     expect(fs.readFileSync(previous, "utf8")).toBe("old draft");
     expect(fs.readdirSync(out).sort()).toEqual(["canon-keeping.md", "tasks.json"]);
@@ -73,7 +78,10 @@ describe("run-skill with a stubbed model", () => {
     expect(promptOf(focused.args)).toBe(promptOf(full.args));
     expect(promptOf(focusedJudge.args)).toBe(promptOf(judge.args));
     expect(focusedJudge.system).toBe(judge.system);
-    expect(focused.system.split("<!--")[0]).toBe(full.system.split("<!--")[0]);
+    expect(focused.system).toContain("only the references or sections selected for this task");
+    expect(full.system).toContain("the reference files it names");
+    const skill = (system) => system.slice(system.indexOf("Output rules"), system.indexOf("<!--"));
+    expect(skill(focused.system)).toBe(skill(full.system));
     expect(focused.system).toContain("<!-- references/writing-guidelines.md -->");
     expect(focused.system).toContain("<!-- references/prose-companion.md -->");
     expect(focused.system).not.toContain("<!-- references/scene-template.md -->");
@@ -312,6 +320,7 @@ describe("the reference files a skill loads", () => {
     expect(() => promptMain([])).toThrow("Usage:");
     expect(() => promptMain(["../../outside"])).toThrow("Unknown task");
     expect(() => promptMain(["toString"])).toThrow("Unknown task");
+    expect(() => taskReferences("chapter-writing/passage", undefined)).toThrow("Unknown task");
     expect(() => taskReferences("line-editing/passage", "chapter-writing")).toThrow("Unknown task");
     const prompt = promptMain(["interactive-fiction/rejoin"]);
     expect(prompt).toStartWith("---\nname: interactive-fiction");

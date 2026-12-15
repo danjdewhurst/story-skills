@@ -22,7 +22,7 @@
   "series-continuity/series-notes": ["references/series-bible.md#Writing the Series Notes"],
   "story-init/new-book": ["references/targets.md"],
   "story-maintenance/continuity-report": ["references/continuity-checks.md#continuity"],
-  "submission/query": ["references/query-letter.md"],
+  "submission/query": ["../story-init/references/title-logline.md", "references/query-letter.md"],
   "theme-craft/motif": ["references/motif-symbolism.md"],
   "verse-craft/limerick": ["references/forms.md#Limerick", "references/meter-and-scansion.md#Scansion table", "references/rhyme.md#Checking a scheme"],
   "voice-style/style-sheet": ["references/style-sheet-guide.md", "../line-editing/references/language-conventions.md", "references/prose-checks.md"],

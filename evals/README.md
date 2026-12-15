@@ -37,8 +37,8 @@ the drafts.
 With `--focused`, [focused.json](focused.json) maps each fixture to a
 [task](../scripts/skill-prompts.json). The model gets the same Markdown as
 `node scripts/skill-prompt.js <skill/task>` plus the normal eval instructions.
-The skill, brief, checker, output rules and judge stay intact. Only the
-reference selection changes. Each task lists whole direct references or
+The skill, brief, checker, output rules and judge stay intact. The header
+identifies the selected material. Each task lists whole direct references or
 specific `##` sections, including their subheadings and fenced examples.
 An empty list means the skill alone. Missing files, indirect paths, missing
 sections and mismatched skills fail the run. Use the fixture's own skill
@@ -247,20 +247,22 @@ same briefs during edits. This comparison includes both the skill edits
 and the change in reference selection. It measures draft input with
 `o200k_base`, including the brief and story text. It excludes output,
 judge calls, caching and any overhead added by the model provider.
-The full runner with the revised skills still uses 308,773 input tokens.
-The 25 skill entry files alone went from 17,853 to 17,745 tokens.
+The revised full runner still uses 310,745 input tokens. The 25 skill
+entry files alone went from 17,853 to 17,910 tokens. The reduction comes
+from selective reference use. Installed agents may already read selectively.
 
-We also tried more explicit object descriptions and a brevity instruction
-across all nine chapter briefs. The rewrite lost a pass for excessive cuts
-and the judge found an invented circumstance of a death. We kept the prior
-chapter guidance for all nine. During review we added the required
-round setup and manual style guides and clarified interview privacy.
-That trial split one issue into two reader notes, exceeded the research
-limit and inferred the role of an institution. We clarified how to
-group feedback, budget the whole note and record only supported usage.
-All three revised prompts passed on the new trial. Blind votes compare the original and final
-drafts in both orders. We ignore the separate no-skill margin test here
-because both versions use a skill.
+We used these same briefs to refine the prompts. During review we added
+round setup and manual style guides, clarified interview privacy and
+retested the entire set after the shared header changed. That intermediate
+trial passed 26 briefs but lost three previous passes. Two drafts added
+unsupported details and a report exceeded its length limit. We tightened
+the rules for summaries, past events and report length. We tested chapter
+variants across all nine chapter briefs together. Some versions invented
+events, missed the endpoint or cut too much. The final comparison uses
+the same chapter prompt for all nine, with the normal output rule for each
+brief. Blind votes compare both orders. The no-skill margin test does not
+apply because both versions use a skill. These results describe this sample
+and may vary across runs.
 
 The December 13 comparison used one trial per fixture per version, apart
 from the repeats marked below. We used these fixtures during edits, so this
@@ -288,7 +290,7 @@ in a batch. A host agent may select differently.
 
 | Date | Model | Skill(s) | Fixtures | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-15 | claude-opus-5-5 (draft and judge) | All 25, original full vs revised focused | All 39 | Full passes rose from 25 to 30. Automatic checks rose from 1,209 to 1,213 of 1,228. The judge flagged 5 claims before and 0 after. | Draft inputs fell from 317,120 to 76,479 tokens (75.9%). Three briefs lost one automatic check each (no-invention, premise-logline, promise-payoff). All previously passing briefs still passed. Blind wins were 11 original, 16 focused and 12 splits. |
+| 2026-12-15 | claude-opus-5-5 (draft and judge) | All 25, original full vs revised focused | All 39 | Full passes rose from 25 to 31. Automatic checks rose from 1,209 to 1,219 of 1,228. The judge flagged 5 claims before and 0 after. | Draft inputs fell from 317,120 to 78,450 tokens (75.3%). Every previous pass held. No brief lost automatic checks in total. Blind wins were 15 original, 14 focused and 10 splits. |
 | 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | All 25 after PR review vs `87838bc5` | All 39 | Opus passes 26 to 28, checks 1,208 to 1,211 of 1,228, flagged claims 4 to 2. Astra passes 29 to 33, checks 1,219 to 1,220, flags 9 to 1. Draft input including references and cache fell 24.2% on Opus and 17.9% on Astra. | Blind wins (original / revised / split) were 12 / 11 / 16 on Opus and 13 / 9 / 17 on Astra. Neither model lost a pass except Astra on reader-panel. It described the viewpoint error but omitted the literal `POV`. Both passed all three chapter-status trials. Only the first counts. |
 | 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | Chapter status and canon safeguards | All 17 changed prompts | Original / shorter / safeguards on the same 17 briefs. Opus passes 8 / 4 / 8, flagged claims 4 / 18 / 1, automatic checks 537 / 536 / 534 of 551. Astra passes 10 / 12 / 13, flags 9 / 11 / 0, checks 545 / 549 / 546 of 551. | Each model passed revision-continuity in all three trials with `status: revised`. Only the first trial counts in the totals. We reused results only for exact prompt matches across edits. The other 22 briefs had unchanged prompts and are excluded. No new blind votes. |
 | 2026-12-13 | gpt-6.3-astra (high), claude-opus-5-5 judge | All 25, same original and shorter prompts as the Opus 5.5 trial | All 39 | Both versions passed 29/39. Five gained a pass and five lost one. Automatic checks rose from 1,219 to 1,220 of 1,228. The judge flagged 9 claims in 4 original drafts and 11 in 3 shorter ones. Blind votes gave 13 wins each and 13 splits. | Isolated Codex profiles, no tool calls in scored drafts. Both reader-panel runs had an extra notice that tools and subagents were unavailable. Two more trials on the same seven briefs as Opus gave 10/14 original and 11/14 shorter passes. Both models set `status: revised` in all three original revision-continuity trials and kept `status: draft` in all three shorter ones. |

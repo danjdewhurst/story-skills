@@ -103,7 +103,10 @@ Reply with a JSON array of short strings, one per invented canon claim, and noth
 
 export function buildSystemPrompt(skillName, withSkill, keep, focus) {
   if (!withSkill) return { text: baselineHeader(keep), references: null };
-  const header = `You are running a story-skills ${skillName} workflow. The skill's SKILL.md follows, then the reference files it names, each under a comment with its path from the skill folder. Apply them to the user's request.
+  const material = focus === undefined
+    ? "the reference files it names"
+    : "only the references or sections selected for this task";
+  const header = `You are running a story-skills ${skillName} workflow. The skill's SKILL.md follows, then ${material}, each under a comment with its path from the skill folder. Apply them to the user's request.
 
 ${outputRule(keep)}
 `;
@@ -369,6 +372,9 @@ export function main(argv, { spawn = spawnSync, taskMap = path.join(here, "focus
     throw new Error("--focused requires the fixture's own skill");
   }
   const readingLists = opts.focused ? JSON.parse(fs.readFileSync(taskMap, "utf8")) : null;
+  if (opts.focused && (!readingLists || typeof readingLists !== "object" || Array.isArray(readingLists))) {
+    throw new Error("Expected a focused task map object");
+  }
   const { names, unknown } = selectFixtures(opts.fixtures);
   if (unknown.length > 0) {
     console.log(`unknown fixture(s): ${unknown.join(", ")}`);
@@ -386,7 +392,7 @@ export function main(argv, { spawn = spawnSync, taskMap = path.join(here, "focus
     // Each fixture runs under the skill it declares; an explicit --skill
     // overrides every fixture (useful for cross-skill experiments).
     const skillName = opts.withSkill ? (opts.skillOverridden ? opts.skill : checks.skill || opts.skill) : opts.skill;
-    const focus = readingLists ? taskReferences(readingLists[name], skillName) : undefined;
+    const focus = opts.focused ? taskReferences(readingLists[name], checks.skill) : undefined;
     const { text: systemPrompt, references } = buildSystemPrompt(skillName, opts.withSkill, checks.keep, focus);
     return { name, checks, inputText, skillName, systemPrompt, references };
   });

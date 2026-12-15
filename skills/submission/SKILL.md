@@ -9,7 +9,7 @@ Read manuscript and `story.md` for status, language, counts, author and contact.
 
 ## Readiness and CLI Maintenance
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually. Check readiness by hand and draft the synopsis from arc files.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually. Check readiness by hand and draft the synopsis from arc files.
 
 With the CLI, before drafting and after manuscript edits:
 
@@ -25,7 +25,7 @@ Report all findings. Readiness requires revising/complete, errors fixed, warning
 
 ## Package
 
-Read only the guide for the requested component. Save typed files in `submission/` with `updated: YYYY-MM-DD`. Refresh after changes. Route series pitch to series-continuity.
+Read all guides needed for the requested component only. Save typed files in `submission/` with `updated: YYYY-MM-DD`. Refresh after changes. Route series pitch to series-continuity.
 
 - For new pitches offer 2–3 hooks under 35 words via `../story-init/references/title-logline.md`. Put chosen pitch atop `query.md` per `references/query-letter.md`. Personalize only from supplied facts. For comp research verify `comps.md` year, category and fit with author via `references/comp-titles.md`.
 - Run `story synopsis . --pages 1 --out submission/synopsis-1-page.md` and equivalent for 3 pages. Repair thin arcs. Regenerate in `dist/` and merge. Set `type: synopsis`. Rewrite to 500/1500 words, third person present, capitalize first mentions and reveal ending.

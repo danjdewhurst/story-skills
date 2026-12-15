@@ -1,6 +1,6 @@
 # Dialogue And Punctuation By Language
 
-Use the book’s `language` (BCP 47, default en). Read only its row. These defaults vary by region and publisher. The sheet governs. Follow required house style and query conflicts.
+Use the book’s `language` (BCP 47, default en). Match regional or script tags to the corresponding row. For a broad tag such as `en`, follow consistent usage in the draft or ask the author which variant to use. These defaults vary by region and publisher. The sheet governs. Follow required house style and query conflicts.
 
 ## Applying it
 

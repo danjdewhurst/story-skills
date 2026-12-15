@@ -17,7 +17,7 @@ Follow only the chosen format guide. Save typed plans under `adaptations/` with 
 
 ## CLI
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually. Write narration scripts and scene lists by hand from chapter and scene files.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually. Write narration scripts and scene lists by hand from chapter and scene files.
 
 After edits:
 

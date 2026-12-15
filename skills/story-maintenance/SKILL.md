@@ -5,7 +5,7 @@ description: Use to "run the story CLI" for checks, registry repairs, counts, re
 
 # Story Maintenance
 
-Handle mechanics only. Report by file and code. Separate safe repairs from author decisions. Never alter prose, resolve threads or suppress warnings just to pass.
+Handle mechanics only. Report by file and code. Group related diagnostics. Give one short reason and owner per decision. Count commands and headings toward the requested length. Separate safe repairs from author decisions. Never alter prose, resolve threads or suppress warnings just to pass.
 
 ## CLI Access
 
