@@ -355,9 +355,25 @@ function realPath(file, paths) {
   return paths.get(file);
 }
 
-// Read the checked canonical path, refusing a replacement symlink at open.
-function readMarkdown(file) {
-  return fs.readFileSync(file, { encoding: "utf8", flag: fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) });
+// O_NOFOLLOW covers only the final component. Check the opened file,
+// then read that descriptor even if a directory changes again.
+function readMarkdown(file, root) {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  const fd = fs.openSync(file, flags);
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    // Linux exposes the actual opened path. Elsewhere re-resolve the path
+    // and require the same device and inode as the descriptor.
+    const actual = process.platform === "linux" && fs.existsSync("/proc/self/fd")
+      ? fs.readlinkSync(`/proc/self/fd/${fd}`)
+      : fs.realpathSync(file);
+    if (!opened.isFile() || isOutside(root, actual)) throw new Error(`Refusing to read ${file} outside the repository or as a non-file`);
+    const named = fs.statSync(actual, { bigint: true });
+    if (named.dev !== opened.dev || named.ino !== opened.ino) throw new Error(`File changed while checking links: ${file}`);
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map()) {
@@ -366,7 +382,7 @@ export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map(
   const relative = path.relative(root, file).split(path.sep).join("/");
   const source = fs.realpathSync(file);
   if (isOutside(realRoot, source)) return [`${relative} points outside the repository through a symlink`];
-  const text = readMarkdown(source);
+  const text = readMarkdown(source, realRoot);
   const pageTemplate = PAGE_TEMPLATE.test(relative);
   for (const { target: link, line } of extractLinks(text)) {
     const fromUrl = repoPath(link);
@@ -419,7 +435,7 @@ export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map(
     if (!headings) continue;
     if (!cache.has(resolved)) {
       if (!fs.statSync(realTarget).isFile()) continue;
-      cache.set(resolved, anchorsFor(readMarkdown(realTarget)));
+      cache.set(resolved, anchorsFor(readMarkdown(realTarget, realRoot)));
     }
     const anchors = cache.get(resolved);
     if (!anchors.has(fragment.toLowerCase()) && !anchors.has(fragment)) {
