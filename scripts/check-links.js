@@ -355,18 +355,19 @@ function realPath(file, paths) {
   return paths.get(file);
 }
 
+// Read the checked canonical path, refusing a replacement symlink at open.
+function readMarkdown(file) {
+  return fs.readFileSync(file, { encoding: "utf8", flag: fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) });
+}
+
 export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map()) {
   const failures = [];
   const realRoot = realPath(root, paths);
-  const text = fs.readFileSync(file, "utf8");
   const relative = path.relative(root, file).split(path.sep).join("/");
+  const source = fs.realpathSync(file);
+  if (isOutside(realRoot, source)) return [`${relative} points outside the repository through a symlink`];
+  const text = readMarkdown(source);
   const pageTemplate = PAGE_TEMPLATE.test(relative);
-  const anchors = (target) => {
-    if (!cache.has(target)) {
-      cache.set(target, anchorsFor(fs.readFileSync(target, "utf8")));
-    }
-    return cache.get(target);
-  };
   for (const { target: link, line } of extractLinks(text)) {
     const fromUrl = repoPath(link);
     if (fromUrl && fromUrl.problem) {
@@ -396,6 +397,10 @@ export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map(
       failures.push(`${relative}:${line}: ${link} points outside the repository`);
       continue;
     }
+    // A path cached for a plain link is not permission to read the file
+    // later. Resolve it anew before the first read of its headings.
+    const headings = fragment && resolved.endsWith(".md") && !/^L\d+(-L\d+)?$/.test(fragment);
+    if (headings && !cache.has(resolved)) paths.delete(resolved);
     const realTarget = realPath(resolved, paths);
     if (realTarget === null) {
       failures.push(`${relative}:${line}: ${link} points at a missing file`);
@@ -411,14 +416,13 @@ export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map(
       failures.push(`${relative}:${line}: ${link} goes through a symlink, which a GitHub URL does not follow; link the real path`);
       continue;
     }
-    if (fragment === null || fragment === "" || !resolved.endsWith(".md") || !fs.statSync(resolved).isFile()) {
-      continue;
+    if (!headings) continue;
+    if (!cache.has(resolved)) {
+      if (!fs.statSync(realTarget).isFile()) continue;
+      cache.set(resolved, anchorsFor(readMarkdown(realTarget)));
     }
-    // GitHub's line anchors (#L12, #L12-L20) are not headings.
-    if (/^L\d+(-L\d+)?$/.test(fragment)) {
-      continue;
-    }
-    if (!anchors(resolved).has(fragment.toLowerCase()) && !anchors(resolved).has(fragment)) {
+    const anchors = cache.get(resolved);
+    if (!anchors.has(fragment.toLowerCase()) && !anchors.has(fragment)) {
       failures.push(`${relative}:${line}: ${link} has no heading or anchor #${fragment} in ${path.relative(root, resolved).split(path.sep).join("/")}`);
     }
   }
