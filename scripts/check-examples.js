@@ -5,17 +5,17 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkProjectSchema } from "./check-schema.js";
 import { applySeverity, findingOverrides, readCliConfig } from "../src/config.js";
+import { checkContinuity } from "../src/continuity.js";
 import { characterCount } from "../src/markdown.js";
 import {
   buildBook,
-  checkProjectContinuity,
-  computeWordCounts,
+  scanProject,
   mentionsReport,
   pacingReport,
   reindexProject,
   seriesReport,
-  validateLinks,
-  validateProject
+  validateLinksOf,
+  validateProjectOf
 } from "../src/story.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -181,12 +181,14 @@ export function checkExamples(examplesDir = examplesRoot, { log = console.log, e
       continue;
     }
 
-    const validation = validateProject(root);
-    const links = validateLinks(root);
-    const continuity = checkProjectContinuity(root);
-    const counts = computeWordCounts(root);
+    // These checks all read the same, unchanged example.
+    const project = scanProject(root);
+    const validation = validateProjectOf(project);
+    const links = validateLinksOf(project);
+    const continuity = checkContinuity(project);
+    const total = project.chapters.reduce((sum, chapter) => sum + chapter.count, 0);
     const expected = EXPECTED_CONTINUITY[name];
-    summaries.push(`${name}: ${counts.chapters.length} chapters, ${counts.total} ${counts.unit ?? "words"}, ${continuity.errors.length + continuity.warnings.length} expected continuity findings`);
+    summaries.push(`${name}: ${project.chapters.length} chapters, ${total} ${project.unit.name}, ${continuity.errors.length + continuity.warnings.length} expected continuity findings`);
 
     collectResult(failures, name, "validate", validation);
     collectResult(failures, name, "links", links);

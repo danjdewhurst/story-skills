@@ -81,7 +81,7 @@ export function markdownFiles(root = ROOT) {
 }
 
 function blank(text) {
-  return text.replace(/[^\n]/g, " ");
+  return text.replace(/[^\n]+/g, (run) => " ".repeat(run.length));
 }
 
 // Drops block-quote markers, so fences and headings inside a quote are seen.
@@ -134,6 +134,7 @@ function maskInline(text, code) {
   const token = /`+|<!--/g;
   const paragraphEnd = /\n(?:[ \t]*\n| {0,3}<!--)/g;
   const runs = /`+/g;
+  let limit = 0;
   let masked = "";
   let done = 0;
   let match;
@@ -147,8 +148,10 @@ function maskInline(text, code) {
       }
       continue;
     }
-    paragraphEnd.lastIndex = token.lastIndex;
-    const limit = paragraphEnd.exec(text)?.index ?? text.length;
+    if (token.lastIndex > limit) {
+      paragraphEnd.lastIndex = token.lastIndex;
+      limit = paragraphEnd.exec(text)?.index ?? text.length;
+    }
     runs.lastIndex = token.lastIndex;
     let closing = runs.exec(text);
     while (closing !== null && closing.index < limit && closing[0].length !== match[0].length) {
@@ -245,27 +248,28 @@ export function anchorsFor(text) {
   return anchors;
 }
 
-function lineAt(text, index) {
-  let line = 1;
-  for (let i = 0; i < index; i += 1) {
-    if (text.charCodeAt(i) === 10) {
-      line += 1;
-    }
-  }
-  return line;
-}
-
 // Returns every link destination with its 1-based line: inline links and
 // images (with or without a title), reference definitions, and HTML href/src.
 export function extractLinks(text) {
   const masked = maskCode(text);
   const links = [];
+  // Each pass (inline, reference, HTML) visits links in source order.
+  // Count each newline at most once per pass, even on a long changelog.
+  let cursor = 0;
+  let line = 1;
   const push = (raw, index) => {
+    if (index < cursor) {
+      cursor = 0;
+      line = 1;
+    }
+    while (cursor < index) {
+      if (masked.charCodeAt(cursor++) === 10) line += 1;
+    }
     let target = raw.trim();
     if (target.startsWith("<") && target.endsWith(">")) {
       target = target.slice(1, -1);
     }
-    links.push({ target, line: lineAt(masked, index) });
+    links.push({ target, line });
   };
   const inline = /!?\[(?:[^[\]\\]|\\.|\[(?:[^[\]\\]|\\.)*\])*\]\(\s*(<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)/g;
   for (const match of masked.matchAll(inline)) {
@@ -342,9 +346,18 @@ function isOutside(root, target) {
   return fromRoot === ".." || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot);
 }
 
-export function checkFile(file, root = ROOT, cache = new Map()) {
+// Links often refer to the same page hundreds of times. Keep path
+// resolutions local to this check so a subsequent run sees changed links.
+function realPath(file, paths) {
+  if (!paths.has(file)) {
+    paths.set(file, fs.existsSync(file) ? fs.realpathSync(file) : null);
+  }
+  return paths.get(file);
+}
+
+export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map()) {
   const failures = [];
-  const realRoot = fs.realpathSync(root);
+  const realRoot = realPath(root, paths);
   const text = fs.readFileSync(file, "utf8");
   const relative = path.relative(root, file).split(path.sep).join("/");
   const pageTemplate = PAGE_TEMPLATE.test(relative);
@@ -383,17 +396,18 @@ export function checkFile(file, root = ROOT, cache = new Map()) {
       failures.push(`${relative}:${line}: ${link} points outside the repository`);
       continue;
     }
-    if (!fs.existsSync(resolved)) {
+    const realTarget = realPath(resolved, paths);
+    if (realTarget === null) {
       failures.push(`${relative}:${line}: ${link} points at a missing file`);
       continue;
     }
-    if (isOutside(realRoot, fs.realpathSync(resolved))) {
+    if (isOutside(realRoot, realTarget)) {
       failures.push(`${relative}:${line}: ${link} points outside the repository through a symlink`);
       continue;
     }
     // GitHub shows a symlink in a /blob/ URL as the link itself, and a path
     // through a symlinked folder (plugins/story-skills/...) as missing.
-    if (fromUrl && path.relative(realRoot, fs.realpathSync(resolved)) !== path.relative(path.resolve(root), resolved)) {
+    if (fromUrl && path.relative(realRoot, realTarget) !== path.relative(path.resolve(root), resolved)) {
       failures.push(`${relative}:${line}: ${link} goes through a symlink, which a GitHub URL does not follow; link the real path`);
       continue;
     }
@@ -413,8 +427,9 @@ export function checkFile(file, root = ROOT, cache = new Map()) {
 
 export function checkLinks(root = ROOT) {
   const cache = new Map();
+  const paths = new Map();
   const files = markdownFiles(root);
-  const failures = files.flatMap((file) => checkFile(file, root, cache));
+  const failures = files.flatMap((file) => checkFile(file, root, cache, paths));
   return { files, failures };
 }
 

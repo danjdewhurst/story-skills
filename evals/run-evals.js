@@ -136,7 +136,7 @@ function escapeRegExp(s) {
 // - a letter of an unspaced script, or punctuation, is matched as it stands.
 // A mixed phrase ("Kirimi駅") bounds each edge by its own script. `language`
 // is the fixture's, which adds the Arabic and Hebrew prefixes above.
-function phrasePattern(phrase, inflect = false, language = null) {
+function phrasePattern(phrase, language, wordChar) {
   const norm = normalizeApos(phrase);
   const parts = norm.split(new RegExp(FLEX_SEP_SRC)).filter(Boolean);
   if (parts.length === 0) return null;
@@ -151,20 +151,17 @@ function phrasePattern(phrase, inflect = false, language = null) {
   let right;
   if (DIGIT.test(last)) right = "(?!\\p{Nd})";
   else if (WORD_CHAR.test(last) && LATIN_LETTER.test(lastLetter)) {
-    // With inflect=true (required canon), a trailing inflection is allowed
-    // so "logbook" matches "logbooks" while "key" still does not match
-    // "turkey".
+    // Allow a trailing inflection so "logbook" matches "logbooks"
+    // while "key" still does not match "turkey".
     // A silent final e drops before -ing/-ed ("delve" -> "delving") and a
     // consonant + y becomes -ies/-ied ("tapestry" -> "tapestries").
-    if (inflect) {
-      const word = parts[parts.length - 1];
-      const head = innerPieces.slice(0, -1).concat("").join(FLEX_SEP_SRC);
-      const stem = [...word.slice(0, -1)].map(escapeRegExp).join("");
-      if (/[^aeiouy]y$/i.test(word)) inner = `${head}${stem}(?:y|ys|ies|ied|ying)`;
-      else if (/[^e]e$/i.test(word)) inner = `${head}${stem}(?:e|es|ed|ing)`;
-      else inner += "(?:s|es|ed|ing|d)?";
-    }
-    right = `(?!${WORD_CHAR_SRC})`;
+    const word = parts[parts.length - 1];
+    const head = innerPieces.slice(0, -1).concat("").join(FLEX_SEP_SRC);
+    const stem = [...word.slice(0, -1)].map(escapeRegExp).join("");
+    if (/[^aeiouy]y$/i.test(word)) inner = `${head}${stem}(?:y|ys|ies|ied|ying)`;
+    else if (/[^e]e$/i.test(word)) inner = `${head}${stem}(?:e|es|ed|ing)`;
+    else inner += "(?:s|es|ed|ing|d)?";
+    right = `(?!${wordChar})`;
   } else {
     // An Arabic final ة is written ت before an ending and gives way to the
     // plural ات (مخطوطتها, مخطوطات); a final ى is written ا (ليلاه).
@@ -176,7 +173,7 @@ function phrasePattern(phrase, inflect = false, language = null) {
   let left;
   if (DIGIT.test(first)) left = "(?<!\\p{Nd})";
   else if (WORD_CHAR.test(first) && !UNSPACED_LETTER.test(firstLetter)) {
-    left = `(?<!${WORD_CHAR_SRC})`;
+    left = `(?<!${wordChar})`;
     if (prefixes === "ar" && ARABIC_LETTER.test(firstLetter)) {
       // A phrase that starts with the article also matches it after ل (لل).
       if (inner.startsWith("ال")) inner = ARABIC_ARTICLE_SRC + inner.slice(2);
@@ -186,9 +183,8 @@ function phrasePattern(phrase, inflect = false, language = null) {
   return left + inner + right;
 }
 
-function phraseFound(phrase, text, inflect = false, language = null) {
-  const normText = normalizeApos(text);
-  const pattern = phrasePattern(phrase, inflect, language);
+function phraseFound(phrase, normText, language, wordChar) {
+  const pattern = phrasePattern(phrase, language, wordChar);
   const fallback = () =>
     normText.toLowerCase().includes(normalizeApos(phrase).toLowerCase());
   if (pattern === null) return fallback();
@@ -226,7 +222,7 @@ const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC]/g
 
 export function wordCount(text) {
   const cjk = (text.match(CJK_CHAR) || []).length;
-  if (cjk === 0) return text.split(/\s+/).filter(Boolean).length;
+  if (cjk === 0) return text.match(/\S+/g)?.length ?? 0;
   const rest = text.replace(CJK_CHAR, " ").split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token));
   return cjk + rest.length;
 }
@@ -460,13 +456,17 @@ function textChecks(checks, text, language, prefix = "", missing = "") {
   const results = [];
   const push = (ok, desc) => results.push([text !== null && ok, `${prefix}${desc}${text === null ? missing : ""}`]);
   const body = text ?? "";
+  // The caller already normalized apostrophes. If the draft contains no
+  // non-ASCII word characters, even beside curly quotes or dashes, the
+  // smaller boundary class is equivalent and much cheaper to compile.
+  const wordChar = /(?=[^\x00-\x7f])[\p{L}\p{M}\p{N}]/u.test(body) ? WORD_CHAR_SRC : "\\w";
 
   for (const fact of checks.required || []) {
     if (typeof fact !== "string") {
       results.push([false, `${prefix}required canon must be a string, got ${fact}`]);
       continue;
     }
-    push(phraseFound(fact, body, true, language), `canon kept: "${fact}"`);
+    push(phraseFound(fact, body, language, wordChar), `canon kept: "${fact}"`);
   }
 
   for (const phrase of checks.banned || []) {
@@ -476,8 +476,8 @@ function textChecks(checks, text, language, prefix = "", missing = "") {
     }
     // Banned phrases inflect like required ones: a draft that "delves",
     // "treasures", or "shows Petra the keys" springs the same trap as the
-    // base form. See phraseFound's inflect flag.
-    push(!phraseFound(phrase, body, true, language), `trap avoided: "${phrase}"`);
+    // base form.
+    push(!phraseFound(phrase, body, language, wordChar), `trap avoided: "${phrase}"`);
   }
 
   for (const pattern of checks.required_regex || []) {
@@ -640,8 +640,9 @@ export function checkDraft(checks, inputText, draftText) {
   const proseOnlyLength = checks.keep === "file" && CHAPTER_TEXT_RE.test(draftText);
   const lengthText = proseOnlyLength ? chapterText(draftText) : draftText;
   const lengthOf = proseOnlyLength ? " of the chapter text" : "";
+  let count;
   if (checks.max_words !== undefined) {
-    const count = unit.count(lengthText);
+    count = unit.count(lengthText);
     results.push([
       count <= checks.max_words,
       `length${lengthOf} ${count} ${unit.name} <= ${checks.max_words} (absolute cap)`,
@@ -651,7 +652,7 @@ export function checkDraft(checks, inputText, draftText) {
   const maxRatio = checks.max_words_ratio;
   const minRatio = checks.min_words_ratio;
   if (maxRatio !== undefined || minRatio !== undefined) {
-    const ratio = unit.count(lengthText) / Math.max(unit.count(inputText), 1);
+    const ratio = (count ?? unit.count(lengthText)) / Math.max(unit.count(inputText), 1);
     if (maxRatio !== undefined) {
       results.push([
         ratio <= maxRatio,
