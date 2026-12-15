@@ -1653,7 +1653,7 @@ const ZIP_DEFLATED = 8;
 const ZIP_MAX_BYTES = 0xffffffff;
 
 // `maxBytes` is the most the archive may hold: 4 GiB, as it has no ZIP64.
-export function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX_BYTES) {
+export function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX_BYTES, compress = deflateRaw) {
   const localParts = [];
   const centralParts = [];
   let offset = 0;
@@ -1670,10 +1670,10 @@ export function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX
     // Entries marked stored are not compressed: the EPUB mimetype, which
     // must not be, and cover images, which are compressed already.
     // Everything else deflates, except where deflating would not shrink it.
-    // The deflate is the CLI's own (src/deflate.js), not node:zlib, whose
+    // Books and skill zips use src/deflate.js, not node:zlib, whose
     // bytes differ between Bun and Node, so the archive is byte-identical on
     // every runtime.
-    const deflated = entry.stored ? null : deflateRaw(content);
+    const deflated = entry.stored ? null : compress(content);
     const compressed = deflated !== null && deflated.length < content.length;
     const body = compressed ? deflated : content;
     const method = compressed ? ZIP_DEFLATED : ZIP_STORED;

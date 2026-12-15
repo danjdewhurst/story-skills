@@ -146,9 +146,12 @@ export function analyzeChapter(prose, rules) {
   const paragraphs = proseParagraphs(prose);
   const text = paragraphs.join("\n\n");
   const words = splitWords(text);
-  const narration = splitWords(paragraphs.map((paragraph) => narrationOnly(paragraph, rules.pack)).join("\n\n"));
-  const sentenceList = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack }));
-  const sentences = sentenceList.map((sentence) => splitWords(sentence).length).filter((count) => count > 0);
+  const narrationText = paragraphs.map((paragraph) => narrationOnly(paragraph, rules.pack)).join("\n\n");
+  const narration = narrationText === text ? words : splitWords(narrationText);
+  // Sentence lengths and repeated phrases need the same tokenization.
+  const phraseSentences = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack })
+    .map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack))));
+  const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
 
   // A skipped check counts nothing.
   const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack);
@@ -170,7 +173,7 @@ export function analyzeChapter(prose, rules) {
     echoes: echoes(words, rules),
     watch: rules.watch.map(({ word, pattern }) => ({ word, count: find(pattern).length })).filter((entry) => entry.count > 0),
     variants: rules.variants.map(({ use, avoid, source, pattern }) => ({ use, avoid, source, count: countVariant(text, find(pattern), rules) })).filter((entry) => entry.count > 0),
-    phraseSentences: sentenceList.map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack)))
+    phraseSentences
   };
 }
 
@@ -566,6 +569,8 @@ function isName(word, rules) {
 // entries typed with ' match manuscripts that use ’, and names typed with é
 // match prose written with e + U+0301.
 function normalizeWord(word, pack) {
+  // Lowercase ASCII is already normalized in every supported locale.
+  if (!/[A-Z]|[^\x00-\x7f]/.test(word)) return word;
   return lowerCase(nfc(word), pack).replace(/’/g, "'");
 }
 

@@ -2,7 +2,7 @@ import { characterReference } from "./entities.js";
 import { fillLabel } from "./languages/index.js";
 import { formatNumeral } from "./numerals.js";
 import { LINK_NEXT_LINE, LINK_TITLE } from "./scan-links.js";
-import { WORD_PATTERN, wordSpans } from "./words.js";
+import { UNSPACED_LETTER, WORD_PATTERN, wordSpans } from "./words.js";
 
 // Latin letters that NFKD does not decompose into a base letter plus marks,
 // spelled the way they are usually transliterated into ASCII.
@@ -138,7 +138,9 @@ const URL_OR_EMAIL = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>()[\
 // alt as written) is kept as an IMAGE_TOKEN and added to the array, for the
 // builds that place images; any other is dropped as before.
 export function plainLinks(text, images = null, keep = () => true) {
-  return splitFences(String(text)).map((part) => (part.fenced ? part.text : withoutLinks(part.text, images, keep))).join("");
+  const source = String(text);
+  if (!source.includes("[")) return source;
+  return splitFences(source).map((part) => (part.fenced ? part.text : withoutLinks(part.text, images, keep))).join("");
 }
 
 // The images in the prose of a body, as [{ alt, destination }], in order:
@@ -449,30 +451,45 @@ export function flattenHeadings(text) {
   });
 }
 
-export function splitWords(markdown) {
-  const urls = [];
+function wordText(markdown, urls) {
+  const source = String(markdown);
+  // Most individual sentences have no markup, escape, URL or placeholder.
+  if (!/[<>&\[\\`~_#*|@:\uE000]|www\./i.test(source)) return source;
   // Code is printed by every build, so its words count; only the fence
   // lines themselves, and markup syntax, are left out (see countedText).
   // Footnotes are notes on the text, not the text, so their definitions
   // are left out too (see splitFootnotes).
-  const normalized = countedText(plainLinks(splitFootnotes(String(markdown)).text)).replace(/\uE000/g, " ")
-    .replace(URL_OR_EMAIL, (match) => {
-      urls.push(match);
+  let text = countedText(plainLinks(splitFootnotes(source).text)).replace(/\uE000/g, " ");
+  if (/:\/\/|www\.|@/i.test(text)) {
+    text = text.replace(URL_OR_EMAIL, (match) => {
+      urls?.push(match);
       return ` ${URL_PLACEHOLDER} `;
-    })
+    });
+  }
+  return text
     // A backslash escape (`didn\'t`) is the character it escapes.
     .replace(BACKSLASH_ESCAPE, "$1")
     .replace(EMPHASIS_UNDERSCORES, " ")
     .replace(/[#>*~|`]/g, " ")
     .replace(/(?<!\p{N}):|:(?!\p{N})/gu, " ");
+}
 
+function wordsIn(text) {
   // Letters and digits in any script, joined as WORD_PATTERN says, so
   // "don\u2019t" and "well-known" each count once. "U.S.A" is three words
   // because the periods split it. Chinese and Japanese count a word per
   // character, and Thai, Lao, Khmer, and Burmese are split by dictionary
   // (see wordSpans).
+  if (UNSPACED_LETTER.test(text)) return wordSpans(text, COUNTED_WORD).map(({ word }) => word);
+  return text.normalize("NFC").match(COUNTED_WORD) ?? [];
+}
+
+export function splitWords(markdown) {
+  const urls = [];
+  const words = wordsIn(wordText(markdown, urls));
+  if (urls.length === 0) return words;
   let next = 0;
-  return wordSpans(normalized, COUNTED_WORD).map(({ word }) => (word === URL_PLACEHOLDER ? urls[next++] : word));
+  return words.map((word) => (word === URL_PLACEHOLDER ? urls[next++] : word));
 }
 
 // A scene break paragraph: three or more of the same marker, optionally
@@ -913,14 +930,12 @@ export function withoutFootnotes(text) {
 // is one in a link's destination.
 export function footnoteUses(markdownBody) {
   const body = String(markdownBody).replace(/\r\n?/g, "\n");
+  if (!body.includes("[^")) return { definitions: [], markers: [] };
   const masked = maskMarkup(body);
   const start = proseStart(body, masked);
   const first = masked.slice(0, start).split("\n").length - 1;
   const prose = body.slice(start);
   const maskedProse = masked.slice(start);
-  if (!prose.includes("[^")) {
-    return { definitions: [], markers: [] };
-  }
   const blocks = footnoteBlocks(prose, maskedProse);
   const definitions = blocks.map((block) => ({ label: block.label, line: first + block.start }));
   // Definition lines blank, and link destinations too, keeping offsets. A
@@ -965,6 +980,7 @@ export function footnoteUses(markdownBody) {
 // in a footnote has the note's label as `note`.
 export function imageLines(markdownBody) {
   const body = String(markdownBody).replace(/\r\n?/g, "\n");
+  if (!body.includes("![")) return [];
   const masked = maskMarkup(body);
   const start = proseStart(body, masked);
   const prose = masked.slice(start);
@@ -1092,7 +1108,14 @@ export function trimBlankLines(text) {
 }
 
 export function wordCount(markdown) {
-  return splitWords(markdown).length;
+  const text = wordText(markdown);
+  if (UNSPACED_LETTER.test(text)) return wordSpans(text, COUNTED_WORD).length;
+  // With no offsets to recover or dictionary runs to split, count matches
+  // directly. The final failed test resets the global pattern's lastIndex.
+  const normalized = text.normalize("NFC");
+  let count = 0;
+  while (COUNTED_WORD.test(normalized)) count += 1;
+  return count;
 }
 
 // Created on first use, so a project counted in words never needs it.
@@ -1148,6 +1171,7 @@ export function countTodoMarkers(prose) {
 // words on either side apart.
 export function scanComments(text, replacement = "") {
   const source = String(text);
+  if (!source.includes("<!--")) return { text: source, unclosed: false };
   const { ranges, unclosed } = scanMarkup(source);
   let result = "";
   let position = 0;
@@ -1365,7 +1389,9 @@ const NO_LABELS = new Set();
 // a backslash, is printed as written, so it counts. Run it after
 // plainLinks, so an entity in a link (`&#41;`) cannot end it early.
 export function countedText(markdown) {
-  const parts = splitFences(String(markdown));
+  const source = String(markdown);
+  if (!/[<&\[`~]/.test(source)) return source;
+  const parts = splitFences(source);
   const prose = parts.filter((part) => !part.fenced).map((part) => ({ text: part.text, code: literalSpans(part.text) }));
   // A line shaped like a definition is one only when a reference uses its
   // label, so a chat log's `[Mira]: Hello?` stays prose. A label in code

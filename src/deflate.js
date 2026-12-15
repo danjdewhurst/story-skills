@@ -83,13 +83,14 @@ export function deflateRaw(data, { blockSymbols = BLOCK_SYMBOLS, codeBits = MAX_
   const writer = bitWriter(length);
   const limits = { codeBits, codeLengthBits };
   stats.blocks = [];
-  const head = new Int32Array(HASH_MASK + 1).fill(-1);
-  const prev = new Int32Array(WINDOW_SIZE);
+  // Store positions plus one so a zero-filled slot ends the chain.
+  const head = new Uint32Array(HASH_MASK + 1);
+  const prev = new Uint32Array(Math.min(length, WINDOW_SIZE));
   // Each symbol of the current block: a literal byte (distance 0) or a match
   // length and distance.
   const block = {
-    values: new Uint16Array(blockSymbols),
-    distances: new Uint16Array(blockSymbols),
+    values: new Uint16Array(Math.min(length, blockSymbols)),
+    distances: new Uint16Array(Math.min(length, blockSymbols)),
     count: 0,
     literals: new Array(286).fill(0),
     distanceCodes: new Array(30).fill(0)
@@ -103,7 +104,7 @@ export function deflateRaw(data, { blockSymbols = BLOCK_SYMBOLS, codeBits = MAX_
     if (position + MIN_MATCH <= length) {
       const hash = hashAt(position);
       prev[position & WINDOW_MASK] = head[hash];
-      head[hash] = position;
+      head[hash] = position + 1;
     }
   };
 
@@ -118,7 +119,7 @@ export function deflateRaw(data, { blockSymbols = BLOCK_SYMBOLS, codeBits = MAX_
     const limit = Math.min(MAX_MATCH, length - position);
     const enough = Math.min(NICE_MATCH, limit);
     let best = 0;
-    let candidate = head[hashAt(position)];
+    let candidate = head[hashAt(position)] - 1;
     for (let left = Math.min(chain, TRIES_PER_BYTE * position + MAX_CHAIN - tries); left > 0 && candidate >= 0 && position - candidate <= WINDOW_SIZE; left -= 1) {
       tries += 1;
       if (data[candidate + best] === data[position + best]) {
@@ -134,7 +135,7 @@ export function deflateRaw(data, { blockSymbols = BLOCK_SYMBOLS, codeBits = MAX_
           }
         }
       }
-      candidate = prev[candidate & WINDOW_MASK];
+      candidate = prev[candidate & WINDOW_MASK] - 1;
     }
     return best < MIN_MATCH || (best === MIN_MATCH && foundDistance > FAR_MATCH) ? 0 : best;
   };

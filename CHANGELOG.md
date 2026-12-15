@@ -8,6 +8,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Changed
+
+- Story scans now count words and find character names faster, especially in long chapters.
+
 ## [0.28.0] - 2026-12-15
 
 ### Added

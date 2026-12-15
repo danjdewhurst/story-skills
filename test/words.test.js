@@ -18,6 +18,15 @@ const LAO = "ຂ້ອຍຮັກແມວ";
 const KHMER = "ខ្ញុំស្រលាញ់ឆ្មា";
 const BURMESE = "ကျွန်တော်ကြောင်ကိုချစ်တယ်";
 
+test("the count and the word list agree across fast paths and repeated calls", () => {
+  for (const text of ["", "Cafe\u0301 2,030 a_b don't", "«海» mail@example.org", "www.example.com # one", "漢字 &amp; [a](b)", "plain text again"]) {
+    const words = splitWords(text);
+    expect(wordCount(text)).toBe(words.length);
+    expect(wordCount(text)).toBe(words.length);
+  }
+  expect(splitWords("Cafe\u0301 2,030 a_b don't")).toEqual(["Café", "2,030", "a_b", "don't"]);
+});
+
 describe("#307 scripts written without spaces", () => {
   test("Thai, Lao, Khmer, and Burmese are split into words by dictionary", () => {
     expect(splitWords(THAI)).toEqual(["ฉัน", "รัก", "แมว"]);

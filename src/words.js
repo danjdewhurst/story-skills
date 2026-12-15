@@ -1,7 +1,7 @@
 import { composedText } from "./unicode.js";
 
-// Words in scripts written without spaces between them. Every word count and
-// word comparison goes through wordSpans, so `story wordcount`, `compare`,
+// Words in scripts written without spaces between them. Word counts and
+// comparisons share the same word patterns, so `story wordcount`, `compare`,
 // `similarity`, and the prose checks split these scripts the same way.
 
 // Characters that continue a word: letters, combining marks (vowel signs,
@@ -135,7 +135,7 @@ export function unspacedBoundaries(text) {
 // name or phrase pattern stops at. A letter of an unspaced script is left to
 // wordMatcher, which checks those edges against the words around them.
 const SPACED_LETTER = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{M}\\p{N}]`;
-const UNSPACED_LETTER = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+export const UNSPACED_LETTER = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
 const UNSPACED_START = new RegExp(`^[${UNSPACED_LETTERS}]`, "u");
 const UNSPACED_END = new RegExp(`[${UNSPACED_LETTERS}]$`, "u");
 const JOINER_CHARACTER = new RegExp(`[${JOINER}]`, "u");
@@ -152,9 +152,26 @@ export function wholeWords(body, phrase) {
   return `${before}${body}${after}`;
 }
 
+// A name has a fixed last word. Check its edges after a match so the
+// engine only compiles the large Unicode assertions once for all names.
+// Sticky matching tests the same positions as wholeWords, even next to
+// supplementary characters. Variable-length phrases still use wholeWords
+// so the engine can backtrack to another ending.
+const NAME_START = new RegExp(`(?<!${SPACED_LETTER})`, "uy");
+const NAME_END = new RegExp(`(?!${SPACED_LETTER})`, "uy");
+const NO_MARK = /(?!\p{M})/uy;
+
+function nameEdges(text, name, start, end) {
+  NAME_START.lastIndex = start;
+  const after = UNSPACED_END.test(name) ? NO_MARK : NAME_END;
+  after.lastIndex = end;
+  return (UNSPACED_START.test(name) || NAME_START.test(text)) && after.test(text);
+}
+
 // A finder for whole-word matches in `text`, for names and author-supplied
 // phrases (watch words, avoided spellings, voice phrases). Call it with a
-// global pattern bounded by SPACED_LETTER (or a narrower spaced letter): it
+// global pattern bounded by SPACED_LETTER (or a narrower spaced letter),
+// or a literal name pattern and its `name` for nameEdges. It
 // returns each match's [start, end] in `text` whose edges between two
 // letters of an unspaced script fall between two of its words, so a Chinese
 // or Japanese phrase matches at any character and a Thai one only at the
@@ -169,12 +186,16 @@ export function wordMatcher(text, cased = null) {
   const view = cased ?? composedText(source);
   const searched = view.text;
   let boundaries = null;
-  return (pattern, { first = false } = {}) => {
+  return (pattern, { first = false, name } = {}) => {
     const spans = [];
     pattern.lastIndex = 0;
     let match;
     while ((match = pattern.exec(searched)) !== null) {
       const end = match.index + match[0].length;
+      if (name && !nameEdges(searched, name, match.index, end)) {
+        pattern.lastIndex = nextCharacter(searched, match.index);
+        continue;
+      }
       const span = view.original(match.index, end);
       const edges = span.map((offset) => joinedEdge(source, offset)).filter(Boolean);
       if (edges.length > 0) {

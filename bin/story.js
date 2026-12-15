@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { handleOutputError, runCli } from "../src/cli.js";
+import { handleOutputError } from "../src/output-error.js";
+import { VERSION } from "../src/version.js";
 
 // A closed pipe (`story prose | head`) or a full disk surfaces as an 'error'
 // event on the stream (Node) or an uncaught throw (Bun). Either way, exit
@@ -9,8 +10,17 @@ for (const stream of [process.stdout, process.stderr]) {
 }
 process.on("uncaughtException", (error) => handleOutputError(error, process));
 
-process.exitCode = runCli(process.argv.slice(2), {
-  cwd: process.cwd(),
-  stdout: process.stdout,
-  stderr: process.stderr
-});
+// Version probes need no command modules. Leave all combinations of
+// options, including explicit boolean values, to the regular parser.
+const argv = process.argv.slice(2);
+if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v")) {
+  process.stdout.write(`${VERSION}\n`);
+} else {
+  import("../src/cli.js").then(({ runCli }) => {
+    process.exitCode = runCli(argv, {
+      cwd: process.cwd(),
+      stdout: process.stdout,
+      stderr: process.stderr
+    });
+  });
+}
