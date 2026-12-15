@@ -182,6 +182,17 @@ export function assertSupportedSchema(schema, root = schema, at = "#") {
   }
 }
 
+// One schema node can validate thousands of fields. Recompile only if
+// the caller edits the pattern, and release the cache with the schema.
+const patterns = new WeakMap();
+function patternFor(schema) {
+  const cached = patterns.get(schema);
+  if (cached?.source === schema.pattern) return cached.pattern;
+  const pattern = new RegExp(schema.pattern, "u");
+  patterns.set(schema, { source: schema.pattern, pattern });
+  return pattern;
+}
+
 export function validateAgainstSchema(value, schema, root = schema, at = "$") {
   if (schema === root) {
     assertSupportedSchema(root);
@@ -204,7 +215,7 @@ export function validateAgainstSchema(value, schema, root = schema, at = "$") {
     errors.push(`${at}: ${JSON.stringify(value)} is not one of ${schema.enum.join(", ")}`);
   }
   if (typeof value === "string") {
-    if (schema.pattern && !new RegExp(schema.pattern, "u").test(value)) {
+    if (schema.pattern && !patternFor(schema).test(value)) {
       errors.push(`${at}: "${value}" does not match ${schema.pattern}`);
     }
     if (schema.minLength !== undefined && value.length < schema.minLength) {

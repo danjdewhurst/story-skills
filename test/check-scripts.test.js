@@ -1077,6 +1077,11 @@ describe("check-links", () => {
     expect([...anchorsFor("# Notes\n\n## Notes\n\nSetext\n---\n\n## Notes\n\n<a id=\"custom\"></a>\n")]).toEqual(["notes", "notes-1", "setext", "notes-2", "custom"]);
   });
 
+  test("link line numbers restart for reference and HTML passes", () => {
+    const text = '<img srcset="one.png 1x, two.png 2x">\n[ref]: ref.md\n\n[a](a.md) [b](b.md)\n[c](c.md)';
+    expect(extractLinks(text).map(({ line }) => line)).toEqual([4, 4, 5, 2, 1, 1]);
+  });
+
   test("ignores frontmatter, fenced code, inline code, and comments", () => {
     const text = "---\nlink: \"[a](front.md)\"\n---\n```md\n[b](fenced.md)\n```\n~~~~\n```\n[c](tilde.md)\n~~~~\n`[d](inline.md)` <!-- [e](comment.md) -->\n[f](real.md)\n";
     expect(extractLinks(text)).toEqual([{ target: "real.md", line: 12 }]);
@@ -1711,6 +1716,7 @@ describe("github workflows", () => {
       );
       const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
         encoding: "utf8",
+        cwd: bin, // Keep the upload glob independent of local release builds.
         env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, TAG: "v1.2.3", RELEASE_SHA: "a".repeat(40), GITHUB_REPOSITORY: "danjdewhurst/story-skills", TAGGED: tagged }
       });
       return { status: result.status, out: result.stdout, calls: fs.readFileSync(log, "utf8").trim().split("\n") };
