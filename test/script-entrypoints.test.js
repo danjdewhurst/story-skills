@@ -178,7 +178,8 @@ describe("build-binaries entry point", () => {
         return { status: 0, stdout: "", stderr: "" };
       }
       if (command === "tar") {
-        fs.writeFileSync(args[1], `tar of ${args[2]} in ${path.basename(options.cwd)}`);
+        if (args[0] === "-xzf") fs.writeFileSync(path.join(options.cwd, args[2]), "binary");
+        else fs.writeFileSync(args[1], `tar of ${args[2]} in ${path.basename(options.cwd)}`);
         return { status: 0, stdout: "", stderr: "" };
       }
       // The smoke test runs the built executable.

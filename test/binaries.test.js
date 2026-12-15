@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,7 @@ import { ALPINE_IMAGE, ALPINE_SMOKE_SCRIPT, COMPILE_SAFETY_FLAGS, TARGETS, alpin
 import { formula, parseChecksums } from "../scripts/homebrew-formula.js";
 import { writeZip } from "../src/packaging.js";
 import { VERSION } from "../src/version.js";
-import { makeTempDir } from "./helpers.js";
+import { makeTempDir, NODE_ON_PATH } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const readRepo = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
@@ -15,7 +16,52 @@ const HASH = (digit) => String(digit).repeat(64);
 // Bytes deflate cannot shrink, the same on every run.
 const noise = (blocks) => Buffer.concat(Array.from({ length: blocks }, (_, index) => crypto.createHash("sha256").update(String(index)).digest()));
 
+function fakeArchive(command, args, options) {
+  if (command === "bun") fs.writeFileSync(args.find((arg) => arg.startsWith("--outfile=")).slice(10), "binary");
+  if (command === "tar" && args[0] === "-cf") fs.writeFileSync(args[1], "archive");
+  if (command === "tar" && args[0] === "-xzf") fs.writeFileSync(path.join(options.cwd, args[2]), "binary");
+}
+
 describe("standalone binaries (#296)", () => {
+  test("rejects a tarball that contains a different executable", () => {
+    const spawn = (command, args, options) => {
+      fakeArchive(command, args, options);
+      if (args[0] === "-xzf") fs.writeFileSync(path.join(options.cwd, args[2]), "wrong");
+      return { status: 0 };
+    };
+    expect(() => buildTarget(TARGETS[0], VERSION, makeTempDir(), { spawn })).toThrow("does not unpack to story");
+  });
+
+  // Exercise the real worker entry point and tar with a tiny local compiler.
+  test.skipIf(!NODE_ON_PATH || process.platform === "win32")("a failed parallel rebuild preserves the last verified archives and checksums", () => {
+    const bin = makeTempDir();
+    const out = makeTempDir();
+    fs.writeFileSync(path.join(bin, "bun"), `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in
+    --target=bun-linux-arm64) if [ "$GENERATION" = second ]; then exit 71; fi ;;
+    --outfile=*) printf '%s' "$GENERATION" > "\${arg#--outfile=}" ;;
+  esac
+done
+`, { mode: 0o755 });
+    const targets = ["linux-x64", "linux-arm64"];
+    const run = (generation) => spawnSync("node", ["scripts/build-binaries.js", "--out", out, ...targets.flatMap((name) => ["--target", name])], {
+      cwd: repoRoot, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GENERATION: generation }
+    });
+    const first = run("first");
+    expect(first.status, first.stderr).toBe(0);
+    const files = targets.map((name) => archiveName(VERSION, TARGETS.find((target) => target.name === name)));
+    const manifest = checksumsName(VERSION);
+    const sums = checksumsText(files.map((file) => ({ file, sha256: sha256File(path.join(out, file)) })));
+    expect(fs.readFileSync(path.join(out, manifest), "utf8")).toBe(sums);
+    const second = run("second");
+    expect(second.status).toBe(1);
+    expect(second.stderr).toContain("bun-linux-arm64");
+    expect(fs.readdirSync(out).sort()).toEqual([...files, manifest].sort());
+    expect(fs.readFileSync(path.join(out, manifest), "utf8")).toBe(sums);
+    expect(checksumsText(files.map((file) => ({ file, sha256: sha256File(path.join(out, file)) })))).toBe(sums);
+  }, 30000);
+
   test("every release target has an archive name the formula and release share", () => {
     expect(TARGETS.map((target) => target.name)).toEqual(["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "linux-x64-musl", "linux-arm64-musl", "windows-x64"]);
     expect(TARGETS.map((target) => archiveName("1.2.3", target))).toEqual([
@@ -77,10 +123,7 @@ describe("standalone binaries (#296)", () => {
       const calls = [];
       const spawn = (command, args, options) => {
         calls.push({ command, args });
-        if (command === "tar") {
-          fs.writeFileSync(path.join(options.cwd, args[1].split(path.sep).pop()), "");
-          fs.writeFileSync(args[1], "archive");
-        }
+        fakeArchive(command, args, options);
         const stdout = args.includes("--help") ? "Usage: story <command> [options]\n" : `${VERSION}\n`;
         return { status: 0, stdout, stderr: "" };
       };
@@ -94,7 +137,7 @@ describe("standalone binaries (#296)", () => {
     expect(musl.calls.some((call) => call.command.endsWith("story"))).toBe(false);
     expect(musl.log).toEqual([`Smoke-tested linux-arm64-musl in ${ALPINE_IMAGE}: --version ${VERSION}, validate and --help passed`]);
     const elsewhere = build("linux-arm64-musl", "linux", "x64");
-    expect(elsewhere.calls.map((call) => call.command)).toEqual(["bun", "tar"]);
+    expect(elsewhere.calls.map((call) => call.command)).toEqual(["bun", "tar", "tar"]);
     expect(elsewhere.log).toEqual([]);
   });
 
@@ -141,10 +184,7 @@ describe("standalone binaries (#296)", () => {
     const calls = [];
     const spawn = (command, args, options) => {
       calls.push({ command, args });
-      if (command === "tar") {
-        fs.writeFileSync(path.join(options.cwd, args[1].split(path.sep).pop()), "");
-        fs.writeFileSync(args[1], "archive");
-      }
+      fakeArchive(command, args, options);
       return { status: 0, stdout: "", stderr: "" };
     };
     const out = makeTempDir();
