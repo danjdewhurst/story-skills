@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { expectLinearGrowth, expectLinearTime, makeTempDir } from "./helpers.js";
+import { expectLinearGrowth, expectLinearTime, makeTempDir, NODE_ON_PATH, SYMLINKS_SUPPORTED } from "./helpers.js";
 import { main as compareMain } from "../evals/compare-outputs.js";
 import { MAX_REFERENCE_CHARS, buildSystemPrompt, main as runSkillMain, skillReferences, stripPreamble, unwrapFence } from "../evals/run-skill.js";
 import { characterCount, checkDraft, loadFixture, wordCount } from "../evals/run-evals.js";
@@ -298,13 +298,13 @@ describe("the reference files a skill loads", () => {
     expect(promptMain(["research/note"])).toContain("Keep private names, contact details and excluded material out of the repository");
   });
 
-  test("the prompt command also runs through a symlink", () => {
+  test.skipIf(!SYMLINKS_SUPPORTED || !NODE_ON_PATH)("the prompt command also runs through a symlink", () => {
     const script = path.join(makeTempDir("story-prompt-"), "prompt.js");
     fs.symlinkSync(path.join(repoRoot, "scripts", "skill-prompt.js"), script);
     expect(execFileSync("node", [script, "--list"], { encoding: "utf8" })).toBe(promptMain(["--list"]));
   });
 
-  test("entry files and skill directories cannot redirect the prompt outside skills", () => {
+  test.skipIf(!SYMLINKS_SUPPORTED)("entry files and skill directories cannot redirect the prompt outside skills", () => {
     const skillsDir = skillsTree({ "a/placeholder": "", "../outside/SKILL.md": "private" });
     const outside = path.join(skillsDir, "..", "outside");
     fs.symlinkSync(path.join(outside, "SKILL.md"), path.join(skillsDir, "a", "SKILL.md"));
@@ -327,6 +327,19 @@ describe("the reference files a skill loads", () => {
     expect(prompt).toContain("## Rejoins");
     expect(prompt).not.toContain("## Structures");
     expect(prompt).not.toContain("Output rules for this run");
+  });
+
+  test("full and focused prompts follow bracketed link destinations with anchors", () => {
+    const skillsDir = skillsTree({
+      "a/SKILL.md": "Read [one](<references/one.md#topic>) and skip `<references/two.md>`.",
+      "a/references/one.md": "## Topic\nIncluded",
+      "a/references/two.md": "Placeholder",
+    });
+    const label = "references/one.md";
+    for (const focus of [undefined, [label]]) {
+      const refs = skillReferences(path.join(skillsDir, "a"), { skillsDir, focus });
+      expect(refs.loaded).toEqual([{ label, text: "## Topic\nIncluded" }]);
+    }
   });
 
   test("focused sections keep fenced examples and subheadings, and never follow extra paths", () => {
@@ -368,8 +381,10 @@ describe("the reference files a skill loads", () => {
     fs.writeFileSync(path.join(outside, "outside.md"), "outside");
     fs.mkdirSync(path.join(outside, "out"));
     fs.writeFileSync(path.join(outside, "out", "secret.md"), "secret");
-    fs.symlinkSync(path.join(outside, "outside.md"), path.join(skillsDir, "a", "references", "linked.md"));
-    fs.symlinkSync(path.join(outside, "out"), path.join(skillsDir, "a", "references", "out"), "dir");
+    if (SYMLINKS_SUPPORTED) {
+      fs.symlinkSync(path.join(outside, "outside.md"), path.join(skillsDir, "a", "references", "linked.md"));
+      fs.symlinkSync(path.join(outside, "out"), path.join(skillsDir, "a", "references", "out"), "dir");
+    }
 
     const skillDir = path.join(skillsDir, "a");
     const size = (rel) => fs.readFileSync(path.join(skillsDir, rel), "utf8").length;

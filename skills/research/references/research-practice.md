@@ -4,7 +4,7 @@
 
 ## What needs checking
 
-Check plot-critical details a knowledgeable reader could dispute. Include chronology, occupations, equipment, injuries and recovery, local law, travel, weather, tides, daylight, period technology, money, food, clothes, names and speech. Check borrowed science and behaviour even in invented worlds.
+Check all details a knowledgeable reader could dispute. Prioritize those that affect the plot. Include chronology, occupations, equipment, injuries and recovery, local law, travel, weather, tides, daylight, period technology, money, food, clothes, names and speech. Check borrowed science and behaviour even in invented worlds.
 
 ## Forming questions
 
@@ -21,6 +21,12 @@ Start with dated primary evidence (records, diaries, official data, manuals, wit
 ## Recording findings
 
 Under `## Findings` answer each question briefly. Cite author or institution, title, date and page, section or URL inline. Add each source to `sources`. Quote only essential exact words with page or URL. Leave unsupported answers open.
+
+## Interviews, visits and expert reviews
+
+- For interviews, confirm consent to notes or recordings, storage, attribution and passage review before use, even with supplied transcripts. Record terms under `## Consent`. Stop if unclear. Keep private details and recordings out of the repository. Give timestamps or page numbers for quotes. Label paraphrases.
+- For visits, respect access and photography restrictions. Log dates, routes and observations. Store photos separately.
+- For expert reviews, set `method: expert-review`. List chapter ids in `used-in`, identify the passages and corrections under `## Findings` and record the approved reviewer in `reviewed-by` after review. Route feedback to feedback-triage.
 
 ## Confidence
 

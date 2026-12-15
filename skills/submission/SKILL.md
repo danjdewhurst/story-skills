@@ -27,7 +27,7 @@ Report all findings. Readiness requires revising/complete, errors fixed, warning
 
 Read all guides needed for the requested component only. Save typed files in `submission/` with `updated: YYYY-MM-DD`. Refresh after changes. Route series pitch to series-continuity.
 
-- For new pitches offer 2–3 hooks under 35 words via `../story-init/references/title-logline.md`. Put chosen pitch atop `query.md` per `references/query-letter.md`. Personalize only from supplied facts. For comp research verify `comps.md` year, category and fit with author via `references/comp-titles.md`.
+- For new pitches offer 2–3 hooks under 35 words via `../story-init/references/title-logline.md`. Put chosen pitch atop `query.md` per `references/query-letter.md`. Personalize only from supplied facts. Confirm every comp’s title, author, year, category and fit with the writer before use in queries or blurbs. Leave unverified comps as placeholders. For research use `references/comp-titles.md` and record decisions in `comps.md`.
 - Run `story synopsis . --pages 1 --out submission/synopsis-1-page.md` and equivalent for 3 pages. Repair thin arcs. Regenerate in `dist/` and merge. Set `type: synopsis`. Rewrite to 500/1500 words, third person present, capitalize first mentions and reveal ending.
 - Use `references/blurb.md` for spoiler-free tagline and copy. This skill owns the retailer description: `submission/blurb.md` is its only draft (`type: blurb`). Sync self-publishing description to `story.md`.
 - For magazines, contests, anthologies or collections use `references/short-fiction-markets.md` instead. Check exclusivity both ways, rights, history, anonymity and order.

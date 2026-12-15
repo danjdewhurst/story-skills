@@ -5,7 +5,7 @@ description: Use to "research" or "fact-check" story details, track sources and 
 
 # Research
 
-Require `story.md`. Use `references/research-practice.md` for notes. One `research/` note per topic. Count YAML and headings toward the limit. Aim below it. Use short lists, state each fact once and check total length.
+Require `story.md`. Use `references/research-practice.md` for notes. One `research/` note per topic. Use short lists. State each fact once. If the author sets a length limit, include YAML and headings in the requested unit. Leave room for markup and check the total.
 
 1. Separate stated or implied claims from search leads. Never assume a more specific site, institution, date, owner or jurisdiction even in search questions.
 2. Plan terms, records and people. Search supplied or web sources. Without access request evidence. For interviews (including supplied transcripts), site visits and expert reviews follow `references/interviews-and-site-visits.md`. Respect consent and attribution. Keep private names, contact details and excluded material out of the repository. Never contact anyone without explicit instructions.
