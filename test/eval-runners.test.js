@@ -295,7 +295,10 @@ describe("the reference files a skill loads", () => {
     const style = promptMain(["voice-style/style-sheet"]);
     expect(style).toContain("<!-- references/prose-checks.md -->");
     expect(style).toContain("<!-- ../line-editing/references/language-conventions.md -->");
-    expect(promptMain(["research/note"])).toContain("Keep private names, contact details and excluded material out of the repository");
+    const research = promptMain(["research/note"]);
+    expect(research).toContain("Keep private names, contact details and excluded material out of the repository");
+    expect(research).toContain("confirm consent to notes or recordings, storage and attribution");
+    expect(research).toContain("A refusal to review does not prevent agreed use");
   });
 
   test.skipIf(!SYMLINKS_SUPPORTED || !NODE_ON_PATH)("the prompt command also runs through a symlink", () => {
