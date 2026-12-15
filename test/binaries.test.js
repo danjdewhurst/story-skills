@@ -150,6 +150,7 @@ describe("standalone binaries (#296)", () => {
     const out = makeTempDir();
     buildTarget(TARGETS.find((target) => target.name === "linux-x64"), VERSION, out, { spawn });
     const compile = calls.find((call) => call.command === "bun");
+    expect(compile.args).toContain("--bytecode");
     expect(COMPILE_SAFETY_FLAGS).toEqual(["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv"]);
     for (const flag of COMPILE_SAFETY_FLAGS) {
       expect(compile.args).toContain(flag);

@@ -28,7 +28,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { inflateRawSync } from "node:zlib";
+import { Worker, parentPort, workerData } from "node:worker_threads";
+import { deflateRawSync, gzipSync, inflateRawSync } from "node:zlib";
 import { crc32, writeZip } from "../src/packaging.js";
 import { repoRoot } from "./bun-pin.js";
 
@@ -214,8 +215,7 @@ export function alpineSpawn(target, spawn = spawnSync) {
 }
 
 // Reads back a one-entry zip from the zip writer before it is published.
-// The writer's deflate is the CLI's own, so the entry must inflate, with
-// node:zlib, to exactly `content`, under `name` and with its CRC.
+// The entry must inflate to exactly `content`, under `name` and with its CRC.
 export function verifyZip(archive, name, content) {
   const zip = fs.readFileSync(archive);
   const nameLength = zip.readUInt16LE(26);
@@ -236,7 +236,7 @@ export function buildTarget(target, version, out, { smoke = false, spawn = spawn
   const work = fs.mkdtempSync(path.join(os.tmpdir(), `story-binary-${target.name}-`));
   try {
     const executable = executableName(target);
-    run("bun", ["build", "./bin/story.js", "--compile", ...COMPILE_SAFETY_FLAGS, `--target=${target.bun}`, `--outfile=${path.join(work, executable)}`], repoRoot, spawn);
+    run("bun", ["build", "./bin/story.js", "--compile", "--bytecode", ...COMPILE_SAFETY_FLAGS, `--target=${target.bun}`, `--outfile=${path.join(work, executable)}`], repoRoot, spawn);
     const runner = smoke ? smokeRunner(target, platform, arch) : null;
     if (runner === "host") {
       smokeTest(path.join(work, executable), version, spawn);
@@ -249,10 +249,16 @@ export function buildTarget(target, version, out, { smoke = false, spawn = spawn
     fs.rmSync(archive, { force: true });
     if (target.os === "windows") {
       const content = fs.readFileSync(path.join(work, executable));
-      writeZip(archive, [{ name: executable, content }]);
+      // The executable already varies by build. Use native compression
+      // for this large binary, keeping books and skill zips reproducible.
+      writeZip(archive, [{ name: executable, content }], {}, undefined, (bytes) => deflateRawSync(bytes, { level: 1 }));
       verifyZip(archive, executable, content);
     } else {
-      run("tar", ["-czf", archive, executable], work, spawn);
+      // Use the same compression level on every host, without depending
+      // on GNU tar flags or the deprecated GZIP environment variable.
+      const tar = path.join(work, "story.tar");
+      run("tar", ["-cf", tar, executable], work, spawn);
+      fs.writeFileSync(archive, gzipSync(fs.readFileSync(tar), { level: 3 }));
     }
     return { file: path.basename(archive), sha256: sha256File(archive) };
   } finally {
@@ -261,23 +267,48 @@ export function buildTarget(target, version, out, { smoke = false, spawn = spawn
   }
 }
 
-export function main(argv, { spawn = spawnSync, log = console.log } = {}) {
+// Each worker owns its temporary folder and archive. Only the parent
+// writes the combined checksums, after all targets succeed.
+function buildInWorker(target, version, out, smoke) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { storyBinary: true, name: target.name, version, out, smoke } });
+    worker.on("message", resolve);
+    worker.on("error", reject);
+    worker.on("exit", (code) => reject(new Error(`${target.name} worker exited without an archive (exit ${code})`)));
+  });
+}
+
+export async function main(argv, { spawn = spawnSync, log = console.log } = {}) {
   const options = parseArgs(argv);
   const version = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version;
   fs.mkdirSync(options.out, { recursive: true });
-  const entries = options.targets.map((target) => {
-    const entry = buildTarget(target, version, options.out, { smoke: options.smoke, spawn, log });
-    log(`Built ${entry.file}`);
-    return entry;
-  });
+  const targets = [...new Set(options.targets)];
+  const entries = [];
+  const parallel = Math.min(targets.length, os.availableParallelism?.() ?? os.cpus().length, 4);
+  const build = async () => {
+    while (targets.length) {
+      const target = targets.shift();
+      const entry = parallel > 1 && spawn === spawnSync
+        ? await buildInWorker(target, version, options.out, options.smoke)
+        : buildTarget(target, version, options.out, { smoke: options.smoke, spawn, log });
+      log(`Built ${entry.file}`);
+      entries.push(entry);
+    }
+  };
+  const results = await Promise.allSettled(Array.from({ length: Math.max(1, parallel) }, build));
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
   const checksums = path.join(options.out, checksumsName(version));
   fs.writeFileSync(checksums, checksumsText(entries));
   log(`Wrote ${checksums}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (parentPort && workerData?.storyBinary) {
+  const { name, version, out, smoke } = workerData;
+  parentPort.postMessage(buildTarget(TARGETS.find((target) => target.name === name), version, out, { smoke }));
+} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    main(process.argv.slice(2));
+    await main(process.argv.slice(2));
   } catch (error) {
     console.error(`build-binaries: ${error.message}`);
     process.exit(1);

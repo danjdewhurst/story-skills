@@ -187,7 +187,7 @@ describe("build-binaries entry point", () => {
     };
   }
 
-  test("builds, smoke-tests, archives, and writes checksums", () => {
+  test("builds, smoke-tests, archives, and writes checksums", async () => {
     const out = path.join(makeTempDir("story-binaries-"), "dist");
     const calls = [];
     const io = capture();
@@ -195,7 +195,7 @@ describe("build-binaries entry point", () => {
     // and the other as a tarball on any machine.
     const host = hostTarget();
     const other = TARGETS.find((target) => target.name === (host.os === "windows" ? "linux-x64" : "windows-x64"));
-    buildBinaries(["--host", "--smoke", "--target", other.name, "--out", out], { spawn: fakeSpawn(calls), log: io.log });
+    await buildBinaries(["--host", "--smoke", "--target", other.name, "--out", out], { spawn: fakeSpawn(calls), log: io.log });
     const files = fs.readdirSync(out).sort();
     expect(files).toEqual([archiveName(VERSION, host), archiveName(VERSION, other), checksumsName(VERSION)].sort());
     expect(calls.filter((call) => call.startsWith("bun build"))).toHaveLength(2);
@@ -206,14 +206,14 @@ describe("build-binaries entry point", () => {
     expect(checksums.trim().split("\n")).toHaveLength(2);
   });
 
-  test("a failed compile stops the build", () => {
+  test("a failed compile stops the build", async () => {
     const out = makeTempDir("story-binaries-");
     const failing = () => ({ status: 1, stdout: "", stderr: "compile error" });
-    expect(() => buildBinaries(["--target", "linux-x64", "--out", out], { spawn: failing, log: () => {} })).toThrow(
+    await expect(buildBinaries(["--target", "linux-x64", "--out", out], { spawn: failing, log: () => {} })).rejects.toThrow(
       "failed: compile error"
     );
     const missing = () => ({ error: new Error("spawnSync bun ENOENT"), status: null });
-    expect(() => buildBinaries(["--target", "linux-x64", "--out", out], { spawn: missing, log: () => {} })).toThrow(
+    await expect(buildBinaries(["--target", "linux-x64", "--out", out], { spawn: missing, log: () => {} })).rejects.toThrow(
       "failed: spawnSync bun ENOENT"
     );
   });
