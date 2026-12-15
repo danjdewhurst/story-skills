@@ -19,9 +19,9 @@
 // an example project. On Linux, --smoke also runs the musl target of the
 // machine's architecture when it is among the targets, in an Alpine container
 // (Docker); with neither --target nor --host, it is. Archives land in
-// dist/binaries/ unless --out says otherwise. Needs bun and tar; the
-// Windows zip is written with the CLI's own zip writer, then read back with
-// node:zlib to check it.
+// dist/binaries/ unless --out says otherwise. Needs bun and tar. Each
+// tarball and the Windows zip must unpack to the original executable
+// before the builder replaces any archives or their checksums.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -246,7 +246,6 @@ export function buildTarget(target, version, out, { smoke = false, spawn = spawn
       log(`Smoke-tested ${target.name} in ${ALPINE_IMAGE}: --version ${version}, validate and --help passed`);
     }
     const archive = path.join(out, archiveName(version, target));
-    fs.rmSync(archive, { force: true });
     if (target.os === "windows") {
       const content = fs.readFileSync(path.join(work, executable));
       // The executable already varies by build. Use native compression
@@ -258,7 +257,13 @@ export function buildTarget(target, version, out, { smoke = false, spawn = spawn
       // on GNU tar flags or the deprecated GZIP environment variable.
       const tar = path.join(work, "story.tar");
       run("tar", ["-cf", tar, executable], work, spawn);
-      fs.writeFileSync(archive, gzipSync(fs.readFileSync(tar), { level: 3 }));
+      fs.writeFileSync(archive, gzipSync(fs.readFileSync(tar), { level: 3 }), { flag: "wx" });
+      const unpacked = path.join(work, "unpacked");
+      fs.mkdirSync(unpacked);
+      run("tar", ["-xzf", archive, executable], unpacked, spawn);
+      if (sha256File(path.join(unpacked, executable)) !== sha256File(path.join(work, executable))) {
+        throw new Error(`${archive} does not unpack to ${executable}`);
+      }
     }
     return { file: path.basename(archive), sha256: sha256File(archive) };
   } finally {
@@ -283,24 +288,43 @@ export async function main(argv, { spawn = spawnSync, log = console.log } = {}) 
   const version = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version;
   fs.mkdirSync(options.out, { recursive: true });
   const targets = [...new Set(options.targets)];
-  const entries = [];
   const parallel = Math.min(targets.length, os.availableParallelism?.() ?? os.cpus().length, 4);
+  // Keep the previous release intact if any compile or verification fails.
+  // A private directory on the destination filesystem also lets us rename
+  // each verified file into place without following a destination symlink.
+  const stage = fs.mkdtempSync(path.join(options.out, ".story-build-"));
+  const entries = [];
   const build = async () => {
-    while (targets.length) {
-      const target = targets.shift();
-      const entry = parallel > 1 && spawn === spawnSync
-        ? await buildInWorker(target, version, options.out, options.smoke)
-        : buildTarget(target, version, options.out, { smoke: options.smoke, spawn, log });
-      log(`Built ${entry.file}`);
-      entries.push(entry);
+    try {
+      while (targets.length) {
+        const target = targets.shift();
+        const entry = parallel > 1 && spawn === spawnSync
+          ? await buildInWorker(target, version, stage, options.smoke)
+          : buildTarget(target, version, stage, { smoke: options.smoke, spawn, log });
+        log(`Built ${entry.file}`);
+        entries.push(entry);
+      }
+    } catch (error) {
+      targets.length = 0;
+      throw error;
     }
   };
-  const results = await Promise.allSettled(Array.from({ length: Math.max(1, parallel) }, build));
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure) throw failure.reason;
-  const checksums = path.join(options.out, checksumsName(version));
-  fs.writeFileSync(checksums, checksumsText(entries));
-  log(`Wrote ${checksums}`);
+  try {
+    // Let workers already in flight finish before removing their directory.
+    const results = await Promise.allSettled(Array.from({ length: Math.max(1, parallel) }, build));
+    const failure = results.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
+    const manifest = checksumsName(version);
+    const checksums = path.join(options.out, manifest);
+    fs.writeFileSync(path.join(stage, manifest), checksumsText(entries), { flag: "wx" });
+    // If publication is interrupted, never leave old checksums for new files.
+    fs.rmSync(checksums, { force: true });
+    for (const { file } of entries) fs.renameSync(path.join(stage, file), path.join(options.out, file));
+    fs.renameSync(path.join(stage, manifest), checksums);
+    log(`Wrote ${checksums}`);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 }
 
 if (parentPort && workerData?.storyBinary) {
