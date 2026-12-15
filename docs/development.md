@@ -848,7 +848,13 @@ The same tag push builds standalone `story` executables with `bun build --compil
 node scripts/homebrew-formula.js 0.18.0 story-skills_0.18.0_checksums.txt > ../homebrew-tap/story-skills.rb
 ```
 
-The builder extracts each tarball into a fresh directory and compares the SHA-256 of its executable with the original. It stages all archives in a private directory until every target passes. A failed compile or archive check leaves the previous archives and checksums intact. Only one build can publish to an output directory at a time. If a rename fails, the builder restores the previous files. If recovery fails or the process stops during publication, inspect the backups in `.story-publish.lock` before you remove that directory and retry.
+The builder extracts each tarball into a fresh directory and compares the SHA-256 of its executable with the original. It stages all archives in a private directory until every target passes. A failed compile or archive check leaves the previous archives and checksums intact. Only one build can publish to an output directory at a time. If a rename fails, the builder attempts to restore the previous files.
+
+**Recovery after an interrupted build or failed rollback.** The `.story-publish.lock` directory can hold the only copies of the previous archives and checksums.
+
+1. Confirm that no build still uses this output directory. Copy the entire directory, including the hidden lock directory, to a separate location.
+2. If the output already contains a complete set of archives that match its checksum file, keep that set. Otherwise, move partial replacements aside and restore the previous archives from `.story-publish.lock`. Restore the previous checksum file last.
+3. Verify each archive against the restored checksums before you remove the lock directory and retry. If you cannot verify a complete set, keep the lock and backups intact and build into a fresh directory with `--out`.
 
 The Windows executable is zipped with the CLI's own zip writer, and `verifyZip` reads the archive back before anything is published: its one entry must inflate with `node:zlib` to exactly the executable, under its name and CRC. The binaries run the same source as `bin/story.js`, with `VERSION` inlined, so `check:metadata` needs to know nothing about them. To build locally, `bun run build:binaries -- --host --smoke` builds and tests this machine's binary into `dist/binaries/`. On Linux, `--host` is the glibc build; add `--target linux-<arch>-musl` to build and test the musl one too, which needs Docker. With no flags it cross-compiles up to four targets at once until it has built every target (with `--smoke` on Linux, that needs Docker too), which is useful for checking the build but not for testing the macOS binaries.
 
