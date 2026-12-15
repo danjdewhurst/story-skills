@@ -46,4 +46,4 @@ Record only what the samples or approved context establish. Quote the exact form
 
 ## Extracting a voice from sample prose
 
-Read at least 1,000 words. Flag smaller samples as provisional. Cite evidence for emotional distance, sentence and paragraph patterns, vocabulary, contractions, profanity, era, forms of address, politeness, metaphor domains and absences. Check sentence lengths and spread with `story prose .`. Separate decisions from proposals. Show Voice for approval before further drafts.
+Read at least 1,000 words. Flag smaller samples as provisional. Cite evidence for emotional distance, sentence and paragraph patterns, vocabulary, contractions, profanity, era, forms of address, politeness, metaphor domains and absences. For sentence lengths and spread, feed the supplied sample to `story prose -` via private file redirection as for proposals. Without CLI check it manually. Separate decisions from proposals. Show Voice for approval before further drafts.

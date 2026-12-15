@@ -9,7 +9,7 @@ Read `story.md` (language default en), sheet and 2–3 chapters or sample. Witho
 
 Create or restore per `references/style-sheet-guide.md`. Agree conventions and canon changes. Non-English uses unspecified dialect and `../line-editing/references/language-conventions.md`. Use approved `samples` only, never all current chapters. Link character speech profiles.
 
-Run `story prose .` and `story voices .`. For proposals feed `story prose -` and `story voices -` from a private temporary file outside the project. Never interpolate prose into commands. Delete the file afterward. For diagnostic results consult `references/prose-checks.md`. Prose is advisory unless elevated, files fail or the command line is wrong, such as `--baseline` with no `samples` (exit 2).
+For project chapters run `story prose .` and `story voices .`. For pasted samples or proposals feed `story prose -` and `story voices -` from a private temporary file outside the project. Never interpolate prose into commands. Delete the file afterward. For diagnostic results consult `references/prose-checks.md`. Prose is advisory unless elevated, files fail or the command line is wrong, such as `--baseline` with no `samples` (exit 2).
 
 Fix avoided spellings. Preserve intentional drift. Check `voice-words`, `voice-avoid`, attribution and skipped rules manually. Pronoun tags can hide speech from counts. Check manually per `../line-editing/references/language-conventions.md`. Test tag swaps. Never rewrite to hit metrics. Refer rewrites to line-editing, name clashes to character-management for previews and approval. Summarize exceptions and updates.
 

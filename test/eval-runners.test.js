@@ -301,6 +301,30 @@ describe("the reference files a skill loads", () => {
     expect(research).toContain("A refusal to review does not prevent agreed use");
   });
 
+  test("focused guides include interview plans and travel estimates without unrelated sections", () => {
+    const note = promptMain(["research/note"]);
+    expect(note).toContain("## Preparing an interview");
+    expect(note).toContain("8 to 12 open questions");
+    expect(note).not.toContain("## Planning a site visit");
+    const route = promptMain(["worldbuilding/route-change"]);
+    expect(route).toContain("## Travel speeds by mode");
+    expect(route).toContain("hours = distance in km / km/h");
+    expect(route).not.toContain("## Prices and wages");
+    expect(route).not.toContain("## System maintenance");
+  });
+
+  test("passage prompts distinguish project passes, supplied samples and requested flashbacks", () => {
+    const passage = promptMain(["line-editing/passage"]);
+    const [standalone, project] = passage.split("## Project edits only");
+    expect(standalone).toContain("For punctuation gaps only");
+    expect(standalone).toContain("without project commands or writes");
+    expect(standalone).not.toContain("story passes");
+    expect(project).toContain("story passes . --done");
+    expect(project).toContain("After project edits");
+    expect(promptMain(["voice-style/style-sheet"])).toContain("feed the supplied sample to `story prose -`");
+    expect(promptMain(["chapter-writing/passage"])).toContain("Dramatize a past summary only on request");
+  });
+
   test.skipIf(!SYMLINKS_SUPPORTED || !NODE_ON_PATH)("the prompt command also runs through a symlink", () => {
     const script = path.join(makeTempDir("story-prompt-"), "prompt.js");
     fs.symlinkSync(path.join(repoRoot, "scripts", "skill-prompt.js"), script);
