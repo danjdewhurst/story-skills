@@ -158,6 +158,7 @@ export function wholeWords(body, phrase) {
 // supplementary characters. Variable-length phrases still use wholeWords
 // so the engine can backtrack to another ending.
 const NAME_START = new RegExp(`(?<!${SPACED_LETTER})`, "uy");
+const NEXT_NAME_START = new RegExp(NAME_START.source, "gu");
 const NAME_END = new RegExp(`(?!${SPACED_LETTER})`, "uy");
 const NO_MARK = /(?!\p{M})/uy;
 
@@ -193,7 +194,12 @@ export function wordMatcher(text, cased = null) {
     while ((match = pattern.exec(searched)) !== null) {
       const end = match.index + match[0].length;
       if (name && !nameEdges(searched, name, match.index, end)) {
-        pattern.lastIndex = nextCharacter(searched, match.index);
+        // The next whole match can overlap this one. Skip starts inside
+        // a spaced word so a long repeated alias is not retried at each
+        // letter of an even longer run.
+        const next = nextCharacter(searched, match.index);
+        NEXT_NAME_START.lastIndex = next;
+        pattern.lastIndex = UNSPACED_START.test(name) ? next : NEXT_NAME_START.exec(searched)?.index ?? searched.length;
         continue;
       }
       const span = view.original(match.index, end);

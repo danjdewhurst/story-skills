@@ -933,6 +933,7 @@ export function footnoteUses(markdownBody) {
   if (!body.includes("[^")) return { definitions: [], markers: [] };
   const masked = maskMarkup(body);
   const start = proseStart(body, masked);
+  if (start && !body.includes("[^", start)) return { definitions: [], markers: [] };
   const first = masked.slice(0, start).split("\n").length - 1;
   const prose = body.slice(start);
   const maskedProse = masked.slice(start);
