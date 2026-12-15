@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { readFileBytes } from "../src/files.js";
 import { crc32 } from "../src/packaging.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
 import { makeTempDir, readArchiveEntries, writeMarkdown } from "./helpers.js";
@@ -21,34 +22,93 @@ const EXAMPLES = fs.readdirSync(examplesRoot).filter((name) => fs.existsSync(pat
 const TEST_TIMEOUT = 60000;
 const SPAWN_TIMEOUT = 50000;
 let supportsSource;
-let checker;
-let statuses;
+// One line per book, in order. Discard the whole session on a broken
+// pipe, unexpected exit, malformed response or timeout. Never send a
+// later book to a process whose last result is unknown.
+function checkerSession(start) {
+  let active;
+  function open() {
+    const child = start();
+    const session = { child, lines: createInterface({ input: child.stdout })[Symbol.asyncIterator]() };
+    const fail = (error) => {
+      if (active === session) active = undefined;
+      session.error = error;
+      child.kill("SIGKILL");
+    };
+    child.on("error", fail);
+    child.stdin.on("error", fail);
+    child.stdout.on("error", fail);
+    session.closed = new Promise((resolve) => child.once("close", () => {
+      if (active === session) active = undefined;
+      resolve();
+    }));
+    return session;
+  }
+  async function check(file, timeout = SPAWN_TIMEOUT) {
+    const session = active ??= open();
+    const { child, lines } = session;
+    const timer = setTimeout(() => {
+      session.error = new Error(`EPUBCheck timed out for ${file}`);
+      child.kill("SIGKILL");
+    }, timeout);
+    try {
+      child.stdin.write(Buffer.from(file).toString("base64") + "\n");
+      const { value } = await lines.next();
+      if (session.error) throw session.error;
+      if (!/^-?\d+$/.test(value)) throw new Error(`EPUBCheck did not return a status for ${file}`);
+      return Number(value);
+    } catch (error) {
+      if (active === session) active = undefined;
+      child.kill("SIGKILL");
+      await session.closed;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async function close() {
+    if (!active) return;
+    const { child, closed } = active;
+    child.stdin.end();
+    const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
+    await closed;
+    clearTimeout(timer);
+  }
+  return { check, close };
+}
 
-afterAll(() => { checker?.stdin.end(); });
+const checker = checkerSession(() => spawn("java", ["-cp", jar, path.join(import.meta.dir, "fixtures", "CheckBooks.java")], { stdio: ["pipe", "pipe", "inherit"] }));
+afterAll(checker.close);
+
+test("a timeout discards the checker and the next book gets its own result", async () => {
+  let starts = 0;
+  const session = checkerSession(() => spawn(process.execPath, ["-e", ++starts === 1
+    ? "setInterval(() => {}, 1000)"
+    : "process.stdin.once('data', () => console.log(0))"]));
+  try {
+    await expect(session.check("slow.epub", 50)).rejects.toThrow("timed out");
+    expect(await session.check("valid.epub")).toBe(0);
+    expect(starts).toBe(2);
+  } finally {
+    await session.close();
+  }
+}, 10000);
 
 async function checkFile(file) {
   if (supportsSource === undefined) {
     const modules = spawnSync("java", ["--list-modules"], { encoding: "utf8", timeout: SPAWN_TIMEOUT });
     supportsSource = Number(modules.stdout?.match(/^jdk\.compiler@(\d+)/m)?.[1]) >= 11;
   }
-  if (!supportsSource) {
-    const result = spawnSync("java", ["-jar", jar, file, "--json", file + ".json", "--quiet", "--failonwarnings"], { timeout: SPAWN_TIMEOUT, stdio: "inherit" });
+  if (!supportsSource || jar.includes(path.delimiter)) {
+    // Even -jar splits a directory containing the classpath separator on
+    // some JVMs. Resolve the jar relative to its own directory instead.
+    const result = spawnSync("java", ["-jar", path.basename(jar), file, "--json", file + ".json", "--quiet", "--failonwarnings"], {
+      cwd: path.dirname(jar), timeout: SPAWN_TIMEOUT, stdio: "inherit"
+    });
     if (result.error) throw result.error;
     return result.status;
   }
-  if (!checker) {
-    checker = spawn("java", ["-cp", jar, path.join(import.meta.dir, "fixtures", "CheckBooks.java")], { stdio: ["pipe", "pipe", "inherit"] });
-    statuses = createInterface({ input: checker.stdout })[Symbol.asyncIterator]();
-  }
-  const timer = setTimeout(() => checker.kill(), SPAWN_TIMEOUT);
-  try {
-    checker.stdin.write(Buffer.from(file).toString("base64") + "\n");
-    const { value } = await statuses.next();
-    if (!/^-?\d+$/.test(value)) throw new Error(`EPUBCheck did not return a status for ${file}`);
-    return Number(value);
-  } finally {
-    clearTimeout(timer);
-  }
+  return checker.check(file);
 }
 
 // EPUBCheck's messages for `file` at warning level or above, one line each
@@ -57,7 +117,7 @@ async function checkFile(file) {
 // warning fails the test even if the severity names change.
 async function epubcheck(file) {
   const status = await checkFile(file);
-  const report = JSON.parse(fs.readFileSync(file + ".json", "utf8"));
+  const report = JSON.parse(readFileBytes(file + ".json", 64 * 1024 * 1024).toString("utf8"));
   const problems = report.messages
     .filter((message) => ["FATAL", "ERROR", "WARNING"].includes(message.severity))
     .flatMap((message) => (message.locations.length > 0 ? message.locations : [{ path: "", line: -1 }]).map((location) => `${message.severity} ${message.ID} ${location.path}:${location.line}: ${message.message}`));
