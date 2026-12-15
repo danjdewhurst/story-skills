@@ -283,6 +283,45 @@ function buildInWorker(target, version, out, smoke) {
   });
 }
 
+// Two builders can compile into separate stages at once. Only one may
+// replace archives in a given output directory. The lock directory also
+// holds the previous files until the new manifest is in place.
+function publishArchives(stage, out, entries, manifest) {
+  const lock = path.join(out, ".story-publish.lock");
+  fs.mkdirSync(lock, { mode: 0o700 });
+  const moves = [];
+  const move = (from, to) => {
+    fs.renameSync(from, to);
+    moves.push([from, to]);
+  };
+  const save = (file) => {
+    const target = path.join(out, file);
+    const previous = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (!previous) return;
+    if (!previous.isFile() && !previous.isSymbolicLink()) throw new Error(`Refusing to replace ${target}`);
+    move(target, path.join(lock, file));
+  };
+  try {
+    save(manifest);
+    for (const { file } of entries) {
+      save(file);
+      move(path.join(stage, file), path.join(out, file));
+    }
+    move(path.join(stage, manifest), path.join(out, manifest));
+  } catch (error) {
+    // Restore the manifest last. If rollback itself fails, leave the lock
+    // and backups in place so the next build cannot overwrite them.
+    try {
+      for (const [from, to] of moves.reverse()) fs.renameSync(to, from);
+    } catch (rollback) {
+      throw new AggregateError([error, rollback], `Publication and rollback failed. Check backups in ${lock}: ${rollback.message}`);
+    }
+    fs.rmdirSync(lock);
+    throw error;
+  }
+  fs.rmSync(lock, { recursive: true, maxRetries: 5, retryDelay: 200 });
+}
+
 export async function main(argv, { spawn = spawnSync, log = console.log } = {}) {
   const options = parseArgs(argv);
   const version = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version;
@@ -317,10 +356,7 @@ export async function main(argv, { spawn = spawnSync, log = console.log } = {}) 
     const manifest = checksumsName(version);
     const checksums = path.join(options.out, manifest);
     fs.writeFileSync(path.join(stage, manifest), checksumsText(entries), { flag: "wx" });
-    // If publication is interrupted, never leave old checksums for new files.
-    fs.rmSync(checksums, { force: true });
-    for (const { file } of entries) fs.renameSync(path.join(stage, file), path.join(options.out, file));
-    fs.renameSync(path.join(stage, manifest), checksums);
+    publishArchives(stage, options.out, entries, manifest);
     log(`Wrote ${checksums}`);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

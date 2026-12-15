@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { ALPINE_IMAGE, ALPINE_SMOKE_SCRIPT, COMPILE_SAFETY_FLAGS, TARGETS, alpineSpawn, archiveName, buildTarget, checksumsName, checksumsText, executableName, hostTarget, parseArgs, sha256File, smokeRunner, smokeTest, verifyZip } from "../scripts/build-binaries.js";
+import { ALPINE_IMAGE, ALPINE_SMOKE_SCRIPT, COMPILE_SAFETY_FLAGS, TARGETS, alpineSpawn, archiveName, buildTarget, checksumsName, checksumsText, executableName, hostTarget, main as buildBinaries, parseArgs, sha256File, smokeRunner, smokeTest, verifyZip } from "../scripts/build-binaries.js";
 import { formula, parseChecksums } from "../scripts/homebrew-formula.js";
 import { writeZip } from "../src/packaging.js";
 import { VERSION } from "../src/version.js";
@@ -32,8 +32,56 @@ describe("standalone binaries (#296)", () => {
     expect(() => buildTarget(TARGETS[0], VERSION, makeTempDir(), { spawn })).toThrow("does not unpack to story");
   });
 
+  test("a failed manifest rename rolls back replaced and newly created archives", async () => {
+    const out = makeTempDir();
+    const [first, second] = TARGETS;
+    const archive = archiveName(VERSION, first);
+    const manifest = checksumsName(VERSION);
+    fs.writeFileSync(path.join(out, archive), "previous archive");
+    fs.writeFileSync(path.join(out, manifest), "previous manifest");
+    const rename = fs.renameSync;
+    const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === path.join(out, manifest) && path.basename(path.dirname(from)).startsWith(".story-build-")) {
+        throw new Error("manifest rename failed");
+      }
+      rename(from, to);
+    });
+    try {
+      await expect(buildBinaries(["--target", first.name, "--target", second.name, "--out", out], {
+        spawn: (...args) => { fakeArchive(...args); return { status: 0 }; }, log: () => {}
+      })).rejects.toThrow("manifest rename failed");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readdirSync(out).sort()).toEqual([archive, manifest].sort());
+    expect(fs.readFileSync(path.join(out, archive), "utf8")).toBe("previous archive");
+    expect(fs.readFileSync(path.join(out, manifest), "utf8")).toBe("previous manifest");
+  });
+
+  test("an interrupted rollback retains the backups and excludes a retry", async () => {
+    const out = makeTempDir();
+    const manifest = checksumsName(VERSION);
+    const lock = path.join(out, ".story-publish.lock");
+    fs.writeFileSync(path.join(out, manifest), "previous manifest");
+    const run = () => buildBinaries(["--target", TARGETS[0].name, "--out", out], {
+      spawn: (...args) => { fakeArchive(...args); return { status: 0 }; }, log: () => {}
+    });
+    const rename = fs.renameSync;
+    const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (path.dirname(to) === out) throw new Error("destination busy");
+      rename(from, to);
+    });
+    try {
+      await expect(run()).rejects.toThrow("Publication and rollback failed");
+    } finally {
+      spy.mockRestore();
+    }
+    await expect(run()).rejects.toThrow(".story-publish.lock");
+    expect(fs.readFileSync(path.join(lock, manifest), "utf8")).toBe("previous manifest");
+  });
+
   // Exercise the real worker entry point and tar with a tiny local compiler.
-  test.skipIf(!NODE_ON_PATH || process.platform === "win32")("a failed parallel rebuild preserves the last verified archives and checksums", () => {
+  test.skipIf(!NODE_ON_PATH || process.platform === "win32")("parallel workers preserve verified files on failure and exclude a competing publisher", async () => {
     const bin = makeTempDir();
     const out = makeTempDir();
     fs.writeFileSync(path.join(bin, "bun"), `#!/bin/sh
@@ -60,6 +108,28 @@ done
     expect(fs.readdirSync(out).sort()).toEqual([...files, manifest].sort());
     expect(fs.readFileSync(path.join(out, manifest), "utf8")).toBe(sums);
     expect(checksumsText(files.map((file) => ({ file, sha256: sha256File(path.join(out, file)) })))).toBe(sums);
+
+    // Pause publication between renames while another process tries to
+    // publish a different set of binaries into the same folder.
+    let competing;
+    const rename = fs.renameSync;
+    const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      if (to === path.join(out, files[0])) competing = run("competing");
+    });
+    try {
+      await buildBinaries(["--out", out, ...targets.flatMap((name) => ["--target", name])], {
+        spawn: (...args) => { fakeArchive(...args); return { status: 0 }; }, log: () => {}
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(competing.status).toBe(1);
+    expect(competing.stderr).toContain(".story-publish.lock");
+    expect(fs.readdirSync(out).sort()).toEqual([...files, manifest].sort());
+    expect(fs.readFileSync(path.join(out, manifest), "utf8")).toBe(
+      checksumsText(files.map((file) => ({ file, sha256: sha256File(path.join(out, file)) })))
+    );
   }, 30000);
 
   test("every release target has an archive name the formula and release share", () => {
