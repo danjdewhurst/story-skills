@@ -134,8 +134,12 @@ export default withMermaid(defineConfig({
   // The pages live outside this folder, so the modules a compiled page
   // imports resolve from this folder's node_modules.
   vite: {
+    build: { reportCompressedSize: false },
     resolve: {
       alias: {
+        // Mermaid ships a self-contained ESM build with lazy diagram
+        // chunks. Avoid transforming its entire dependency tree twice.
+        mermaid: path.join(siteRoot, "node_modules/mermaid/dist/mermaid.esm.min.mjs"),
         vue: path.join(siteRoot, "node_modules/vue")
       }
     }
