@@ -304,6 +304,7 @@ describe("the reference files a skill loads", () => {
   test("focused guides include interview plans, site visits and travel estimates without unrelated sections", () => {
     const note = promptMain(["research/note"]);
     expect(note).toContain("## Preparing an interview");
+    expect(note).toContain("research note’s `## Question`");
     expect(note).toContain("8 to 12 open questions");
     expect(note).toContain("## Planning a site visit");
     expect(note).toContain("## Recording a site visit");

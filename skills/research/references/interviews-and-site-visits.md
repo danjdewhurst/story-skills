@@ -12,7 +12,7 @@ story add research 'Night shift on a cardiac ward' --method interview \
 
 ## Preparing an interview
 
-Start with the chapter’s `## Question`. Under `## Interview Plan` draft 8 to 12 open questions, broad to specific (“Walk me through a typical shift” to “What happens in the first five minutes?”). Ask about routines, senses, jargon and misconceptions. Avoid leading questions. Adapt the plot to the answers.
+Use the research note’s `## Question`. Under `## Interview Plan` draft 8 to 12 open questions, broad to specific (“Walk me through a typical shift” to “What happens in the first five minutes?”). Ask about routines, senses, jargon and misconceptions. Avoid leading questions. Adapt the plot to the answers.
 
 The author conducts the interview. Never contact anyone without explicit instructions. Exclude confidential patient, client and case details. Beforehand agree on notes or recording, storage, attribution (name, role or anonymous) and whether the interviewee wants passage review. Record terms under `## Consent`.
 
