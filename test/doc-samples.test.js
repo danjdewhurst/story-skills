@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { gitEnv, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
@@ -196,6 +197,23 @@ function commandLine(line, cwd, home) {
   return [storyBin, ...args];
 }
 
+// Compile the current source once. Each replay still starts a fresh Bun
+// process with its own cwd, environment and streams, but does not have to
+// parse the entire CLI again.
+let bundleDir;
+afterAll(() => {
+  if (bundleDir) fs.rmSync(bundleDir, { recursive: true, force: true });
+});
+
+function replayBin() {
+  if (!bundleDir) {
+    bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
+    const result = spawnSync(process.execPath, ["build", storyBin, "--target=bun", "--bytecode", "--outdir", bundleDir], { cwd: repoRoot, encoding: "utf8" });
+    if (result.status !== 0) throw result.error ?? new Error(result.stderr);
+  }
+  return path.join(bundleDir, "story.js");
+}
+
 // Replay every published command with its real working directory, stdin
 // at EOF and isolated git config. One file keeps both streams in order.
 function run(argv, cwd, home) {
@@ -203,7 +221,8 @@ function run(argv, cwd, home) {
   const fd = fs.openSync(capture, "w");
   let status;
   try {
-    status = spawnSync(process.execPath, argv, { cwd, stdio: ["ignore", fd, fd], env: gitEnv() }).status;
+    const args = argv[0] === storyBin ? [replayBin(), ...argv.slice(1)] : argv;
+    status = spawnSync(process.execPath, args, { cwd, stdio: ["ignore", fd, fd], env: gitEnv() }).status;
   } finally {
     fs.closeSync(fd);
   }

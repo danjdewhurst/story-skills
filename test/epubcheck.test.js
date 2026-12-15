@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { afterAll, describe, expect, test } from "bun:test";
+import { spawn, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -15,30 +16,52 @@ const jar = process.env.EPUBCHECK_JAR;
 const examplesRoot = path.join(import.meta.dir, "..", "examples");
 const EXAMPLES = fs.readdirSync(examplesRoot).filter((name) => fs.existsSync(path.join(examplesRoot, name, "story.md"))).sort();
 
-// Each test starts a JVM, which takes a few seconds, so the tests get the
-// same 60 seconds as `bun run test` however the file is run. A synchronous
-// spawn cannot be cut off by a test timeout, so the spawn has its own.
+// A JDK can run the small source launcher directly. Keep the standalone
+// command for machines that only have a Java runtime.
 const TEST_TIMEOUT = 60000;
 const SPAWN_TIMEOUT = 50000;
+let supportsSource;
+let checker;
+let statuses;
+
+afterAll(() => { checker?.stdin.end(); });
+
+async function checkFile(file) {
+  if (supportsSource === undefined) {
+    const modules = spawnSync("java", ["--list-modules"], { encoding: "utf8", timeout: SPAWN_TIMEOUT });
+    supportsSource = Number(modules.stdout?.match(/^jdk\.compiler@(\d+)/m)?.[1]) >= 11;
+  }
+  if (!supportsSource) {
+    const result = spawnSync("java", ["-jar", jar, file, "--json", file + ".json", "--quiet", "--failonwarnings"], { timeout: SPAWN_TIMEOUT, stdio: "inherit" });
+    if (result.error) throw result.error;
+    return result.status;
+  }
+  if (!checker) {
+    checker = spawn("java", ["-cp", jar, path.join(import.meta.dir, "fixtures", "CheckBooks.java")], { stdio: ["pipe", "pipe", "inherit"] });
+    statuses = createInterface({ input: checker.stdout })[Symbol.asyncIterator]();
+  }
+  const timer = setTimeout(() => checker.kill(), SPAWN_TIMEOUT);
+  try {
+    checker.stdin.write(Buffer.from(file).toString("base64") + "\n");
+    const { value } = await statuses.next();
+    if (!/^-?\d+$/.test(value)) throw new Error(`EPUBCheck did not return a status for ${file}`);
+    return Number(value);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // EPUBCheck's messages for `file` at warning level or above, one line each
 // as `<severity> <ID> <path>:<line>: <message>`, so a failure names what to
 // fix. --failonwarnings makes the exit status fail on a warning too, so a
 // warning fails the test even if the severity names change.
-function epubcheck(file) {
-  const run = spawnSync("java", ["-jar", jar, file, "--json", "-", "--quiet", "--failonwarnings"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: SPAWN_TIMEOUT });
-  if (run.error) {
-    throw run.error;
-  }
-  const start = run.stdout.indexOf("{");
-  if (start === -1) {
-    throw new Error(`EPUBCheck wrote no report (exit ${run.status}): ${run.stderr}`);
-  }
-  const report = JSON.parse(run.stdout.slice(start));
+async function epubcheck(file) {
+  const status = await checkFile(file);
+  const report = JSON.parse(fs.readFileSync(file + ".json", "utf8"));
   const problems = report.messages
     .filter((message) => ["FATAL", "ERROR", "WARNING"].includes(message.severity))
     .flatMap((message) => (message.locations.length > 0 ? message.locations : [{ path: "", line: -1 }]).map((location) => `${message.severity} ${message.ID} ${location.path}:${location.line}: ${message.message}`));
-  return { status: run.status, problems };
+  return { status, problems };
 }
 
 // A real PNG of `width` by `height` pixels.
@@ -151,13 +174,13 @@ describe.skipIf(!jar)("EPUBCheck on the EPUB builds", () => {
     expect(EXAMPLES.length).toBeGreaterThan(0);
   });
 
-  test.each(EXAMPLES)("the %s example builds a valid EPUB", (name) => {
+  test.each(EXAMPLES)("the %s example builds a valid EPUB", async (name) => {
     const out = path.join(makeTempDir(), `${name}.epub`);
     buildBook(path.join(examplesRoot, name), { format: "epub", out });
-    expect(epubcheck(out)).toEqual({ status: 0, problems: [] });
+    expect(await epubcheck(out)).toEqual({ status: 0, problems: [] });
   }, TEST_TIMEOUT);
 
-  test("a book with a cover, retail metadata, images, footnotes, verse, a prologue, and a build style builds a valid EPUB", () => {
+  test("a book with a cover, retail metadata, images, footnotes, verse, a prologue, and a build style builds a valid EPUB", async () => {
     const root = featureBook();
     // No validation errors, so the book is one a writer could upload. The
     // warnings left are upkeep (registries, word counts, scene records).
@@ -193,13 +216,13 @@ describe.skipIf(!jar)("EPUBCheck on the EPUB builds", () => {
     expect(chapters[1]).toContain('<p class="scene-break">• • •</p>');
     expect(chapters[1]).toContain('<body epub:type="bodymatter chapter" class="chapter">');
     expect(chapters[2]).toContain("<br/>and comes back with the boats.");
-    expect(epubcheck(result.outFile)).toEqual({ status: 0, problems: [] });
+    expect(await epubcheck(result.outFile)).toEqual({ status: 0, problems: [] });
   }, TEST_TIMEOUT);
 
-  test("a file that is not an EPUB fails, so the check reads EPUBCheck's verdict", () => {
+  test("a file that is not an EPUB fails, so the check reads EPUBCheck's verdict", async () => {
     const out = path.join(makeTempDir(), "broken.epub");
     fs.writeFileSync(out, "not a zip");
-    const { status, problems } = epubcheck(out);
+    const { status, problems } = await epubcheck(out);
     expect(status).not.toBe(0);
     expect(problems.length).toBeGreaterThan(0);
   }, TEST_TIMEOUT);
