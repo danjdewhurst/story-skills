@@ -207,9 +207,13 @@ afterAll(() => {
 
 function replayBin() {
   if (!bundleDir) {
-    bundleDir = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
-    const result = spawnSync(process.execPath, ["build", storyBin, "--target=bun", "--bytecode", "--outdir", bundleDir], { cwd: repoRoot, encoding: "utf8" });
-    if (result.status !== 0) throw result.error ?? new Error(result.stderr);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
+    const result = spawnSync(process.execPath, ["build", storyBin, "--target=bun", "--bytecode", "--outdir", dir], { cwd: repoRoot, encoding: "utf8" });
+    if (result.status !== 0) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw result.error ?? new Error(result.stderr);
+    }
+    bundleDir = dir;
   }
   return path.join(bundleDir, "story.js");
 }
@@ -221,8 +225,7 @@ function run(argv, cwd, home) {
   const fd = fs.openSync(capture, "w");
   let status;
   try {
-    const args = argv[0] === storyBin ? [replayBin(), ...argv.slice(1)] : argv;
-    status = spawnSync(process.execPath, args, { cwd, stdio: ["ignore", fd, fd], env: gitEnv() }).status;
+    status = spawnSync(process.execPath, argv, { cwd, stdio: ["ignore", fd, fd], env: gitEnv() }).status;
   } finally {
     fs.closeSync(fd);
   }
@@ -502,6 +505,13 @@ describe("doc sample markers", () => {
 // The samples show POSIX paths and a POSIX shell, so they run where those
 // hold.
 describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
+  test("the source and bytecode agree on success and failure", () => {
+    const { home, cwd } = scratchHome("the-last-ember");
+    for (const args of [["validate", "."], ["validate", "chapters"]]) {
+      expect(run([replayBin(), ...args], cwd, home)).toEqual(run([storyBin, ...args], cwd, home));
+    }
+  });
+
   test("a missing-project hint uses the sample directory", () => {
     const { home, cwd } = scratchHome("the-last-ember");
     const result = run([storyBin, "validate", "chapters"], cwd, home);
@@ -523,7 +533,8 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
         for (const command of step.commands) {
           const argv = commandLine(command, cwd, home);
           const before = sample.exit(index) === 0 ? null : treeSnapshot(copy);
-          const result = run(argv, cwd, home);
+          const args = argv[0] === storyBin ? [replayBin(), ...argv.slice(1)] : argv;
+          const result = run(args, cwd, home);
           output += result.output;
           expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });
           // A refused command writes nothing.
