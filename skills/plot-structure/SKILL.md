@@ -5,11 +5,11 @@ description: Plan arcs, "pacing", acts, beats, timelines, foreshadowing and outl
 
 # Plot Structure
 
-Read `story.md` (genre, themes, form), plot and cast indexes. Poetry uses verse-craft. Short fiction uses `references/short-story-form.md`. Otherwise read only the chosen model in `references/structure-models.md` (default three acts). For top-down planning add `references/snowflake.md`. Consult `references/outlining-ladder.md` to choose depth. For beat mapping use just the model and arc template.
+Read `story.md` (genre, themes, form), plot and cast indexes. Poetry uses verse-craft. Short fiction uses `references/short-story-form.md`. Otherwise read only the chosen model in `references/structure-models.md` (default three acts). For top-down planning add `references/snowflake.md`. Consult `references/outlining-ladder.md` to choose depth. For beat-based forms only, map beats with the chosen model and arc template.
 
 ## Structure and arcs
 
-For beat-based forms set `structure` in `plot/_index.md` frontmatter and fill the hand-written beat sheet. Preserve fixed chapters and events. Map beats to current chapters unless authorized to restructure.
+For beat-based forms set `structure` in `plot/_index.md` frontmatter and fill the hand-written beat sheet. Preserve fixed chapters and events. Keep each claim tied to its actor, time and scope. Never turn one character’s experience into a universal fact. Map beats to current chapters unless authorized to restructure.
 
 - Agree arc name, type (main, subplot, character, thematic), verified characters, themes and optional `mice-threads` list per `references/mice-quotient.md`.
 - Run `story add arc '{Name}' --type main --character {id} --theme '{theme}'`. Use `references/arc-template.md` with setup, escalation, climax and resolution. Link characters and themes. Maintain Theme Tracking in plot index.
@@ -32,7 +32,7 @@ Pass `--status planned` on undrafted promises/clues even with outlines. Schedule
 
 ## CLI
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually.
 
 With the CLI, after edits:
 

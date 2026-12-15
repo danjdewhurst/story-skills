@@ -5,7 +5,7 @@ description: Revise drafts, check prose against canon, run developmental, contin
 
 # Revision Continuity
 
-Verify `story.md` and `story report .`. Use book language (default en). Manually cover skipped checks. For latest changes or prose continuity reports use only `references/prose-continuity.md`, read-only by default. Skip pass setup and edit planning.
+Verify `story.md` and `story report .`. Use book language (default en). Manually cover skipped checks. For latest changes or prose continuity reports follow `references/prose-continuity.md` instead of the Revision Workflow below. Report only by default. Resume that workflow for approved edits.
 
 ## Revision Workflow
 
@@ -19,7 +19,7 @@ Verify `story.md` and `story report .`. Use book language (default en). Manually
 
 ## CLI
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually.
 
 After edits:
 

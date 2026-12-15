@@ -5,7 +5,7 @@ description: Line edit, copyedit, proofread or read aloud. Preserve voice, fix p
 
 # Line Editing
 
-For a standalone line edit use the passage, brief, sheet and line checklist. Skip project passes and writes. For project edits read chapter, `story.md` and sheet after structure (voice-style if thin). Match book language (default en), POV, tense and intentional quirks. Agree missing punctuation from the relevant row of `references/language-conventions.md`. Adapt checks manually. Quote exactly. Explain in user's language. Preserve format, length, names, terms, time, facts and endpoint. Verify against source both ways. Ask if unsure. No invention. Route canon changes to revision-continuity.
+For a standalone line edit use the passage, brief, sheet and line checklist. Skip project passes and writes. For project edits read chapter, `story.md` and sheet after structure (voice-style if thin). Match book language (default en), POV, tense and intentional quirks. Agree missing punctuation from the relevant row of `references/language-conventions.md`. Without that guide ask for house rules and a tagged example before editing. Adapt checks manually. Quote exactly. Explain in user's language. Preserve format, length, names, terms, time, facts and endpoint. Verify against source both ways. Ask if unsure. No invention. Route canon changes to revision-continuity.
 
 Run only agreed passes (light default). Confirm chapters and weight. Snapshot multi-chapter work first. Check `story passes .`. Use `--init` if absent. Start each pass with `--start line`, `--start copyedit` or `--start proof`.
 
@@ -21,7 +21,7 @@ Summarize changes and exceptions. With consent (including an approved revision p
 
 ## CLI
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually.
 
 After edits:
 

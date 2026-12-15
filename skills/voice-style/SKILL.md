@@ -15,7 +15,7 @@ Fix avoided spellings. Preserve intentional drift. Check `voice-words`, `voice-a
 
 ## CLI
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually. Apply `references/prose-checks.md` by eye.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually. Apply `references/prose-checks.md` by eye.
 
 After edits:
 

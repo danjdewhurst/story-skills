@@ -9,7 +9,7 @@ Read `story.md`. Ask countries. Read only guides for requested outputs. Use book
 
 ## Readiness
 
-Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. Otherwise check registries, links, counts and continuity manually. Fill metadata manually from `references/metadata-checklist.md`. Explain that EPUB, print and metadata builds need the CLI.
+Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually. Fill metadata manually from `references/metadata-checklist.md`. Explain that EPUB, print and metadata builds need the CLI.
 
 Before production and after changes repeat until clean:
 
