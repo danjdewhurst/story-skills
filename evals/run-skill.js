@@ -363,12 +363,12 @@ export function buildJudgePrompt(inputText, draft) {
 
 // `spawn` stands in for child_process.spawnSync, so tests can answer for the
 // model without a `claude` binary.
-export function main(argv, { spawn = spawnSync } = {}) {
+export function main(argv, { spawn = spawnSync, taskMap = path.join(here, "focused.json") } = {}) {
   const opts = parseArgs(argv);
   if (opts.focused && (!opts.withSkill || opts.skillOverridden)) {
     throw new Error("--focused requires the fixture's own skill");
   }
-  const readingLists = opts.focused ? JSON.parse(fs.readFileSync(path.join(here, "focused.json"), "utf8")) : null;
+  const readingLists = opts.focused ? JSON.parse(fs.readFileSync(taskMap, "utf8")) : null;
   const { names, unknown } = selectFixtures(opts.fixtures);
   if (unknown.length > 0) {
     console.log(`unknown fixture(s): ${unknown.join(", ")}`);
@@ -378,6 +378,18 @@ export function main(argv, { spawn = spawnSync } = {}) {
     console.log("no fixtures selected");
     return 2;
   }
+  // Validate the entire selection before spending model calls or replacing
+  // any prior results. A bad late mapping must not leave a mixed batch.
+  const batch = names.map((name) => {
+    const fixtureDir = path.join(FIXTURES_DIR, name);
+    const { checks, inputText } = loadFixture(fixtureDir);
+    // Each fixture runs under the skill it declares; an explicit --skill
+    // overrides every fixture (useful for cross-skill experiments).
+    const skillName = opts.withSkill ? (opts.skillOverridden ? opts.skill : checks.skill || opts.skill) : opts.skill;
+    const focus = readingLists ? taskReferences(readingLists[name], skillName) : undefined;
+    const { text: systemPrompt, references } = buildSystemPrompt(skillName, opts.withSkill, checks.keep, focus);
+    return { name, checks, inputText, skillName, systemPrompt, references };
+  });
   fs.mkdirSync(opts.out, { recursive: true });
 
   console.log(`model: ${opts.model}${opts.focused ? " (focused)" : opts.withSkill ? "" : " (no skill baseline)"}`);
@@ -387,14 +399,7 @@ export function main(argv, { spawn = spawnSync } = {}) {
   console.log(`temperature: default (not settable via claude -p)`);
   console.log(`seed: default (not settable via claude -p)`);
   const report = [];
-  for (const name of names) {
-    const fixtureDir = path.join(FIXTURES_DIR, name);
-    const { checks, inputText } = loadFixture(fixtureDir);
-    // Each fixture runs under the skill it declares; an explicit --skill
-    // overrides every fixture (useful for cross-skill experiments).
-    const skillName = opts.withSkill ? (opts.skillOverridden ? opts.skill : checks.skill || opts.skill) : opts.skill;
-    const focus = readingLists ? taskReferences(readingLists[name], skillName) : undefined;
-    const { text: systemPrompt, references } = buildSystemPrompt(skillName, opts.withSkill, checks.keep, focus);
+  for (const { name, checks, inputText, skillName, systemPrompt, references } of batch) {
     // Clear stale outputs first so a failed run never presents a previous
     // run's draft, claims, or judge reply as current results.
     for (const ext of [".md", ".claims.json", ".judge-raw.txt"]) {

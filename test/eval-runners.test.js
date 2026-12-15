@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { expectLinearGrowth, expectLinearTime, makeTempDir } from "./helpers.js";
@@ -45,6 +46,23 @@ function modelStub({ draft = goodDraft, judge = "[]" } = {}) {
 }
 
 describe("run-skill with a stubbed model", () => {
+  test("a late invalid task leaves the entire previous batch intact", () => {
+    const stub = modelStub();
+    const out = makeTempDir("story-preflight-");
+    const taskMap = path.join(out, "tasks.json");
+    fs.writeFileSync(taskMap, JSON.stringify({
+      "canon-keeping": "chapter-writing/passage",
+      "reader-panel": "reader-panel/missing",
+    }));
+    const previous = path.join(out, "canon-keeping.md");
+    fs.writeFileSync(previous, "old draft");
+    expect(() => runSkillMain(["--focused", "--out", out, "canon-keeping", "reader-panel"],
+      { spawn: stub.spawn, taskMap })).toThrow("Unknown task");
+    expect(stub.calls).toHaveLength(0);
+    expect(fs.readFileSync(previous, "utf8")).toBe("old draft");
+    expect(fs.readdirSync(out).sort()).toEqual(["canon-keeping.md", "tasks.json"]);
+  });
+
   test("focused runs keep the skill, brief, output rules and judge but skip unrelated guides", () => {
     const stub = modelStub();
     const out = makeTempDir("story-focus-");
@@ -259,6 +277,34 @@ describe("the reference files a skill loads", () => {
       expect(text.length, name).toBeLessThan(full.text.length);
       expect(references.loaded.map((r) => r.label), name).toEqual([...new Set(focus)]);
       expect(references.chars).toBe(references.loaded.reduce((n, r) => n + r.text.length, 0));
+    }
+  });
+
+  test("standalone prompts include round safeguards and manual style checks", () => {
+    const panel = promptMain(["reader-panel/line-editor"]);
+    expect(panel).toContain("<!-- ../feedback-triage/references/freeze-round.md -->");
+    expect(panel).toContain("<!-- ../feedback-triage/references/feedback-template.md -->");
+    const style = promptMain(["voice-style/style-sheet"]);
+    expect(style).toContain("<!-- references/prose-checks.md -->");
+    expect(style).toContain("<!-- ../line-editing/references/language-conventions.md -->");
+    expect(promptMain(["research/note"])).toContain("Keep private names, contact details and excluded material out of the repository");
+  });
+
+  test("the prompt command also runs through a symlink", () => {
+    const script = path.join(makeTempDir("story-prompt-"), "prompt.js");
+    fs.symlinkSync(path.join(repoRoot, "scripts", "skill-prompt.js"), script);
+    expect(execFileSync("node", [script, "--list"], { encoding: "utf8" })).toBe(promptMain(["--list"]));
+  });
+
+  test("entry files and skill directories cannot redirect the prompt outside skills", () => {
+    const skillsDir = skillsTree({ "a/placeholder": "", "../outside/SKILL.md": "private" });
+    const outside = path.join(skillsDir, "..", "outside");
+    fs.symlinkSync(path.join(outside, "SKILL.md"), path.join(skillsDir, "a", "SKILL.md"));
+    fs.symlinkSync(outside, path.join(skillsDir, "b"), "dir");
+    for (const skill of ["a", "b"]) {
+      for (const focus of [[], undefined]) {
+        expect(() => skillReferences(path.join(skillsDir, skill), { skillsDir, focus })).toThrow("regular SKILL.md");
+      }
     }
   });
 
