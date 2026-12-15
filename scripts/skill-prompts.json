@@ -14,7 +14,7 @@
   "premise-workshop/logline": ["../story-init/references/title-logline.md", "references/premise-tests.md"],
   "publishing/copyright-page": ["references/copyright-page.md"],
   "reader-panel/line-editor": ["../feedback-triage/references/freeze-round.md", "references/line-editor.md", "../feedback-triage/references/feedback-template.md"],
-  "research/note": ["references/research-practice.md", "references/interviews-and-site-visits.md#Preparing an interview"],
+  "research/note": ["references/research-practice.md", "references/interviews-and-site-visits.md#Preparing an interview", "references/interviews-and-site-visits.md#Planning a site visit", "references/interviews-and-site-visits.md#Recording a site visit"],
   "revision-continuity/chapter-revision": ["references/pass-checklists.md#Continuity audit", "references/prose-continuity.md"],
   "revision-continuity/latest-changes": ["references/prose-continuity.md"],
   "scene-craft/deep-pov": ["references/deep-pov.md"],
