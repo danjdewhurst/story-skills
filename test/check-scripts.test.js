@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { makeTempDir, writeMarkdown } from "./helpers.js";
@@ -1186,6 +1186,31 @@ describe("check-links", () => {
       "docs/guide.md:1: ../../outside.md points outside the repository",
       "docs/guide.md:2: ../../outside.md points outside the repository"
     ]);
+  });
+
+  test.skipIf(process.platform === "win32")("a directory swapped at open cannot redirect the heading read", () => {
+    const base = fs.realpathSync(makeTempDir());
+    const root = path.join(base, "repo");
+    const folder = path.join(root, "pages");
+    const page = path.join(root, "README.md");
+    const target = path.join(folder, "chapter.md");
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(page, "[one](pages/chapter.md#outside)");
+    fs.writeFileSync(target, "# Inside");
+    fs.writeFileSync(path.join(base, "chapter.md"), "# Outside");
+    const open = fs.openSync;
+    const spy = spyOn(fs, "openSync").mockImplementation((file, ...args) => {
+      if (file === target) {
+        fs.renameSync(folder, folder + "-saved");
+        fs.symlinkSync(base, folder, "dir");
+      }
+      return open(file, ...args);
+    });
+    try {
+      expect(() => checkFile(page, root)).toThrow("outside the repository");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test.skipIf(process.platform === "win32")("an earlier plain link cannot authorize a later read outside the repository", () => {
