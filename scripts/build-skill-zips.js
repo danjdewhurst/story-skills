@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseFrontmatter } from "../src/frontmatter.js";
+import { deflateRaw } from "../src/deflate.js";
 import { writeZip } from "../src/packaging.js";
 import { repoRoot } from "./bun-pin.js";
 
@@ -136,10 +137,17 @@ export function buildSkillZips(skillsDir, out) {
       fs.rmSync(path.join(out, file));
     }
   }
+  // Both archives use the same buffers. Compress each file only once.
+  const compressed = new WeakMap();
+  const compress = (content) => {
+    if (!compressed.has(content)) compressed.set(content, deflateRaw(content));
+    return compressed.get(content);
+  };
+  const write = (name, entries) => writeZip(path.join(out, name), entries, {}, undefined, compress);
   for (const { name, entries } of skills) {
-    writeZip(path.join(out, `${name}.zip`), entries);
+    write(`${name}.zip`, entries);
   }
-  writeZip(path.join(out, ALL_SKILLS_ZIP), skills.flatMap((skill) => skill.entries));
+  write(ALL_SKILLS_ZIP, skills.flatMap((skill) => skill.entries));
   return written;
 }
 
