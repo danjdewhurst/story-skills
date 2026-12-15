@@ -20,7 +20,7 @@ Work paragraph by paragraph at the agreed weight (light, medium, heavy). Voice o
 
 ## Economy
 
-Cut redundant gestures (*nodded her head*), stage directions between important lines, stacked hedges and emotions named after the action shows them. Keep meaningful uncertainty, incomplete actions (*began to*) and characteristic speech.
+Cut redundant gestures (*nodded her head*), stage directions between important lines, stacked hedges and emotions named after the action shows them. Cut *began to* and *started to* unless the incomplete action matters. Keep meaningful uncertainty and characteristic speech.
 
 ## Rhythm
 

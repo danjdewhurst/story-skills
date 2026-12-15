@@ -24,8 +24,11 @@ const PATH_MENTION_RE = /(?:\]\(|`)([^\s`()]+)(?=[`)])/g;
 function mentionedPaths(text) {
   const names = [];
   for (const m of text.matchAll(PATH_MENTION_RE)) {
-    const hash = m[1].indexOf("#");
-    const name = hash < 0 ? m[1] : m[1].slice(0, hash);
+    // Angle brackets delimit a Markdown link destination, but in code
+    // spans they can mark a placeholder such as `<chapter>.md`.
+    const target = m[0].startsWith("](<") && m[1].endsWith(">") ? m[1].slice(1, -1) : m[1];
+    const hash = target.indexOf("#");
+    const name = hash < 0 ? target : target.slice(0, hash);
     if (name.endsWith(".md") && !/[<>]/.test(name)) names.push(name);
   }
   return names;

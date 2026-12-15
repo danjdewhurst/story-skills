@@ -139,7 +139,9 @@ describe("CLI fallback", () => {
       "```"
     ].join("\n"))).toEqual([]);
     expect(fallbackProblems(`Use the Story CLI. ${FALLBACK} If no CLI is available, check by hand.`)).toEqual([]);
-    expect(fallbackProblems(FALLBACK.replace(/ (?=with|absolute|Node)/g, "\n"))).toEqual([]);
+    const wrapped = FALLBACK.replaceAll(". ", ".\n");
+    expect(wrapped).toContain("\n");
+    expect(fallbackProblems(wrapped)).toEqual([]);
     expect(fallbackProblems(`${FALLBACK}\n\n${FALLBACK_LEAD} use \`bun run story --\` with the same arguments.`)).toEqual([
       `${FALLBACK_LEAD} use \`bun run story --\` with the same arguments.`
     ]);
