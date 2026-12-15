@@ -245,7 +245,7 @@ export function buildTarget(target, version, out, { smoke = false, spawn = spawn
       smokeTest(path.join(work, executable), version, alpineSpawn(target, spawn));
       log(`Smoke-tested ${target.name} in ${ALPINE_IMAGE}: --version ${version}, validate and --help passed`);
     }
-    const archive = path.join(out, archiveName(version, target));
+    const archive = path.resolve(out, archiveName(version, target));
     if (target.os === "windows") {
       const content = fs.readFileSync(path.join(work, executable));
       // The executable already varies by build. Use native compression

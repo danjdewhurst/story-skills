@@ -258,7 +258,10 @@ done
       return { status: 0, stdout: "", stderr: "" };
     };
     const out = makeTempDir();
-    buildTarget(TARGETS.find((target) => target.name === "linux-x64"), VERSION, out, { spawn });
+    const target = TARGETS.find((entry) => entry.name === "linux-x64");
+    buildTarget(target, VERSION, path.relative(process.cwd(), out), { spawn });
+    const extract = calls.find((call) => call.command === "tar" && call.args[0] === "-xzf");
+    expect(extract.args[1]).toBe(path.join(out, archiveName(VERSION, target)));
     const compile = calls.find((call) => call.command === "bun");
     expect(compile.args).toContain("--bytecode");
     expect(COMPILE_SAFETY_FLAGS).toEqual(["--no-compile-autoload-bunfig", "--no-compile-autoload-dotenv"]);
