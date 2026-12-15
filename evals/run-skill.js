@@ -4,13 +4,14 @@
  *
  * Usage:
  *   node evals/run-skill.js [--model MODEL] [--skill SKILL] [--out DIR]
- *                           [--no-skill] [--no-judge] [--judge-model MODEL]
+ *                           [--no-skill | --focused] [--no-judge] [--judge-model MODEL]
  *                           [fixture-name ...]
  *
  * Each fixture's input.md is sent to `claude -p` with the skill's SKILL.md
  * and the reference files it names (see skillReferences) as the system
- * prompt and the fixture's brief as the instruction. Each fixture runs under
- * the skill named by its checks.json
+ * prompt and the fixture's brief as the instruction. With --focused, only
+ * the task references selected via focused.json follow the full skill.
+ * Each fixture runs under the skill named by its checks.json
  * (`skill`); pass --skill to override every fixture at once (useful for
  * cross-skill experiments). Drafts land in DIR (default evals/outputs/) as
  * <fixture-name>.md, then run-evals.js checks them. A chapter draft keeps
@@ -47,20 +48,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { MAX_REFERENCE_CHARS, skillPrompt, taskReferences } from "../scripts/skill-prompt.js";
 import { FIXTURES_DIR, fillTemplate, loadFixture, checkDraft } from "./run-evals.js";
 
+export { MAX_REFERENCE_CHARS };
+export { skillReferences } from "../scripts/skill-prompt.js";
+
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.join(here, "..");
-const SKILLS_DIR = path.join(ROOT, "skills");
 
 const DEFAULT_MODEL = "claude-opus-5";
 const DEFAULT_JUDGE_MODEL = "claude-opus-5";
 const CLAUDE_TIMEOUT_MS = 300_000;
 const MAX_RETRIES = 2;
-
-// Files a reference names only load while the reference text stays within
-// this many characters. Files SKILL.md names itself always load.
-export const MAX_REFERENCE_CHARS = 48_000;
 
 // A fixture's `keep` (checks.json) says what of the reply is scored:
 // "chapter-text" (the default) keeps only the prose under `## Chapter Text`,
@@ -102,133 +101,14 @@ Do not list: rewording, reordering, or cuts; showing rather than telling; ordina
 
 Reply with a JSON array of short strings, one per invented canon claim, and nothing else. Reply with [] if there are none.`;
 
-// A link target or a code span: the text after `](` or a backtick, up to the
-// backtick or `)` that closes it. The run cannot hold either closer, so a
-// failed match gives back at most its own run and the scan stays linear.
-const PATH_MENTION_RE = /(?:\]\(|`)([^\s`()]+)(?=[`)])/g;
-
-// The `.md` paths a skill file names, in order, with any `#anchor` dropped.
-function mentionedPaths(text) {
-  const names = [];
-  for (const m of text.matchAll(PATH_MENTION_RE)) {
-    const hash = m[1].indexOf("#");
-    const name = hash < 0 ? m[1] : m[1].slice(0, hash);
-    if (name.endsWith(".md") && !/[<>]/.test(name)) names.push(name);
-  }
-  return names;
-}
-
-function isInside(dir, target) {
-  const rel = path.relative(dir, target);
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
-// The real path of the reference file `name` points to, or null. It resolves
-// from the naming file's folder, as a link would; else from that file's
-// skill folder, for a reference that names a sibling as
-// `references/x.md`; else from the skills folder, for the
-// `chapter-writing/references/writing-guidelines.md` form some skills use
-// for another skill's file. Only a regular file whose real path is inside
-// the skills folder counts, so a symlink cannot pull a file from elsewhere
-// into the prompt, and never a SKILL.md: a project path such as
-// `chapters/chapter-{NN}.md` or another skill's instructions is not
-// reference material.
-function resolveNamed(file, name, realSkills) {
-  const skillFolder = path.join(realSkills, path.relative(realSkills, file).split(path.sep)[0]);
-  for (const base of [path.dirname(file), skillFolder, realSkills]) {
-    let real;
-    try {
-      real = fs.realpathSync(path.resolve(base, name));
-    } catch {
-      continue;
-    }
-    if (!isInside(realSkills, real) || path.basename(real) === "SKILL.md") continue;
-    if (fs.statSync(real).isFile()) return real;
-  }
-  return null;
-}
-
-/**
- * The reference files an agent running the skill would read: the files
- * SKILL.md names (`references/x.md`, or another skill's
- * `../feedback-triage/references/feedback-template.md`), then the files
- * those name, breadth-first. Every file SKILL.md names loads. A file only a
- * reference names loads while the total reference text stays within `cap`
- * characters; past that it is left out, and so is every file that only
- * left-out files lead to. Each file has a label: its path from the skill
- * folder, as SKILL.md would write it. `unresolved` lists the names with a
- * `references/` folder in them that point to no file, with the file that
- * names each, so a reference named in a form the runner cannot follow shows
- * in the run log.
- */
-export function skillReferences(skillDir, { skillsDir = SKILLS_DIR, cap = MAX_REFERENCE_CHARS } = {}) {
-  const realSkills = fs.realpathSync(skillsDir);
-  const home = fs.realpathSync(skillDir);
-  const skillFile = path.join(home, "SKILL.md");
-  const label = (file) => path.relative(home, file).split(path.sep).join("/");
-  const unresolved = [];
-  const named = (file, text, noteMisses = true) => {
-    const files = [];
-    for (const name of mentionedPaths(text)) {
-      const target = resolveNamed(file, name, realSkills);
-      if (target) {
-        files.push(target);
-      } else if (noteMisses && /(?:^|\/)references\//.test(name)) {
-        const miss = `${name} (in ${label(file)})`;
-        if (!unresolved.includes(miss)) unresolved.push(miss);
-      }
-    }
-    return files;
-  };
-  const seen = new Set([skillFile]);
-  const loaded = [];
-  const leftOut = [];
-  let chars = 0;
-  let level = named(skillFile, fs.readFileSync(skillFile, "utf8"));
-  for (let depth = 1; level.length > 0; depth++) {
-    const next = [];
-    for (const file of level) {
-      if (seen.has(file)) continue;
-      seen.add(file);
-      const text = fs.readFileSync(file, "utf8");
-      if (depth > 1 && chars + text.length > cap) {
-        leftOut.push(file);
-        continue;
-      }
-      chars += text.length;
-      loaded.push({ label: label(file), text });
-      next.push(...named(file, text));
-    }
-    level = next;
-  }
-  // Every loaded file is seen by now, so what a left-out file leads to and
-  // nothing loaded names is left out with it.
-  for (let i = 0; i < leftOut.length; i++) {
-    for (const file of named(leftOut[i], fs.readFileSync(leftOut[i], "utf8"), false)) {
-      if (seen.has(file)) continue;
-      seen.add(file);
-      leftOut.push(file);
-    }
-  }
-  return { loaded, leftOut: leftOut.map(label), unresolved, chars };
-}
-
-function buildSystemPrompt(skillName, withSkill, keep) {
+export function buildSystemPrompt(skillName, withSkill, keep, focus) {
   if (!withSkill) return { text: baselineHeader(keep), references: null };
-  const skillDir = path.join(SKILLS_DIR, skillName);
-  if (!fs.existsSync(path.join(skillDir, "SKILL.md"))) {
-    throw new Error(`unknown skill "${skillName}": no ${path.join("skills", skillName, "SKILL.md")}`);
-  }
   const header = `You are running a story-skills ${skillName} workflow. The skill's SKILL.md follows, then the reference files it names, each under a comment with its path from the skill folder. Apply them to the user's request.
 
 ${outputRule(keep)}
 `;
-  const references = skillReferences(skillDir);
-  const parts = [header, fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8")];
-  for (const ref of references.loaded) {
-    parts.push(`\n\n<!-- ${ref.label} -->\n\n` + ref.text);
-  }
-  return { text: parts.join("\n"), references };
+  const prompt = skillPrompt(skillName, focus);
+  return { text: header + "\n" + prompt.text, references: prompt.references };
 }
 
 function sha256(text) {
@@ -456,6 +336,7 @@ export function parseArgs(argv) {
     }
     else if (a === "--out") opts.out = argv[++i];
     else if (a === "--no-skill") opts.withSkill = false;
+    else if (a === "--focused") opts.focused = true;
     else if (a === "--no-judge") opts.judge = false;
     else if (a.startsWith("--")) throw new Error(`unknown flag ${a}`);
     else opts.fixtures.push(a);
@@ -484,6 +365,10 @@ export function buildJudgePrompt(inputText, draft) {
 // model without a `claude` binary.
 export function main(argv, { spawn = spawnSync } = {}) {
   const opts = parseArgs(argv);
+  if (opts.focused && (!opts.withSkill || opts.skillOverridden)) {
+    throw new Error("--focused requires the fixture's own skill");
+  }
+  const readingLists = opts.focused ? JSON.parse(fs.readFileSync(path.join(here, "focused.json"), "utf8")) : null;
   const { names, unknown } = selectFixtures(opts.fixtures);
   if (unknown.length > 0) {
     console.log(`unknown fixture(s): ${unknown.join(", ")}`);
@@ -495,7 +380,7 @@ export function main(argv, { spawn = spawnSync } = {}) {
   }
   fs.mkdirSync(opts.out, { recursive: true });
 
-  console.log(`model: ${opts.model}${opts.withSkill ? "" : " (no skill baseline)"}`);
+  console.log(`model: ${opts.model}${opts.focused ? " (focused)" : opts.withSkill ? "" : " (no skill baseline)"}`);
   // `claude -p` exposes no temperature or seed flags, so every run uses the
   // CLI defaults; they are logged here (and saved per fixture below) so a
   // future reader knows sampling was not pinned.
@@ -508,7 +393,8 @@ export function main(argv, { spawn = spawnSync } = {}) {
     // Each fixture runs under the skill it declares; an explicit --skill
     // overrides every fixture (useful for cross-skill experiments).
     const skillName = opts.withSkill ? (opts.skillOverridden ? opts.skill : checks.skill || opts.skill) : opts.skill;
-    const { text: systemPrompt, references } = buildSystemPrompt(skillName, opts.withSkill, checks.keep);
+    const focus = readingLists ? taskReferences(readingLists[name], skillName) : undefined;
+    const { text: systemPrompt, references } = buildSystemPrompt(skillName, opts.withSkill, checks.keep, focus);
     // Clear stale outputs first so a failed run never presents a previous
     // run's draft, claims, or judge reply as current results.
     for (const ext of [".md", ".claims.json", ".judge-raw.txt"]) {

@@ -28,6 +28,19 @@ The skills split the work the same way throughout:
 
 This page is the reference: triggers, files read and written, CLI commands, and reference files for each skill. [Writing workflows](writing-workflows.md) shows the same skills in use, step by step. The **CLI** line for each skill lists which commands it runs; what each command does and when to run it is covered once, in [the maintenance loop](writing-workflows.md#the-maintenance-loop) and [When to run what](continuity.md#when-to-run-what).
 
+### Focused prompts
+
+If your assistant cannot open files, you can give it a skill and the reference material for one task. From a Story Skills repository checkout with Node 18 or later, list the tasks and print one prompt:
+
+```shell
+node scripts/skill-prompt.js --list
+node scripts/skill-prompt.js chapter-writing/passage
+```
+
+Copy the Markdown output into your assistant. Supply your brief and the approved story context separately. For example, use `chapter-writing/passage` with the packed chapter context, or `line-editing/passage` with a passage and its style sheet. The script reads the skill and its guides. It never reads your book, calls a model or writes files.
+
+Each prompt includes the entire skill, including approval and maintenance rules. The selected guides cover only the named task. If you expand the scope, give the assistant the additional guides before it continues. Use the full installation for project work that requires file access. Installed agents can already read individual sections, so the savings depend on what they would otherwise open.
+
 ### Finding the CLI
 
 Every skill that runs maintenance looks for the CLI in the same order:
@@ -1123,7 +1136,7 @@ npx skills add danjdewhurst/blue-pencil
 
 ## Testing skill changes
 
-The [`evals/`](https://github.com/danjdewhurst/story-skills/tree/main/evals) directory holds regression fixtures for the fiction-writing skills (thirty-eight fixtures across all 25 skills, including drafting and line editing in French, Japanese, and Arabic, listed by skill in its [skill coverage table](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md#skill-coverage)). Each fixture is a brief seeded with canon that must survive and traps a lazy output would spring: a draft or an edit for the prose skills, and a file such as a query letter, a synthesis, or a style sheet for the others. Agents using the skills never load it. See the [Development guide](development.md#evals) and [`evals/README.md`](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md) before changing a skill's instructions.
+The [`evals/`](https://github.com/danjdewhurst/story-skills/tree/main/evals) directory holds regression fixtures for the fiction-writing skills (39 fixtures across all 25 skills, including drafting and line editing in French, Japanese, and Arabic, listed by skill in its [skill coverage table](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md#skill-coverage)). Each fixture is a brief seeded with canon that must survive and traps a lazy output would spring: a draft or an edit for the prose skills, and a file such as a query letter, a synthesis, or a style sheet for the others. Agents using the skills never load it. See the [Development guide](development.md#evals) and [`evals/README.md`](https://github.com/danjdewhurst/story-skills/blob/main/evals/README.md) before changing a skill's instructions.
 
 ## See also
 
