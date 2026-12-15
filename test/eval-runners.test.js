@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { expectLinearGrowth, expectLinearTime, makeTempDir } from "./helpers.js";
 import { main as compareMain } from "../evals/compare-outputs.js";
-import { MAX_REFERENCE_CHARS, main as runSkillMain, skillReferences, stripPreamble, unwrapFence } from "../evals/run-skill.js";
+import { MAX_REFERENCE_CHARS, buildSystemPrompt, main as runSkillMain, skillReferences, stripPreamble, unwrapFence } from "../evals/run-skill.js";
 import { characterCount, checkDraft, loadFixture, wordCount } from "../evals/run-evals.js";
+import { main as promptMain, taskReferences } from "../scripts/skill-prompt.js";
 
 // Both runners call `claude -p` through an injected spawn, so these tests
 // answer for the model and never start a real process.
@@ -44,6 +45,25 @@ function modelStub({ draft = goodDraft, judge = "[]" } = {}) {
 }
 
 describe("run-skill with a stubbed model", () => {
+  test("focused runs keep the skill, brief, output rules and judge but skip unrelated guides", () => {
+    const stub = modelStub();
+    const out = makeTempDir("story-focus-");
+    for (const flags of [[], ["--focused"]]) {
+      expect(runSkillMain([...flags, "--out", out, "canon-keeping"], { spawn: stub.spawn })).toBe(0);
+    }
+    const [full, judge, focused, focusedJudge] = stub.calls;
+    expect(promptOf(focused.args)).toBe(promptOf(full.args));
+    expect(promptOf(focusedJudge.args)).toBe(promptOf(judge.args));
+    expect(focusedJudge.system).toBe(judge.system);
+    expect(focused.system.split("<!--")[0]).toBe(full.system.split("<!--")[0]);
+    expect(focused.system).toContain("<!-- references/writing-guidelines.md -->");
+    expect(focused.system).toContain("<!-- references/prose-companion.md -->");
+    expect(focused.system).not.toContain("<!-- references/scene-template.md -->");
+    for (const flags of [["--skill", "scene-craft"], ["--no-skill"]]) {
+      expect(() => runSkillMain(["--focused", ...flags])).toThrow("requires the fixture's own skill");
+    }
+  });
+
   test("drafts under the fixture's skill, checks the draft, and saves provenance", () => {
     const out = makeTempDir("story-run-skill-");
     fs.writeFileSync(path.join(out, "canon-keeping.claims.json"), '["stale"]\n');
@@ -222,6 +242,51 @@ describe("the reference files a skill loads", () => {
     }
     return dir;
   }
+
+  test("focused lists cover each brief and resolve only unique, directly linked material", () => {
+    const lists = JSON.parse(fs.readFileSync(path.join(repoRoot, "evals", "focused.json"), "utf8"));
+    const fixtures = path.join(repoRoot, "evals", "fixtures");
+    const names = fs.readdirSync(fixtures, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    expect(Object.keys(lists).sort()).toEqual(names.sort());
+    const tasks = promptMain(["--list"]).trim().split("\n");
+    expect(tasks.sort()).toEqual([...new Set(Object.values(lists))].sort());
+    for (const [name, task] of Object.entries(lists)) {
+      const { checks } = loadFixture(path.join(fixtures, name));
+      const focus = taskReferences(task, checks.skill);
+      const { text, references } = buildSystemPrompt(checks.skill, true, checks.keep, focus);
+      expect(text.endsWith(promptMain([task])), name).toBe(true);
+      const full = buildSystemPrompt(checks.skill, true, checks.keep);
+      expect(text.length, name).toBeLessThan(full.text.length);
+      expect(references.loaded.map((r) => r.label), name).toEqual([...new Set(focus)]);
+      expect(references.chars).toBe(references.loaded.reduce((n, r) => n + r.text.length, 0));
+    }
+  });
+
+  test("standalone prompts reject unknown tasks and mismatched skills", () => {
+    expect(() => promptMain([])).toThrow("Usage:");
+    expect(() => promptMain(["../../outside"])).toThrow("Unknown task");
+    expect(() => promptMain(["toString"])).toThrow("Unknown task");
+    expect(() => taskReferences("line-editing/passage", "chapter-writing")).toThrow("Unknown task");
+    const prompt = promptMain(["interactive-fiction/rejoin"]);
+    expect(prompt).toStartWith("---\nname: interactive-fiction");
+    expect(prompt).toContain("## Rejoins");
+    expect(prompt).not.toContain("## Structures");
+    expect(prompt).not.toContain("Output rules for this run");
+  });
+
+  test("focused sections keep fenced examples and subheadings, and never follow extra paths", () => {
+    const skillsDir = skillsTree({
+      "a/SKILL.md": "Read `references/one.md`.",
+      "a/references/one.md": "## Start\nSkip\n## Task\n```md\n## Example\n```\n### Detail\nSee `two.md`.\n## Next\nSkip",
+      "a/references/two.md": "Nested",
+    });
+    const read = (target) => skillReferences(path.join(skillsDir, "a"), { skillsDir, focus: [target] });
+    const label = "references/one.md#Task";
+    expect(read(label).loaded).toEqual([{ label, text: "## Task\n\n```md\n## Example\n```\n### Detail\nSee `two.md`.\n" }]);
+    for (const target of ["references/two.md", "../b/secret.md", "references/one.md#Example", label + "#extra", "references/one.md#"]) {
+      expect(() => read(target), target).toThrow();
+    }
+  });
 
   test("follows the links SKILL.md names, then theirs, breadth-first, under the cap", () => {
     const skillsDir = skillsTree({

@@ -10,6 +10,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- You can now copy a focused prompt for any of the 25 skills from a Story Skills checkout.
+  - Run `node scripts/skill-prompt.js --list` to see 28 tasks. Each [focused prompt](docs/skills.md#focused-prompts) keeps the full skill and includes only the guides or sections for that task.
+  - Installed skills also give narrower directions for passages, individual checks and other limited requests.
+
 - Story scans now count words and find character names faster, especially in long chapters.
 
 ## [0.28.0] - 2026-12-15

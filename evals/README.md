@@ -20,6 +20,7 @@ drafts:
 ```bash
 node evals/run-skill.js                        # all fixtures, claude-opus-5, each fixture's declared skill
 node evals/run-skill.js --model claude-sonnet-5 canon-keeping voice-preservation
+node evals/run-skill.js --focused --out evals/outputs/focused
 node evals/run-skill.js --skill revision-continuity  # override every fixture with one skill
 ```
 
@@ -33,6 +34,17 @@ skill is the whole system prompt; without it, `claude -p` also reads the
 contributor's own `CLAUDE.md`, so their personal writing rules could reach
 the drafts.
 
+With `--focused`, [focused.json](focused.json) maps each fixture to a
+[task](../scripts/skill-prompts.json). The model gets the same Markdown as
+`node scripts/skill-prompt.js <skill/task>` plus the normal eval instructions.
+The skill, brief, checker, output rules and judge stay intact. Only the
+reference selection changes. Each task lists whole direct references or
+specific `##` sections, including their subheadings and fenced examples.
+An empty list means the skill alone. Missing files, indirect paths, missing
+sections and mismatched skills fail the run. Use the fixture's own skill
+in this mode. Keep the two runs in separate output folders.
+
+By default the runner includes the broader reference tree.
 The model has no tools, so it cannot open a reference the way an agent
 using the skill would. The runner reads them in its place, following the
 skill's paths as the agent would:
@@ -43,7 +55,7 @@ skill's paths as the agent would:
   `#anchor` of a link is dropped.
 - It then loads the files those references name, breadth-first, while the
   reference text stays within 48,000 characters (`MAX_REFERENCE_CHARS` in
-  `run-skill.js`). The files `SKILL.md` names always load. A file past the
+  `scripts/skill-prompt.js`). The files `SKILL.md` names always load. A file past the
   cap is left out, and so is every file that only left-out files lead to.
 - A path resolves from the folder of the file that names it, as a link
   would. If nothing is there, it resolves from that file's skill folder (a
@@ -63,6 +75,31 @@ in the `worldbuilding` skill). Every `SKILL.md` lists its own references,
 and a test checks that each skill's links reach every file in its
 `references/`, so each skill still gets all of them. An agent reads only
 the files its task needs, so the eval context is larger than in real use.
+
+To count draft inputs in both modes without any model calls, run this from
+the repository root. It counts system and user messages separately with
+the same optional tokenizer as the [development guide](../docs/development.md).
+The first run downloads the tokenizer and its data.
+
+```shell
+node --input-type=module <<'JS' | uv run --no-project --with tiktoken==0.14.0 python -c '
+import json, sys, tiktoken
+enc = tiktoken.get_encoding("o200k_base")
+rows = [json.loads(line) for line in sys.stdin]
+full, focused, brief = [sum(len(enc.encode(s)) for s in col) for col in zip(*rows)]
+print("Full", full + brief, "Focused", focused + brief, "Briefs", brief)'
+import fs from "node:fs";
+import { loadFixture } from "./evals/run-evals.js";
+import { buildSystemPrompt } from "./evals/run-skill.js";
+import { taskReferences } from "./scripts/skill-prompt.js";
+const tasks = JSON.parse(fs.readFileSync("evals/focused.json", "utf8"));
+for (const [name, task] of Object.entries(tasks)) {
+  const { checks, inputText } = loadFixture("evals/fixtures/" + name);
+  const prompt = focus => buildSystemPrompt(checks.skill, true, checks.keep, focus).text;
+  console.log(JSON.stringify([prompt(), prompt(taskReferences(task, checks.skill)), checks.brief + "\n\nText:\n\n" + inputText]));
+}
+JS
+```
 
 Run provenance is saved next to
 each draft: `<fixture>.prompt.md` (exact prompt sent),
@@ -202,7 +239,24 @@ measure output on the supplied fixtures. They cannot show whether an agent
 would open the right reference, request approval, preview a write or stop
 after a failed command. The skill tests check the text of selected safeguards.
 
-The December 2026 comparison used one trial per fixture per version, apart
+On December 15 we compared the original full prompts at `013b865f` with
+the revised focused prompts. We used one trial for each final prompt and
+reused results only when the prompt hash and input matched. We used the
+same briefs during edits. This comparison includes both the skill edits
+and the change in reference selection. It measures draft input with
+`o200k_base`, including the brief and story text. It excludes output,
+judge calls, caching and any overhead added by the model provider.
+The full runner with the revised skills still uses 308,674 input tokens.
+The 25 skill entry files alone went from 17,853 to 17,696 tokens.
+
+We also tried more explicit object descriptions and a brevity instruction
+across all nine chapter briefs. The rewrite lost a pass for excessive cuts
+and the judge found an invented circumstance of a death. We kept the prior
+chapter guidance for all nine. Blind votes compare the original and final
+drafts in both orders. We ignore the separate no-skill margin test here
+because both versions use a skill.
+
+The December 13 comparison used one trial per fixture per version, apart
 from the repeats marked below. We used these fixtures during edits, so this
 is an in-sample check with variable results. Corrected paths also let the
 runner load the naming guide for character-progression and the interactive
@@ -228,6 +282,7 @@ in a batch. A host agent may select differently.
 
 | Date | Model | Skill(s) | Fixtures | Result | Notes |
 | --- | --- | --- | --- | --- | --- |
+| 2026-12-15 | claude-opus-5-5 (draft and judge) | All 25, original full vs revised focused | All 39 | Full passes rose from 25 to 30. Automatic checks rose from 1,209 to 1,213 of 1,228. The judge flagged 5 claims before and 0 after. | Draft inputs fell from 317,120 to 73,024 tokens (77.0%). Three briefs lost one automatic check each (no-invention, premise-logline, promise-payoff). All previously passing briefs still passed. Blind wins were 12 original, 16 focused and 11 splits. |
 | 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | All 25 after PR review vs `87838bc5` | All 39 | Opus passes 26 to 28, checks 1,208 to 1,211 of 1,228, flagged claims 4 to 2. Astra passes 29 to 33, checks 1,219 to 1,220, flags 9 to 1. Draft input including references and cache fell 24.2% on Opus and 17.9% on Astra. | Blind wins (original / revised / split) were 12 / 11 / 16 on Opus and 13 / 9 / 17 on Astra. Neither model lost a pass except Astra on reader-panel. It described the viewpoint error but omitted the literal `POV`. Both passed all three chapter-status trials. Only the first counts. |
 | 2026-12-13 | claude-opus-5-5 and gpt-6.3-astra (high), claude-opus-5-5 judge | Chapter status and canon safeguards | All 17 changed prompts | Original / shorter / safeguards on the same 17 briefs. Opus passes 8 / 4 / 8, flagged claims 4 / 18 / 1, automatic checks 537 / 536 / 534 of 551. Astra passes 10 / 12 / 13, flags 9 / 11 / 0, checks 545 / 549 / 546 of 551. | Each model passed revision-continuity in all three trials with `status: revised`. Only the first trial counts in the totals. We reused results only for exact prompt matches across edits. The other 22 briefs had unchanged prompts and are excluded. No new blind votes. |
 | 2026-12-13 | gpt-6.3-astra (high), claude-opus-5-5 judge | All 25, same original and shorter prompts as the Opus 5.5 trial | All 39 | Both versions passed 29/39. Five gained a pass and five lost one. Automatic checks rose from 1,219 to 1,220 of 1,228. The judge flagged 9 claims in 4 original drafts and 11 in 3 shorter ones. Blind votes gave 13 wins each and 13 splits. | Isolated Codex profiles, no tool calls in scored drafts. Both reader-panel runs had an extra notice that tools and subagents were unavailable. Two more trials on the same seven briefs as Opus gave 10/14 original and 11/14 shorter passes. Both models set `status: revised` in all three original revision-continuity trials and kept `status: draft` in all three shorter ones. |
@@ -375,6 +430,11 @@ A mixed phrase bounds each end by its own script, so `Kirimi駅` matches *Kirimi
 A fixture whose `language` is Arabic (`ar`) or Hebrew (`he`) also lets a phrase follow the prefixes those languages join to a word. In Arabic these are و or ف, then ب, ك, or ل, then the article ال (`مخطوطة` matches *والمخطوطة*, *بالمخطوطة*, and *للمخطوطة*; a phrase that starts with ال matches *للمخطوطة* too), and the future س before a verb's own prefix (`يدخل` matches *سيدخل*, `حب` misses *سحب*). An Arabic final ة also matches ت and ات, and a final ى matches ا (`مخطوطة` matches *مخطوطتها* and *مخطوطات*, `ليلى` matches *ليلاه*). In Hebrew they are ו, ש (after כ or מ), ב, כ, ל, or מ, then the article ה (`ספר` matches *בספר*, `הלך` matches *כשהלך*). A fixture in another language written in these scripts (Persian, Urdu, Yiddish), or with no `language`, gets the plain rule above.
 
 ## Adding a fixture
+
+Map the fixture to a task for its skill in [focused.json](focused.json).
+Add a task to [skill-prompts.json](../scripts/skill-prompts.json) if needed.
+Select guides using the brief and the workflow. Keep expected answers and
+checker criteria out of the prompt.
 
 Keep inputs short and auditable. Seed them with canon from the fixture
 story world and at least two facts that must survive, plus the traps a lazy
