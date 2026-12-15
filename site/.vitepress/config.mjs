@@ -137,9 +137,10 @@ export default withMermaid(defineConfig({
     build: { reportCompressedSize: false },
     resolve: {
       alias: {
-        // Mermaid ships a self-contained ESM build with lazy diagram
-        // chunks. Avoid transforming its entire dependency tree twice.
-        mermaid: path.join(siteRoot, "node_modules/mermaid/dist/mermaid.esm.min.mjs"),
+        // Use plain ESM for Vite's dev import analysis. Rollup can read
+        // the smaller pre-minified chunks directly for production builds.
+        mermaid: path.join(siteRoot, "node_modules/mermaid/dist",
+          process.env.NODE_ENV === "production" ? "mermaid.esm.min.mjs" : "mermaid.esm.mjs"),
         vue: path.join(siteRoot, "node_modules/vue")
       }
     }
