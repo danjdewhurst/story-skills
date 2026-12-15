@@ -170,7 +170,7 @@ jobs:
           java -jar "$EPUBCHECK_JAR" --version
 
       - name: Check the EPUB builds with EPUBCheck
-        # Each book starts a short-lived JVM. Avoid expensive optimization
+        # The batch needs only a short-lived JVM. Avoid expensive optimization
         # tiers that only pay off for a long-lived process.
         env:
           JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1
