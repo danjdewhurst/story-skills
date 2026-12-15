@@ -5,7 +5,7 @@ import { makeTempDir, writeMarkdown } from "./helpers.js";
 import { createStoryProject } from "../src/story.js";
 import { checkCoverage, parseLcov, sourceFiles } from "../scripts/check-coverage.js";
 import { collectResult, compareFindings } from "../scripts/check-examples.js";
-import { anchorsFor, checkLinks, extractLinks, headingText, isSkipped, maskCode, repoPath, slugify } from "../scripts/check-links.js";
+import { anchorsFor, checkFile, checkLinks, extractLinks, headingText, isSkipped, maskCode, repoPath, slugify } from "../scripts/check-links.js";
 import { docVersionFiles } from "../scripts/doc-versions.js";
 import { checkDocBunPin, checkDocVersions, checkMarketplaces, checkPluginManifests, checkSkillFrontmatter, checkTemplateStoryVersion, checkVersionModule, checkWorkflowBunPin, expectEqual, readWorkflows, repositoryUrl } from "../scripts/check-metadata.js";
 import { bunPinFailure, localBunVersion, parsePinnedBunVersion, readPinnedBunVersion } from "../scripts/bun-pin.js";
@@ -1186,6 +1186,25 @@ describe("check-links", () => {
       "docs/guide.md:1: ../../outside.md points outside the repository",
       "docs/guide.md:2: ../../outside.md points outside the repository"
     ]);
+  });
+
+  test.skipIf(process.platform === "win32")("an earlier plain link cannot authorize a later read outside the repository", () => {
+    const root = path.join(makeTempDir(), "repo");
+    fs.mkdirSync(root);
+    const page = path.join(root, "README.md");
+    const link = path.join(root, "link.md");
+    const paths = new Map();
+    const headings = new Map();
+    fs.writeFileSync(page, "[one](link.md)");
+    fs.writeFileSync(path.join(root, "inside.md"), "# Inside");
+    fs.writeFileSync(path.join(root, "..", "outside.md"), "# Outside");
+    fs.symlinkSync("inside.md", link);
+    expect(checkFile(page, root, headings, paths)).toEqual([]);
+    fs.unlinkSync(link);
+    fs.symlinkSync("../outside.md", link);
+    fs.writeFileSync(page, "[two](link.md#outside)");
+    expect(checkFile(page, root, headings, paths)).toEqual(["README.md:1: link.md#outside points outside the repository through a symlink"]);
+    expect(headings.size).toBe(0);
   });
 
   // Windows needs Developer Mode to create a symlink.
