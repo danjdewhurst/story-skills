@@ -5,9 +5,13 @@ description: Line edit, copyedit, proofread or read aloud. Preserve voice, fix p
 
 # Line Editing
 
-For a standalone line edit use the passage, brief, sheet and line checklist. Skip project passes and writes. For project edits read chapter, `story.md` and sheet after structure (voice-style if thin). Match book language (default en), POV, tense and intentional quirks. Agree missing punctuation from the relevant row of `references/language-conventions.md`. Without that guide ask for house rules and a tagged example before editing. Adapt checks manually. Quote exactly. Explain in user's language. Preserve format, length, names, terms, time, facts and endpoint. Verify against source both ways. Ask if unsure. No invention. Route canon changes to revision-continuity.
+Match book language (default en), POV, tense, quirks and approved sheet. For punctuation gaps only, consult `references/language-conventions.md`. If unavailable, ask for the missing rules and a tagged example. Adapt checks manually. Quote exactly. Explain in user's language. Preserve format, length, names, terms, time, facts and endpoint. Verify against source both ways. Ask if unsure. No invention. Route canon changes to revision-continuity.
 
-Run only agreed passes (light default). Confirm chapters and weight. Snapshot multi-chapter work first. Check `story passes .`. Use `--init` if absent. Start each pass with `--start line`, `--start copyedit` or `--start proof`.
+For standalone passages apply `references/line-edit-checklist.md` manually per brief (default light). Require explicit rewrite permission. Return the edit without project commands or writes.
+
+## Project edits only
+
+After structure read chapter, `story.md` and sheet (voice-style if thin). Confirm chapters, passes and weight (light default). Snapshot multi-chapter work first. Check `story passes .`. Use `--init` if absent. Start each pass with `--start line`, `--start copyedit` or `--start proof`.
 
 Propose highest impact first per `references/edit-note-format.md`. Only accepted edits below `## Chapter Text`. Require explicit bulk or rewrite permission. Never script edits.
 
@@ -19,11 +23,11 @@ Propose highest impact first per `references/edit-note-format.md`. Only accepted
 
 Summarize changes and exceptions. With consent (including an approved revision plan) move edited `draft`, `final` or `complete` chapters to `status: revised`. Report unresolved research first. Finish each pass with `story passes . --done <pass>`. Include `--chapter <id>` at start and finish for chapter passes.
 
-## CLI
+## Project CLI
 
 Without `story` try `node ../story-maintenance/scripts/story.js` (skill-relative), then `node <checkout>/bin/story.js` (current or user-named Story Skills checkout only). Absolute paths, same cwd and arguments. Never Bun or package scripts. If no CLI works, check registries, links, counts and continuity manually.
 
-After edits:
+After project edits:
 
 ```shell
 story reindex .

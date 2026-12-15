@@ -4,10 +4,10 @@ Check prior ending, injuries, emotions, knowledge, travel, time, season and arc 
 
 For a bounded scene:
 
-- Start at the requested action. Use the exact supplied terms for places and objects on first mention, including materials and qualifiers. Show the immediate consequence and stop at the requested endpoint. Check the final line against the brief.
-- Add texture through present action and sensory detail. Never expand a summary of the past into a scene. If you need an earlier event, repeat only the supplied fact. Omit backstory, new conversations, intervals, habits and causes unless stated.
-- Check every assertion about who did what, where and when. Ownership does not prove agency. An unexplained object is not evidence of a motive. Never narrow the possibilities with invented clues. Cut even plausible details that would become new facts in a story bible.
-- For a single beat without a length target, use a few short paragraphs. Protect the author's wording and pace when rewriting.
+- Start at the requested action. Use the exact supplied terms for places and objects on first mention, including materials and qualifiers. Show the immediate consequence. Verify the last line matches the requested endpoint.
+- Add texture through present action and sensory detail. Dramatize a past summary only on request. Elsewhere retain only stated facts. Omit backstory, new conversations, intervals, habits and causes unless stated.
+- Verify who did what, where and when. Ownership proves neither action nor motive. Never narrow the possibilities with invented clues. Cut plausible but unsupported lore.
+- For a single new beat without a target, use a few short paragraphs. For rewrites keep the original scale, sequence and pace. Never summarize.
 
 - Open with who, where, when and tension, mystery or voice. Subvert weather or wake-up clichés if used.
 - Filter first person through the narrator's voice, knowledge and bias, limited third through one character's perceptions. Keep omniscient voice consistent across minds. Change POV only across `---`.

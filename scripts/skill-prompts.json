@@ -14,7 +14,7 @@
   "premise-workshop/logline": ["../story-init/references/title-logline.md", "references/premise-tests.md"],
   "publishing/copyright-page": ["references/copyright-page.md"],
   "reader-panel/line-editor": ["../feedback-triage/references/freeze-round.md", "references/line-editor.md", "../feedback-triage/references/feedback-template.md"],
-  "research/note": ["references/research-practice.md"],
+  "research/note": ["references/research-practice.md", "references/interviews-and-site-visits.md#Preparing an interview"],
   "revision-continuity/chapter-revision": ["references/pass-checklists.md#Continuity audit", "references/prose-continuity.md"],
   "revision-continuity/latest-changes": ["references/prose-continuity.md"],
   "scene-craft/deep-pov": ["references/deep-pov.md"],
@@ -26,5 +26,5 @@
   "theme-craft/motif": ["references/motif-symbolism.md"],
   "verse-craft/limerick": ["references/forms.md#Limerick", "references/meter-and-scansion.md#Scansion table", "references/rhyme.md#Checking a scheme"],
   "voice-style/style-sheet": ["references/style-sheet-guide.md", "../line-editing/references/language-conventions.md", "references/prose-checks.md"],
-  "worldbuilding/route-change": ["references/maps-and-routes.md#Recording routes", "references/world-element-types.md#Location and faction changes"]
+  "worldbuilding/route-change": ["references/maps-and-routes.md#Recording routes", "references/economy-logistics.md#Travel speeds by mode", "references/world-element-types.md#Location and faction changes"]
 }
