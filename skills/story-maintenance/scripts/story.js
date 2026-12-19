@@ -39133,7 +39133,7 @@ function projectImpact(root, change, { overridesAt, strict = false }) {
   };
 }
 function taggedFindings(result, severity) {
-  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map((finding) => ({ ...finding, check })));
+  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, ...finding }) => ({ ...finding, check })));
 }
 function difference(list, other) {
   const keys = new Set(other.map(findingKey));

@@ -85,7 +85,9 @@ export function projectImpact(root, change, { overridesAt, strict = false }) {
 // A check result's findings of one severity, each with the check that
 // reported it, as story check --json names it.
 function taggedFindings(result, severity) {
-  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map((finding) => ({ ...finding, check })));
+  // A simulated edit can move fields or create them only on the scratch
+  // copy. Do not direct the writer to those lines in the live manuscript.
+  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, ...finding }) => ({ ...finding, check })));
 }
 
 // The findings in `list` that `other` lacks. story check reports each
