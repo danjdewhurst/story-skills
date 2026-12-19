@@ -273,6 +273,11 @@ describe("--dry-run", () => {
       ["cover.png", Buffer.from("<!DOCTYPE html>\n"), "story.md cover cover.png does not hold a PNG image: its first bytes are not the PNG signature"],
       ...(CHMOD_IGNORED ? [] : [["cover.png", Buffer.from("89504e470d0a1a0a", "hex"), "story.md cover cover.png: Cannot read: permission denied"]])
     ];
+    // Only the real repair can point at the final on-disk lines.
+    const previewDiagnostics = (real) => {
+      expect(real.envelope.diagnostics.find((d) => d.code === "posthumous-appearance").locations).toHaveLength(2);
+      return real.envelope.diagnostics.map(({ locations, ...entry }) => entry);
+    };
     for (const [name, bytes, error] of covers) {
       fs.writeFileSync(storyPath, story.replace("schema-version: 2\n", `schema-version: 2\ncover: ${name}\n`));
       fs.rmSync(path.join(root, name), { force: true });
@@ -285,7 +290,7 @@ describe("--dry-run", () => {
         const real = invokeJson(root, ["doctor", "--fix", "--json"]);
         expect(real.envelope.diagnostics.filter((finding) => finding.code === "invalid-cover").map((finding) => finding.message)).toEqual(error === null ? [] : [error]);
         expect(preview.envelope.data.checks).toEqual(real.envelope.data.checks);
-        expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
+        expect(preview.envelope.diagnostics).toEqual(previewDiagnostics(real));
       } finally {
         fs.chmodSync(path.join(root, name), 0o644);
       }
@@ -300,7 +305,7 @@ describe("--dry-run", () => {
     const imagePreview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]);
     const imageReal = invokeJson(root, ["doctor", "--fix", "--json"]);
     expect(imageReal.envelope.diagnostics.filter((finding) => finding.code === "invalid-image")).toEqual([]);
-    expect(imagePreview.envelope.diagnostics).toEqual(imageReal.envelope.diagnostics);
+    expect(imagePreview.envelope.diagnostics).toEqual(previewDiagnostics(imageReal));
     fs.writeFileSync(chapterPath, chapterText);
     // Only the cover and image files keep their first bytes in the scratch copy.
     fs.writeFileSync(storyPath, story.replace("schema-version: 2\n", "schema-version: 2\ncover: cover.webp\n"));
