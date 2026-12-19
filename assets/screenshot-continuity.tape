@@ -6,7 +6,7 @@
 
 Set Shell "bash"
 Set FontSize 16
-Set Width 1680
+Set Width 1980
 Set Height 430
 Set Padding 24
 Set Theme "Catppuccin Mocha"
