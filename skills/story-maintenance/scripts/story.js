@@ -753,7 +753,7 @@ var init_output_error = __esm(() => {
 });
 
 // src/version.js
-var VERSION = "0.28.0";
+var VERSION = "0.29.0";
 
 // src/findings.js
 function escapeCharacter(character) {
