@@ -29,6 +29,15 @@ export function scalarText(data, key) {
   return data?.[SCALAR_TEXT]?.[key];
 }
 
+// One-based document lines, including the opening fence. Inline list items
+// share the key's line. Block list items start on their own dash.
+const FIELD_LINES = Symbol("fieldLines");
+
+export function fieldLine(data, key, itemIndex = -1) {
+  const source = data?.[FIELD_LINES]?.[key];
+  return source?.items?.[itemIndex] ?? source?.line;
+}
+
 const SCALAR_TEXT = Symbol("scalarText");
 
 export function stringifyFrontmatter(data) {
@@ -339,6 +348,7 @@ function parseYamlBlocks(source, record) {
   const lines = rawLines.map((line) => line.replace(/\r$/, ""));
   const data = Object.create(null);
   const texts = Object.create(null);
+  const positions = Object.create(null);
   const blocks = [];
 
   // Every parse error names the file line and says how to write it instead.
@@ -560,6 +570,9 @@ function parseYamlBlocks(source, record) {
       }
 
       const itemStart = index;
+      if (listKey === "characters") {
+        positions[listKey].items.push(index + 2);
+      }
       const before = rawLines.slice(gap, itemStart);
       const rest = match[2] ?? "";
       const itemText = trimSpaces(rest);
@@ -623,6 +636,9 @@ function parseYamlBlocks(source, record) {
     if (Object.prototype.hasOwnProperty.call(data, key)) {
       fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
     }
+    if (key === "characters" || key === "pov" || key === "died-in") {
+      positions[key] = { line: index + 2, items: [] };
+    }
     const parsed = inlineValue(after, index);
     const { comment } = parsed;
     if (parsed.header) {
@@ -674,6 +690,7 @@ function parseYamlBlocks(source, record) {
 
   // Not enumerable, so the data compares and serializes as before.
   const plain = toPlainObject(data);
+  Object.defineProperty(plain, FIELD_LINES, { value: positions });
   Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
   return { data: plain, blocks };
 }

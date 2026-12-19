@@ -319,7 +319,7 @@ Every result has the same envelope:
 | `command` | The command that ran, such as `"continuity"`. |
 | `ok` | `true` exactly when the command exits `0`. |
 | `data` | The command's result: counts for `validate`, `links`, `continuity` and `check`, plus `coverage` for the latter two. `continuity` also includes `proseReview`. For `check` it also includes `strict` and a `checks` summary; the report, grid, or profile for the others. `null` when the command stopped before producing one. Fields a project does not set are `null`, not missing. |
-| `diagnostics` | One entry per finding, in the order the text output prints them: `severity` (`error`, `warning`, or `dismissed`), `file` (the project file the finding is about, `stdin` for a finding about a passage piped to `prose -` or `voices -`, or `null` when it is about no one file), `message` (the line the text output prints after `error:` or `warning:`, without the trailing `[code]`), `code` (the finding's rule, from [Finding codes](#finding-codes)), and `check` (the check that raised it: `validate`, `links`, `continuity`, or the command's own name). A dismissed finding also has `exemption`, the reason from `continuity/exemptions.md`, or `severity <code> is off in story.md`, and `exemptionIndex`, the position of the matching entry in the `exemptions` list (`0` for the first), or `null` for a `severity` entry. Every diagnostic has `chapter`, the chapter id for the `continuity` findings that [carry one](continuity.md#exemptions), else `null`. An `import` finding about the manuscript rather than a project file has `file` `null` and `source`, the manuscript file's absolute path, or `stdin` for one piped in. |
+| `diagnostics` | One entry per finding, in the order the text output prints them: `severity` (`error`, `warning`, or `dismissed`), `file` (the project file the finding is about, `stdin` for a finding about a passage piped to `prose -` or `voices -`, or `null` when it is about no one file), `message` (the line the text output prints after `error:` or `warning:`, without appended locations or the trailing `[code]`), `code` (the finding's rule, from [Finding codes](#finding-codes)), and `check` (the check that raised it: `validate`, `links`, `continuity`, or the command's own name). For `posthumous-appearance`, `locations` lists the cast entry or POV first and the death record second. Each has a project-relative `file`, a `field` and a one-based `line`. A dismissed finding also has `exemption`, the reason from `continuity/exemptions.md`, or `severity <code> is off in story.md`, and `exemptionIndex`, the position of the matching entry in the `exemptions` list (`0` for the first), or `null` for a `severity` entry. Every diagnostic has `chapter`, the chapter id for the `continuity` findings that [carry one](continuity.md#exemptions), else `null`. An `import` finding about the manuscript rather than a project file has `file` `null` and `source`, the manuscript file's absolute path, or `stdin` for one piped in. |
 | `writes` | Absolute paths of the files the command created or rewrote: the progress log for `progress --log`, the `--out` file for `diagram` and `synopsis`, `story.md` when `passes` changes it, every file a write command changed, the manuscript `export` wrote, the file `build` wrote (every page, for a codex, and both files of every episode it built and the folder's `.story-posts.json` manifest, for posts), and every file `init` or `import` wrote, a linked book's `story.md` included; a real `init` or `import` that fails partway lists the files it had already written. `passes`, `progress`, `diagram`, `synopsis`, `export`, `build`, `init`, and `import` also list these changes in `data.changes`, as the write commands do. Empty for a [`--dry-run`](#previewing-changes-with---dry-run), and for every other command. |
 
 `check` puts the same `checks` summary in `data`, beside the error, warning, and dismissed counts of its own diagnostics; see [check](#check).
@@ -349,7 +349,11 @@ story continuity examples/the-unraveled-thread --json
       "chapter": "chapter-04",
       "message": "chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions",
       "code": "posthumous-appearance",
-      "check": "continuity"
+      "check": "continuity",
+      "locations": [
+        { "file": "chapters/chapter-04.md", "field": "characters", "line": 9 },
+        { "file": "characters/edran-vale.md", "field": "died-in", "line": 5 }
+      ]
     },
     ...
   ],
@@ -959,7 +963,7 @@ story check examples/the-unraveled-thread
 
 ```text
 Checks failed: 4 errors, 3 warnings, 0 dismissed
-error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
+error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions — chapters/chapter-04.md:9 (characters), characters/edran-vale.md:5 (died-in)
 error: continuity/promises/the-broken-compass.md pays off in chapter-02 before it is planted in chapter-03
 error: continuity/questions/who-burned-the-mill.md resolves in chapter-02 before it is introduced in chapter-03
 error: continuity/state.md knowledge-state[0] references missing chapter chapter-05
@@ -1058,7 +1062,7 @@ story continuity
 ```text
 Continuity check failed: 4 errors, 3 warnings, 0 dismissed
 Coverage: 4/4 drafted prose chapters with a known cast, 3 characters, 1 died-in record, 1 knowledge entry
-error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions
+error: chapters/chapter-04.md lists edran-vale, who died in chapter-02; move posthumous appearances to mentions — chapters/chapter-04.md:9 (characters), characters/edran-vale.md:5 (died-in)
 error: continuity/promises/the-broken-compass.md pays off in chapter-02 before it is planted in chapter-03
 error: continuity/questions/who-burned-the-mill.md resolves in chapter-02 before it is introduced in chapter-03
 error: continuity/state.md knowledge-state[0] references missing chapter chapter-05
