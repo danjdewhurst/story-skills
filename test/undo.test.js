@@ -380,6 +380,17 @@ describe("undo logs (#604)", () => {
     expect(snapshot(root)).toEqual(original);
   });
 
+  test("a repair preview omits positions from the restored copy", () => {
+    const root = book();
+    const file = path.join(root, "characters/mara-quill.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^---\n/, "---\ndied-in: chapter-01\n"));
+    stoppedAt(root, 4, () => COMMANDS.rename.run(root));
+    const preview = invoke(root, ["doctor", "--fix", "--dry-run", "--json"]);
+    const errors = JSON.parse(preview.out).diagnostics.filter((d) => d.code === "posthumous-appearance");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.every((d) => !("locations" in d))).toBe(true);
+  });
+
   test("while the log is there, validate reports it, other write commands are refused, and doctor --fix puts the change back", () => {
     const root = book();
     expect(invoke(root, ["snapshot", "First"]).code).toBe(0);

@@ -42831,7 +42831,7 @@ function reportProjectJson(io, command, report, { ok = true, writes = [], diagno
     command,
     ok,
     data: { ...rest, checks: checkSummaries(checks) },
-    diagnostics,
+    diagnostics: report.fix?.dryRun ? diagnostics.map(({ locations, ...entry }) => entry) : diagnostics,
     writes
   });
 }
