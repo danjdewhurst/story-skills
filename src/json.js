@@ -40,7 +40,8 @@ export function diagnosticsFrom(result, check) {
 }
 
 export function diagnostic(severity, finding, check) {
-  return { severity, file: portablePath(finding.file), chapter: finding.chapter ?? null, message: finding.message, code: finding.code, check };
+  return { severity, file: portablePath(finding.file), chapter: finding.chapter ?? null, message: finding.message, code: finding.code, check,
+    ...(finding.locations ? { locations: finding.locations } : {}) };
 }
 
 // A command that failed before it produced a result (a usage error, a

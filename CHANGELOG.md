@@ -10,6 +10,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- `story check` and `story continuity` now show the file and line for both a posthumous appearance and the character’s death record.
+  - JSON diagnostics include both references in `locations`. Existing messages and exemption patterns stay the same.
+
 - You can now copy a focused prompt for any of the 25 skills from a Story Skills checkout.
   - Run `node scripts/skill-prompt.js --list` to see 28 tasks. Each [focused prompt](docs/skills.md#focused-prompts) keeps the full skill and includes only the guides or sections for that task.
   - Installed skills also give narrower directions for passages, individual checks and other limited requests.

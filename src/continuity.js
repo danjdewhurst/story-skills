@@ -1,3 +1,4 @@
+import { fieldLine } from "./frontmatter.js";
 import path from "node:path";
 import { DEFAULT_HOURS_PER_DAY, MAX_HOURS_PER_DAY, calendarShaped, dayHours, dayLengthKnown, parseCalendarDate } from "./calendar.js";
 import { dismissByExemptions } from "./exemptions.js";
@@ -173,13 +174,13 @@ function checkCharacterDeaths(project, context, errors, warnings) {
     }
     for (const chapter of project.chapters) {
       if (window.deadIn(chapter.id) && castIncludes(chapter, character.id)) {
-        errors.push(err("posthumous-appearance", `${relative(project, chapter.file)} lists ${character.id}, who died in ${character.diedIn}; move posthumous appearances to mentions`, relative(project, chapter.file), chapter.id));
+        errors.push(posthumousAppearance(project, chapter, character));
       }
     }
 
     for (const scene of project.scenes) {
       if (window.deadIn(scene.chapter) && castIncludes(scene, character.id)) {
-        errors.push(err("posthumous-appearance", `${relative(project, scene.file)} lists ${character.id}, who died in ${character.diedIn}; move posthumous appearances to mentions`, relative(project, scene.file), chapterOf(scene)));
+        errors.push(posthumousAppearance(project, scene, character));
       }
     }
   }
@@ -1049,6 +1050,22 @@ export function idText(value) {
     return String(value);
   }
   return "";
+}
+
+function posthumousAppearance(project, record, character) {
+  const file = relative(project, record.file);
+  const finding = err("posthumous-appearance", `${file} lists ${character.id}, who died in ${character.diedIn}; move posthumous appearances to mentions`, file, chapterOf(record));
+  const index = record.characters.indexOf(character.id);
+  const field = index < 0 ? "pov" : "characters";
+  const line = fieldLine(record.frontmatter, field, index);
+  const deathLine = fieldLine(character.frontmatter, "died-in");
+  if (line && deathLine) {
+    finding.locations = [
+      { file, field, line },
+      { file: relative(project, character.file), field: "died-in", line: deathLine }
+    ];
+  }
+  return finding;
 }
 
 // A pov also listed in mentions narrates without appearing, as a ghost or a

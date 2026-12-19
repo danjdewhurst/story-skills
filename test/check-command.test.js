@@ -207,6 +207,28 @@ describe("story check", () => {
     expect(stderr).toBe("Fix cli-defaults or severity in story.md before running story check (story validate lists every problem): story.md cli-defaults[0] sets stirct, which story check does not accept; did you mean strict?\n");
   });
 
+  test("posthumous appearances point to the exact cast or POV and death fields", () => {
+    const root = sweepProject();
+    const death = { file: "characters/ann.md", field: "died-in", line: 5 };
+    writeMarkdown(path.join(root, death.file), "name: Ann\nstatus: deceased\n# chapter-01\ndied-in: chapter-01", "# Ann");
+    writeMarkdown(path.join(root, "chapters/chapter-01.md"), "number: 1\nstatus: draft", "## Chapter Text\n\nDeath.");
+    const file = "chapters/chapter-02.md";
+    const scene = "scenes/chapter-02-scene-01.md";
+    writeMarkdown(path.join(root, scene), "chapter: chapter-02\nscene: 1\npov: ann", "# Scene");
+    for (const [cast, line] of [["[bob, 'ann']", 5], ["\n  - bob\n  # ann\n  - 'ann'", 8]]) {
+      writeMarkdown(path.join(root, file), `number: 2\nstatus: draft\ntitle: ann\ncharacters: ${cast}`, "## Chapter Text\n\nAnn.");
+      const { envelope } = invokeJson(root, ["check", "--json"]);
+      const errors = envelope.diagnostics.filter((d) => d.code === "posthumous-appearance");
+      expect(errors.map((d) => d.locations)).toEqual([
+        [{ file, field: "characters", line }, death],
+        [{ file: scene, field: "pov", line: 4 }, death]
+      ]);
+      const { err } = invoke(root, ["check"]);
+      expect(err).toContain(`${file}:${line} (characters), characters/ann.md:5 (died-in)`);
+      expect(err).toContain(`${scene}:4 (pov), characters/ann.md:5 (died-in)`);
+    }
+  });
+
   test("continuity exemptions dismiss findings as story continuity does", () => {
     const { root } = createStoryProject({ cwd: makeTempDir(), title: "Check Run", force: false });
     writeMarkdown(path.join(root, "characters", "edran-vale.md"), "name: Edran Vale\nrole: supporting\nstatus: deceased\ndied-in: chapter-01", "# Edran\n");

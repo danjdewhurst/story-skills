@@ -2087,8 +2087,14 @@ function printFindings(io, result) {
     io.stderr.write(`warning: ${findingLine(warning)}\n`);
   }
   for (const entry of result.dismissed ?? []) {
-    io.stderr.write(`dismissed: ${outputText(entry.finding.message)} (${outputText(entry.note ?? `exemption: ${entry.reason}`)})\n`);
+    io.stderr.write(`dismissed: ${findingText(entry.finding)} (${outputText(entry.note ?? `exemption: ${entry.reason}`)})\n`);
   }
+}
+
+// Keep positions out of the message used for exemptions and comparisons.
+function findingText(finding) {
+  const locations = finding.locations?.map(({ file, line, field }) => `${file}:${line} (${field})`);
+  return outputText(locations ? `${finding.message} — ${locations.join(", ")}` : finding.message);
 }
 
 // A finding as the text output prints it. A warning, or a warning that
@@ -2097,6 +2103,6 @@ function printFindings(io, result) {
 // A story.md check's finding ends with its custom-<id> code at either
 // level, the name an exemption takes.
 function findingLine(finding) {
-  const message = outputText(finding.message);
+  const message = findingText(finding);
   return FINDING_CODES[finding.code] === "warning" || isCustomCode(finding.code) ? `${message} [${finding.code}]` : message;
 }
