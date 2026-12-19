@@ -223,6 +223,8 @@ describe("story check", () => {
         [{ file, field: "characters", line }, death],
         [{ file: scene, field: "pov", line: 4 }, death]
       ]);
+      const continuity = invokeJson(root, ["continuity", "--json"]).envelope;
+      expect(continuity.diagnostics.filter((d) => d.code === "posthumous-appearance")).toEqual(errors);
       const { err } = invoke(root, ["check"]);
       expect(err).toContain(`${file}:${line} (characters), characters/ann.md:5 (died-in)`);
       expect(err).toContain(`${scene}:4 (pov), characters/ann.md:5 (died-in)`);
@@ -239,6 +241,10 @@ describe("story check", () => {
     writeMarkdown(path.join(root, "continuity", "exemptions.md"), 'type: exemption-log\nstory: check-run\nexemptions:\n  - pattern: "edran-vale"\n    reason: "Ghost scene"', "# Exemptions\n");
     const { envelope } = invokeJson(root, ["check", "--json"]);
     expect(envelope.diagnostics.find((entry) => entry.severity === "dismissed")).toMatchObject({ code: "posthumous-appearance", check: "continuity", exemption: "Ghost scene" });
+    expect(envelope.diagnostics.find((entry) => entry.severity === "dismissed").locations).toEqual([
+      { file: "chapters/chapter-02.md", line: 5, field: "characters" },
+      { file: "characters/edran-vale.md", line: 5, field: "died-in" }
+    ]);
     expect(envelope.diagnostics.some((entry) => entry.code === "posthumous-appearance" && entry.severity === "error")).toBe(false);
   });
 
