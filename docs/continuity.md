@@ -484,7 +484,7 @@ In the same copy, the scenes carry these dates. Chapter 3's scene is set the nig
 Chapter 3's scene runs backward, so it gets a warning, no travel check, and does not become the reference. Chapter 4 is then measured from chapter 2's scene (`morning`, which can start as early as 05:00), at most 18.5 hours earlier. The clock findings from that run (alongside the custody errors above) are:
 
 ```text
-error: scenes/chapter-04-scene-01.md allows at most 18.5h for travel of 30h
+error: scenes/chapter-04-scene-01.md allows at most 18.5h for travel of 30h — scenes/chapter-04-scene-01.md:13 (time), scenes/chapter-02-scene-01.md:14 (time)
 warning: scenes/chapter-03-scene-01.md timestamp runs backward [clock-backward]
 ```
 
