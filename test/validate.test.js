@@ -107,6 +107,17 @@ characters: [sera-vos]
   ]);
 });
 
+test("a broken character file can hide a second match, so cast hints stay off", () => {
+  const root = newProject();
+  createEntity(root, { kind: "character", name: "Mara" });
+  fs.writeFileSync(path.join(root, "characters/mira.md"), "---\nname: Mira\n");
+  writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\ncharacters: [mera, mira]");
+  const errors = validateLinks(root).errors;
+  expect(errors.some(error => error.code === "unreadable-file" && error.file === "characters/mira.md")).toBe(true);
+  expect(messages(errors)).toContain("chapters/chapter-01.md references missing character mera");
+  expect(messages(errors)).toContain("chapters/chapter-01.md references missing character mira");
+});
+
 describe("#112 scheduled chapters in arc bodies", () => {
   test("a planned plot point may name a chapter not yet written", () => {
     const root = newProject();
