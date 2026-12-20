@@ -85,7 +85,8 @@ export function validateLinksOf(project) {
   const hasCharacter = (id) => characters.has(id);
   // Bound optional work in the editor for a corrupt cast with thousands
   // of distinct broken references. Never suggest from a partial scan.
-  let hintBudget = 1_000_000;
+  const incompleteCast = project.fileErrors?.some(error => error.file?.startsWith("characters/"));
+  let hintBudget = incompleteCast ? 0 : 1_000_000;
   const castHints = new Map();
   function castHint(id) {
     if (!castHints.has(id)) {

@@ -28168,7 +28168,8 @@ function validateLinksOf(project) {
   const arcs = new Map(project.arcs.map((item) => [item.id, item]));
   const factions = new Map(project.factions.map((item) => [item.id, item]));
   const hasCharacter = (id) => characters.has(id);
-  let hintBudget = 1e6;
+  const incompleteCast = project.fileErrors?.some((error) => error.file?.startsWith("characters/"));
+  let hintBudget = incompleteCast ? 0 : 1e6;
   const castHints = new Map;
   function castHint(id) {
     if (!castHints.has(id)) {
