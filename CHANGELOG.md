@@ -8,6 +8,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Security
+
+- The documentation site refuses frontmatter, checks its raw HTML filter through Vue in CI, and scans failed raw HTML tags in linear time. [#916](https://github.com/danjdewhurst/story-skills/issues/916)
+  - A page with `head`, `layout`, `hero`, or `features` frontmatter now fails the docs build instead of letting VitePress render it.
+  - The docs build job compiles a hostile fixture through Vue and fails if filtered output keeps an `on*` attribute, a `javascript:` URL, or an interpolation.
+  - A long run of failed raw HTML tag attempts no longer takes quadratic time in `safeHtml`.
+
 ### Fixed
 
 - Builds recheck permissions when they read matter text.

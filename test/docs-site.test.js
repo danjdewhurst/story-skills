@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { safeHtml, safeSrcset, safeUrl } from "../site/.vitepress/safe-html.mjs";
+import { assertSafeFrontmatter, safeHtml, safeSrcset, safeUrl } from "../site/.vitepress/safe-html.mjs";
 
 // The documentation website (site/) builds every page in docs/, but its
 // sidebar and nav are written by hand in site/.vitepress/config.mjs, and
@@ -65,6 +65,26 @@ describe("docs site", () => {
     const workflow = fs.readFileSync(path.join(repoRoot, ".github", "workflows", "docs-site.yml"), "utf8");
     expect(workflow).toContain("path: site/.vitepress/dist");
     expect(workflow).toContain("npm ci --ignore-scripts");
+    expect(workflow).toContain("node scripts/check-html-filter.mjs");
+  });
+
+  test("docs pages use no frontmatter, and the site refuses any frontmatter", () => {
+    for (const page of pages) {
+      const source = fs.readFileSync(path.join(repoRoot, "docs", page), "utf8");
+      expect({ page, frontmatter: source.startsWith("---\n") }).toEqual({ page, frontmatter: false });
+    }
+    for (const frontmatter of [
+      { head: [["script", {}, "alert(1)"]] },
+      { layout: "home" },
+      { hero: { name: "<script>alert(1)</script>" } },
+      { features: [{ title: "<img src=x onerror=alert(1)>" }] }
+    ]) {
+      expect(() => assertSafeFrontmatter(frontmatter, "fixture.md")).toThrow(/frontmatter is not allowed/);
+    }
+    expect(() => assertSafeFrontmatter({}, "fixture.md")).not.toThrow();
+    expect(config).toContain('import { safeHtml, assertSafeFrontmatter } from "./safe-html.mjs";');
+    expect(config).toContain("transformPageData(pageData)");
+    expect(config).toContain("assertSafeFrontmatter(pageData.frontmatter, pageData.relativePath)");
   });
 });
 
@@ -74,7 +94,7 @@ describe("docs site", () => {
 // javascript: URL: the check must read a value as a browser does.
 describe("docs site raw HTML", () => {
   test("both raw HTML rules go through safeHtml", () => {
-    expect(config).toContain('import { safeHtml } from "./safe-html.mjs";');
+    expect(config).toContain('import { safeHtml, assertSafeFrontmatter } from "./safe-html.mjs";');
     expect(config).toContain("md.renderer.rules.html_inline = (tokens, index) => safeHtml(tokens[index].content);");
     expect(config).toContain("md.renderer.rules.html_block = (tokens, index) => safeHtml(tokens[index].content);");
   });
@@ -172,6 +192,17 @@ describe("docs site raw HTML", () => {
     expect(safeUrl(url)).toBe(true);
     expect(safeSrcset(url)).toBe(true);
     expect(safeSrcset(`a${",".repeat(200_000)}x`)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  test("reads failed raw HTML tags and comments in linear time", () => {
+    const tags = "<a x".repeat(40_000);
+    const quotes = '<a title="x'.repeat(20_000);
+    const comments = "<!--".repeat(40_000);
+    const start = performance.now();
+    expect(safeHtml(tags)).toBe("&lt;a x".repeat(40_000));
+    expect(safeHtml(quotes)).toBe('&lt;a title="x'.repeat(20_000));
+    expect(safeHtml(comments)).toBe("&lt;!--".repeat(40_000));
     expect(performance.now() - start).toBeLessThan(1000);
   });
 

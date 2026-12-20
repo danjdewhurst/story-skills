@@ -59,6 +59,10 @@ jobs:
         working-directory: site
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Check HTML filter output through Vue
+        working-directory: site
+        run: node scripts/check-html-filter.mjs
+
       - name: Build site
         working-directory: site
         run: npm run build

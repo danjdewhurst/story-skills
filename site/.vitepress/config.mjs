@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import { withMermaid } from "vitepress-plugin-mermaid";
-import { safeHtml } from "./safe-html.mjs";
+import { safeHtml, assertSafeFrontmatter } from "./safe-html.mjs";
 
 const REPO = "https://github.com/danjdewhurst/story-skills";
 const siteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -121,6 +121,9 @@ export default withMermaid(defineConfig({
     ["link", { rel: "icon", href: "https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/logo.png" }],
     ["meta", { property: "og:image", content: "https://raw.githubusercontent.com/danjdewhurst/story-skills/main/assets/social-preview.png" }]
   ],
+  transformPageData(pageData) {
+    assertSafeFrontmatter(pageData.frontmatter, pageData.relativePath);
+  },
   markdown: {
     anchor: { slugify: githubSlug },
     // markdown-it-attrs would read `{onerror="..."}` after an image, link,

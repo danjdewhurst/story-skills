@@ -133,11 +133,16 @@ function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// Each tag in a run of raw HTML: an element the docs may use keeps its safe
-// attributes, and anything else is escaped as text. A comment stays when
-// safeComment passes it.
-const RAW_TAG = /<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|</gi;
-const RAW_ATTRIBUTE = /([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
+// VitePress puts a page's `frontmatter.head` into `<head>` and runs `hero`
+// and `features` values through `v-html`. Docs are written to render the
+// same on GitHub, which has no frontmatter features, so refuse it entirely
+// and keep that path from ever becoming script on the published site.
+export function assertSafeFrontmatter(frontmatter, page = "docs page") {
+  const keys = Object.keys(frontmatter || {});
+  if (keys.length > 0) {
+    throw new Error(`${page}: frontmatter is not allowed in docs/ (found: ${keys.join(", ")})`);
+  }
+}
 
 // A raw HTML block holds text between its tags as well (`<div>` on one
 // line, words on the next), which markdown's own text rule never sees. Vue
@@ -149,7 +154,7 @@ export function safeHtml(html) {
   return safeTags(html).replace(/\{\{/g, "&#123;&#123;");
 }
 
-// Whether a comment the RAW_TAG regex found is one comment to Vue and a
+// Whether a comment the tag scanner found is one comment to Vue and a
 // browser too. Both end a comment early at `<!-->` or `<!--->`, so the
 // markup after that would run, unfiltered. A browser also ends one at
 // `--!>`, so that is refused as a precaution. Such a comment is escaped as
@@ -161,26 +166,152 @@ function safeComment(comment) {
   return !body.startsWith(">") && !body.startsWith("->") && !body.includes("--!>");
 }
 
+const WHITESPACE = /\s/;
+
+function isSpace(char) {
+  return char !== undefined && WHITESPACE.test(char);
+}
+
+function isAsciiLetter(char) {
+  return char !== undefined && /^[a-z]$/i.test(char);
+}
+
+function isTagNameChar(char) {
+  return isAsciiLetter(char) || (char !== undefined && /^[0-9-]$/.test(char));
+}
+
+function isAttributeNameChar(char) {
+  return char !== undefined && !isSpace(char) && char !== "=" && char !== "/" && char !== ">" && char !== "<";
+}
+
+function isUnquotedValueChar(char) {
+  return char !== undefined && !isSpace(char) && char !== '"' && char !== "'" && char !== ">" && char !== "<";
+}
+
+// Parse one tag starting at `<` (index `start`) without regex backtracking.
+// Quoted values may contain `<`; unquoted values, attribute names, and tag
+// names may not, so a failed tag attempt stops at the next `<` and the scan
+// below stays linear even on a long string of `<a x` attempts.
+function parseTag(html, start) {
+  let index = start + 1;
+  const closing = html[index] === "/";
+  if (closing) index += 1;
+  if (!isAsciiLetter(html[index])) return null;
+
+  const nameStart = index;
+  index += 1;
+  while (isTagNameChar(html[index])) index += 1;
+  const name = html.slice(nameStart, index);
+  const attrs = [];
+
+  for (;;) {
+    const beforeSpace = index;
+    while (isSpace(html[index])) index += 1;
+    if (html[index] === ">") {
+      return { end: index + 1, name, attrs, closing, selfClosing: false, raw: html.slice(start, index + 1) };
+    }
+    if (html[index] === "/" && html[index + 1] === ">") {
+      return { end: index + 2, name, attrs, closing, selfClosing: true, raw: html.slice(start, index + 2) };
+    }
+    // Attributes must be separated from the tag name and each other by whitespace.
+    if (index === beforeSpace || !isAttributeNameChar(html[index])) return null;
+
+    const attrStart = index;
+    index += 1;
+    while (isAttributeNameChar(html[index])) index += 1;
+    const attrName = html.slice(attrStart, index);
+
+    let afterName = index;
+    while (isSpace(html[index])) index += 1;
+    let value = null;
+    if (html[index] === "=") {
+      index += 1;
+      while (isSpace(html[index])) index += 1;
+      if (html[index] === '"' || html[index] === "'") {
+        const quote = html[index++];
+        const valueStart = index;
+        while (index < html.length && html[index] !== quote) index += 1;
+        if (index >= html.length) return null;
+        value = html.slice(valueStart, index);
+        index += 1;
+      } else {
+        const valueStart = index;
+        while (isUnquotedValueChar(html[index])) index += 1;
+        if (index === valueStart) return null;
+        value = html.slice(valueStart, index);
+      }
+    } else {
+      index = afterName;
+    }
+    attrs.push({ name: attrName, value });
+  }
+}
+
+// Each tag in a run of raw HTML: an element the docs may use keeps its safe
+// attributes, and anything else is escaped as text. A comment stays when
+// safeComment passes it. The scanner is linear: it never rescans the same
+// failed tag or comment attempt for every `<` in the input.
 function safeTags(html) {
-  return html.replace(RAW_TAG, (tag, name, attributes = "", selfClosing) => {
-    if (tag.startsWith("<!--")) {
-      return safeComment(tag) ? tag : escapeHtml(tag);
+  let output = "";
+  let index = 0;
+  let commentCloseAvailable = true;
+  let pendingCommentClose = html.indexOf("-->", 0);
+  while (index < html.length) {
+    const lt = html.indexOf("<", index);
+    if (lt === -1) {
+      output += html.slice(index);
+      break;
     }
-    if (name === undefined || !HTML_TAGS.has(name.toLowerCase())) {
-      return escapeHtml(tag);
+    output += html.slice(index, lt);
+
+    if (html.startsWith("<!--", lt)) {
+      let close = -1;
+      if (commentCloseAvailable) {
+        if (pendingCommentClose !== -1 && pendingCommentClose < lt + 4) pendingCommentClose = html.indexOf("-->", lt + 4);
+        close = pendingCommentClose;
+      }
+      if (close !== -1) {
+        const end = close + 3;
+        const comment = html.slice(lt, end);
+        output += safeComment(comment) ? comment : escapeHtml(comment);
+        index = end;
+        continue;
+      }
+      // No `-->` remains anywhere after this point, so later comment starts cannot close either.
+      commentCloseAvailable = false;
+      output += "&lt;";
+      index = lt + 1;
+      continue;
     }
-    if (tag.startsWith("</")) {
-      return `</${name.toLowerCase()}>`;
+
+    const tag = parseTag(html, lt);
+    if (!tag) {
+      output += "&lt;";
+      index = lt + 1;
+      continue;
+    }
+    const lowerName = tag.name.toLowerCase();
+    if (!HTML_TAGS.has(lowerName)) {
+      output += escapeHtml(tag.raw);
+      index = tag.end;
+      continue;
+    }
+    if (tag.closing) {
+      output += `</${lowerName}>`;
+      index = tag.end;
+      continue;
     }
     const kept = [];
-    for (const [, key, quoted] of attributes.matchAll(RAW_ATTRIBUTE)) {
-      const lower = key.toLowerCase();
-      const value = quoted === undefined ? "" : quoted.replace(/^["']|["']$/g, "");
+    for (const attr of tag.attrs) {
+      const lower = attr.name.toLowerCase();
+      const value = attr.value ?? "";
       if (!ATTRIBUTES.has(lower) || ((lower === "href" || lower === "src") && !safeUrl(value)) || (lower === "srcset" && !safeSrcset(value))) {
         continue;
       }
-      kept.push(quoted === undefined ? ` ${lower}` : ` ${lower}="${value.replace(/"/g, "&quot;")}"`);
+      kept.push(attr.value === null ? ` ${lower}` : ` ${lower}="${value.replace(/"/g, "&quot;")}"`);
     }
-    return `<${name.toLowerCase()}${kept.join("")}${selfClosing ? " /" : ""}>`;
-  });
+    output += `<${lowerName}${kept.join("")}${tag.selfClosing ? " /" : ""}>`;
+    index = tag.end;
+  }
+  return output;
 }
