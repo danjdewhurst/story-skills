@@ -469,6 +469,7 @@ describe("language server diagnostics", () => {
     }];
     expect(travel().relatedInformation).toEqual(expected);
     fs.writeFileSync(path.join(root, earlier), start);
+    client.sent.length = 0;
     client.notify("textDocument/didSave", { textDocument: { uri: uri(root, earlier) } });
     expect(travel().relatedInformation).toEqual(expected);
   });
