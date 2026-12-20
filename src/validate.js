@@ -209,7 +209,7 @@ export function validateProjectOf(project) {
 
     if (chapter.todoMarkers > 0) {
       const finding = warn("todo-markers", `${file} has ${plural(chapter.todoMarkers, "[TODO marker")} in its prose, which every build prints: resolve ${chapter.todoMarkers === 1 ? "it" : "them"} or move ${chapter.todoMarkers === 1 ? "it" : "them"} into an HTML comment`, file);
-      finding.locations = [{ file: finding.file, field: "prose", line: chapter.todoLine }];
+      finding.todoLine = chapter.todoLine;
       warnings.push(finding);
     }
 

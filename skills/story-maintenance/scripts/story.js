@@ -21809,8 +21809,8 @@ function findingLocator(textOf) {
 function findingRange(document, finding) {
   const { lines } = document;
   const message = withoutReferenceHint(finding, findingMessage(finding));
-  if (finding.code === "todo-markers" && finding.locations) {
-    return lineRange(lines, finding.locations[0].line - 1);
+  if (finding.todoLine) {
+    return lineRange(lines, finding.todoLine - 1);
   }
   const line = sourceLines(finding, message);
   if (line !== null) {
@@ -22054,7 +22054,7 @@ function locate(projectRoot, workspace, findings) {
     if (range === null) {
       return { level, finding, file, line: null, endLine: null };
     }
-    return { level, finding, file, line: range.start.line + 1, endLine: range.end.line + 1 };
+    return { level, finding, file, line: finding.todoLine ?? range.start.line + 1, endLine: finding.todoLine ?? range.end.line + 1 };
   });
 }
 function levelled(result) {
@@ -29216,7 +29216,7 @@ function validateProjectOf(project) {
     }
     if (chapter.todoMarkers > 0) {
       const finding = warn("todo-markers", `${file} has ${plural(chapter.todoMarkers, "[TODO marker")} in its prose, which every build prints: resolve ${chapter.todoMarkers === 1 ? "it" : "them"} or move ${chapter.todoMarkers === 1 ? "it" : "them"} into an HTML comment`, file);
-      finding.locations = [{ file: finding.file, field: "prose", line: chapter.todoLine }];
+      finding.todoLine = chapter.todoLine;
       warnings.push(finding);
     }
     if (chapter.unclosedComment) {
@@ -39065,7 +39065,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     return previewChanges(root, (copyRoot) => {
       writeUnsaved(root, copyRoot);
       const { errors, warnings } = projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
-      const forEditor = ({ code, file, message, sourceLine, locations }) => ({ code, file, message, sourceLine, locations });
+      const forEditor = ({ code, file, message, sourceLine, locations, todoLine }) => ({ code, file, message, sourceLine, locations, todoLine });
       return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }
@@ -39608,6 +39608,7 @@ function diagnostic(severity, finding, check) {
     message: finding.message,
     code: finding.code,
     check,
+    ...finding.todoLine ? { todoLine: finding.todoLine } : {},
     ...finding.locations ? { locations: finding.locations } : {}
   };
 }
@@ -39690,7 +39691,7 @@ function projectImpact(root, change, { overridesAt, strict = false }) {
   };
 }
 function taggedFindings(result, severity) {
-  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, ...finding }) => ({ ...finding, check })));
+  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, todoLine, ...finding }) => ({ ...finding, check })));
 }
 function difference(list, other) {
   const keys = new Set(other.map(findingKey));
@@ -43388,7 +43389,7 @@ function reportProjectJson(io, command, report, { ok = true, writes = [], diagno
     command,
     ok,
     data: { ...rest, checks: checkSummaries(checks) },
-    diagnostics: report.fix?.dryRun ? diagnostics.map(({ locations, ...entry }) => entry) : diagnostics,
+    diagnostics: report.fix?.dryRun ? diagnostics.map(({ locations, todoLine, ...entry }) => entry) : diagnostics,
     writes
   });
 }
@@ -43430,6 +43431,8 @@ function printFindings(io, result) {
   }
 }
 function findingText(finding) {
+  if (finding.todoLine)
+    return outputText(`${finding.message} — ${finding.file}:${finding.todoLine} (prose)`);
   const locations = finding.locations?.map(({ file, line, field }) => `${file}:${line} (${field})`);
   return outputText(locations ? `${finding.message} — ${locations.join(", ")}` : finding.message);
 }

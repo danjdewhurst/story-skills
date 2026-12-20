@@ -41,6 +41,7 @@ export function diagnosticsFrom(result, check) {
 
 export function diagnostic(severity, finding, check) {
   return { severity, file: portablePath(finding.file), chapter: finding.chapter ?? null, message: finding.message, code: finding.code, check,
+    ...(finding.todoLine ? { todoLine: finding.todoLine } : {}),
     ...(finding.locations ? { locations: finding.locations } : {}) };
 }
 

@@ -87,7 +87,7 @@ export function projectImpact(root, change, { overridesAt, strict = false }) {
 function taggedFindings(result, severity) {
   // A simulated edit can move fields or create them only on the scratch
   // copy. Do not direct the writer to those lines in the live manuscript.
-  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, ...finding }) => ({ ...finding, check })));
+  return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, todoLine, ...finding }) => ({ ...finding, check })));
 }
 
 // The findings in `list` that `other` lacks. story check reports each
