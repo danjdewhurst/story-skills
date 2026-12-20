@@ -71,7 +71,10 @@ export const EXPORT_FILE = "dist/manuscript.md";
 export const MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md";
 
 export function exportManuscript(root, options = {}) {
-  const project = scanProject(root);
+  return exportManuscriptOf(scanProject(root), options);
+}
+
+function exportManuscriptOf(project, options) {
   const action = options.generatedBy === undefined ? "export" : "build";
   const manuscript = manuscriptParts(project, action, { selection: options.selection, includePending: Boolean(options.includePending) });
   assertMatterTitles(project, manuscript);
@@ -95,7 +98,7 @@ export function exportManuscript(root, options = {}) {
   return { outFile: output.outFile, chapters: manuscript.chapters.length, warnings: [...manuscript.warnings, ...matterTodoWarnings(project, manuscript, { action })] };
 }
 
-export function buildBook(root, options = {}) {
+export function buildBook(root, options = {}, scan = scanProject) {
   const format = normalizeBuildFormat(options.format ?? "markdown");
   if (options.trim !== undefined && format !== "print") {
     throw usageError("--trim applies only to --format print", ["trim", "format"]);
@@ -172,7 +175,7 @@ export function buildBook(root, options = {}) {
   if (options.anonymous && format !== "shunn" && !(format === "docx" && options.shunn)) {
     throw usageError("--anonymous applies only to --format shunn and --format docx --shunn", ["anonymous", "format", "shunn"]);
   }
-  const project = scanProject(root);
+  const project = scan(root);
   if (format === "codex") {
     return buildCodex(project, options.out, Boolean(options.spoilers));
   }
@@ -191,7 +194,7 @@ export function buildBook(root, options = {}) {
   }
 
   if (format === "markdown") {
-    const result = exportManuscript(project.root, {
+    const result = exportManuscriptOf(project, {
       out: output.outFile,
       generatedBy: "story build",
       enforceRoot: output.enforceRoot,

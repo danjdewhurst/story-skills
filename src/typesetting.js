@@ -1,5 +1,5 @@
 import { err } from "./findings.js";
-import { chineseScript, hanScript, languagePack, parseTag, projectLanguage } from "./languages/index.js";
+import { chineseScript, hanScript, languagePack, PACKS, parseTag, projectLanguage } from "./languages/index.js";
 import { textDirection } from "./publishing.js";
 
 // How a book is set for its language's script: the fonts the HTML, print,
@@ -53,6 +53,8 @@ export const LIKELY_SCRIPTS = {
   Syrc: ["syr"],
   Cher: ["chr"]
 };
+// A regional pack can exist even if its primary language lacks a pack.
+const PACK_LANGUAGES = new Set([...PACKS.keys()].map((key) => key.split("-")[0]));
 const SCRIPT_OF = new Map(Object.entries(LIKELY_SCRIPTS).flatMap(([script, codes]) => codes.map((code) => [code, script])));
 
 const LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`;
@@ -99,14 +101,19 @@ export function writtenTag(language) {
 // by (chineseScript: zh-TW and yue are Traditional), else the language's
 // own pack's, else the table above, else a macrolanguage pack's, else
 // Latin. Tags resolve as the packs resolve them, the same on every runtime.
-export function languageScript(language) {
-  const { primary, script } = parseTag(language);
+export function languageScript(language, parsed = parseTag(language)) {
+  const { primary, script, macrolanguage } = parsed;
   if (script !== null) {
     return script;
   }
-  const chinese = chineseScript(language);
+  const chinese = chineseScript(language, parsed);
   if (chinese !== null) {
     return chinese;
+  }
+  // Without a matching layer the base pack has no script. Avoid building
+  // and retaining a complete pack just to read that null field.
+  if (!PACK_LANGUAGES.has(primary) && !PACKS.has(macrolanguage)) {
+    return SCRIPT_OF.get(primary) ?? "Latn";
   }
   const pack = languagePack(language);
   const own = pack.code.split("-")[0] === primary ? pack.script : null;

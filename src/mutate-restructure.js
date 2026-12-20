@@ -17,7 +17,6 @@ import { refusedError, usageError } from "./exit-codes.js";
 import { scanProject, canonicalChapterId, requireKebabId, relative } from "./scan.js";
 import { assertWritable } from "./mutate-writes.js";
 import {
-  idRenamer,
   renameIdTokens,
   entityReferenceContext,
   renameLinkTargets,
@@ -239,15 +238,24 @@ export function proseParagraphs(body) {
 // Every file a rename of these chapter or scene ids rewrites: the reference
 // fields, links, and bare ids move rewrites.
 function rewrittenFiles(root, kind, ids) {
-  const files = new Set();
-  for (const id of ids) {
-    const context = entityReferenceContext(root, kind, id);
-    const probe = `${id}-restructure-probe`;
-    const plan = planReferenceRewrites(root, context, new Map(), idRenamer(id, probe),
-      (body, file) => renameIdTokens(root, file, renameLinkTargets(root, file, body, context, probe), id, probe));
-    plan.forEach((text, file) => files.add(file));
-  }
-  return [...files];
+  if (ids.length === 0) return [];
+  // Chapter and scene reference keys are unambiguous: no other kind
+  // shares them. Probe the full set in one read of each file. Body links
+  // still need the exact entity path, but any change puts the file in the
+  // writable set. The probes are discarded before the actual moves.
+  const contexts = ids.map((id) => entityReferenceContext(root, kind, id));
+  const probes = new Map(ids.map((id) => [id, `${id}-restructure-probe`]));
+  const plan = planReferenceRewrites(root, contexts[0], new Map(), (value) => probes.get(value) ?? value,
+    (body, file) => {
+      for (const context of contexts) {
+        const probe = probes.get(context.id);
+        const linked = renameLinkTargets(root, file, body, context, probe);
+        const next = renameIdTokens(root, file, linked, context.id, probe);
+        if (next !== body) return next;
+      }
+      return body;
+    });
+  return [...plan.keys()];
 }
 
 // The checks a split or merge runs before its first write, since a step

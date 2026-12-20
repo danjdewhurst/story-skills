@@ -70,8 +70,9 @@ const HAN_GROUPS = { jpan: ["", "万", "億", "兆"], hans: ["", "万", "亿", "
 // generates the schema's language pattern for chapter-numerals: native from
 // this and the tables it reads, and test/schema.test.js keeps them in step.
 export function nativeNumerals(language) {
-  const { primary, script: subtag, region } = parseTag(language);
-  const script = subtag ?? NUMERAL_SCRIPTS[`${primary}-${region}`] ?? NUMERAL_SCRIPTS[primary] ?? languageScript(language);
+  const parsed = parseTag(language);
+  const { primary, script: subtag, region } = parsed;
+  const script = subtag ?? NUMERAL_SCRIPTS[`${primary}-${region}`] ?? NUMERAL_SCRIPTS[primary] ?? languageScript(language, parsed);
   if (script === "Jpan" || script === "Hira" || script === "Kana" || (script === "Hani" && primary === "ja")) {
     return "jpan";
   }

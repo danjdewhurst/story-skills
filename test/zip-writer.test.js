@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { deflateRaw } from "../src/deflate.js";
 import { buildBook, createStoryProject } from "../src/story.js";
-import { makeTempDir, NODE_ON_PATH, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { makeTempDir, nodeBuilds, NODE_ON_PATH, readArchiveEntries, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -98,7 +97,7 @@ describe("zip writer", () => {
   });
 
   // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-  test.skipIf(!NODE_ON_PATH)("bun, node, and the node fallback build the same bytes (#589)", () => {
+  test.skipIf(!NODE_ON_PATH)("bun, node, and the node fallback build the same bytes (#589)", async () => {
     const root = bookProject(PNG_BYTES);
     // A long chapter of varied prose, so its entry spans several deflate
     // blocks.
@@ -109,6 +108,7 @@ describe("zip writer", () => {
       return `${Array.from({ length: 6 + (seed % 9) }, (_, index) => words[(seed >> index) % words.length]).join(" ")} ${seed % 1000}.`;
     });
     writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Night\nnumber: 2\nstatus: final", `## Chapter Text\n\n${sentences.join(" ")}\n`);
+    const jobs = [];
     const runners = {
       node: path.join(repoRoot, "bin", "story.js"),
       fallback: path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js")
@@ -122,12 +122,16 @@ describe("zip writer", () => {
       deflateRaw(largest.content, { stats });
       expect(stats.blocks.length).toBeGreaterThan(1);
       for (const [runner, script] of Object.entries(runners)) {
-        const out = path.join(root, "dist", `${runner}-${name}`);
-        const result = spawnSync("node", [script, "build", root, "--format", format, ...(shunn ? ["--shunn"] : []), "--out", out], { encoding: "utf8" });
-        expect(result.stderr).not.toContain("Error");
-        expect(result.status).toBe(0);
-        expect({ runner, name, same: fs.readFileSync(out).equals(built) }).toEqual({ runner, name, same: true });
+        jobs.push({
+          cli: script, args: ["--format", format, ...(shunn ? ["--shunn"] : [])],
+          name: `${runner}-${name}`,
+          check(out, stderr) {
+            expect(stderr).not.toContain("Error");
+            expect({ runner, name, same: fs.readFileSync(out).equals(built) }).toEqual({ runner, name, same: true });
+          }
+        });
       }
     }
+    await nodeBuilds(root, jobs);
   });
 });

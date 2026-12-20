@@ -37,7 +37,7 @@ Skills guide fiction workflows. The deterministic `story` CLI maintains Markdown
 
 ## Implementation Rules
 
-Keep runtime dependency-free, Node 18 compatible and ESM. Prefer `node:` imports and synchronous filesystem APIs consistent with existing code. Register commands in `src/commands.js` (`project: "positional"` for `[path]`) and flags in `src/options.js`. Help, parsing and dispatch follow automatically. Add focused Bun tests for behavior changes. After CLI changes run `bun run build:fallback`.
+Keep runtime dependency-free, Node 18 compatible and ESM. Prefer `node:` imports and synchronous filesystem APIs consistent with existing code. Define command names, usage and summaries in `src/help.js`. Spread those entries into commands in `src/commands.js` (`project: "positional"` for `[path]`). Register flags in `src/options.js`. Help, parsing and dispatch follow automatically. Add focused Bun tests for behavior changes. After CLI changes run `bun run build:fallback`.
 
 ## No MCP Server
 

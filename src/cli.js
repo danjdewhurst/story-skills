@@ -1,3 +1,4 @@
+import { HELP } from "./help.js";
 import path from "node:path";
 import { COMMANDS } from "./commands.js";
 import { NO_OVERRIDES, applyDefaults, findingOverrides, readCliConfig } from "./config.js";
@@ -15,24 +16,10 @@ export { isTruthy, parseArgs };
 export { handleOutputError } from "./output-error.js";
 
 const COMMANDS_BY_NAME = new Map(COMMANDS.map((command) => [command.name, command]));
-const COMMAND_COLUMN = 21;
 const KIND_COLUMN = 14;
 const HELP_WIDTH = 80;
 
-// Help is generated from the command and option tables, so a command cannot
-// be dispatched without being documented, or documented without being wired.
-export const HELP = [
-  "Usage: story <command> [options]",
-  "",
-  "Commands:",
-  ...formatCommandsHelp(),
-  "",
-  "Options:",
-  ...formatOptionsHelp(),
-  "",
-  "Values beginning with a dash may also use the --option=value form.",
-  ""
-].join("\n");
+export { HELP };
 
 function formatCommandHelp(command) {
   const options = [...(command.options ?? []), ...(command.project === "none" ? [] : ["path"])];
@@ -65,23 +52,6 @@ function formatKindsHelp(kinds, options) {
       line += line.length > KIND_COLUMN ? ` ${flag}` : flag;
     }
     lines.push(line);
-  }
-  return lines;
-}
-
-function formatCommandsHelp() {
-  const lines = [];
-  for (const command of COMMANDS) {
-    const head = `  ${command.usage}`;
-    const [first, ...rest] = command.summary;
-    if (head.length < COMMAND_COLUMN - 1) {
-      lines.push(`${head.padEnd(COMMAND_COLUMN)}${first}`);
-    } else {
-      lines.push(head, `${" ".repeat(COMMAND_COLUMN)}${first}`);
-    }
-    for (const line of rest) {
-      lines.push(`${" ".repeat(COMMAND_COLUMN)}${line}`);
-    }
   }
   return lines;
 }

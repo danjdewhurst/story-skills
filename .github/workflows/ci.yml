@@ -86,11 +86,20 @@ jobs:
         env:
           PROPERTY: ${{ matrix.property }}
         run: |
+          # Run independent seeds together. Wait for every PID and keep
+          # the log groups in seed order even when one process fails.
           for seed in 1 2 3 4 5; do
+            STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js" > "$RUNNER_TEMP/$seed.log" 2>&1 &
+            pids[$seed]=$!
+          done
+          status=0
+          for seed in 1 2 3 4 5; do
+            wait "${pids[$seed]}" || status=1
             echo "::group::$PROPERTY STORY_PROPERTY_SEED=$seed"
-            STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js"
+            cat "$RUNNER_TEMP/$seed.log"
             echo "::endgroup::"
           done
+          exit "$status"
 
   # The print contents test renders a book with WeasyPrint and reads it back
   # with pdftotext. The test skips without both, so this job installs them and
@@ -346,7 +355,7 @@ jobs:
           shard="${{ matrix.shard }}"
           shards="${{ matrix.shards }}"
           timings="${RUNNER_TEMP}/windows-timings.json"
-          node scripts/test-shards.js --write-timings "$timings"
+          node scripts/test-shards.js --windows --write-timings "$timings"
           bun run test -- --shard="${shard}/${shards}" --timings="$timings"
 
       - name: Install and run the packed tarball

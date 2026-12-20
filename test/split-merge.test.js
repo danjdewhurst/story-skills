@@ -7,15 +7,14 @@ import { writeFile } from "../src/files.js";
 import { restructureWrites } from "../src/mutate.js";
 import { chapterProse, wordCount } from "../src/markdown.js";
 import {
-  checkProjectContinuity,
   createEntity,
   createStoryProject,
   mergeChapters,
+  projectCheck,
   splitChapter,
-  validateLinks,
-  validateProject
+  validateLinks
 } from "../src/story.js";
-import { makeTempDir, memoryIo, READONLY_IGNORED, whileWriting, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, READONLY_IGNORED, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
 
@@ -66,7 +65,8 @@ function setFields(root, relativePath, fields) {
 }
 
 function errors(root) {
-  return [...validateProject(root).errors, ...validateLinks(root).errors, ...checkProjectContinuity(root).errors];
+  const { validate, links, continuity } = projectCheck(root).checks;
+  return [...validate.errors, ...links.errors, ...continuity.errors];
 }
 
 function codes(result) {
@@ -89,8 +89,8 @@ The ferry came at noon.
 // Four chapters. Chapter 2 has two scenes of text and two scene records, a
 // hook, and a clue planted in it and paid off in chapter 3, which has a
 // scene of its own. continuity/state.md says chapter 2 is the latest.
-function book() {
-  const root = createStoryProject({ cwd: makeTempDir(), title: "Split Book" }).root;
+const copyBook = reusableFixture("story-split-", (cwd) => {
+  const root = createStoryProject({ cwd, title: "Split Book" }).root;
   createEntity(root, { kind: "character", name: "Mara Quill" });
   for (const name of ["One", "Two", "Three", "Four"]) {
     createEntity(root, { kind: "chapter", name, status: "draft", characters: ["mara-quill"] });
@@ -107,7 +107,12 @@ function book() {
   const state = path.join(root, "continuity", "state.md");
   fs.writeFileSync(state, read(root, "continuity", "state.md").replace(/current-chapter: \d+/, "current-chapter: 2"), "utf8");
   runCli(["wordcount", "--write", "--path", root], memoryIo(root));
-  return root;
+  return path.basename(root);
+});
+
+function book() {
+  const { copy, value } = copyBook();
+  return path.join(copy, value);
 }
 
 describe("story split", () => {
@@ -375,6 +380,16 @@ describe("story split", () => {
     const before = snapshot(root);
     expect(() => splitChapter(root, { id: "chapter-02", at: "1" })).toThrow("Cannot write to continuity/clues/the-ticket.md (permission denied); nothing was changed");
     expect(() => mergeChapters(root, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot write to continuity/clues/the-ticket.md (permission denied); nothing was changed");
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  test.skipIf(READONLY_IGNORED)("checks a reference to the last shifted chapter before any write", () => {
+    const root = book();
+    const note = path.join(root, "notes.md");
+    fs.writeFileSync(note, "[Finale](chapters/chapter-04.md)\n", { mode: 0o444 });
+    const before = snapshot(root);
+    expect(() => splitChapter(root, { id: "chapter-02", at: "1" })).toThrow("Cannot write to notes.md");
+    expect(() => mergeChapters(root, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot write to notes.md");
     expect(snapshot(root)).toEqual(before);
   });
 

@@ -649,6 +649,8 @@ describe("CI steps the docs name", () => {
     expect(properties).toContain("PROPERTY: ${{ matrix.property }}");
     expect(properties).toContain("for seed in 1 2 3 4 5; do");
     expect(properties).toContain('STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js"');
+    expect(properties).toContain('wait "${pids[$seed]}" || status=1');
+    expect(properties).toContain('exit "$status"');
     for (const property of ["validate-schema", "apply"]) {
       expect(line).toContain(`${property} property test for seeds 1 to 5`);
     }

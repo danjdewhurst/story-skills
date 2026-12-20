@@ -9,7 +9,7 @@ import { writeZip } from "../src/packaging.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { UNDO_LOG, withUndoLog, writeFile } from "../src/files.js";
 import { createHash } from "node:crypto";
-import { expectLinearGrowth, git, makeTempDir, memoryIo, READONLY_IGNORED, treeSnapshot, whileWriting } from "./helpers.js";
+import { expectLinearGrowth, git, makeTempDir, memoryIo, READONLY_IGNORED, reusableFixture, treeSnapshot, whileWriting } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const EDITOR = 'w:author="Jane Editor" w:date="2026-10-30T10:00:00Z"';
@@ -22,18 +22,39 @@ function story(cwd, ...argv) {
   return { code, stdout: io.output(), stderr: io.error() };
 }
 
+// The default prose tests need only the manuscript. An explicit example
+// always includes the entire project, including the round trips across all
+// chapters and both DOCX formats.
+function copyExample(example, root) {
+  const source = path.join(repoRoot, "examples", example ?? "the-gull-rock-light");
+  if (example !== null) {
+    fs.cpSync(source, root, { recursive: true });
+    return;
+  }
+  fs.cpSync(path.join(source, "chapters"), path.join(root, "chapters"), { recursive: true });
+  fs.copyFileSync(path.join(source, "story.md"), path.join(root, "story.md"));
+}
+
+// Reuse plain DOCX builds only for pristine examples. Give each test its
+// own project and document on disk, and parse fresh mutable entries below.
+const plainBooks = new Map([null, ...EXAMPLES].map((example) => [example, reusableFixture("story-apply-", (dir) => {
+  copyExample(example, path.join(dir, "book"));
+  return story(dir, "build", "book", "--format", "docx", "--out", path.join(dir, "sent.docx")).code;
+})]));
+
 // A copy of an example and the Word file built from it, as the editor
 // receives it: { root, dir, entries, xml, paragraphs, body }, where `body`
 // holds the document's prose paragraphs in order. `args` are more build
 // options, such as --shunn.
-function sentBook({ example = "the-gull-rock-light", args = [], root: given = null } = {}) {
-  const dir = given === null ? makeTempDir() : path.dirname(given);
+function sentBook({ example = null, args = [], root: given = null } = {}) {
+  const fixture = given === null && args.length === 0 ? plainBooks.get(example)() : null;
+  const dir = fixture?.copy ?? (given === null ? makeTempDir() : path.dirname(given));
   const root = given ?? path.join(dir, "book");
-  if (given === null) {
-    fs.cpSync(path.join(repoRoot, "examples", example), root, { recursive: true });
+  if (!fixture && given === null) {
+    copyExample(example, root);
   }
   const out = path.join(dir, `sent${args.includes("--shunn") ? ".shunn" : ""}.docx`);
-  expect(story(dir, "build", path.basename(root), "--format", "docx", "--out", out, ...args).code).toBe(0);
+  expect(fixture?.value ?? story(dir, "build", path.basename(root), "--format", "docx", "--out", out, ...args).code).toBe(0);
   const bytes = fs.readFileSync(out);
   const entries = [...zipEntries(bytes).values()].map((entry) => ({ name: entry.name, content: xmlText(bytes, entry) }));
   const xml = entries.find((entry) => entry.name === "word/document.xml").content;
@@ -56,10 +77,10 @@ function returned(book, edit, { parts = [], name = "returned.docx" } = {}) {
 
 // A copy of an example with one chapter (`chapterFile`, chapter 1 by
 // default) changed by `edit` before the build.
-function sentEdited(edit, { example = "the-gull-rock-light", args = [], chapterFile = "chapter-01.md" } = {}) {
+function sentEdited(edit, { example = null, args = [], chapterFile = "chapter-01.md" } = {}) {
   const dir = makeTempDir();
   const root = path.join(dir, "book");
-  fs.cpSync(path.join(repoRoot, "examples", example), root, { recursive: true });
+  copyExample(example, root);
   const file = path.join(root, "chapters", chapterFile);
   fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
   return sentBook({ root, args });
@@ -456,7 +477,7 @@ describe("story apply: tracked changes", () => {
 
 describe("story apply: untrusted text", () => {
   test("the editor's text cannot change the chapter's structure or frontmatter", () => {
-    const book = sentBook();
+    const book = sentBook({ example: "the-gull-rock-light" });
     const original = chapter(book, 1);
     const hostile = [
       "# Not a heading",
@@ -1718,10 +1739,10 @@ const HOUSE = [
 
 // A copy of an example with the prose of each chapter `chapters` names ({
 // 2: [...] }) replaced, and the Word file built from it.
-function sentProse(chapters, { example = "the-gull-rock-light", args = [] } = {}) {
+function sentProse(chapters, { example = null, args = [] } = {}) {
   const dir = makeTempDir();
   const root = path.join(dir, "book");
-  fs.cpSync(path.join(repoRoot, "examples", example), root, { recursive: true });
+  copyExample(example, root);
   for (const [number, blocks] of Object.entries(chapters)) {
     const file = path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`);
     fs.writeFileSync(file, proseOf(...blocks)(fs.readFileSync(file, "utf8")));

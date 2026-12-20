@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { handleOutputError, isTruthy, parseArgs, runCli } from "../src/cli.js";
+import { COMMAND_HELP, HELP } from "../src/help.js";
 import { COMMANDS } from "../src/commands.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { KIND_ALIASES, buildEntity, scanProject } from "../src/scan.js";
@@ -798,7 +799,14 @@ word-count: 9
     }
     const probe = spawnSync("node", ["bin/story.js", "--version"], { cwd: root, encoding: "utf8" });
     expect(probe.status).toBe(0);
-    const result = spawnSync("node", ["--unhandled-rejections=none", "bin/story.js", "--help"], { cwd: root, encoding: "utf8" });
+    for (const file of ["help.js", "options.js", "edit-distance.js"]) {
+      fs.copyFileSync(path.join(repo, "src", file), path.join(root, "src", file));
+    }
+    expect(Object.values(COMMAND_HELP)).toEqual(COMMANDS.map(({ name, usage, summary }) => ({ name, usage, summary })));
+    const help = spawnSync("node", ["bin/story.js", "--help"], { cwd: root, encoding: "utf8" });
+    expect(help.status).toBe(0);
+    expect(help.stdout).toBe(HELP);
+    const result = spawnSync("node", ["--unhandled-rejections=none", "bin/story.js", "check"], { cwd: root, encoding: "utf8" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("cli.js");
   });

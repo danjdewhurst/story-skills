@@ -755,6 +755,744 @@ var init_output_error = __esm(() => {
 // src/version.js
 var VERSION = "0.29.0";
 
+// src/edit-distance.js
+function editDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1;i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1;j <= b.length; j += 1) {
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+// src/options.js
+function takesValue(name) {
+  return VALUE_OPTIONS.has(name);
+}
+function isBooleanOption(name) {
+  return BOOLEAN_OPTIONS.has(name);
+}
+function isPathOption(name) {
+  return PATH_OPTIONS.has(name);
+}
+function documentedOptions(names) {
+  return OPTIONS.filter((option) => option.help && names.includes(option.name)).map((option) => option.name);
+}
+function formatOptionsHelp(names = null) {
+  const rows = OPTIONS.filter((option) => option.help && (names === null || names.includes(option.name))).map((option) => ({ flag: `--${option.name}${option.value ? ` ${option.value}` : ""}`, help: option.help })).concat([
+    { flag: "-h, --help", help: ["Show this help"] },
+    { flag: "-v, --version", help: ["Show the story CLI version"] }
+  ]);
+  const lines = [];
+  for (const row of rows) {
+    const head = `  ${row.flag}`;
+    const [first, ...rest] = row.help;
+    lines.push(head.length < OPTION_COLUMN ? `${head.padEnd(OPTION_COLUMN)}${first}` : `${head}  ${first}`);
+    for (const line of rest) {
+      lines.push(`${" ".repeat(OPTION_COLUMN)}${line}`);
+    }
+  }
+  return lines;
+}
+function isKnownOptionToken(token) {
+  if (token === "-h" || token === "-v") {
+    return true;
+  }
+  if (!token.startsWith("--")) {
+    return false;
+  }
+  const equalIndex = token.indexOf("=");
+  const key = token.slice(2, equalIndex === -1 ? undefined : equalIndex);
+  return key === "help" || key === "version" || BOOLEAN_OPTIONS.has(key) || VALUE_OPTIONS.has(key);
+}
+function addOption(options, key, value) {
+  const stored = BOOLEAN_OPTIONS.has(key) ? normalizeBooleanValue(key, value) : value;
+  if (options[key] === undefined || !REPEATABLE_OPTIONS.has(key)) {
+    options[key] = stored;
+  } else {
+    options[key] = Array.isArray(options[key]) ? options[key].concat(stored) : [options[key], stored];
+  }
+}
+function normalizeBooleanValue(key, value) {
+  if (typeof value !== "string") {
+    return Boolean(value);
+  }
+  const lower = value.trim().toLowerCase();
+  if (lower === "false" || lower === "0" || lower === "no" || lower === "off") {
+    return false;
+  }
+  if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") {
+    return true;
+  }
+  throw usageError(`Unknown value "${value}" for --${key}: expected true or false`);
+}
+function suggestion(input, candidates, prefix = "") {
+  const scored = candidates.map((candidate) => ({ candidate, distance: editDistance(input.toLowerCase(), candidate) }));
+  const best = Math.min(...scored.map((entry) => entry.distance));
+  if (best > Math.max(1, Math.floor(input.length / 3))) {
+    return "";
+  }
+  const names = scored.filter((entry) => entry.distance === best).slice(0, 3).map((entry) => `${prefix}${entry.candidate}`);
+  return `; did you mean ${names.join(" or ")}?`;
+}
+function isTruthy(value) {
+  const current = Array.isArray(value) ? value[value.length - 1] : value;
+  if (typeof current === "string") {
+    const lower = current.trim().toLowerCase();
+    if (lower === "false" || lower === "0" || lower === "no" || lower === "off" || lower === "") {
+      return false;
+    }
+    return true;
+  }
+  return Boolean(current);
+}
+function optionValues(options, name) {
+  const value = options[name];
+  const values = value === undefined || value === true ? [] : Array.isArray(value) ? value : [value];
+  const parts = COMMA_OPTIONS.has(name) ? values.flatMap((item) => String(item).split(",")) : values.map(String);
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+function optionFamily(name) {
+  const canonical = OPTIONS.find((option) => option.name === name)?.aliasOf ?? name;
+  return [canonical, ...OPTIONS.filter((option) => option.aliasOf === canonical).map((option) => option.name)];
+}
+function isBooleanLiteralToken(token) {
+  return typeof token === "string" && /^(true|false|0|1|yes|no|on|off)$/i.test(token);
+}
+function parseArgs(argv, suggestFrom = OPTIONS.map((option) => option.name)) {
+  const positionals = [];
+  const options = {};
+  for (let index = 0;index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "-h" || arg === "--help") {
+      options.help = true;
+      continue;
+    }
+    if (arg === "-v" || arg === "--version") {
+      options.version = true;
+      continue;
+    }
+    if (arg === "--") {
+      positionals.push(...argv.slice(index + 1));
+      break;
+    }
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const equalIndex = arg.indexOf("=");
+    const key = arg.slice(2, equalIndex === -1 ? undefined : equalIndex);
+    const inlineValue = equalIndex === -1 ? undefined : arg.slice(equalIndex + 1);
+    if ((key === "help" || key === "version") && inlineValue !== undefined) {
+      if (normalizeBooleanValue(key, inlineValue)) {
+        options[key] = true;
+      }
+      continue;
+    }
+    if (BOOLEAN_OPTIONS.has(key)) {
+      if (inlineValue !== undefined) {
+        addOption(options, key, inlineValue);
+        continue;
+      }
+      const nextToken = argv[index + 1];
+      if (isBooleanLiteralToken(nextToken)) {
+        const value = normalizeBooleanValue(key, nextToken);
+        throw usageError(`--${key} ${nextToken} is ambiguous: write --${key}=${value} to turn the flag ${value ? "on" : "off"}, or put --${key} after ${nextToken}, or ${nextToken} after --, to keep ${nextToken} as an argument`);
+      }
+      addOption(options, key, true);
+      continue;
+    }
+    if (VALUE_OPTIONS.has(key)) {
+      if (inlineValue !== undefined) {
+        addOption(options, key, inlineValue);
+        continue;
+      }
+      const nextValue = argv[index + 1];
+      if (nextValue === undefined || isKnownOptionToken(nextValue) || nextValue.startsWith("--")) {
+        throw usageError(`Missing value for --${key}: expected a value`);
+      }
+      addOption(options, key, nextValue);
+      index += 1;
+      continue;
+    }
+    throw usageError(`Unknown option --${key}${suggestion(key, suggestFrom, "--")}`);
+  }
+  return { positionals, options };
+}
+var OPTIONS, BOOLEAN_OPTIONS, VALUE_OPTIONS, REPEATABLE_OPTIONS, COMMA_OPTIONS, PATH_OPTIONS, OPTION_COLUMN = 28;
+var init_options = __esm(() => {
+  init_exit_codes();
+  OPTIONS = [
+    { name: "title", value: "<name>", help: ["Story title for import; title of the new chapter", "for split"] },
+    { name: "dir", value: "<path>", help: ["Target directory for init or import"] },
+    { name: "genre", value: "<name>", help: ["Story genre for init or import"] },
+    { name: "sub-genre", value: "<name>", help: ["Story sub-genre for init or import"] },
+    { name: "setting-era", value: "<name>", help: ["Setting era for init or import"] },
+    { name: "theme", value: "<name>", repeatable: true, help: ["Theme for init, import, or add arc; repeatable"] },
+    { name: "themes", value: "<a,b>", repeatable: true, commas: true, aliasOf: "theme", help: ["Comma-separated themes for init, import, or add arc"] },
+    { name: "pov", value: "<style|id>", help: ["POV style for init or import; POV character id", "for add chapter/scene (also added to characters)"] },
+    { name: "tense", value: "<tense>", help: ["Narrative tense for init or import"] },
+    { name: "form", value: "<form>", help: ["Story form for init (novel, novella, novelette,", "short-story, flash, serial, picture-book,", "chapter-book, poetry-collection); sets a default", "target-words, except for serial and", "poetry-collection"] },
+    { name: "synopsis", value: "<text>", help: ["Starter synopsis for init or import"] },
+    { name: "language", value: "<tag>", help: ["Manuscript language for import, a BCP 47 tag", "such as fr; defaults to the existing story.md"] },
+    { name: "bylines", help: ["For import, read each chapter's author from a", 'leading by-line ("by Ada Writer", taken out of', "the prose) or its file's frontmatter author"] },
+    { name: "series", value: "<id>", help: ["Series id for init"] },
+    { name: "book-number", value: "<n>", help: ["Publication order for init"] },
+    { name: "follows", value: "<path>", repeatable: true, help: ["Init a sequel set after this story project;", "repeatable"] },
+    { name: "precedes", value: "<path>", repeatable: true, help: ["Init a prequel set before this story project;", "repeatable"] },
+    {
+      name: "force",
+      help: [
+        "Let init/import use an existing directory: add",
+        "missing starter files, never overwrite existing",
+        "ones; import also replaces every chapter-NN.md",
+        "file; snapshot replaces a same-named snapshot;",
+        "collect replaces collected chapters edited in",
+        "the collection"
+      ]
+    },
+    { name: "write", help: ["Update chapter word-count frontmatter"] },
+    { name: "log", help: ["Record today's word count in progress.md"] },
+    { name: "weeks", value: "<n>", help: ["Weeks of writing history for progress (1 to 52,", "default 4)"] },
+    { name: "days", value: "<n>", help: ["Days without a reply (that many or more) that", "make submissions and next flag a submission for", "a follow-up (1 to 3650, default 90)"] },
+    { name: "ref", value: "<git-ref>", help: ["Earlier draft as a git branch, tag, or commit", "for compare; the version sent to the editor for", "apply"] },
+    { name: "against", value: "<path>", help: ["Earlier draft as another project folder for", "compare; text to check for similarity (a file,", "folder, or git ref)"] },
+    { name: "snapshot", value: "<name>", help: ["Earlier draft as a snapshot saved by story", "snapshot, for compare or similarity; the version", "sent to the editor for apply"] },
+    { name: "tracked", value: "<accept|reject>", help: ["For apply: write the text after the Word file's", "pending tracked changes (accept) or before them", "(reject)"] },
+    { name: "diff", help: ["Show paragraph edits in compare"] },
+    { name: "only", value: "<file>", help: ["Restore only this project-relative markdown file"] },
+    { name: "max-words", value: "<n>", help: ["Limit a manuscript sample to complete paragraphs", "within this many words"] },
+    { name: "anchor", value: "<label>", repeatable: true, help: ["Review-copy paragraph label (ch03-p12) to find", "in the current text for compare; repeatable"] },
+    { name: "list", help: ["List the saved snapshots for snapshot"] },
+    { name: "restore", value: "<name>", help: ["Put a snapshot back over the project for", "snapshot, after saving the project as it is;", "deletes markdown files the snapshot lacks"] },
+    { name: "path", value: "<path>", help: ["Project root for every command except init,", "import, and lsp"] },
+    { name: "out", value: "<file>", help: ["Output path for export/build/synopsis/diagram", "(a folder for build --format codex or post)"] },
+    { name: "format", value: "<name>", help: ["Output format for build (markdown, epub, docx,", "shunn, html, print, narration, metadata,", "fountain, twee, ink, ics, codex, post), grid", "(markdown, csv), or check (text, github, gitlab)"] },
+    { name: "trim", value: "<size>", help: ["Trim size for build --format print (5x8,", "5.25x8, 5.5x8.5, 6x9, a5; default 5.5x8.5)"] },
+    { name: "paper", value: "<letter|a4>", help: ["Paper for build --format shunn --pdf and", "--format docx --shunn (letter, a4; default letter)"] },
+    { name: "stamp", value: "<label>", help: ["Build label printed in build --format html (a", "date, commit, or review round)"] },
+    { name: "note-url", value: "<url>", help: ["Note form linked, prefilled, from every label in", "build --format html (GitHub or GitLab issues)"] },
+    { name: "shunn", help: ["Apply Shunn manuscript formatting (with --format", "docx)"] },
+    { name: "anonymous", help: ["Leave every name out of build --format shunn and", "--format docx --shunn, for a market that reads", "blind: byline, editor, contact lines, running head"] },
+    { name: "pdf", help: ["Render build --format print or shunn to PDF with an", "installed engine (Prince, WeasyPrint, pagedjs-cli,", "or Chrome/Chromium, found on PATH in that order)"] },
+    { name: "pdf-engine", value: "<name|path>", help: ["PDF engine for build --pdf: prince, weasyprint,", "pagedjs-cli, chrome, or the path to one"] },
+    { name: "spoilers", help: ["Include notes, statuses, deaths, knowledge,", "clues, and resolutions in build --format codex"] },
+    { name: "include-pending", help: ["Keep matter pages whose permission is pending in", "export and build (left out by default)"] },
+    { name: "from", value: "<chapter>", help: ["First chapter (id or number) grid shows or", "build includes in a sample or post"] },
+    { name: "to", value: "<chapter>", help: ["Last chapter (id or number) grid shows or", "build includes in a sample or post"] },
+    { name: "where", value: "<filter>", repeatable: true, help: ["Filter for list: key=value (a list contains it),", "key!=value, key (set), or !key (unset);", "repeatable, and every filter must match"] },
+    { name: "query", value: "<name>", help: ["Run a story.md query for list: its kind and", "filters, and any --where as well"] },
+    { name: "at", value: "<chapter-id>", help: ["Chapter id for knowledge: what the character knew", "and how their progressions had changed them; for", "split, where to split: a scene break number, a", "heading, or a line of the text"] },
+    { name: "budget", value: "<tokens>", help: ["Token budget for context (default 6000)"] },
+    { name: "scenes", value: "<n>", help: ["Earlier scenes to summarise for context", "(default 5)"] },
+    { name: "init", help: ["Add the default revision passes for passes"] },
+    { name: "start", value: "<pass>", help: ["Mark a revision pass in progress for passes"] },
+    { name: "expect-hash", value: "<hash>", help: ["Check the chapter hash for a prose review"] },
+    { name: "done", value: "<pass>", help: ["Mark a revision pass done for passes"] },
+    { name: "record", help: ["Record each source chapter's current source-hash", "in the translated chapter for translation"] },
+    { name: "max-filter-words", value: "<n>", help: ["Warn above n filter words per 1,000 narration", "words for prose (default 10)"] },
+    { name: "max-adverbs", value: "<n>", help: ["Warn above n -ly adverbs per 1,000 narration", "words for prose (default 12)"] },
+    { name: "baseline", help: ["Compare prose with style-sheet.md samples of your", "own writing (on when samples are listed;", "--baseline=false turns it off)"] },
+    { name: "max-bookisms", value: "<n>", help: ["Warn above n said-bookism tags in a chapter for", "prose (default 2)"] },
+    { name: "min-words", value: "<n>", help: ["Shortest shared run of words similarity reports", "(default 8, at least 5)"] },
+    { name: "pages", value: "<n>", help: ["Synopsis length for synopsis (1 or 3)"] },
+    { name: "actionable", help: ["Include next actions in report"] },
+    { name: "fix", help: ["Apply doctor's safe repairs (migrate, reindex,", "wordcount --write), then report what remains"] },
+    { name: "strict", help: ["Fail check, or impact on the warnings a change", "adds, on warnings as well as errors"] },
+    { name: "stdio", help: ["Talk to the editor over stdin and stdout for lsp", "(the default, accepted for editors that pass it)"] },
+    { name: "json", help: ["Print one JSON result object (apiVersion,", "command, ok, data, diagnostics, writes) instead", "of text"] },
+    { name: "dry-run", help: ["List the files add, rename, remove, move, split,", "merge, reindex, migrate, wordcount --write,", "doctor --fix, snapshot, passes, progress --log,", "translation --record, diagram or synopsis --out,", "export, build, init, or import would create,", "update, or delete, and change nothing; apply", "lists the edits it would make"] },
+    { name: "id", value: "<kebab-id>", help: ["Explicit id for add, rename, or snapshot, for a", "name with letters an id cannot spell"] },
+    { name: "prose", help: ["For rename: also replace the entity's name and", "given name in drafted chapter prose (not its", "aliases)"] },
+    { name: "number", value: "<n>", help: ["Chapter number for add chapter or move chapter"] },
+    { name: "chapter", value: "<id>", help: ["Chapter id for add scene or move scene; the", "one chapter translation --record writes; the one", "chapter build includes or passes tracks"] },
+    { name: "scene", value: "<n>", help: ["Scene number for add scene or move scene"] },
+    { name: "type", value: "<name>", help: ["Entity type for add"] },
+    { name: "role", value: "<name>", help: ["Character role for add character"] },
+    { name: "status", value: "<name>", help: ["Entity status for add"] },
+    { name: "mode", value: "<name>", help: ["Mode for add chapter (e.g. discovered)"] },
+    { name: "date", value: "<date>", help: ["Story date (YYYY-MM-DD, or in the story.md", "calendar) for add chapter/scene; the session", "date for progress, and today for progress,", "next, and submissions (default today)"] },
+    { name: "time", value: "<time>", help: ["Story time (HH:MM or dawn, morning, midday,", "afternoon, evening, night) for add chapter/scene"] },
+    { name: "travel-hours", value: "<n>", help: ["Travel hours for add scene"] },
+    { name: "travel-mode", value: "<name>", help: ["Travel mode for add scene, one of the story.md", "travel-modes (such as horse)"] },
+    { name: "dilemma", value: "<text>", help: ["Dilemma for add scene sequel unit"] },
+    { name: "sequel", help: ["Mark scene as sequel unit for add scene"] },
+    { name: "outcome", value: "<name>", help: ["Scene outcome for add scene (yes, no, yes-but,", "no-and)"] },
+    { name: "hook", value: "<name>", help: ["Chapter-ending hook for add chapter (cliffhanger,", "question, revelation, reversal, decision,", "emotional, resolution)"] },
+    { name: "beat", value: "<text>", help: ["Beat-sheet beat for add chapter, as free text", "(such as Midpoint or All Is Lost)"] },
+    { name: "location", value: "<id>", repeatable: true, help: ["Location reference for add"] },
+    { name: "locations", value: "<ids>", repeatable: true, commas: true, aliasOf: "location" },
+    { name: "character", value: "<id>", repeatable: true, help: ["Character reference for add; repeatable"] },
+    { name: "characters", value: "<ids>", repeatable: true, commas: true, aliasOf: "character" },
+    { name: "mention", value: "<id>", repeatable: true, help: ["Mentioned character for add chapter/scene;", "repeatable"] },
+    { name: "mentions", value: "<ids>", repeatable: true, commas: true, aliasOf: "mention" },
+    { name: "member", value: "<id>", repeatable: true, help: ["Faction member reference for add faction; repeatable"] },
+    { name: "members", value: "<ids>", repeatable: true, commas: true, aliasOf: "member" },
+    { name: "owner", value: "<id>", help: ["Owner reference for add artifact"] },
+    { name: "arc", value: "<id>", repeatable: true, help: ["Arc reference for add (arc theme for add", "character); repeatable"] },
+    { name: "arcs", value: "<ids>", repeatable: true, commas: true, aliasOf: "arc" },
+    { name: "introduced", value: "<id>", help: ["Chapter id for add question"] },
+    { name: "resolved", value: "<id>", help: ["Chapter id for add question"] },
+    { name: "planted", value: "<id>", help: ["Chapter id for add promise/clue"] },
+    { name: "payoff", value: "<id>", help: ["Chapter id for add promise/clue"] },
+    { name: "significance-delayed", help: ["Significance is delayed for add clue"] },
+    { name: "red-herring", help: ["Mark add clue as a red herring"] },
+    { name: "category", value: "<name>", help: ["Category for add term"] },
+    { name: "alias", value: "<name>", repeatable: true, help: ["Alias for add term; repeatable"] },
+    { name: "aliases", value: "<names>", repeatable: true, commas: true, aliasOf: "alias" },
+    { name: "region", value: "<name>", help: ["Region for add location"] },
+    { name: "population", value: "<name>", help: ["Population for add location"] },
+    { name: "born", value: "<date>", help: ["Birth date for add character: a day", "(YYYY-MM-DD, or in the story.md calendar) or a", "year alone"] },
+    { name: "coordinates", value: "<x,y>", help: ["Place on the story's map for add location, two", "numbers such as 12,40"] },
+    { name: "controlled-by", value: "<id>", help: ["Controlling faction for add location"] },
+    { name: "prevalence", value: "<name>", help: ["Prevalence for add system"] },
+    { name: "acts", value: "<a,b>", repeatable: true, commas: true, help: ["Comma-separated acts for add arc; repeatable"] },
+    { name: "act", value: "<name>", repeatable: true, aliasOf: "acts" },
+    { name: "placement", value: "<front|back>", help: ["Placement for add matter (default front)"] },
+    { name: "order", value: "<n>", help: ["Order within its placement for add matter"] },
+    { name: "heading", help: ["Print the page title for add matter;", "--heading=false for a dedication or epigraph"] },
+    { name: "source", value: "<text>", repeatable: true, help: ["Source for add research; repeatable"] },
+    { name: "sources", value: "<texts>", repeatable: true, aliasOf: "source" },
+    { name: "used-in", value: "<chapter-id>", repeatable: true, help: ["Chapter that relies on add research; repeatable"] },
+    { name: "accuracy", value: "<level>", help: ["Accuracy for add research (must-be-accurate,", "blended, invented)"] },
+    { name: "confidence", value: "<level>", help: ["Confidence for add research (high, medium, low)"] },
+    { name: "method", value: "<name>", help: ["Research method for add research (fact, interview,", "site-visit, expert-review, reading)"] },
+    { name: "risk", value: "<name>", repeatable: true, help: ["Risk area for add research (legal, medical,", "weapons, safety, cultural, defamation,", "technical); repeatable"] }
+  ];
+  BOOLEAN_OPTIONS = new Set(OPTIONS.filter((option) => option.value === undefined).map((option) => option.name));
+  VALUE_OPTIONS = new Set(OPTIONS.filter((option) => option.value !== undefined).map((option) => option.name));
+  REPEATABLE_OPTIONS = new Set(OPTIONS.filter((option) => option.repeatable).map((option) => option.name));
+  COMMA_OPTIONS = new Set(OPTIONS.filter((option) => option.commas).map((option) => option.name));
+  PATH_OPTIONS = new Set(OPTIONS.filter((option) => option.value === "<path>").map((option) => option.name));
+});
+
+// src/help.js
+function formatCommandsHelp() {
+  const lines = [];
+  for (const command of Object.values(COMMAND_HELP)) {
+    const head = `  ${command.usage}`;
+    const [first, ...rest] = command.summary;
+    if (head.length < COMMAND_COLUMN - 1) {
+      lines.push(`${head.padEnd(COMMAND_COLUMN)}${first}`);
+    } else {
+      lines.push(head, `${" ".repeat(COMMAND_COLUMN)}${first}`);
+    }
+    for (const line of rest) {
+      lines.push(`${" ".repeat(COMMAND_COLUMN)}${line}`);
+    }
+  }
+  return lines;
+}
+var COMMAND_HELP, COMMAND_COLUMN = 21, HELP;
+var init_help = __esm(() => {
+  init_options();
+  COMMAND_HELP = {
+    init: {
+      name: "init",
+      usage: "init <title>",
+      summary: ["Scaffold a story project"]
+    },
+    import: {
+      name: "import",
+      usage: "import <source|->",
+      summary: ["Split an existing manuscript (markdown, text,", ".docx, .odt, or .epub) into a new story project;", "- reads the manuscript from stdin"]
+    },
+    collect: {
+      name: "collect",
+      usage: "collect [path]",
+      summary: [
+        "Rewrite a collection's chapters from the story",
+        "projects its story.md stories list names, and",
+        "report which stories changed"
+      ]
+    },
+    validate: {
+      name: "validate",
+      usage: "validate [path]",
+      summary: ["Check project structure, frontmatter, and registries"]
+    },
+    reindex: {
+      name: "reindex",
+      usage: "reindex [path]",
+      summary: ["Rebuild registry tables from markdown files"]
+    },
+    wordcount: {
+      name: "wordcount",
+      usage: "wordcount [path]",
+      summary: ["Count chapter prose words"]
+    },
+    links: {
+      name: "links",
+      usage: "links [path]",
+      summary: ["Check cross-reference targets and backlinks"]
+    },
+    continuity: {
+      name: "continuity",
+      usage: "continuity [path]",
+      summary: [
+        "Check deterministic continuity contracts: deaths,",
+        "casts and cut characters, promises, questions,",
+        "clues, prop custody, clock and travel time,",
+        "location routes, durable state, chapter numbering",
+        "(chapter-numbering-start, chapter-numbering-gap), and",
+        "open promises in a complete story",
+        "(complete-with-open-promise), plus the story.md",
+        "checks (custom-<id>).",
+        "Findings matching continuity/exemptions.md are",
+        "reported as dismissed. --json includes the prose",
+        "review queue"
+      ]
+    },
+    check: {
+      name: "check",
+      usage: "check [path]",
+      summary: [
+        "Run validate, links, and continuity over one scan",
+        "and report each finding once. --strict fails on",
+        "warnings too. --format github adds GitHub Actions",
+        "annotations and a step summary. --format gitlab",
+        "prints a GitLab Code Quality report"
+      ]
+    },
+    knowledge: {
+      name: "knowledge",
+      usage: "knowledge <id>",
+      summary: [
+        "List a character's age at a chapter, what they knew,",
+        "marked reader-knowledge or character-knowledge, and",
+        "the changes its progressions made by then; requires --at"
+      ]
+    },
+    context: {
+      name: "context",
+      usage: "context <id>",
+      summary: [
+        "Pack drafting context for a chapter or scene within",
+        "a token budget. An unread flashback fact is marked",
+        "character-knowledge; do not reveal it"
+      ]
+    },
+    compare: {
+      name: "compare",
+      usage: "compare [path]",
+      summary: [
+        "Compare chapters with an earlier draft: word changes,",
+        "added and removed chapters, and unchanged paragraphs;",
+        "requires --ref, --against, or --snapshot; --anchor",
+        "maps old review-copy labels to the current",
+        "paragraphs. Use --diff to show paragraph edits"
+      ]
+    },
+    notes: {
+      name: "notes",
+      usage: "notes <file.docx>",
+      summary: [
+        "List the comments, replies, and tracked changes in",
+        "an editor's returned Word file, each placed on its",
+        "current review-copy paragraph label (ch03-p12)"
+      ]
+    },
+    apply: {
+      name: "apply",
+      usage: "apply <file.docx>",
+      summary: [
+        "Write the text of an editor's returned Word file",
+        "into the chapters' prose, paragraph by paragraph;",
+        "--ref or --snapshot names the version sent, to",
+        "keep edits made since; saves a snapshot first"
+      ]
+    },
+    similarity: {
+      name: "similarity",
+      usage: "similarity [path]",
+      summary: [
+        "Find passages of chapter prose that share a run of",
+        "words with other text (--against a file, folder, or",
+        "git ref, or --snapshot a saved snapshot); advisory,",
+        "never proof of copying"
+      ]
+    },
+    progress: {
+      name: "progress",
+      usage: "progress [path]",
+      summary: [
+        "Show words against target-words, deadline, chapter",
+        "targets, logged sessions, the daily target, the",
+        "writing streak, and weekly totals (--weeks);",
+        "--log records today"
+      ]
+    },
+    submissions: {
+      name: "submissions",
+      usage: "submissions [path]",
+      summary: [
+        "List submission/tracker.md rows, count each status,",
+        "check statuses and dates, and flag replies awaited",
+        "--days days or more (default 90); never writes"
+      ]
+    },
+    timeline: {
+      name: "timeline",
+      usage: "timeline [path]",
+      summary: [
+        "Show scenes in story-time order (marking scenes told",
+        "out of order), POV balance, and character presence"
+      ]
+    },
+    prose: {
+      name: "prose",
+      usage: "prose [path|-]",
+      summary: [
+        "Lint chapter prose: filter words, adverbs, dialogue",
+        "tags, echoes, rhythm, repeated phrases, similar",
+        "names, and style-sheet.md spellings and watch words;",
+        "- lints a passage from stdin"
+      ]
+    },
+    diagram: {
+      name: "diagram",
+      usage: "diagram <kind>",
+      summary: [
+        "Print Mermaid source for relationships (family",
+        "tree), locations (route map), timeline, clues, or",
+        "arcs; --out writes it to a file"
+      ]
+    },
+    names: {
+      name: "names",
+      usage: "names <name...>",
+      summary: [
+        "Check candidate names against characters, places,",
+        "factions, artifacts, systems, and glossary terms:",
+        "clashes are errors, look-alikes are warnings"
+      ]
+    },
+    mentions: {
+      name: "mentions",
+      usage: "mentions [<kind> <id>]",
+      summary: [
+        "List each place chapter prose names an entity, by",
+        "name, given name, or alias; with no entity, warn",
+        "about names a chapter does not list and mentions",
+        "it never names"
+      ]
+    },
+    pacing: {
+      name: "pacing",
+      usage: "pacing [path]",
+      summary: [
+        "Show words, scenes, sequels, scene outcomes, and",
+        "chapter hooks per chapter; flag easy-win runs,",
+        "missing sequels, and length outliers"
+      ]
+    },
+    clues: {
+      name: "clues",
+      usage: "clues [path]",
+      summary: [
+        "Show the clue plant/reveal grid by chapter and flag",
+        "fair-play problems: late plants, unplanted reveals,",
+        "and red herrings never debunked"
+      ]
+    },
+    grid: {
+      name: "grid",
+      usage: "grid [path]",
+      summary: [
+        "Print the plot grid: arcs by chapter from",
+        "arcs-advanced, with each chapter's beat, hook,",
+        "and scene outcomes, as a markdown table or",
+        "--format csv"
+      ]
+    },
+    list: {
+      name: "list",
+      usage: "list [kind]",
+      summary: [
+        "List the chapters, scenes, characters, or other",
+        "entities whose frontmatter matches every --where",
+        "filter, or a story.md query, in book order"
+      ]
+    },
+    voices: {
+      name: "voices",
+      usage: "voices [path|-]",
+      summary: [
+        "Fingerprint each character's tagged dialogue and flag",
+        "voice-avoid words, unused voice-words, and",
+        "characters who sound alike; - checks a passage",
+        "from stdin"
+      ]
+    },
+    series: {
+      name: "series",
+      usage: "series [path]",
+      summary: ["Order linked prequels and sequels and check shared", "canon across books"]
+    },
+    translation: {
+      name: "translation",
+      usage: "translation [path]",
+      summary: [
+        "Compare a translation with the source project its",
+        "story.md translation-of names: chapters, scenes,",
+        "and ids in one only, paragraph counts, and source",
+        "chapters changed since they were translated;",
+        "--record notes the source-hash of each chapter"
+      ]
+    },
+    passes: {
+      name: "passes",
+      usage: "passes [path]",
+      summary: [
+        "Show the named revision passes in story.md;",
+        "--init adds the default ladder, --start and --done",
+        "mark a pass. Use --chapter for a chapter review"
+      ]
+    },
+    snapshot: {
+      name: "snapshot",
+      usage: "snapshot <name>",
+      summary: [
+        "Save a named copy of the project's markdown in",
+        ".snapshots/ to compare with later (compare",
+        "--snapshot); --list shows the saved snapshots;",
+        "--restore checks the saved hashes when available,",
+        "saves the project and puts the snapshot back.",
+        "Use --only to recover a single file"
+      ]
+    },
+    report: {
+      name: "report",
+      usage: "report [path]",
+      summary: ["Summarize project inventory, progress, and checks"]
+    },
+    next: {
+      name: "next",
+      usage: "next [path]",
+      summary: [
+        "Recommend the next writing and maintenance actions,",
+        "the next serial release (--date for today), and",
+        "submissions due a follow-up (--days)"
+      ]
+    },
+    doctor: {
+      name: "doctor",
+      usage: "doctor [path]",
+      summary: ["Show health checks plus actionable repair steps;", "--fix applies the safe repairs first"]
+    },
+    migrate: {
+      name: "migrate",
+      usage: "migrate [path]",
+      summary: ["Upgrade a project to the current schema"]
+    },
+    add: {
+      name: "add",
+      usage: "add <kind> <name>",
+      summary: ["Create an entity file and reindex registries"]
+    },
+    rename: {
+      name: "rename",
+      usage: "rename <kind> <id> <name>",
+      summary: ["Rename an entity and update id references"]
+    },
+    remove: {
+      name: "remove",
+      usage: "remove <kind> <id>",
+      summary: ["Remove an entity and scrub id references"]
+    },
+    move: {
+      name: "move",
+      usage: "move <kind> <id>",
+      summary: [
+        "Renumber a chapter (--number) or move a scene",
+        "(--chapter, --scene): renames files and rewrites",
+        "references"
+      ]
+    },
+    split: {
+      name: "split",
+      usage: "split <chapter-id>",
+      summary: [
+        "Split a chapter in two at --at (a scene break",
+        "number, a heading, or a line of its text),",
+        "renumbering the chapters after it"
+      ]
+    },
+    merge: {
+      name: "merge",
+      usage: "merge <chapter-id> <next-chapter-id>",
+      summary: [
+        "Merge the next chapter into a chapter, rewriting",
+        "references and renumbering the chapters after it"
+      ]
+    },
+    impact: {
+      name: "impact",
+      usage: "impact <command> <args...>",
+      summary: [
+        "Test a change before making it: run rename, remove,",
+        "move, split, merge, or die <character-id>",
+        "<chapter-id> on a copy of the project and list the",
+        "check findings it adds and clears; writes nothing"
+      ]
+    },
+    export: {
+      name: "export",
+      usage: "export [path]",
+      summary: ["Combine front matter, chapters, and back matter into a", "manuscript markdown file"]
+    },
+    build: {
+      name: "build",
+      usage: "build [path]",
+      summary: [
+        "Build a disposable book artifact in dist/: markdown,",
+        "epub, docx, shunn, html (review copy with paragraph",
+        "anchors), print (paged-media interior; --pdf",
+        "renders print or shunn to PDF),",
+        "narration (audiobook script), metadata (retailer",
+        "sheet), fountain (screenplay scene skeleton),",
+        "twee (Twine story from chapter choices), ink",
+        "(ink story from chapter choices), ics (calendar of",
+        "the deadline, release dates, and daily target),",
+        "codex (story bible as linked HTML pages in",
+        "dist/codex/), or post (each chapter as a serial",
+        "episode to paste, HTML and text, in dist/posts/)"
+      ]
+    },
+    synopsis: {
+      name: "synopsis",
+      usage: "synopsis [path]",
+      summary: ["Build a deterministic 1- or 3-page synopsis from arcs"]
+    },
+    lsp: {
+      name: "lsp",
+      usage: "lsp",
+      summary: [
+        "Run the language server for editors over stdin and",
+        "stdout: live check diagnostics, go to definition,",
+        "references, hover, id completion, rename, and",
+        "quick fixes"
+      ]
+    }
+  };
+  HELP = [
+    "Usage: story <command> [options]",
+    "",
+    "Commands:",
+    ...formatCommandsHelp(),
+    "",
+    "Options:",
+    ...formatOptionsHelp(),
+    "",
+    "Values beginning with a dash may also use the --option=value form.",
+    ""
+  ].join(`
+`);
+});
+
 // src/findings.js
 function escapeCharacter(character) {
   return `\\u${character.codePointAt(0).toString(16).padStart(4, "0")}`;
@@ -8923,8 +9661,7 @@ function hanScript(language) {
   }
   return REGION_SCRIPTS[region] ?? CHINESE_SCRIPTS[primary] ?? "Hans";
 }
-function chineseScript(language) {
-  const { primary, macrolanguage } = parseTag(language);
+function chineseScript(language, { primary, macrolanguage } = parseTag(language)) {
   return CHINESE_SCRIPTS[primary] !== undefined || macrolanguage === "zh" ? hanScript(language) : null;
 }
 function canonicalTag(value) {
@@ -10498,14 +11235,17 @@ function writtenTag(language) {
     return index === at && region !== null ? subtag.toUpperCase() : subtag;
   }).join("-");
 }
-function languageScript(language) {
-  const { primary, script } = parseTag(language);
+function languageScript(language, parsed = parseTag(language)) {
+  const { primary, script, macrolanguage } = parsed;
   if (script !== null) {
     return script;
   }
-  const chinese = chineseScript(language);
+  const chinese = chineseScript(language, parsed);
   if (chinese !== null) {
     return chinese;
+  }
+  if (!PACK_LANGUAGES.has(primary) && !PACKS.has(macrolanguage)) {
+    return SCRIPT_OF.get(primary) ?? "Latn";
   }
   const pack = languagePack(language);
   const own = pack.code.split("-")[0] === primary ? pack.script : null;
@@ -10567,7 +11307,7 @@ function validateWritingMode(data, errors) {
     errors.push(err("unsupported-writing-mode", `story.md writing-mode vertical needs a language set in vertical columns, such as ja, zh, zh-Hant, or ko; ${language} is set horizontally, so builds ignore it`, "story.md"));
   }
 }
-var WRITING_MODES, CASED_SCRIPTS, VERTICAL_SCRIPTS, EAST_ASIAN_SCRIPTS, COMPLEX_SCRIPTS, LIKELY_SCRIPTS, SCRIPT_OF, LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`, FONT_STACKS, DOCX_EAST_ASIA, DOCX_COMPLEX, SETTINGS;
+var WRITING_MODES, CASED_SCRIPTS, VERTICAL_SCRIPTS, EAST_ASIAN_SCRIPTS, COMPLEX_SCRIPTS, LIKELY_SCRIPTS, PACK_LANGUAGES, SCRIPT_OF, LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`, FONT_STACKS, DOCX_EAST_ASIA, DOCX_COMPLEX, SETTINGS;
 var init_typesetting = __esm(() => {
   init_findings();
   init_languages();
@@ -10603,6 +11343,7 @@ var init_typesetting = __esm(() => {
     Syrc: ["syr"],
     Cher: ["chr"]
   };
+  PACK_LANGUAGES = new Set([...PACKS.keys()].map((key) => key.split("-")[0]));
   SCRIPT_OF = new Map(Object.entries(LIKELY_SCRIPTS).flatMap(([script, codes]) => codes.map((code) => [code, script])));
   FONT_STACKS = {
     Cyrl: `Georgia, "Palatino Linotype", "Times New Roman", "Noto Serif", "DejaVu Serif", serif`,
@@ -10624,8 +11365,9 @@ var init_typesetting = __esm(() => {
 
 // src/numerals.js
 function nativeNumerals(language) {
-  const { primary, script: subtag, region } = parseTag(language);
-  const script = subtag ?? NUMERAL_SCRIPTS[`${primary}-${region}`] ?? NUMERAL_SCRIPTS[primary] ?? languageScript(language);
+  const parsed = parseTag(language);
+  const { primary, script: subtag, region } = parsed;
+  const script = subtag ?? NUMERAL_SCRIPTS[`${primary}-${region}`] ?? NUMERAL_SCRIPTS[primary] ?? languageScript(language, parsed);
   if (script === "Jpan" || script === "Hira" || script === "Kana" || script === "Hani" && primary === "ja") {
     return "jpan";
   }
@@ -12593,146 +13335,648 @@ var init_markdown = __esm(() => {
   NEXT_SECTION = /^ {0,3}##(?:[ \t]|\r?$)/m;
 });
 
-// src/names.js
+// src/exemptions.js
 import path3 from "node:path";
-function nameWords(name) {
-  const text = nfc(name);
-  if (!UNSPACED_LETTER2.test(text)) {
-    return splitWords(text);
+function portable(text) {
+  return text.replace(/\\/g, "/");
+}
+function exemptionFile(value) {
+  const text = portable(value);
+  if (text.startsWith("/") || /^[A-Za-z]:/.test(text) || text.split("/").includes("..") || text.includes("\x00")) {
+    return null;
   }
-  return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER2.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
+  const normalized = path3.posix.normalize(text).replace(/\/$/, "");
+  return normalized === "." ? null : normalized;
 }
-function givenName(name, pack = languagePack()) {
-  const titles = checkSet(pack, "titleWords") ?? NO_WORDS;
-  const words = nameWords(name);
-  const index = words.findIndex((word) => !titles.has(lowerCase(word, pack).replace(/[.’']/g, "")));
-  return index === -1 ? "" : words[index];
-}
-function existingNames(project, { cut = false } = {}) {
-  const pack = project.pack ?? languagePack();
-  const names = [];
-  const add = (kind, entity, name, role = "", given = false, full = name) => {
-    if (typeof name === "string" && name.trim() !== "") {
-      const file = path3.relative(project.root, entity.file).split(path3.sep).join("/");
-      names.push({ kind, id: entity.id, name: name.trim(), full: String(full).trim(), role, given, file });
-    }
-  };
-  for (const character of project.characters) {
-    if (character.status === "cut" && !cut) {
+function exemptionProblems(entry, label = "exemption") {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return [err("entry-not-mapping", `${label} must be a mapping`, EXEMPTIONS_FILE)];
+  }
+  const problems = [];
+  for (const key of Object.keys(entry)) {
+    if (ENTRY_KEYS.includes(key)) {
       continue;
     }
-    const first = givenName(character.name, pack);
-    const single = first !== "" && first === nfc(String(character.name).trim());
-    add("character", character, String(character.name), character.role, single);
-    if (first !== "" && !single) {
-      add("character", character, first, character.role, true, character.name);
-    }
-    for (const alias of character.aliases ?? []) {
-      add("character", character, alias, character.role);
+    const intended = nearMissKeys(key, ENTRY_KEYS);
+    if (intended.length > 0) {
+      problems.push(err("exemption-misspelled-key", `${label} has ${key}; did you mean ${intended.join(" or ")}?`, EXEMPTIONS_FILE));
+    } else {
+      problems.push(err("exemption-unknown-key", `${label} has ${key}, which is not an exemption key: use ${ENTRY_KEYS.join(", ")}`, EXEMPTIONS_FILE));
     }
   }
-  for (const [kind, list] of [["location", project.locations], ["faction", project.factions], ["artifact", project.artifacts], ["system", project.systems]]) {
-    for (const entity of list) {
-      add(kind, entity, String(entity.name));
+  if (MATCH_KEYS.every((key) => entry[key] === undefined)) {
+    problems.push(err("missing-field", `${label} sets none of ${MATCH_KEYS.join(", ")}: set at least one to say which findings it dismisses`, EXEMPTIONS_FILE));
+  }
+  if (entry.pattern !== undefined) {
+    if (typeof entry.pattern !== "string" || entry.pattern.trim() === "") {
+      problems.push(err("missing-field", `${label} is missing a non-empty pattern`, EXEMPTIONS_FILE));
+    } else if (entry.pattern.trim().length < MIN_PATTERN_LENGTH) {
+      problems.push(err("exemption-pattern-too-short", `${label} pattern must be at least ${MIN_PATTERN_LENGTH} characters to avoid blanket exemptions`, EXEMPTIONS_FILE));
     }
   }
-  for (const term of project.glossaryTerms) {
-    add("term", term, String(term.term));
-    for (const alias of term.aliases ?? []) {
-      add("term", term, alias);
+  const codeProblem = entry.code === undefined ? null : codeError(entry.code, label);
+  if (codeProblem) {
+    problems.push(codeProblem);
+  }
+  if (entry.file !== undefined) {
+    if (typeof entry.file !== "string" || entry.file.trim() === "") {
+      problems.push(err("field-not-text", `${label} file must be a project file path, such as chapters/chapter-03.md`, EXEMPTIONS_FILE));
+    } else if (exemptionFile(entry.file) === null) {
+      problems.push(err("exemption-file-not-relative", `${label} file ${entry.file} must be a path inside the project, relative to story.md, such as chapters/chapter-03.md`, EXEMPTIONS_FILE));
     }
   }
-  return names;
+  if (entry.chapter !== undefined && !isChapterId(entry.chapter)) {
+    problems.push(err("id-not-kebab", `${label} chapter must be a kebab-case chapter id, such as chapter-03, got ${JSON.stringify(entry.chapter)}`, EXEMPTIONS_FILE));
+  } else if (entry.chapter !== undefined && codeProblem === null && entry.code !== undefined && !CHAPTER_CODES.includes(entry.code)) {
+    problems.push(err("exemption-chapter-not-carried", `${label} sets chapter, but ${entry.code} findings carry no chapter, so it would never match: use file instead`, EXEMPTIONS_FILE));
+  }
+  const narrowed = ["pattern", "file", "chapter"].some((key) => entry[key] !== undefined);
+  if (entry.code !== undefined && codeProblem === null && !narrowed) {
+    const severity = FINDING_CODES[entry.code] === "warning" ? `, or set severity ${entry.code} to off in story.md` : isCustomCode(entry.code) ? `, or, for a warning check, set severity ${entry.code} to off in story.md` : "";
+    problems.push(err("exemption-too-broad", `${label} sets only code, which would dismiss every ${entry.code} finding: add file, chapter, or pattern to narrow it${severity}`, EXEMPTIONS_FILE));
+  } else if (entry.code === undefined && entry.pattern === undefined && narrowed) {
+    problems.push(err("exemption-too-broad", `${label} sets ${entry.file === undefined ? "chapter" : entry.chapter === undefined ? "file" : "file and chapter"} without code or pattern, which would dismiss every finding about it: add the finding's code`, EXEMPTIONS_FILE));
+  }
+  if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
+    problems.push(err("missing-field", `${label} is missing a non-empty reason`, EXEMPTIONS_FILE));
+  }
+  return problems;
 }
-function checkNames(candidates, names, pack = languagePack()) {
+function isChapterId(value) {
+  return typeof value === "string" && value !== "" && kebabCase(value) === value;
+}
+function codeError(code, label) {
+  if (typeof code !== "string" || code.trim() === "") {
+    return err("field-not-text", `${label} code must be a finding code, such as clock-backward`, EXEMPTIONS_FILE);
+  }
+  if (isCustomCode(code)) {
+    return null;
+  }
+  if (Object.hasOwn(RETIRED_CODES, code)) {
+    return null;
+  }
+  if (!Object.hasOwn(FINDING_CODES, code)) {
+    return err("exemption-unknown-code", `${label} code ${code} is not a finding code${suggestion(code, Object.keys(FINDING_CODES))}`, EXEMPTIONS_FILE);
+  }
+  if (!exemptionCodes().includes(code)) {
+    let why = "it is an error outside story continuity, which means the project is broken: only continuity errors and warnings can be exempted";
+    if (PROJECTLESS_CODES.includes(code)) {
+      why = "story init or story import reports it before there is an exemption log to read";
+    } else if (code === "unreadable-file") {
+      why = "story continuity reports it, but it stays an error: the checker cannot read the file it would dismiss";
+    }
+    return err("exemption-code-not-dismissible", `${label} code ${code} cannot be exempted: ${why}`, EXEMPTIONS_FILE);
+  }
+  return null;
+}
+function parseExemptions(entries) {
+  if (!Array.isArray(entries)) {
+    return [];
+  }
+  const exemptions = [];
+  entries.forEach((entry, index) => {
+    if (exemptionProblems(entry).length > 0) {
+      return;
+    }
+    const exemption = { index, reason: entry.reason.trim() };
+    if (entry.pattern !== undefined) {
+      exemption.pattern = entry.pattern;
+    }
+    if (entry.code !== undefined) {
+      exemption.code = entry.code;
+    }
+    if (entry.file !== undefined) {
+      exemption.file = exemptionFile(entry.file);
+    }
+    if (entry.chapter !== undefined) {
+      exemption.chapter = entry.chapter;
+    }
+    exemptions.push(exemption);
+  });
+  return exemptions;
+}
+function readExemptionLog(root) {
+  try {
+    return parseExemptions(parseFrontmatter(readTextFile(path3.join(root, EXEMPTIONS_FILE))).data.exemptions);
+  } catch {
+    return [];
+  }
+}
+function exemptionMatches(exemption, finding) {
+  return (exemption.pattern === undefined || portable(finding.message).includes(portable(exemption.pattern))) && (exemption.code === undefined || finding.code === exemption.code) && (exemption.file === undefined || typeof finding.file === "string" && portable(finding.file) === exemption.file) && (exemption.chapter === undefined || finding.chapter === exemption.chapter);
+}
+function dismissByExemptions(result, exemptions, { errors: withErrors, dismissable = () => true }) {
+  if (exemptions.length === 0) {
+    return result;
+  }
+  const dismissed = [...result.dismissed ?? []];
+  const keep = (findings, canDismiss) => findings.filter((finding) => {
+    const match = canDismiss(finding) ? exemptions.find((exemption) => exemptionMatches(exemption, finding)) : undefined;
+    if (match) {
+      dismissed.push({ finding, reason: match.reason, index: match.index });
+    }
+    return !match;
+  });
+  const errors = withErrors ? keep(result.errors, dismissable) : result.errors;
+  const warnings = keep(result.warnings, () => true);
+  if (dismissed.length === (result.dismissed ?? []).length) {
+    return result;
+  }
+  return { ...result, ok: withErrors ? errors.length === 0 : result.ok, errors, warnings, dismissed };
+}
+var EXEMPTIONS_FILE = "continuity/exemptions.md", MATCH_KEYS, ENTRY_KEYS, MIN_PATTERN_LENGTH = 4;
+var init_exemptions = __esm(() => {
+  init_files();
+  init_findings();
+  init_frontmatter();
+  init_frontmatter_keys();
+  init_markdown();
+  init_options();
+  MATCH_KEYS = ["pattern", "code", "file", "chapter"];
+  ENTRY_KEYS = [...MATCH_KEYS, "reason"];
+});
+
+// src/list.js
+import path4 from "node:path";
+function listKind(name) {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw usageError(`Usage: story list <kind> [--where <filter>]... or story list --query <name> [--where <filter>]... [--path <project>]; kinds: ${KIND_NAMES.join(", ")}`);
+  }
+  const text = name.trim().toLowerCase();
+  const entry = LIST_KINDS.find((candidate) => candidate.kind === text || candidate.singular === text);
+  if (!entry) {
+    throw usageError(`Unknown kind "${name}" for story list (kinds: ${KIND_NAMES.join(", ")})${suggestion(text, KIND_NAMES)}`);
+  }
+  return entry;
+}
+function parseWhere(text) {
+  const filter = readWhere(text);
+  if (filter.problem === "value") {
+    throw usageError(`--where ${filter.text} needs a value after ${filter.operator}; use --where ${filter.key} for a key that is set, or --where '!${filter.key}' for one that is not`, "where");
+  }
+  if (filter.problem === "shape") {
+    throw usageError(`Cannot read --where ${filter.text}: expected key=value, key!=value, key, or !key`, "where");
+  }
+  return filter;
+}
+function readWhere(text) {
+  const filter = String(text).trim();
+  const at = filter.search(/[=!]/);
+  if (at > 0 && (filter[at] === "=" || filter[at + 1] === "=")) {
+    const operator = filter[at] === "=" ? "=" : "!=";
+    const key = filter.slice(0, at).trimEnd();
+    const value = filter.slice(at + operator.length).trimStart();
+    if (value === "") {
+      return { problem: "value", text: filter, key, operator };
+    }
+    if (!LINE_BREAK2.test(value)) {
+      return { key, op: operator === "=" ? "eq" : "ne", value };
+    }
+  }
+  const absent = filter.startsWith("!");
+  const key = absent ? filter.slice(1) : filter;
+  if (key !== "" && !/[=!\s]/.test(key)) {
+    return { key, op: absent ? "absent" : "present", value: null };
+  }
+  return { problem: "shape", text: filter };
+}
+function buildList(project, kindName, whereValues = [], queryName = undefined) {
+  const query = queryName === undefined ? null : savedQuery(project, queryName);
+  const entry = query === null ? listKind(kindName) : queryKind(query.item, kindName);
+  const saved = (query?.item.where ?? []).map(parseWhere);
+  const given = [whereValues].flat().filter((value) => value !== undefined && value !== true).map(parseWhere);
+  const filters = [...saved, ...given];
+  const entities = project[entry.collection];
+  const queryField = query === null ? null : String(queryName).trim();
+  const warnings = query?.warnings ?? [];
+  if ((project.fileErrors ?? []).length > 0) {
+    return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items: [], warnings };
+  }
+  const known = knownKeys(project, entry);
+  for (const filter of given) {
+    if (!known.has(filter.key)) {
+      throw usageError(`Unknown key "${filter.key}" for ${entry.kind}: no ${entry.singular} file sets it and the schema does not define it${keyHint(filter.key, [...known])}`, "where");
+    }
+  }
+  const keys = [...new Set(filters.map((filter) => filter.key))];
+  const items = entities.filter((entity) => filters.every((filter) => matches(entity.frontmatter ?? {}, filter))).map((entity) => ({
+    id: entity.id,
+    file: path4.relative(project.root, entity.file).split(path4.sep).join("/"),
+    title: String(entity[entry.title]),
+    fields: Object.fromEntries(keys.map((key) => [key, ownField(entity.frontmatter ?? {}, key) ?? null]))
+  }));
+  return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items, warnings };
+}
+function knownKeys(project, entry) {
+  const known = new Set(FRONTMATTER_KEYS[entry.schema]);
+  for (const entity of project[entry.collection]) {
+    for (const key of Object.keys(entity.frontmatter ?? {})) {
+      known.add(key);
+    }
+  }
+  return known;
+}
+function keyHint(key, candidates) {
+  const near = nearMissKeys(key, candidates);
+  return near.length > 0 ? `; did you mean ${near.map((candidate) => `"${candidate}"`).join(" or ")}?` : "";
+}
+function quoted(value) {
+  return JSON.stringify(value).replace(UNSAFE_IN_MESSAGE, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+function shownName(name) {
+  return typeof name === "string" && KEBAB_NAME.test(name) ? name : quoted(name);
+}
+function nameText(name) {
+  return typeof name === "number" || typeof name === "boolean" ? String(name) : name;
+}
+function savedQuery(project, name) {
+  const wanted = String(name).trim();
+  if (wanted === "") {
+    throw usageError("--query needs the name of a story.md query");
+  }
+  if (project.story.unreadable) {
+    throw projectError(`story.md cannot be parsed; fix it before running story list --query ${quoted(wanted)}`);
+  }
+  const raw = project.story.data.queries;
+  if (raw !== undefined && !Array.isArray(raw)) {
+    throw projectError(`story.md frontmatter field queries must be a list; fix it before running story list --query ${quoted(wanted)}`);
+  }
+  const entries = (raw ?? []).map((item, index) => ({ item, index })).filter(({ item }) => isMapping(item));
+  const named = entries.filter(({ item }) => nameText(item.name) === wanted);
+  if (named.length === 0) {
+    const names = [...new Set(entries.map(({ item }) => nameText(item.name)).filter((candidate) => typeof candidate === "string" && candidate !== ""))];
+    throw usageError(names.length === 0 ? `Unknown query ${quoted(wanted)}: story.md has no queries` : `Unknown query ${quoted(wanted)} (story.md queries: ${names.map(shownName).join(", ")})${suggestion(wanted, names)}`);
+  }
+  if (named.length > 1) {
+    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: story.md lists query ${shownName(wanted)} more than once`);
+  }
+  const { item, index } = named[0];
+  const problems = queryProblems(project, item, index, (entry) => knownKeys(project, entry));
+  if (problems.errors.length > 0) {
+    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: ${problems.errors.map((finding) => finding.message).join("; ")}`);
+  }
+  return { item, warnings: problems.warnings };
+}
+function queryKind(query, kindName) {
+  const entry = listKind(query.kind);
+  if (kindName !== undefined && listKind(kindName) !== entry) {
+    throw usageError(`Query ${query.name} lists ${entry.kind}, not ${listKind(kindName).kind}: drop the kind, or give ${entry.kind}`);
+  }
+  return entry;
+}
+function queryFindings(project) {
   const errors = [];
   const warnings = [];
-  const results = [];
-  for (const raw of candidates) {
-    const candidate = String(raw).trim();
-    if (candidate === "") {
-      continue;
+  const raw = project.story.data.queries;
+  if (raw === undefined) {
+    return { errors, warnings };
+  }
+  if (!Array.isArray(raw)) {
+    errors.push(err("field-not-list", "story.md frontmatter field queries must be a list", "story.md"));
+    return { errors, warnings };
+  }
+  const knownFor = knownKeysOnce(project);
+  const seen = new Set;
+  raw.forEach((item, index) => {
+    if (!isMapping(item)) {
+      errors.push(err("field-invalid-items", "story.md frontmatter field queries must contain mappings, such as - name: mara-drafts", "story.md"));
+      return;
     }
-    const key = normalize(candidate);
-    const first = normalize(givenName(candidate, pack));
-    const clashes = [];
-    const lookalikes = [];
-    const initials = [];
-    const seen = new Set;
-    for (const entry of names) {
-      const tag = `${entry.kind} ${entry.id}`;
-      const existing = normalize(entry.name);
-      if (existing === key || entry.given && existing === first) {
-        if (!seen.has(`clash ${tag}`)) {
-          clashes.push(entry);
-          seen.add(`clash ${tag}`);
-        }
-        continue;
+    const problems = queryProblems(project, item, index, knownFor);
+    errors.push(...problems.errors);
+    warnings.push(...problems.warnings);
+    if (typeof item.name === "string" && seen.has(item.name)) {
+      errors.push(err("duplicate-query", `story.md lists query ${shownName(item.name)} more than once`, "story.md"));
+    }
+    seen.add(item.name);
+  });
+  return { errors, warnings };
+}
+function queryProblems(project, item, index, knownFor) {
+  const errors = [];
+  const warnings = [];
+  const label = typeof item.name === "string" && KEBAB_NAME.test(item.name) ? `story.md query ${item.name}` : `story.md queries[${index}]`;
+  const extra = Object.keys(item).filter((key) => !QUERY_KEYS.includes(key));
+  if (extra.length > 0) {
+    errors.push(err("invalid-query", `${label} has ${extra.join(", ")}: a query takes only name, kind, and where`, "story.md"));
+  }
+  if (item.name === undefined) {
+    errors.push(err("missing-field", `${label} is missing name`, "story.md"));
+  } else if (typeof item.name === "number" || typeof item.name === "boolean") {
+    errors.push(err("field-not-text", `${label} name ${String(item.name)} is not text: quote it, such as name: "${String(item.name)}"`, "story.md"));
+  } else if (typeof item.name !== "string" || !KEBAB_NAME.test(item.name)) {
+    errors.push(err("id-not-kebab", `${label} name ${quoted(item.name)} must be kebab-case, such as mara-drafts`, "story.md"));
+  }
+  const spec = readFilterSpec(project, item, label, knownFor);
+  for (const problem of spec.problems) {
+    if (problem.type === "unknown-key") {
+      warnings.push(warn("query-unknown-key", problem.message, "story.md"));
+    } else {
+      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-query", problem.message, "story.md"));
+    }
+  }
+  return { errors, warnings };
+}
+function readFilterSpec(project, item, label, knownFor) {
+  const problems = [];
+  const filters = [];
+  let entry = null;
+  if (item.kind === undefined) {
+    problems.push({ type: "missing", message: `${label} is missing kind` });
+  } else if (QUERY_KINDS.has(item.kind)) {
+    entry = listKind(item.kind);
+  } else {
+    const near = typeof item.kind === "string" ? suggestion(item.kind, KIND_NAMES) : "";
+    problems.push({ type: "invalid", message: `${label} kind ${quoted(item.kind)} is not a kind story list takes (${KIND_NAMES.join(", ")}, or the singular)${near}` });
+  }
+  if (item.where === undefined) {
+    problems.push({ type: "missing", message: `${label} is missing where` });
+    return { entry, filters, problems };
+  }
+  if (Array.isArray(item.where) && item.where.length === 0) {
+    problems.push({ type: "invalid", message: `${label} where needs at least one filter, such as where: [status=draft]` });
+    return { entry, filters, problems };
+  }
+  if (!Array.isArray(item.where) || !item.where.every((filter) => typeof filter === "string")) {
+    problems.push({ type: "invalid", message: `${label} where must be a list of filters, such as where: [status=draft, pov=mara-quill]` });
+    return { entry, filters, problems };
+  }
+  for (const text of item.where) {
+    const filter = readWhere(text);
+    if (filter.problem === "value") {
+      problems.push({ type: "invalid", message: `${label} where filter ${quoted(filter.text)} needs a value after ${filter.operator}; write ${quoted(filter.key)} for a key that is set, or ${quoted(`!${filter.key}`)} for one that is not` });
+    } else if (filter.problem === "shape") {
+      problems.push({ type: "invalid", message: `${label} cannot read where filter ${quoted(filter.text)}: expected key=value, key!=value, key, or "!key"` });
+    } else {
+      filters.push(filter);
+    }
+  }
+  if (entry !== null && (project.fileErrors ?? []).length === 0) {
+    const known = knownFor(entry);
+    for (const filter of filters.filter((candidate) => !known.has(candidate.key))) {
+      problems.push({ type: "unknown-key", message: `${label} filters on ${quoted(filter.key)}, which no ${entry.singular} file sets and the schema does not define, so it matches as unset${keyHint(filter.key, FRONTMATTER_KEYS[entry.schema])}` });
+    }
+  }
+  return { entry, filters, problems };
+}
+function knownKeysOnce(project) {
+  const keysByKind = new Map;
+  return (entry) => {
+    if (!keysByKind.has(entry)) {
+      keysByKind.set(entry, knownKeys(project, entry));
+    }
+    return keysByKind.get(entry);
+  };
+}
+function queryFiltersNaming(queries, isReferenceKey, id) {
+  if (!Array.isArray(queries)) {
+    return [];
+  }
+  const found = [];
+  queries.forEach((item, index) => {
+    if (!isMapping(item) || !Array.isArray(item.where)) {
+      return;
+    }
+    const positions = [];
+    item.where.forEach((text, position) => {
+      const filter = typeof text === "string" ? readWhere(text) : {};
+      if (filter.value === id && isReferenceKey(filter.key)) {
+        positions.push(position);
       }
-      const alike = entry.given ? looksAlike(first, existing) : !existing.includes(" ") && !key.includes(" ") && looksAlike(key, existing);
-      if (alike && !seen.has(`like ${tag}`)) {
-        lookalikes.push(entry);
-        seen.add(`like ${tag}`);
-      } else if (entry.given && MAJOR_ROLES.has(entry.role) && first !== "" && first[0] === existing[0] && !seen.has(`initial ${entry.id}`)) {
-        initials.push(entry);
-        seen.add(`initial ${entry.id}`);
-      }
+    });
+    if (positions.length > 0) {
+      found.push({ index, item, positions });
     }
-    const reportedLookalikes = lookalikes.filter((entry) => !clashes.some((clash) => clash.kind === entry.kind && clash.id === entry.id));
-    const reportedInitials = initials.filter((entry) => !clashes.concat(lookalikes).some((other) => other.kind === "character" && other.id === entry.id));
-    for (const entry of clashes) {
-      errors.push(err("name-clash", `"${candidate}" clashes with ${entry.kind} ${entry.id} (${entry.name})`));
-    }
-    for (const entry of reportedLookalikes) {
-      warnings.push(warn("name-look-alike", `"${candidate}" looks like ${entry.kind} ${entry.id} (${entry.full})`));
-    }
-    for (const entry of reportedInitials) {
-      warnings.push(warn("name-shared-initial", `"${candidate}" shares an initial with ${entry.role} ${entry.id} (${entry.full})`));
-    }
-    const status = clashes.length > 0 ? "taken" : reportedLookalikes.length + reportedInitials.length > 0 ? "check" : "clear";
-    results.push({ name: candidate, status, clashes: clashes.map(match), lookalikes: reportedLookalikes.map(match), initials: reportedInitials.map(match) });
-  }
-  return { results, errors, warnings };
+  });
+  return found;
 }
-function match(entry) {
-  return { kind: entry.kind, id: entry.id, name: entry.name, full: entry.full, file: entry.file };
+function retargetFilter(text, newId) {
+  const end = text.trimEnd().length;
+  return `${text.slice(0, end - readWhere(text).value.length)}${newId}${text.slice(end)}`;
 }
-function looksAlike(left, right) {
-  if (left.length < 3 || right.length < 3) {
-    return false;
-  }
-  if (left.slice(0, 4) === right.slice(0, 4) && Math.min(left.length, right.length) >= 4) {
-    return true;
-  }
-  const limit = Math.min(left.length, right.length) >= 5 ? 2 : 1;
-  return left[0] === right[0] && editDistance(left, right) <= limit;
+function shownFilter(text) {
+  const filter = readWhere(text);
+  return `${filter.key}${filter.op === "eq" ? "=" : "!="}${filter.value}`;
 }
-function normalize(value) {
-  return foldLatin(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function shownQuery({ item, index }) {
+  return typeof item.name === "string" && KEBAB_NAME.test(item.name) ? item.name : `queries[${index}]`;
 }
-function formatNames(report) {
-  const lines = [];
-  for (const result of report.results) {
-    lines.push(`${result.name}: ${result.status}`);
+function shownCheck({ item, index }) {
+  return typeof item.id === "string" && KEBAB_NAME.test(item.id) ? item.id : `checks[${index}]`;
+}
+function isMapping(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function ownField(frontmatter, key) {
+  return Object.hasOwn(frontmatter, key) ? frontmatter[key] : undefined;
+}
+function matchesAll(frontmatter, filters) {
+  return filters.every((filter) => matches(frontmatter ?? {}, filter));
+}
+function matches(frontmatter, filter) {
+  const value = ownField(frontmatter, filter.key);
+  switch (filter.op) {
+    case "present":
+      return isSet(value);
+    case "absent":
+      return !isSet(value);
+    case "eq":
+      return contains(value, filter.value);
+    default:
+      return !contains(value, filter.value);
   }
-  return `${lines.join(`
-`)}
+}
+function isSet(value) {
+  return value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
+}
+function contains(value, wanted) {
+  return (Array.isArray(value) ? value : [value]).some((item) => isScalar(item) && oneLine(item) === wanted);
+}
+function isScalar(value) {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+}
+function formatList(report) {
+  if (report.items.length === 0) {
+    return "";
+  }
+  const rows = report.items.map((item) => ({ ...item, title: oneLine(item.title) }));
+  const idWidth = Math.max(...rows.map((item) => item.id.length));
+  const titleWidth = Math.max(...rows.map((item) => item.title.length));
+  return rows.map((item) => {
+    const fields = Object.entries(item.fields).filter(([, value]) => isSet(value)).map(([key, value]) => `${key}=${formatValue(value)}`);
+    return [item.id.padEnd(idWidth), item.title.padEnd(titleWidth), item.file, ...fields].join("  ").trimEnd();
+  }).join(`
+`) + `
 `;
 }
-var MAJOR_ROLES, NO_WORDS, UNSPACED_LETTER2, NAME_DOT, EDGE_PUNCTUATION;
-var init_names = __esm(() => {
+function formatValue(value) {
+  const text = (item) => isScalar(item) ? String(item) : JSON.stringify(item);
+  return oneLine(Array.isArray(value) ? value.map(text).join(",") : text(value));
+}
+var LIST_KINDS, KIND_NAMES, QUERY_KINDS, QUERY_KEYS, KEBAB_NAME, LINE_BREAK2, UNSAFE_IN_MESSAGE;
+var init_list = __esm(() => {
+  init_exit_codes();
   init_findings();
-  init_languages();
-  init_locale();
-  init_markdown();
-  init_prose();
+  init_frontmatter_keys();
+  init_options();
   init_unicode();
-  init_words();
-  MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
-  NO_WORDS = new Set;
-  UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
-  NAME_DOT = /[・·()（）[\]［］【】「」『』]/u;
-  EDGE_PUNCTUATION = /^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu;
+  LIST_KINDS = [
+    { kind: "chapters", singular: "chapter", collection: "chapters", schema: "chapter", title: "title" },
+    { kind: "scenes", singular: "scene", collection: "scenes", schema: "scene", title: "title" },
+    { kind: "characters", singular: "character", collection: "characters", schema: "character", title: "name" },
+    { kind: "locations", singular: "location", collection: "locations", schema: "location", title: "name" },
+    { kind: "systems", singular: "system", collection: "systems", schema: "system", title: "name" },
+    { kind: "factions", singular: "faction", collection: "factions", schema: "faction", title: "name" },
+    { kind: "artifacts", singular: "artifact", collection: "artifacts", schema: "artifact", title: "name" },
+    { kind: "arcs", singular: "arc", collection: "arcs", schema: "arc", title: "name" },
+    { kind: "questions", singular: "question", collection: "questions", schema: "question", title: "title" },
+    { kind: "promises", singular: "promise", collection: "promises", schema: "promise", title: "title" },
+    { kind: "clues", singular: "clue", collection: "clues", schema: "clue", title: "title" },
+    { kind: "terms", singular: "term", collection: "glossaryTerms", schema: "term", title: "term" },
+    { kind: "research", singular: "research", collection: "research", schema: "research", title: "title" },
+    { kind: "matter", singular: "matter", collection: "matter", schema: "matter", title: "title" }
+  ];
+  KIND_NAMES = LIST_KINDS.map((entry) => entry.kind);
+  QUERY_KINDS = new Set(LIST_KINDS.flatMap((entry) => [entry.kind, entry.singular]));
+  QUERY_KEYS = ["name", "kind", "where"];
+  KEBAB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  LINE_BREAK2 = /[\n\r\u2028\u2029]/;
+  UNSAFE_IN_MESSAGE = /[\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
+});
+
+// src/custom-checks.js
+import path5 from "node:path";
+function checkLabel(item, index) {
+  return typeof item.id === "string" && KEBAB_NAME.test(item.id) && item.id.length <= MAX_CHECK_ID ? `story.md check ${item.id}` : `story.md checks[${index}]`;
+}
+function checkDefinitionFindings(project) {
+  const errors = [];
+  const warnings = [];
+  const raw = project.story.data.checks;
+  if (raw === undefined) {
+    return { errors, warnings };
+  }
+  if (!Array.isArray(raw)) {
+    errors.push(err("field-not-list", "story.md frontmatter field checks must be a list", "story.md"));
+    return { errors, warnings };
+  }
+  const knownFor = knownKeysOnce(project);
+  const seen = new Set;
+  raw.forEach((item, index) => {
+    if (!isMapping(item)) {
+      errors.push(err("field-invalid-items", "story.md frontmatter field checks must contain mappings, such as - id: chapter-needs-hook", "story.md"));
+      return;
+    }
+    const problems = checkProblems(project, item, index, knownFor);
+    errors.push(...problems.errors);
+    warnings.push(...problems.warnings);
+    if (typeof item.id === "string" && seen.has(item.id)) {
+      errors.push(err("duplicate-check", `story.md lists check ${KEBAB_NAME.test(item.id) ? item.id : quoted(item.id)} more than once`, "story.md"));
+    }
+    seen.add(item.id);
+  });
+  return { errors, warnings };
+}
+function checkProblems(project, item, index, knownFor) {
+  const errors = [];
+  const warnings = [];
+  const label = checkLabel(item, index);
+  const extra = Object.keys(item).filter((key) => !CHECK_KEYS.includes(key));
+  if (extra.length > 0) {
+    errors.push(err("invalid-check", `${label} has ${extra.join(", ")}: a check takes only id, kind, where, level, and message`, "story.md"));
+  }
+  if (item.id === undefined) {
+    errors.push(err("missing-field", `${label} is missing id`, "story.md"));
+  } else if (typeof item.id === "number" || typeof item.id === "boolean") {
+    errors.push(err("field-not-text", `${label} id ${String(item.id)} is not text: quote it, such as id: "${String(item.id)}"`, "story.md"));
+  } else if (typeof item.id !== "string" || !KEBAB_NAME.test(item.id)) {
+    errors.push(err("id-not-kebab", `${label} id ${quoted(item.id)} must be kebab-case, such as chapter-needs-hook`, "story.md"));
+  } else if (item.id.length > MAX_CHECK_ID) {
+    errors.push(err("invalid-check", `${label} id is longer than ${MAX_CHECK_ID} characters: keep it to a short name, such as chapter-needs-hook`, "story.md"));
+  }
+  const spec = readFilterSpec(project, item, label, knownFor);
+  for (const problem of spec.problems) {
+    if (problem.type === "unknown-key") {
+      warnings.push(warn("check-unknown-key", problem.message, "story.md"));
+    } else {
+      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-check", problem.message, "story.md"));
+    }
+  }
+  if (item.level === undefined) {
+    errors.push(err("missing-field", `${label} is missing level`, "story.md"));
+  } else if (!CHECK_LEVELS.includes(item.level)) {
+    errors.push(err("invalid-check", `${label} level ${quoted(item.level)} must be error or warning`, "story.md"));
+  }
+  if (item.message === undefined) {
+    errors.push(err("missing-field", `${label} is missing message`, "story.md"));
+  } else if (typeof item.message !== "string" || item.message.trim() === "") {
+    errors.push(err("invalid-check", `${label} message must be text, such as message: has no hook`, "story.md"));
+  } else if (item.message.trim().length > MAX_CHECK_MESSAGE) {
+    errors.push(err("invalid-check", `${label} message is longer than ${MAX_CHECK_MESSAGE} characters: keep it to a short phrase, such as has no hook`, "story.md"));
+  }
+  return { errors, warnings, spec };
+}
+function usableChecks(project) {
+  const raw = project.story.data?.checks;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const knownFor = knownKeysOnce(project);
+  const checks = [];
+  const seen = new Set;
+  raw.forEach((item, index) => {
+    if (!isMapping(item)) {
+      return;
+    }
+    if (seen.has(item.id)) {
+      return;
+    }
+    seen.add(item.id);
+    const problems = checkProblems(project, item, index, knownFor);
+    if (problems.errors.length > 0) {
+      return;
+    }
+    checks.push({ id: item.id, entry: problems.spec.entry, filters: problems.spec.filters, level: item.level, message: oneLine(item.message.trim()) });
+  });
+  return checks;
+}
+function customCheckFindings(project) {
+  const errors = [];
+  const warnings = [];
+  for (const check of usableChecks(project)) {
+    for (const entity of project[check.entry.collection] ?? []) {
+      if (!matchesAll(entity.frontmatter, check.filters)) {
+        continue;
+      }
+      const file = path5.relative(project.root, entity.file).split(path5.sep).join("/");
+      const finding = customFinding(check.id, `${file} ${check.message}`, file);
+      (check.level === "error" ? errors : warnings).push(finding);
+    }
+  }
+  return { errors, warnings };
+}
+function definedCheckLevels(data) {
+  const levels = new Map;
+  if (!Array.isArray(data?.checks)) {
+    return levels;
+  }
+  for (const item of data.checks) {
+    if (isMapping(item) && typeof item.id === "string" && KEBAB_NAME.test(item.id) && !levels.has(item.id)) {
+      levels.set(item.id, item.level);
+    }
+  }
+  return levels;
+}
+function customCodeId(code) {
+  return code.slice(CUSTOM_CODE_PREFIX.length);
+}
+var CHECK_KEYS, CHECK_LEVELS, MAX_CHECK_MESSAGE = 200, MAX_CHECK_ID = 64;
+var init_custom_checks = __esm(() => {
+  init_findings();
+  init_list();
+  init_unicode();
+  CHECK_KEYS = ["id", "kind", "where", "level", "message"];
+  CHECK_LEVELS = ["error", "warning"];
 });
 
 // src/punctuation.js
@@ -13130,7 +14374,7 @@ function speakerPatterns(characters, pack, rules) {
 function attribute(paragraph, allSpeakers, pack) {
   const narration = nfc(`${splitOpenSpeech(paragraph, pack).narration} `);
   const words = new Set(narration.split(NON_WORD));
-  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER3.test(key) && narration.includes(key)));
+  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER2.test(key) && narration.includes(key)));
   for (const form of ["subject", "inverted"]) {
     const tagged = speakers.filter((speaker) => speaker[form] !== null && speaker[form].test(narration));
     if (tagged.length === 1) {
@@ -13440,7 +14684,7 @@ function formatVoices(report) {
 `)}
 `;
 }
-var VOICE_CHECKS, NEVER2 = "(?!)", RULES2, VOICE_THRESHOLDS, TAG_WINDOW = 40, NON_WORD, SPACED_LETTER2, UNSPACED_LETTER3, LETTER;
+var VOICE_CHECKS, NEVER2 = "(?!)", RULES2, VOICE_THRESHOLDS, TAG_WINDOW = 40, NON_WORD, SPACED_LETTER2, UNSPACED_LETTER2, LETTER;
 var init_voices = __esm(() => {
   init_findings();
   init_languages();
@@ -13466,7 +14710,7 @@ var init_voices = __esm(() => {
   };
   NON_WORD = /[^\p{L}\p{N}]+/u;
   SPACED_LETTER2 = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}]`;
-  UNSPACED_LETTER3 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+  UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
   LETTER = /[\p{L}\p{N}]/u;
 });
 
@@ -13931,17 +15175,6 @@ function formatAgainst(value, threshold, side) {
   }
   return String(value);
 }
-function editDistance(a, b) {
-  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1;i <= a.length; i += 1) {
-    const current = [i];
-    for (let j = 1;j <= b.length; j += 1) {
-      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    }
-    previous = current;
-  }
-  return previous[b.length];
-}
 function increment(counts, key) {
   counts.set(key, (counts.get(key) ?? 0) + 1);
 }
@@ -14018,950 +15251,146 @@ var init_prose = __esm(() => {
   };
 });
 
-// src/options.js
-function takesValue(name) {
-  return VALUE_OPTIONS.has(name);
+// src/names.js
+import path6 from "node:path";
+function nameWords(name) {
+  const text = nfc(name);
+  if (!UNSPACED_LETTER3.test(text)) {
+    return splitWords(text);
+  }
+  return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER3.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
 }
-function isBooleanOption(name) {
-  return BOOLEAN_OPTIONS.has(name);
+function givenName(name, pack = languagePack()) {
+  const titles = checkSet(pack, "titleWords") ?? NO_WORDS;
+  const words = nameWords(name);
+  const index = words.findIndex((word) => !titles.has(lowerCase(word, pack).replace(/[.’']/g, "")));
+  return index === -1 ? "" : words[index];
 }
-function isPathOption(name) {
-  return PATH_OPTIONS.has(name);
-}
-function documentedOptions(names) {
-  return OPTIONS.filter((option) => option.help && names.includes(option.name)).map((option) => option.name);
-}
-function formatOptionsHelp(names = null) {
-  const rows = OPTIONS.filter((option) => option.help && (names === null || names.includes(option.name))).map((option) => ({ flag: `--${option.name}${option.value ? ` ${option.value}` : ""}`, help: option.help })).concat([
-    { flag: "-h, --help", help: ["Show this help"] },
-    { flag: "-v, --version", help: ["Show the story CLI version"] }
-  ]);
-  const lines = [];
-  for (const row of rows) {
-    const head = `  ${row.flag}`;
-    const [first, ...rest] = row.help;
-    lines.push(head.length < OPTION_COLUMN ? `${head.padEnd(OPTION_COLUMN)}${first}` : `${head}  ${first}`);
-    for (const line of rest) {
-      lines.push(`${" ".repeat(OPTION_COLUMN)}${line}`);
+function existingNames(project, { cut = false } = {}) {
+  const pack = project.pack ?? languagePack();
+  const names = [];
+  const add = (kind, entity, name, role = "", given = false, full = name) => {
+    if (typeof name === "string" && name.trim() !== "") {
+      const file = path6.relative(project.root, entity.file).split(path6.sep).join("/");
+      names.push({ kind, id: entity.id, name: name.trim(), full: String(full).trim(), role, given, file });
     }
-  }
-  return lines;
-}
-function isKnownOptionToken(token) {
-  if (token === "-h" || token === "-v") {
-    return true;
-  }
-  if (!token.startsWith("--")) {
-    return false;
-  }
-  const equalIndex = token.indexOf("=");
-  const key = token.slice(2, equalIndex === -1 ? undefined : equalIndex);
-  return key === "help" || key === "version" || BOOLEAN_OPTIONS.has(key) || VALUE_OPTIONS.has(key);
-}
-function addOption(options, key, value) {
-  const stored = BOOLEAN_OPTIONS.has(key) ? normalizeBooleanValue(key, value) : value;
-  if (options[key] === undefined || !REPEATABLE_OPTIONS.has(key)) {
-    options[key] = stored;
-  } else {
-    options[key] = Array.isArray(options[key]) ? options[key].concat(stored) : [options[key], stored];
-  }
-}
-function normalizeBooleanValue(key, value) {
-  if (typeof value !== "string") {
-    return Boolean(value);
-  }
-  const lower = value.trim().toLowerCase();
-  if (lower === "false" || lower === "0" || lower === "no" || lower === "off") {
-    return false;
-  }
-  if (lower === "true" || lower === "1" || lower === "yes" || lower === "on") {
-    return true;
-  }
-  throw usageError(`Unknown value "${value}" for --${key}: expected true or false`);
-}
-function suggestion(input, candidates, prefix = "") {
-  const scored = candidates.map((candidate) => ({ candidate, distance: editDistance(input.toLowerCase(), candidate) }));
-  const best = Math.min(...scored.map((entry) => entry.distance));
-  if (best > Math.max(1, Math.floor(input.length / 3))) {
-    return "";
-  }
-  const names = scored.filter((entry) => entry.distance === best).slice(0, 3).map((entry) => `${prefix}${entry.candidate}`);
-  return `; did you mean ${names.join(" or ")}?`;
-}
-function isTruthy(value) {
-  const current = Array.isArray(value) ? value[value.length - 1] : value;
-  if (typeof current === "string") {
-    const lower = current.trim().toLowerCase();
-    if (lower === "false" || lower === "0" || lower === "no" || lower === "off" || lower === "") {
-      return false;
-    }
-    return true;
-  }
-  return Boolean(current);
-}
-function optionValues(options, name) {
-  const value = options[name];
-  const values = value === undefined || value === true ? [] : Array.isArray(value) ? value : [value];
-  const parts = COMMA_OPTIONS.has(name) ? values.flatMap((item) => String(item).split(",")) : values.map(String);
-  return parts.map((part) => part.trim()).filter(Boolean);
-}
-function optionFamily(name) {
-  const canonical = OPTIONS.find((option) => option.name === name)?.aliasOf ?? name;
-  return [canonical, ...OPTIONS.filter((option) => option.aliasOf === canonical).map((option) => option.name)];
-}
-function isBooleanLiteralToken(token) {
-  return typeof token === "string" && /^(true|false|0|1|yes|no|on|off)$/i.test(token);
-}
-function parseArgs(argv, suggestFrom = OPTIONS.map((option) => option.name)) {
-  const positionals = [];
-  const options = {};
-  for (let index = 0;index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "-h" || arg === "--help") {
-      options.help = true;
-      continue;
-    }
-    if (arg === "-v" || arg === "--version") {
-      options.version = true;
-      continue;
-    }
-    if (arg === "--") {
-      positionals.push(...argv.slice(index + 1));
-      break;
-    }
-    if (!arg.startsWith("--")) {
-      positionals.push(arg);
-      continue;
-    }
-    const equalIndex = arg.indexOf("=");
-    const key = arg.slice(2, equalIndex === -1 ? undefined : equalIndex);
-    const inlineValue = equalIndex === -1 ? undefined : arg.slice(equalIndex + 1);
-    if ((key === "help" || key === "version") && inlineValue !== undefined) {
-      if (normalizeBooleanValue(key, inlineValue)) {
-        options[key] = true;
-      }
-      continue;
-    }
-    if (BOOLEAN_OPTIONS.has(key)) {
-      if (inlineValue !== undefined) {
-        addOption(options, key, inlineValue);
-        continue;
-      }
-      const nextToken = argv[index + 1];
-      if (isBooleanLiteralToken(nextToken)) {
-        const value = normalizeBooleanValue(key, nextToken);
-        throw usageError(`--${key} ${nextToken} is ambiguous: write --${key}=${value} to turn the flag ${value ? "on" : "off"}, or put --${key} after ${nextToken}, or ${nextToken} after --, to keep ${nextToken} as an argument`);
-      }
-      addOption(options, key, true);
-      continue;
-    }
-    if (VALUE_OPTIONS.has(key)) {
-      if (inlineValue !== undefined) {
-        addOption(options, key, inlineValue);
-        continue;
-      }
-      const nextValue = argv[index + 1];
-      if (nextValue === undefined || isKnownOptionToken(nextValue) || nextValue.startsWith("--")) {
-        throw usageError(`Missing value for --${key}: expected a value`);
-      }
-      addOption(options, key, nextValue);
-      index += 1;
-      continue;
-    }
-    throw usageError(`Unknown option --${key}${suggestion(key, suggestFrom, "--")}`);
-  }
-  return { positionals, options };
-}
-var OPTIONS, BOOLEAN_OPTIONS, VALUE_OPTIONS, REPEATABLE_OPTIONS, COMMA_OPTIONS, PATH_OPTIONS, OPTION_COLUMN = 28;
-var init_options = __esm(() => {
-  init_prose();
-  init_exit_codes();
-  OPTIONS = [
-    { name: "title", value: "<name>", help: ["Story title for import; title of the new chapter", "for split"] },
-    { name: "dir", value: "<path>", help: ["Target directory for init or import"] },
-    { name: "genre", value: "<name>", help: ["Story genre for init or import"] },
-    { name: "sub-genre", value: "<name>", help: ["Story sub-genre for init or import"] },
-    { name: "setting-era", value: "<name>", help: ["Setting era for init or import"] },
-    { name: "theme", value: "<name>", repeatable: true, help: ["Theme for init, import, or add arc; repeatable"] },
-    { name: "themes", value: "<a,b>", repeatable: true, commas: true, aliasOf: "theme", help: ["Comma-separated themes for init, import, or add arc"] },
-    { name: "pov", value: "<style|id>", help: ["POV style for init or import; POV character id", "for add chapter/scene (also added to characters)"] },
-    { name: "tense", value: "<tense>", help: ["Narrative tense for init or import"] },
-    { name: "form", value: "<form>", help: ["Story form for init (novel, novella, novelette,", "short-story, flash, serial, picture-book,", "chapter-book, poetry-collection); sets a default", "target-words, except for serial and", "poetry-collection"] },
-    { name: "synopsis", value: "<text>", help: ["Starter synopsis for init or import"] },
-    { name: "language", value: "<tag>", help: ["Manuscript language for import, a BCP 47 tag", "such as fr; defaults to the existing story.md"] },
-    { name: "bylines", help: ["For import, read each chapter's author from a", 'leading by-line ("by Ada Writer", taken out of', "the prose) or its file's frontmatter author"] },
-    { name: "series", value: "<id>", help: ["Series id for init"] },
-    { name: "book-number", value: "<n>", help: ["Publication order for init"] },
-    { name: "follows", value: "<path>", repeatable: true, help: ["Init a sequel set after this story project;", "repeatable"] },
-    { name: "precedes", value: "<path>", repeatable: true, help: ["Init a prequel set before this story project;", "repeatable"] },
-    {
-      name: "force",
-      help: [
-        "Let init/import use an existing directory: add",
-        "missing starter files, never overwrite existing",
-        "ones; import also replaces every chapter-NN.md",
-        "file; snapshot replaces a same-named snapshot;",
-        "collect replaces collected chapters edited in",
-        "the collection"
-      ]
-    },
-    { name: "write", help: ["Update chapter word-count frontmatter"] },
-    { name: "log", help: ["Record today's word count in progress.md"] },
-    { name: "weeks", value: "<n>", help: ["Weeks of writing history for progress (1 to 52,", "default 4)"] },
-    { name: "days", value: "<n>", help: ["Days without a reply (that many or more) that", "make submissions and next flag a submission for", "a follow-up (1 to 3650, default 90)"] },
-    { name: "ref", value: "<git-ref>", help: ["Earlier draft as a git branch, tag, or commit", "for compare; the version sent to the editor for", "apply"] },
-    { name: "against", value: "<path>", help: ["Earlier draft as another project folder for", "compare; text to check for similarity (a file,", "folder, or git ref)"] },
-    { name: "snapshot", value: "<name>", help: ["Earlier draft as a snapshot saved by story", "snapshot, for compare or similarity; the version", "sent to the editor for apply"] },
-    { name: "tracked", value: "<accept|reject>", help: ["For apply: write the text after the Word file's", "pending tracked changes (accept) or before them", "(reject)"] },
-    { name: "diff", help: ["Show paragraph edits in compare"] },
-    { name: "only", value: "<file>", help: ["Restore only this project-relative markdown file"] },
-    { name: "max-words", value: "<n>", help: ["Limit a manuscript sample to complete paragraphs", "within this many words"] },
-    { name: "anchor", value: "<label>", repeatable: true, help: ["Review-copy paragraph label (ch03-p12) to find", "in the current text for compare; repeatable"] },
-    { name: "list", help: ["List the saved snapshots for snapshot"] },
-    { name: "restore", value: "<name>", help: ["Put a snapshot back over the project for", "snapshot, after saving the project as it is;", "deletes markdown files the snapshot lacks"] },
-    { name: "path", value: "<path>", help: ["Project root for every command except init,", "import, and lsp"] },
-    { name: "out", value: "<file>", help: ["Output path for export/build/synopsis/diagram", "(a folder for build --format codex or post)"] },
-    { name: "format", value: "<name>", help: ["Output format for build (markdown, epub, docx,", "shunn, html, print, narration, metadata,", "fountain, twee, ink, ics, codex, post), grid", "(markdown, csv), or check (text, github, gitlab)"] },
-    { name: "trim", value: "<size>", help: ["Trim size for build --format print (5x8,", "5.25x8, 5.5x8.5, 6x9, a5; default 5.5x8.5)"] },
-    { name: "paper", value: "<letter|a4>", help: ["Paper for build --format shunn --pdf and", "--format docx --shunn (letter, a4; default letter)"] },
-    { name: "stamp", value: "<label>", help: ["Build label printed in build --format html (a", "date, commit, or review round)"] },
-    { name: "note-url", value: "<url>", help: ["Note form linked, prefilled, from every label in", "build --format html (GitHub or GitLab issues)"] },
-    { name: "shunn", help: ["Apply Shunn manuscript formatting (with --format", "docx)"] },
-    { name: "anonymous", help: ["Leave every name out of build --format shunn and", "--format docx --shunn, for a market that reads", "blind: byline, editor, contact lines, running head"] },
-    { name: "pdf", help: ["Render build --format print or shunn to PDF with an", "installed engine (Prince, WeasyPrint, pagedjs-cli,", "or Chrome/Chromium, found on PATH in that order)"] },
-    { name: "pdf-engine", value: "<name|path>", help: ["PDF engine for build --pdf: prince, weasyprint,", "pagedjs-cli, chrome, or the path to one"] },
-    { name: "spoilers", help: ["Include notes, statuses, deaths, knowledge,", "clues, and resolutions in build --format codex"] },
-    { name: "include-pending", help: ["Keep matter pages whose permission is pending in", "export and build (left out by default)"] },
-    { name: "from", value: "<chapter>", help: ["First chapter (id or number) grid shows or", "build includes in a sample or post"] },
-    { name: "to", value: "<chapter>", help: ["Last chapter (id or number) grid shows or", "build includes in a sample or post"] },
-    { name: "where", value: "<filter>", repeatable: true, help: ["Filter for list: key=value (a list contains it),", "key!=value, key (set), or !key (unset);", "repeatable, and every filter must match"] },
-    { name: "query", value: "<name>", help: ["Run a story.md query for list: its kind and", "filters, and any --where as well"] },
-    { name: "at", value: "<chapter-id>", help: ["Chapter id for knowledge: what the character knew", "and how their progressions had changed them; for", "split, where to split: a scene break number, a", "heading, or a line of the text"] },
-    { name: "budget", value: "<tokens>", help: ["Token budget for context (default 6000)"] },
-    { name: "scenes", value: "<n>", help: ["Earlier scenes to summarise for context", "(default 5)"] },
-    { name: "init", help: ["Add the default revision passes for passes"] },
-    { name: "start", value: "<pass>", help: ["Mark a revision pass in progress for passes"] },
-    { name: "expect-hash", value: "<hash>", help: ["Check the chapter hash for a prose review"] },
-    { name: "done", value: "<pass>", help: ["Mark a revision pass done for passes"] },
-    { name: "record", help: ["Record each source chapter's current source-hash", "in the translated chapter for translation"] },
-    { name: "max-filter-words", value: "<n>", help: ["Warn above n filter words per 1,000 narration", "words for prose (default 10)"] },
-    { name: "max-adverbs", value: "<n>", help: ["Warn above n -ly adverbs per 1,000 narration", "words for prose (default 12)"] },
-    { name: "baseline", help: ["Compare prose with style-sheet.md samples of your", "own writing (on when samples are listed;", "--baseline=false turns it off)"] },
-    { name: "max-bookisms", value: "<n>", help: ["Warn above n said-bookism tags in a chapter for", "prose (default 2)"] },
-    { name: "min-words", value: "<n>", help: ["Shortest shared run of words similarity reports", "(default 8, at least 5)"] },
-    { name: "pages", value: "<n>", help: ["Synopsis length for synopsis (1 or 3)"] },
-    { name: "actionable", help: ["Include next actions in report"] },
-    { name: "fix", help: ["Apply doctor's safe repairs (migrate, reindex,", "wordcount --write), then report what remains"] },
-    { name: "strict", help: ["Fail check, or impact on the warnings a change", "adds, on warnings as well as errors"] },
-    { name: "stdio", help: ["Talk to the editor over stdin and stdout for lsp", "(the default, accepted for editors that pass it)"] },
-    { name: "json", help: ["Print one JSON result object (apiVersion,", "command, ok, data, diagnostics, writes) instead", "of text"] },
-    { name: "dry-run", help: ["List the files add, rename, remove, move, split,", "merge, reindex, migrate, wordcount --write,", "doctor --fix, snapshot, passes, progress --log,", "translation --record, diagram or synopsis --out,", "export, build, init, or import would create,", "update, or delete, and change nothing; apply", "lists the edits it would make"] },
-    { name: "id", value: "<kebab-id>", help: ["Explicit id for add, rename, or snapshot, for a", "name with letters an id cannot spell"] },
-    { name: "prose", help: ["For rename: also replace the entity's name and", "given name in drafted chapter prose (not its", "aliases)"] },
-    { name: "number", value: "<n>", help: ["Chapter number for add chapter or move chapter"] },
-    { name: "chapter", value: "<id>", help: ["Chapter id for add scene or move scene; the", "one chapter translation --record writes; the one", "chapter build includes or passes tracks"] },
-    { name: "scene", value: "<n>", help: ["Scene number for add scene or move scene"] },
-    { name: "type", value: "<name>", help: ["Entity type for add"] },
-    { name: "role", value: "<name>", help: ["Character role for add character"] },
-    { name: "status", value: "<name>", help: ["Entity status for add"] },
-    { name: "mode", value: "<name>", help: ["Mode for add chapter (e.g. discovered)"] },
-    { name: "date", value: "<date>", help: ["Story date (YYYY-MM-DD, or in the story.md", "calendar) for add chapter/scene; the session", "date for progress, and today for progress,", "next, and submissions (default today)"] },
-    { name: "time", value: "<time>", help: ["Story time (HH:MM or dawn, morning, midday,", "afternoon, evening, night) for add chapter/scene"] },
-    { name: "travel-hours", value: "<n>", help: ["Travel hours for add scene"] },
-    { name: "travel-mode", value: "<name>", help: ["Travel mode for add scene, one of the story.md", "travel-modes (such as horse)"] },
-    { name: "dilemma", value: "<text>", help: ["Dilemma for add scene sequel unit"] },
-    { name: "sequel", help: ["Mark scene as sequel unit for add scene"] },
-    { name: "outcome", value: "<name>", help: ["Scene outcome for add scene (yes, no, yes-but,", "no-and)"] },
-    { name: "hook", value: "<name>", help: ["Chapter-ending hook for add chapter (cliffhanger,", "question, revelation, reversal, decision,", "emotional, resolution)"] },
-    { name: "beat", value: "<text>", help: ["Beat-sheet beat for add chapter, as free text", "(such as Midpoint or All Is Lost)"] },
-    { name: "location", value: "<id>", repeatable: true, help: ["Location reference for add"] },
-    { name: "locations", value: "<ids>", repeatable: true, commas: true, aliasOf: "location" },
-    { name: "character", value: "<id>", repeatable: true, help: ["Character reference for add; repeatable"] },
-    { name: "characters", value: "<ids>", repeatable: true, commas: true, aliasOf: "character" },
-    { name: "mention", value: "<id>", repeatable: true, help: ["Mentioned character for add chapter/scene;", "repeatable"] },
-    { name: "mentions", value: "<ids>", repeatable: true, commas: true, aliasOf: "mention" },
-    { name: "member", value: "<id>", repeatable: true, help: ["Faction member reference for add faction; repeatable"] },
-    { name: "members", value: "<ids>", repeatable: true, commas: true, aliasOf: "member" },
-    { name: "owner", value: "<id>", help: ["Owner reference for add artifact"] },
-    { name: "arc", value: "<id>", repeatable: true, help: ["Arc reference for add (arc theme for add", "character); repeatable"] },
-    { name: "arcs", value: "<ids>", repeatable: true, commas: true, aliasOf: "arc" },
-    { name: "introduced", value: "<id>", help: ["Chapter id for add question"] },
-    { name: "resolved", value: "<id>", help: ["Chapter id for add question"] },
-    { name: "planted", value: "<id>", help: ["Chapter id for add promise/clue"] },
-    { name: "payoff", value: "<id>", help: ["Chapter id for add promise/clue"] },
-    { name: "significance-delayed", help: ["Significance is delayed for add clue"] },
-    { name: "red-herring", help: ["Mark add clue as a red herring"] },
-    { name: "category", value: "<name>", help: ["Category for add term"] },
-    { name: "alias", value: "<name>", repeatable: true, help: ["Alias for add term; repeatable"] },
-    { name: "aliases", value: "<names>", repeatable: true, commas: true, aliasOf: "alias" },
-    { name: "region", value: "<name>", help: ["Region for add location"] },
-    { name: "population", value: "<name>", help: ["Population for add location"] },
-    { name: "born", value: "<date>", help: ["Birth date for add character: a day", "(YYYY-MM-DD, or in the story.md calendar) or a", "year alone"] },
-    { name: "coordinates", value: "<x,y>", help: ["Place on the story's map for add location, two", "numbers such as 12,40"] },
-    { name: "controlled-by", value: "<id>", help: ["Controlling faction for add location"] },
-    { name: "prevalence", value: "<name>", help: ["Prevalence for add system"] },
-    { name: "acts", value: "<a,b>", repeatable: true, commas: true, help: ["Comma-separated acts for add arc; repeatable"] },
-    { name: "act", value: "<name>", repeatable: true, aliasOf: "acts" },
-    { name: "placement", value: "<front|back>", help: ["Placement for add matter (default front)"] },
-    { name: "order", value: "<n>", help: ["Order within its placement for add matter"] },
-    { name: "heading", help: ["Print the page title for add matter;", "--heading=false for a dedication or epigraph"] },
-    { name: "source", value: "<text>", repeatable: true, help: ["Source for add research; repeatable"] },
-    { name: "sources", value: "<texts>", repeatable: true, aliasOf: "source" },
-    { name: "used-in", value: "<chapter-id>", repeatable: true, help: ["Chapter that relies on add research; repeatable"] },
-    { name: "accuracy", value: "<level>", help: ["Accuracy for add research (must-be-accurate,", "blended, invented)"] },
-    { name: "confidence", value: "<level>", help: ["Confidence for add research (high, medium, low)"] },
-    { name: "method", value: "<name>", help: ["Research method for add research (fact, interview,", "site-visit, expert-review, reading)"] },
-    { name: "risk", value: "<name>", repeatable: true, help: ["Risk area for add research (legal, medical,", "weapons, safety, cultural, defamation,", "technical); repeatable"] }
-  ];
-  BOOLEAN_OPTIONS = new Set(OPTIONS.filter((option) => option.value === undefined).map((option) => option.name));
-  VALUE_OPTIONS = new Set(OPTIONS.filter((option) => option.value !== undefined).map((option) => option.name));
-  REPEATABLE_OPTIONS = new Set(OPTIONS.filter((option) => option.repeatable).map((option) => option.name));
-  COMMA_OPTIONS = new Set(OPTIONS.filter((option) => option.commas).map((option) => option.name));
-  PATH_OPTIONS = new Set(OPTIONS.filter((option) => option.value === "<path>").map((option) => option.name));
-});
-
-// src/exemptions.js
-import path4 from "node:path";
-function portable(text) {
-  return text.replace(/\\/g, "/");
-}
-function exemptionFile(value) {
-  const text = portable(value);
-  if (text.startsWith("/") || /^[A-Za-z]:/.test(text) || text.split("/").includes("..") || text.includes("\x00")) {
-    return null;
-  }
-  const normalized = path4.posix.normalize(text).replace(/\/$/, "");
-  return normalized === "." ? null : normalized;
-}
-function exemptionProblems(entry, label = "exemption") {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    return [err("entry-not-mapping", `${label} must be a mapping`, EXEMPTIONS_FILE)];
-  }
-  const problems = [];
-  for (const key of Object.keys(entry)) {
-    if (ENTRY_KEYS.includes(key)) {
-      continue;
-    }
-    const intended = nearMissKeys(key, ENTRY_KEYS);
-    if (intended.length > 0) {
-      problems.push(err("exemption-misspelled-key", `${label} has ${key}; did you mean ${intended.join(" or ")}?`, EXEMPTIONS_FILE));
-    } else {
-      problems.push(err("exemption-unknown-key", `${label} has ${key}, which is not an exemption key: use ${ENTRY_KEYS.join(", ")}`, EXEMPTIONS_FILE));
-    }
-  }
-  if (MATCH_KEYS.every((key) => entry[key] === undefined)) {
-    problems.push(err("missing-field", `${label} sets none of ${MATCH_KEYS.join(", ")}: set at least one to say which findings it dismisses`, EXEMPTIONS_FILE));
-  }
-  if (entry.pattern !== undefined) {
-    if (typeof entry.pattern !== "string" || entry.pattern.trim() === "") {
-      problems.push(err("missing-field", `${label} is missing a non-empty pattern`, EXEMPTIONS_FILE));
-    } else if (entry.pattern.trim().length < MIN_PATTERN_LENGTH) {
-      problems.push(err("exemption-pattern-too-short", `${label} pattern must be at least ${MIN_PATTERN_LENGTH} characters to avoid blanket exemptions`, EXEMPTIONS_FILE));
-    }
-  }
-  const codeProblem = entry.code === undefined ? null : codeError(entry.code, label);
-  if (codeProblem) {
-    problems.push(codeProblem);
-  }
-  if (entry.file !== undefined) {
-    if (typeof entry.file !== "string" || entry.file.trim() === "") {
-      problems.push(err("field-not-text", `${label} file must be a project file path, such as chapters/chapter-03.md`, EXEMPTIONS_FILE));
-    } else if (exemptionFile(entry.file) === null) {
-      problems.push(err("exemption-file-not-relative", `${label} file ${entry.file} must be a path inside the project, relative to story.md, such as chapters/chapter-03.md`, EXEMPTIONS_FILE));
-    }
-  }
-  if (entry.chapter !== undefined && !isChapterId(entry.chapter)) {
-    problems.push(err("id-not-kebab", `${label} chapter must be a kebab-case chapter id, such as chapter-03, got ${JSON.stringify(entry.chapter)}`, EXEMPTIONS_FILE));
-  } else if (entry.chapter !== undefined && codeProblem === null && entry.code !== undefined && !CHAPTER_CODES.includes(entry.code)) {
-    problems.push(err("exemption-chapter-not-carried", `${label} sets chapter, but ${entry.code} findings carry no chapter, so it would never match: use file instead`, EXEMPTIONS_FILE));
-  }
-  const narrowed = ["pattern", "file", "chapter"].some((key) => entry[key] !== undefined);
-  if (entry.code !== undefined && codeProblem === null && !narrowed) {
-    const severity = FINDING_CODES[entry.code] === "warning" ? `, or set severity ${entry.code} to off in story.md` : isCustomCode(entry.code) ? `, or, for a warning check, set severity ${entry.code} to off in story.md` : "";
-    problems.push(err("exemption-too-broad", `${label} sets only code, which would dismiss every ${entry.code} finding: add file, chapter, or pattern to narrow it${severity}`, EXEMPTIONS_FILE));
-  } else if (entry.code === undefined && entry.pattern === undefined && narrowed) {
-    problems.push(err("exemption-too-broad", `${label} sets ${entry.file === undefined ? "chapter" : entry.chapter === undefined ? "file" : "file and chapter"} without code or pattern, which would dismiss every finding about it: add the finding's code`, EXEMPTIONS_FILE));
-  }
-  if (typeof entry.reason !== "string" || entry.reason.trim() === "") {
-    problems.push(err("missing-field", `${label} is missing a non-empty reason`, EXEMPTIONS_FILE));
-  }
-  return problems;
-}
-function isChapterId(value) {
-  return typeof value === "string" && value !== "" && kebabCase(value) === value;
-}
-function codeError(code, label) {
-  if (typeof code !== "string" || code.trim() === "") {
-    return err("field-not-text", `${label} code must be a finding code, such as clock-backward`, EXEMPTIONS_FILE);
-  }
-  if (isCustomCode(code)) {
-    return null;
-  }
-  if (Object.hasOwn(RETIRED_CODES, code)) {
-    return null;
-  }
-  if (!Object.hasOwn(FINDING_CODES, code)) {
-    return err("exemption-unknown-code", `${label} code ${code} is not a finding code${suggestion(code, Object.keys(FINDING_CODES))}`, EXEMPTIONS_FILE);
-  }
-  if (!exemptionCodes().includes(code)) {
-    let why = "it is an error outside story continuity, which means the project is broken: only continuity errors and warnings can be exempted";
-    if (PROJECTLESS_CODES.includes(code)) {
-      why = "story init or story import reports it before there is an exemption log to read";
-    } else if (code === "unreadable-file") {
-      why = "story continuity reports it, but it stays an error: the checker cannot read the file it would dismiss";
-    }
-    return err("exemption-code-not-dismissible", `${label} code ${code} cannot be exempted: ${why}`, EXEMPTIONS_FILE);
-  }
-  return null;
-}
-function parseExemptions(entries) {
-  if (!Array.isArray(entries)) {
-    return [];
-  }
-  const exemptions = [];
-  entries.forEach((entry, index) => {
-    if (exemptionProblems(entry).length > 0) {
-      return;
-    }
-    const exemption = { index, reason: entry.reason.trim() };
-    if (entry.pattern !== undefined) {
-      exemption.pattern = entry.pattern;
-    }
-    if (entry.code !== undefined) {
-      exemption.code = entry.code;
-    }
-    if (entry.file !== undefined) {
-      exemption.file = exemptionFile(entry.file);
-    }
-    if (entry.chapter !== undefined) {
-      exemption.chapter = entry.chapter;
-    }
-    exemptions.push(exemption);
-  });
-  return exemptions;
-}
-function readExemptionLog(root) {
-  try {
-    return parseExemptions(parseFrontmatter(readTextFile(path4.join(root, EXEMPTIONS_FILE))).data.exemptions);
-  } catch {
-    return [];
-  }
-}
-function exemptionMatches(exemption, finding) {
-  return (exemption.pattern === undefined || portable(finding.message).includes(portable(exemption.pattern))) && (exemption.code === undefined || finding.code === exemption.code) && (exemption.file === undefined || typeof finding.file === "string" && portable(finding.file) === exemption.file) && (exemption.chapter === undefined || finding.chapter === exemption.chapter);
-}
-function dismissByExemptions(result, exemptions, { errors: withErrors, dismissable = () => true }) {
-  if (exemptions.length === 0) {
-    return result;
-  }
-  const dismissed = [...result.dismissed ?? []];
-  const keep = (findings, canDismiss) => findings.filter((finding) => {
-    const match = canDismiss(finding) ? exemptions.find((exemption) => exemptionMatches(exemption, finding)) : undefined;
-    if (match) {
-      dismissed.push({ finding, reason: match.reason, index: match.index });
-    }
-    return !match;
-  });
-  const errors = withErrors ? keep(result.errors, dismissable) : result.errors;
-  const warnings = keep(result.warnings, () => true);
-  if (dismissed.length === (result.dismissed ?? []).length) {
-    return result;
-  }
-  return { ...result, ok: withErrors ? errors.length === 0 : result.ok, errors, warnings, dismissed };
-}
-var EXEMPTIONS_FILE = "continuity/exemptions.md", MATCH_KEYS, ENTRY_KEYS, MIN_PATTERN_LENGTH = 4;
-var init_exemptions = __esm(() => {
-  init_files();
-  init_findings();
-  init_frontmatter();
-  init_frontmatter_keys();
-  init_markdown();
-  init_options();
-  MATCH_KEYS = ["pattern", "code", "file", "chapter"];
-  ENTRY_KEYS = [...MATCH_KEYS, "reason"];
-});
-
-// src/list.js
-import path5 from "node:path";
-function listKind(name) {
-  if (typeof name !== "string" || name.trim() === "") {
-    throw usageError(`Usage: story list <kind> [--where <filter>]... or story list --query <name> [--where <filter>]... [--path <project>]; kinds: ${KIND_NAMES.join(", ")}`);
-  }
-  const text = name.trim().toLowerCase();
-  const entry = LIST_KINDS.find((candidate) => candidate.kind === text || candidate.singular === text);
-  if (!entry) {
-    throw usageError(`Unknown kind "${name}" for story list (kinds: ${KIND_NAMES.join(", ")})${suggestion(text, KIND_NAMES)}`);
-  }
-  return entry;
-}
-function parseWhere(text) {
-  const filter = readWhere(text);
-  if (filter.problem === "value") {
-    throw usageError(`--where ${filter.text} needs a value after ${filter.operator}; use --where ${filter.key} for a key that is set, or --where '!${filter.key}' for one that is not`, "where");
-  }
-  if (filter.problem === "shape") {
-    throw usageError(`Cannot read --where ${filter.text}: expected key=value, key!=value, key, or !key`, "where");
-  }
-  return filter;
-}
-function readWhere(text) {
-  const filter = String(text).trim();
-  const at = filter.search(/[=!]/);
-  if (at > 0 && (filter[at] === "=" || filter[at + 1] === "=")) {
-    const operator = filter[at] === "=" ? "=" : "!=";
-    const key = filter.slice(0, at).trimEnd();
-    const value = filter.slice(at + operator.length).trimStart();
-    if (value === "") {
-      return { problem: "value", text: filter, key, operator };
-    }
-    if (!LINE_BREAK2.test(value)) {
-      return { key, op: operator === "=" ? "eq" : "ne", value };
-    }
-  }
-  const absent = filter.startsWith("!");
-  const key = absent ? filter.slice(1) : filter;
-  if (key !== "" && !/[=!\s]/.test(key)) {
-    return { key, op: absent ? "absent" : "present", value: null };
-  }
-  return { problem: "shape", text: filter };
-}
-function buildList(project, kindName, whereValues = [], queryName = undefined) {
-  const query = queryName === undefined ? null : savedQuery(project, queryName);
-  const entry = query === null ? listKind(kindName) : queryKind(query.item, kindName);
-  const saved = (query?.item.where ?? []).map(parseWhere);
-  const given = [whereValues].flat().filter((value) => value !== undefined && value !== true).map(parseWhere);
-  const filters = [...saved, ...given];
-  const entities = project[entry.collection];
-  const queryField = query === null ? null : String(queryName).trim();
-  const warnings = query?.warnings ?? [];
-  if ((project.fileErrors ?? []).length > 0) {
-    return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items: [], warnings };
-  }
-  const known = knownKeys(project, entry);
-  for (const filter of given) {
-    if (!known.has(filter.key)) {
-      throw usageError(`Unknown key "${filter.key}" for ${entry.kind}: no ${entry.singular} file sets it and the schema does not define it${keyHint(filter.key, [...known])}`, "where");
-    }
-  }
-  const keys = [...new Set(filters.map((filter) => filter.key))];
-  const items = entities.filter((entity) => filters.every((filter) => matches(entity.frontmatter ?? {}, filter))).map((entity) => ({
-    id: entity.id,
-    file: path5.relative(project.root, entity.file).split(path5.sep).join("/"),
-    title: String(entity[entry.title]),
-    fields: Object.fromEntries(keys.map((key) => [key, ownField(entity.frontmatter ?? {}, key) ?? null]))
-  }));
-  return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items, warnings };
-}
-function knownKeys(project, entry) {
-  const known = new Set(FRONTMATTER_KEYS[entry.schema]);
-  for (const entity of project[entry.collection]) {
-    for (const key of Object.keys(entity.frontmatter ?? {})) {
-      known.add(key);
-    }
-  }
-  return known;
-}
-function keyHint(key, candidates) {
-  const near = nearMissKeys(key, candidates);
-  return near.length > 0 ? `; did you mean ${near.map((candidate) => `"${candidate}"`).join(" or ")}?` : "";
-}
-function quoted(value) {
-  return JSON.stringify(value).replace(UNSAFE_IN_MESSAGE, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-function shownName(name) {
-  return typeof name === "string" && KEBAB_NAME.test(name) ? name : quoted(name);
-}
-function nameText(name) {
-  return typeof name === "number" || typeof name === "boolean" ? String(name) : name;
-}
-function savedQuery(project, name) {
-  const wanted = String(name).trim();
-  if (wanted === "") {
-    throw usageError("--query needs the name of a story.md query");
-  }
-  if (project.story.unreadable) {
-    throw projectError(`story.md cannot be parsed; fix it before running story list --query ${quoted(wanted)}`);
-  }
-  const raw = project.story.data.queries;
-  if (raw !== undefined && !Array.isArray(raw)) {
-    throw projectError(`story.md frontmatter field queries must be a list; fix it before running story list --query ${quoted(wanted)}`);
-  }
-  const entries = (raw ?? []).map((item, index) => ({ item, index })).filter(({ item }) => isMapping(item));
-  const named = entries.filter(({ item }) => nameText(item.name) === wanted);
-  if (named.length === 0) {
-    const names = [...new Set(entries.map(({ item }) => nameText(item.name)).filter((candidate) => typeof candidate === "string" && candidate !== ""))];
-    throw usageError(names.length === 0 ? `Unknown query ${quoted(wanted)}: story.md has no queries` : `Unknown query ${quoted(wanted)} (story.md queries: ${names.map(shownName).join(", ")})${suggestion(wanted, names)}`);
-  }
-  if (named.length > 1) {
-    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: story.md lists query ${shownName(wanted)} more than once`);
-  }
-  const { item, index } = named[0];
-  const problems = queryProblems(project, item, index, (entry) => knownKeys(project, entry));
-  if (problems.errors.length > 0) {
-    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: ${problems.errors.map((finding) => finding.message).join("; ")}`);
-  }
-  return { item, warnings: problems.warnings };
-}
-function queryKind(query, kindName) {
-  const entry = listKind(query.kind);
-  if (kindName !== undefined && listKind(kindName) !== entry) {
-    throw usageError(`Query ${query.name} lists ${entry.kind}, not ${listKind(kindName).kind}: drop the kind, or give ${entry.kind}`);
-  }
-  return entry;
-}
-function queryFindings(project) {
-  const errors = [];
-  const warnings = [];
-  const raw = project.story.data.queries;
-  if (raw === undefined) {
-    return { errors, warnings };
-  }
-  if (!Array.isArray(raw)) {
-    errors.push(err("field-not-list", "story.md frontmatter field queries must be a list", "story.md"));
-    return { errors, warnings };
-  }
-  const knownFor = knownKeysOnce(project);
-  const seen = new Set;
-  raw.forEach((item, index) => {
-    if (!isMapping(item)) {
-      errors.push(err("field-invalid-items", "story.md frontmatter field queries must contain mappings, such as - name: mara-drafts", "story.md"));
-      return;
-    }
-    const problems = queryProblems(project, item, index, knownFor);
-    errors.push(...problems.errors);
-    warnings.push(...problems.warnings);
-    if (typeof item.name === "string" && seen.has(item.name)) {
-      errors.push(err("duplicate-query", `story.md lists query ${shownName(item.name)} more than once`, "story.md"));
-    }
-    seen.add(item.name);
-  });
-  return { errors, warnings };
-}
-function queryProblems(project, item, index, knownFor) {
-  const errors = [];
-  const warnings = [];
-  const label = typeof item.name === "string" && KEBAB_NAME.test(item.name) ? `story.md query ${item.name}` : `story.md queries[${index}]`;
-  const extra = Object.keys(item).filter((key) => !QUERY_KEYS.includes(key));
-  if (extra.length > 0) {
-    errors.push(err("invalid-query", `${label} has ${extra.join(", ")}: a query takes only name, kind, and where`, "story.md"));
-  }
-  if (item.name === undefined) {
-    errors.push(err("missing-field", `${label} is missing name`, "story.md"));
-  } else if (typeof item.name === "number" || typeof item.name === "boolean") {
-    errors.push(err("field-not-text", `${label} name ${String(item.name)} is not text: quote it, such as name: "${String(item.name)}"`, "story.md"));
-  } else if (typeof item.name !== "string" || !KEBAB_NAME.test(item.name)) {
-    errors.push(err("id-not-kebab", `${label} name ${quoted(item.name)} must be kebab-case, such as mara-drafts`, "story.md"));
-  }
-  const spec = readFilterSpec(project, item, label, knownFor);
-  for (const problem of spec.problems) {
-    if (problem.type === "unknown-key") {
-      warnings.push(warn("query-unknown-key", problem.message, "story.md"));
-    } else {
-      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-query", problem.message, "story.md"));
-    }
-  }
-  return { errors, warnings };
-}
-function readFilterSpec(project, item, label, knownFor) {
-  const problems = [];
-  const filters = [];
-  let entry = null;
-  if (item.kind === undefined) {
-    problems.push({ type: "missing", message: `${label} is missing kind` });
-  } else if (QUERY_KINDS.has(item.kind)) {
-    entry = listKind(item.kind);
-  } else {
-    const near = typeof item.kind === "string" ? suggestion(item.kind, KIND_NAMES) : "";
-    problems.push({ type: "invalid", message: `${label} kind ${quoted(item.kind)} is not a kind story list takes (${KIND_NAMES.join(", ")}, or the singular)${near}` });
-  }
-  if (item.where === undefined) {
-    problems.push({ type: "missing", message: `${label} is missing where` });
-    return { entry, filters, problems };
-  }
-  if (Array.isArray(item.where) && item.where.length === 0) {
-    problems.push({ type: "invalid", message: `${label} where needs at least one filter, such as where: [status=draft]` });
-    return { entry, filters, problems };
-  }
-  if (!Array.isArray(item.where) || !item.where.every((filter) => typeof filter === "string")) {
-    problems.push({ type: "invalid", message: `${label} where must be a list of filters, such as where: [status=draft, pov=mara-quill]` });
-    return { entry, filters, problems };
-  }
-  for (const text of item.where) {
-    const filter = readWhere(text);
-    if (filter.problem === "value") {
-      problems.push({ type: "invalid", message: `${label} where filter ${quoted(filter.text)} needs a value after ${filter.operator}; write ${quoted(filter.key)} for a key that is set, or ${quoted(`!${filter.key}`)} for one that is not` });
-    } else if (filter.problem === "shape") {
-      problems.push({ type: "invalid", message: `${label} cannot read where filter ${quoted(filter.text)}: expected key=value, key!=value, key, or "!key"` });
-    } else {
-      filters.push(filter);
-    }
-  }
-  if (entry !== null && (project.fileErrors ?? []).length === 0) {
-    const known = knownFor(entry);
-    for (const filter of filters.filter((candidate) => !known.has(candidate.key))) {
-      problems.push({ type: "unknown-key", message: `${label} filters on ${quoted(filter.key)}, which no ${entry.singular} file sets and the schema does not define, so it matches as unset${keyHint(filter.key, FRONTMATTER_KEYS[entry.schema])}` });
-    }
-  }
-  return { entry, filters, problems };
-}
-function knownKeysOnce(project) {
-  const keysByKind = new Map;
-  return (entry) => {
-    if (!keysByKind.has(entry)) {
-      keysByKind.set(entry, knownKeys(project, entry));
-    }
-    return keysByKind.get(entry);
   };
-}
-function queryFiltersNaming(queries, isReferenceKey, id) {
-  if (!Array.isArray(queries)) {
-    return [];
-  }
-  const found = [];
-  queries.forEach((item, index) => {
-    if (!isMapping(item) || !Array.isArray(item.where)) {
-      return;
+  for (const character of project.characters) {
+    if (character.status === "cut" && !cut) {
+      continue;
     }
-    const positions = [];
-    item.where.forEach((text, position) => {
-      const filter = typeof text === "string" ? readWhere(text) : {};
-      if (filter.value === id && isReferenceKey(filter.key)) {
-        positions.push(position);
+    const first = givenName(character.name, pack);
+    const single = first !== "" && first === nfc(String(character.name).trim());
+    add("character", character, String(character.name), character.role, single);
+    if (first !== "" && !single) {
+      add("character", character, first, character.role, true, character.name);
+    }
+    for (const alias of character.aliases ?? []) {
+      add("character", character, alias, character.role);
+    }
+  }
+  for (const [kind, list] of [["location", project.locations], ["faction", project.factions], ["artifact", project.artifacts], ["system", project.systems]]) {
+    for (const entity of list) {
+      add(kind, entity, String(entity.name));
+    }
+  }
+  for (const term of project.glossaryTerms) {
+    add("term", term, String(term.term));
+    for (const alias of term.aliases ?? []) {
+      add("term", term, alias);
+    }
+  }
+  return names;
+}
+function checkNames(candidates, names, pack = languagePack()) {
+  const errors = [];
+  const warnings = [];
+  const results = [];
+  for (const raw of candidates) {
+    const candidate = String(raw).trim();
+    if (candidate === "") {
+      continue;
+    }
+    const key = normalize(candidate);
+    const first = normalize(givenName(candidate, pack));
+    const clashes = [];
+    const lookalikes = [];
+    const initials = [];
+    const seen = new Set;
+    for (const entry of names) {
+      const tag = `${entry.kind} ${entry.id}`;
+      const existing = normalize(entry.name);
+      if (existing === key || entry.given && existing === first) {
+        if (!seen.has(`clash ${tag}`)) {
+          clashes.push(entry);
+          seen.add(`clash ${tag}`);
+        }
+        continue;
       }
-    });
-    if (positions.length > 0) {
-      found.push({ index, item, positions });
+      const alike = entry.given ? looksAlike(first, existing) : !existing.includes(" ") && !key.includes(" ") && looksAlike(key, existing);
+      if (alike && !seen.has(`like ${tag}`)) {
+        lookalikes.push(entry);
+        seen.add(`like ${tag}`);
+      } else if (entry.given && MAJOR_ROLES.has(entry.role) && first !== "" && first[0] === existing[0] && !seen.has(`initial ${entry.id}`)) {
+        initials.push(entry);
+        seen.add(`initial ${entry.id}`);
+      }
     }
-  });
-  return found;
-}
-function retargetFilter(text, newId) {
-  const end = text.trimEnd().length;
-  return `${text.slice(0, end - readWhere(text).value.length)}${newId}${text.slice(end)}`;
-}
-function shownFilter(text) {
-  const filter = readWhere(text);
-  return `${filter.key}${filter.op === "eq" ? "=" : "!="}${filter.value}`;
-}
-function shownQuery({ item, index }) {
-  return typeof item.name === "string" && KEBAB_NAME.test(item.name) ? item.name : `queries[${index}]`;
-}
-function shownCheck({ item, index }) {
-  return typeof item.id === "string" && KEBAB_NAME.test(item.id) ? item.id : `checks[${index}]`;
-}
-function isMapping(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function ownField(frontmatter, key) {
-  return Object.hasOwn(frontmatter, key) ? frontmatter[key] : undefined;
-}
-function matchesAll(frontmatter, filters) {
-  return filters.every((filter) => matches(frontmatter ?? {}, filter));
-}
-function matches(frontmatter, filter) {
-  const value = ownField(frontmatter, filter.key);
-  switch (filter.op) {
-    case "present":
-      return isSet(value);
-    case "absent":
-      return !isSet(value);
-    case "eq":
-      return contains(value, filter.value);
-    default:
-      return !contains(value, filter.value);
+    const reportedLookalikes = lookalikes.filter((entry) => !clashes.some((clash) => clash.kind === entry.kind && clash.id === entry.id));
+    const reportedInitials = initials.filter((entry) => !clashes.concat(lookalikes).some((other) => other.kind === "character" && other.id === entry.id));
+    for (const entry of clashes) {
+      errors.push(err("name-clash", `"${candidate}" clashes with ${entry.kind} ${entry.id} (${entry.name})`));
+    }
+    for (const entry of reportedLookalikes) {
+      warnings.push(warn("name-look-alike", `"${candidate}" looks like ${entry.kind} ${entry.id} (${entry.full})`));
+    }
+    for (const entry of reportedInitials) {
+      warnings.push(warn("name-shared-initial", `"${candidate}" shares an initial with ${entry.role} ${entry.id} (${entry.full})`));
+    }
+    const status = clashes.length > 0 ? "taken" : reportedLookalikes.length + reportedInitials.length > 0 ? "check" : "clear";
+    results.push({ name: candidate, status, clashes: clashes.map(match), lookalikes: reportedLookalikes.map(match), initials: reportedInitials.map(match) });
   }
+  return { results, errors, warnings };
 }
-function isSet(value) {
-  return value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
+function match(entry) {
+  return { kind: entry.kind, id: entry.id, name: entry.name, full: entry.full, file: entry.file };
 }
-function contains(value, wanted) {
-  return (Array.isArray(value) ? value : [value]).some((item) => isScalar(item) && oneLine(item) === wanted);
-}
-function isScalar(value) {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
-}
-function formatList(report) {
-  if (report.items.length === 0) {
-    return "";
+function looksAlike(left, right) {
+  if (left.length < 3 || right.length < 3) {
+    return false;
   }
-  const rows = report.items.map((item) => ({ ...item, title: oneLine(item.title) }));
-  const idWidth = Math.max(...rows.map((item) => item.id.length));
-  const titleWidth = Math.max(...rows.map((item) => item.title.length));
-  return rows.map((item) => {
-    const fields = Object.entries(item.fields).filter(([, value]) => isSet(value)).map(([key, value]) => `${key}=${formatValue(value)}`);
-    return [item.id.padEnd(idWidth), item.title.padEnd(titleWidth), item.file, ...fields].join("  ").trimEnd();
-  }).join(`
-`) + `
+  if (left.slice(0, 4) === right.slice(0, 4) && Math.min(left.length, right.length) >= 4) {
+    return true;
+  }
+  const limit = Math.min(left.length, right.length) >= 5 ? 2 : 1;
+  return left[0] === right[0] && editDistance(left, right) <= limit;
+}
+function normalize(value) {
+  return foldLatin(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+function formatNames(report) {
+  const lines = [];
+  for (const result of report.results) {
+    lines.push(`${result.name}: ${result.status}`);
+  }
+  return `${lines.join(`
+`)}
 `;
 }
-function formatValue(value) {
-  const text = (item) => isScalar(item) ? String(item) : JSON.stringify(item);
-  return oneLine(Array.isArray(value) ? value.map(text).join(",") : text(value));
-}
-var LIST_KINDS, KIND_NAMES, QUERY_KINDS, QUERY_KEYS, KEBAB_NAME, LINE_BREAK2, UNSAFE_IN_MESSAGE;
-var init_list = __esm(() => {
-  init_exit_codes();
+var MAJOR_ROLES, NO_WORDS, UNSPACED_LETTER3, NAME_DOT, EDGE_PUNCTUATION;
+var init_names = __esm(() => {
   init_findings();
-  init_frontmatter_keys();
-  init_options();
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_prose();
   init_unicode();
-  LIST_KINDS = [
-    { kind: "chapters", singular: "chapter", collection: "chapters", schema: "chapter", title: "title" },
-    { kind: "scenes", singular: "scene", collection: "scenes", schema: "scene", title: "title" },
-    { kind: "characters", singular: "character", collection: "characters", schema: "character", title: "name" },
-    { kind: "locations", singular: "location", collection: "locations", schema: "location", title: "name" },
-    { kind: "systems", singular: "system", collection: "systems", schema: "system", title: "name" },
-    { kind: "factions", singular: "faction", collection: "factions", schema: "faction", title: "name" },
-    { kind: "artifacts", singular: "artifact", collection: "artifacts", schema: "artifact", title: "name" },
-    { kind: "arcs", singular: "arc", collection: "arcs", schema: "arc", title: "name" },
-    { kind: "questions", singular: "question", collection: "questions", schema: "question", title: "title" },
-    { kind: "promises", singular: "promise", collection: "promises", schema: "promise", title: "title" },
-    { kind: "clues", singular: "clue", collection: "clues", schema: "clue", title: "title" },
-    { kind: "terms", singular: "term", collection: "glossaryTerms", schema: "term", title: "term" },
-    { kind: "research", singular: "research", collection: "research", schema: "research", title: "title" },
-    { kind: "matter", singular: "matter", collection: "matter", schema: "matter", title: "title" }
-  ];
-  KIND_NAMES = LIST_KINDS.map((entry) => entry.kind);
-  QUERY_KINDS = new Set(LIST_KINDS.flatMap((entry) => [entry.kind, entry.singular]));
-  QUERY_KEYS = ["name", "kind", "where"];
-  KEBAB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-  LINE_BREAK2 = /[\n\r\u2028\u2029]/;
-  UNSAFE_IN_MESSAGE = /[\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
-});
-
-// src/custom-checks.js
-import path6 from "node:path";
-function checkLabel(item, index) {
-  return typeof item.id === "string" && KEBAB_NAME.test(item.id) && item.id.length <= MAX_CHECK_ID ? `story.md check ${item.id}` : `story.md checks[${index}]`;
-}
-function checkDefinitionFindings(project) {
-  const errors = [];
-  const warnings = [];
-  const raw = project.story.data.checks;
-  if (raw === undefined) {
-    return { errors, warnings };
-  }
-  if (!Array.isArray(raw)) {
-    errors.push(err("field-not-list", "story.md frontmatter field checks must be a list", "story.md"));
-    return { errors, warnings };
-  }
-  const knownFor = knownKeysOnce(project);
-  const seen = new Set;
-  raw.forEach((item, index) => {
-    if (!isMapping(item)) {
-      errors.push(err("field-invalid-items", "story.md frontmatter field checks must contain mappings, such as - id: chapter-needs-hook", "story.md"));
-      return;
-    }
-    const problems = checkProblems(project, item, index, knownFor);
-    errors.push(...problems.errors);
-    warnings.push(...problems.warnings);
-    if (typeof item.id === "string" && seen.has(item.id)) {
-      errors.push(err("duplicate-check", `story.md lists check ${KEBAB_NAME.test(item.id) ? item.id : quoted(item.id)} more than once`, "story.md"));
-    }
-    seen.add(item.id);
-  });
-  return { errors, warnings };
-}
-function checkProblems(project, item, index, knownFor) {
-  const errors = [];
-  const warnings = [];
-  const label = checkLabel(item, index);
-  const extra = Object.keys(item).filter((key) => !CHECK_KEYS.includes(key));
-  if (extra.length > 0) {
-    errors.push(err("invalid-check", `${label} has ${extra.join(", ")}: a check takes only id, kind, where, level, and message`, "story.md"));
-  }
-  if (item.id === undefined) {
-    errors.push(err("missing-field", `${label} is missing id`, "story.md"));
-  } else if (typeof item.id === "number" || typeof item.id === "boolean") {
-    errors.push(err("field-not-text", `${label} id ${String(item.id)} is not text: quote it, such as id: "${String(item.id)}"`, "story.md"));
-  } else if (typeof item.id !== "string" || !KEBAB_NAME.test(item.id)) {
-    errors.push(err("id-not-kebab", `${label} id ${quoted(item.id)} must be kebab-case, such as chapter-needs-hook`, "story.md"));
-  } else if (item.id.length > MAX_CHECK_ID) {
-    errors.push(err("invalid-check", `${label} id is longer than ${MAX_CHECK_ID} characters: keep it to a short name, such as chapter-needs-hook`, "story.md"));
-  }
-  const spec = readFilterSpec(project, item, label, knownFor);
-  for (const problem of spec.problems) {
-    if (problem.type === "unknown-key") {
-      warnings.push(warn("check-unknown-key", problem.message, "story.md"));
-    } else {
-      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-check", problem.message, "story.md"));
-    }
-  }
-  if (item.level === undefined) {
-    errors.push(err("missing-field", `${label} is missing level`, "story.md"));
-  } else if (!CHECK_LEVELS.includes(item.level)) {
-    errors.push(err("invalid-check", `${label} level ${quoted(item.level)} must be error or warning`, "story.md"));
-  }
-  if (item.message === undefined) {
-    errors.push(err("missing-field", `${label} is missing message`, "story.md"));
-  } else if (typeof item.message !== "string" || item.message.trim() === "") {
-    errors.push(err("invalid-check", `${label} message must be text, such as message: has no hook`, "story.md"));
-  } else if (item.message.trim().length > MAX_CHECK_MESSAGE) {
-    errors.push(err("invalid-check", `${label} message is longer than ${MAX_CHECK_MESSAGE} characters: keep it to a short phrase, such as has no hook`, "story.md"));
-  }
-  return { errors, warnings, spec };
-}
-function usableChecks(project) {
-  const raw = project.story.data?.checks;
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  const knownFor = knownKeysOnce(project);
-  const checks = [];
-  const seen = new Set;
-  raw.forEach((item, index) => {
-    if (!isMapping(item)) {
-      return;
-    }
-    if (seen.has(item.id)) {
-      return;
-    }
-    seen.add(item.id);
-    const problems = checkProblems(project, item, index, knownFor);
-    if (problems.errors.length > 0) {
-      return;
-    }
-    checks.push({ id: item.id, entry: problems.spec.entry, filters: problems.spec.filters, level: item.level, message: oneLine(item.message.trim()) });
-  });
-  return checks;
-}
-function customCheckFindings(project) {
-  const errors = [];
-  const warnings = [];
-  for (const check of usableChecks(project)) {
-    for (const entity of project[check.entry.collection] ?? []) {
-      if (!matchesAll(entity.frontmatter, check.filters)) {
-        continue;
-      }
-      const file = path6.relative(project.root, entity.file).split(path6.sep).join("/");
-      const finding = customFinding(check.id, `${file} ${check.message}`, file);
-      (check.level === "error" ? errors : warnings).push(finding);
-    }
-  }
-  return { errors, warnings };
-}
-function definedCheckLevels(data) {
-  const levels = new Map;
-  if (!Array.isArray(data?.checks)) {
-    return levels;
-  }
-  for (const item of data.checks) {
-    if (isMapping(item) && typeof item.id === "string" && KEBAB_NAME.test(item.id) && !levels.has(item.id)) {
-      levels.set(item.id, item.level);
-    }
-  }
-  return levels;
-}
-function customCodeId(code) {
-  return code.slice(CUSTOM_CODE_PREFIX.length);
-}
-var CHECK_KEYS, CHECK_LEVELS, MAX_CHECK_MESSAGE = 200, MAX_CHECK_ID = 64;
-var init_custom_checks = __esm(() => {
-  init_findings();
-  init_list();
-  init_unicode();
-  CHECK_KEYS = ["id", "kind", "where", "level", "message"];
-  CHECK_LEVELS = ["error", "warning"];
+  init_words();
+  MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
+  NO_WORDS = new Set;
+  UNSPACED_LETTER3 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+  NAME_DOT = /[・·()（）[\]［］【】「」『』]/u;
+  EDGE_PUNCTUATION = /^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu;
 });
 
 // src/geography.js
@@ -24015,7 +24444,7 @@ function indexReference(references, size) {
       const places = index.get(key);
       if (places === undefined) {
         index.set(key, [[doc, at]]);
-      } else {
+      } else if (places.length < MAX_PLACES) {
         places.push([doc, at]);
       }
     }
@@ -24038,7 +24467,7 @@ function alignments(source, doc, index, references, minWords) {
     if (places === undefined) {
       continue;
     }
-    for (const [refDoc, refAt] of places.length > MAX_PLACES ? places.slice(0, MAX_PLACES) : places) {
+    for (const [refDoc, refAt] of places) {
       const target = references[refDoc].words;
       if (at > 0 && refAt > 0 && words[at - 1].word === target[refAt - 1].word) {
         continue;
@@ -24049,6 +24478,9 @@ function alignments(source, doc, index, references, minWords) {
       const length = runLength(words, at, target, refAt);
       found.push({ doc, at, refDoc, refAt, length });
       reach = Math.max(reach, at + length);
+      if (reach === words.length) {
+        return found;
+      }
     }
   }
   return found;
@@ -32234,14 +32666,21 @@ function proseParagraphs3(body) {
   return paragraphs;
 }
 function rewrittenFiles(root, kind, ids) {
-  const files = new Set;
-  for (const id of ids) {
-    const context = entityReferenceContext(root, kind, id);
-    const probe = `${id}-restructure-probe`;
-    const plan = planReferenceRewrites(root, context, new Map, idRenamer(id, probe), (body, file) => renameIdTokens(root, file, renameLinkTargets(root, file, body, context, probe), id, probe));
-    plan.forEach((text, file) => files.add(file));
-  }
-  return [...files];
+  if (ids.length === 0)
+    return [];
+  const contexts = ids.map((id) => entityReferenceContext(root, kind, id));
+  const probes = new Map(ids.map((id) => [id, `${id}-restructure-probe`]));
+  const plan = planReferenceRewrites(root, contexts[0], new Map, (value) => probes.get(value) ?? value, (body, file) => {
+    for (const context of contexts) {
+      const probe = probes.get(context.id);
+      const linked = renameLinkTargets(root, file, body, context, probe);
+      const next = renameIdTokens(root, file, linked, context.id, probe);
+      if (next !== body)
+        return next;
+    }
+    return body;
+  });
+  return [...plan.keys()];
 }
 function assertRestructurable(project, { chapters, scenes, changed, created, chapterTargets }) {
   const root = project.root;
@@ -35172,7 +35611,9 @@ var init_ink = __esm(() => {
 import fs25 from "node:fs";
 import path39 from "node:path";
 function exportManuscript(root, options = {}) {
-  const project = scanProject(root);
+  return exportManuscriptOf(scanProject(root), options);
+}
+function exportManuscriptOf(project, options) {
   const action = options.generatedBy === undefined ? "export" : "build";
   const manuscript = manuscriptParts(project, action, { selection: options.selection, includePending: Boolean(options.includePending) });
   assertMatterTitles(project, manuscript);
@@ -35195,7 +35636,7 @@ function exportManuscript(root, options = {}) {
 `, output.writeOptions);
   return { outFile: output.outFile, chapters: manuscript.chapters.length, warnings: [...manuscript.warnings, ...matterTodoWarnings(project, manuscript, { action })] };
 }
-function buildBook(root, options = {}) {
+function buildBook(root, options = {}, scan = scanProject) {
   const format = normalizeBuildFormat(options.format ?? "markdown");
   if (options.trim !== undefined && format !== "print") {
     throw usageError("--trim applies only to --format print", ["trim", "format"]);
@@ -35260,7 +35701,7 @@ function buildBook(root, options = {}) {
   if (options.anonymous && format !== "shunn" && !(format === "docx" && options.shunn)) {
     throw usageError("--anonymous applies only to --format shunn and --format docx --shunn", ["anonymous", "format", "shunn"]);
   }
-  const project = scanProject(root);
+  const project = scan(root);
   if (format === "codex") {
     return buildCodex(project, options.out, Boolean(options.spoilers));
   }
@@ -35275,7 +35716,7 @@ function buildBook(root, options = {}) {
     return withIdWarnings(buildPdf(project, format, { trim, paper, parts }, output, options));
   }
   if (format === "markdown") {
-    const result = exportManuscript(project.root, {
+    const result = exportManuscriptOf(project, {
       out: output.outFile,
       generatedBy: "story build",
       enforceRoot: output.enforceRoot,
@@ -36403,10 +36844,10 @@ function draftingContext(root, targetId, options = {}) {
   }
   return buildContext(project, targetId, (file) => readMarkdown(file, project.root).body, { budget, scenes });
 }
-function seriesReport(root) {
+function seriesReport(root, scan = scanProject) {
   const projectRoot = path40.resolve(root);
   requireStoryFile(projectRoot);
-  return buildSeries(fs26.realpathSync(projectRoot), scanProject);
+  return buildSeries(fs26.realpathSync(projectRoot), scan);
 }
 function translationReport(root, options = {}) {
   const projectRoot = path40.resolve(root);
@@ -36948,11 +37389,11 @@ function namesReport(root, candidates) {
   const errors = [...project.fileErrors, ...result.errors];
   return { ok: errors.length === 0, errors, warnings: result.warnings, results: result.results };
 }
-function mentionsReport(root, { kind, id } = {}) {
+function mentionsReport(root, { kind, id } = {}, scan = scanProject) {
   if (kind === undefined !== (id === undefined)) {
     throw usageError("Usage: story mentions [<kind> <id>] [--path <project>]");
   }
-  const project = scanProject(root);
+  const project = scan(root);
   const errors = [...project.fileErrors];
   if (kind === undefined) {
     const warnings = auditMentions(project, { unnamed: true });
@@ -36977,8 +37418,8 @@ function voicesReport(root, options = {}) {
   const errors = options.passage === undefined ? [...project.fileErrors] : passageErrors(project);
   return { ok: errors.length === 0, errors, ...buildVoices(project, chapters) };
 }
-function pacingReport(root) {
-  const project = scanProject(root);
+function pacingReport(root, scan = scanProject) {
+  const project = scan(root);
   return { ok: project.fileErrors.length === 0, errors: [...project.fileErrors], ...buildPacing(project) };
 }
 function passageProse(text) {
@@ -42941,6 +43382,7 @@ function findingLine(finding) {
 }
 var STDIN_LABEL = "stdin", ADD_KIND_OPTIONS, WRITE_OPTIONS, COMMANDS, IMPACT_CHANGES, IMPACT_DIE, REVIEW_REASONS;
 var init_commands = __esm(() => {
+  init_help();
   init_clues();
   init_chronology();
   init_context();
@@ -43017,9 +43459,7 @@ var init_commands = __esm(() => {
   WRITE_OPTIONS = ["dry-run", "json"];
   COMMANDS = [
     {
-      name: "init",
-      usage: "init <title>",
-      summary: ["Scaffold a story project"],
+      ...COMMAND_HELP["init"],
       project: "none",
       args: Infinity,
       options: ["dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "form", "synopsis", "series", "book-number", "follows", "precedes", "force", ...WRITE_OPTIONS],
@@ -43073,9 +43513,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "import",
-      usage: "import <source|->",
-      summary: ["Split an existing manuscript (markdown, text,", ".docx, .odt, or .epub) into a new story project;", "- reads the manuscript from stdin"],
+      ...COMMAND_HELP["import"],
       project: "none",
       args: 1,
       options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "force", ...WRITE_OPTIONS],
@@ -43136,13 +43574,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "collect",
-      usage: "collect [path]",
-      summary: [
-        "Rewrite a collection's chapters from the story",
-        "projects its story.md stories list names, and",
-        "report which stories changed"
-      ],
+      ...COMMAND_HELP["collect"],
       project: "positional",
       options: ["force", ...WRITE_OPTIONS],
       writes: true,
@@ -43157,17 +43589,13 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "validate",
-      usage: "validate [path]",
-      summary: ["Check project structure, frontmatter, and registries"],
+      ...COMMAND_HELP["validate"],
       project: "positional",
       options: ["json"],
       run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "validate", applySeverity(validateProject(root()), overrides), "Project is valid", "Project validation failed")
     },
     {
-      name: "reindex",
-      usage: "reindex [path]",
-      summary: ["Rebuild registry tables from markdown files"],
+      ...COMMAND_HELP["reindex"],
       project: "positional",
       options: WRITE_OPTIONS,
       writes: true,
@@ -43176,9 +43604,7 @@ var init_commands = __esm(() => {
 `)
     },
     {
-      name: "wordcount",
-      usage: "wordcount [path]",
-      summary: ["Count chapter prose words"],
+      ...COMMAND_HELP["wordcount"],
       project: "positional",
       options: ["write", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.write),
@@ -43197,43 +43623,19 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "links",
-      usage: "links [path]",
-      summary: ["Check cross-reference targets and backlinks"],
+      ...COMMAND_HELP["links"],
       project: "positional",
       options: ["json"],
       run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "links", applySeverity(validateLinks(root()), overrides), "Links are valid", "Link check failed")
     },
     {
-      name: "continuity",
-      usage: "continuity [path]",
-      summary: [
-        "Check deterministic continuity contracts: deaths,",
-        "casts and cut characters, promises, questions,",
-        "clues, prop custody, clock and travel time,",
-        "location routes, durable state, chapter numbering",
-        "(chapter-numbering-start, chapter-numbering-gap), and",
-        "open promises in a complete story",
-        "(complete-with-open-promise), plus the story.md",
-        "checks (custom-<id>).",
-        "Findings matching continuity/exemptions.md are",
-        "reported as dismissed. --json includes the prose",
-        "review queue"
-      ],
+      ...COMMAND_HELP["continuity"],
       project: "positional",
       options: ["json"],
       run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root(), { proseReview: wantsJson(parsed) }), overrides), "No continuity errors in recorded data", "Continuity check failed")
     },
     {
-      name: "check",
-      usage: "check [path]",
-      summary: [
-        "Run validate, links, and continuity over one scan",
-        "and report each finding once. --strict fails on",
-        "warnings too. --format github adds GitHub Actions",
-        "annotations and a step summary. --format gitlab",
-        "prints a GitLab Code Quality report"
-      ],
+      ...COMMAND_HELP["check"],
       project: "positional",
       options: ["strict", "format", "json"],
       run({ parsed, io, cwd, root, overrides }) {
@@ -43258,13 +43660,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "knowledge",
-      usage: "knowledge <id>",
-      summary: [
-        "List a character's age at a chapter, what they knew,",
-        "marked reader-knowledge or character-knowledge, and",
-        "the changes its progressions made by then; requires --at"
-      ],
+      ...COMMAND_HELP["knowledge"],
       project: "flag",
       args: 1,
       options: ["at", "json"],
@@ -43299,13 +43695,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "context",
-      usage: "context <id>",
-      summary: [
-        "Pack drafting context for a chapter or scene within",
-        "a token budget. An unread flashback fact is marked",
-        "character-knowledge; do not reveal it"
-      ],
+      ...COMMAND_HELP["context"],
       project: "flag",
       args: 1,
       options: ["budget", "scenes", "json"],
@@ -43325,15 +43715,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "compare",
-      usage: "compare [path]",
-      summary: [
-        "Compare chapters with an earlier draft: word changes,",
-        "added and removed chapters, and unchanged paragraphs;",
-        "requires --ref, --against, or --snapshot; --anchor",
-        "maps old review-copy labels to the current",
-        "paragraphs. Use --diff to show paragraph edits"
-      ],
+      ...COMMAND_HELP["compare"],
       project: "positional",
       options: ["ref", "against", "snapshot", "anchor", "diff", "json"],
       run({ parsed, io, cwd, root, overrides, defaulted }) {
@@ -43354,13 +43736,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "notes",
-      usage: "notes <file.docx>",
-      summary: [
-        "List the comments, replies, and tracked changes in",
-        "an editor's returned Word file, each placed on its",
-        "current review-copy paragraph label (ch03-p12)"
-      ],
+      ...COMMAND_HELP["notes"],
       project: "flag",
       args: 1,
       options: ["json"],
@@ -43374,14 +43750,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "apply",
-      usage: "apply <file.docx>",
-      summary: [
-        "Write the text of an editor's returned Word file",
-        "into the chapters' prose, paragraph by paragraph;",
-        "--ref or --snapshot names the version sent, to",
-        "keep edits made since; saves a snapshot first"
-      ],
+      ...COMMAND_HELP["apply"],
       project: "flag",
       args: 1,
       options: ["tracked", "ref", "snapshot", ...WRITE_OPTIONS],
@@ -43419,14 +43788,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "similarity",
-      usage: "similarity [path]",
-      summary: [
-        "Find passages of chapter prose that share a run of",
-        "words with other text (--against a file, folder, or",
-        "git ref, or --snapshot a saved snapshot); advisory,",
-        "never proof of copying"
-      ],
+      ...COMMAND_HELP["similarity"],
       project: "positional",
       options: ["against", "snapshot", "min-words", "json"],
       run({ parsed, io, cwd, root, overrides, defaulted }) {
@@ -43439,14 +43801,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "progress",
-      usage: "progress [path]",
-      summary: [
-        "Show words against target-words, deadline, chapter",
-        "targets, logged sessions, the daily target, the",
-        "writing streak, and weekly totals (--weeks);",
-        "--log records today"
-      ],
+      ...COMMAND_HELP["progress"],
       project: "positional",
       options: ["log", "date", "weeks", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.log),
@@ -43474,13 +43829,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "submissions",
-      usage: "submissions [path]",
-      summary: [
-        "List submission/tracker.md rows, count each status,",
-        "check statuses and dates, and flag replies awaited",
-        "--days days or more (default 90); never writes"
-      ],
+      ...COMMAND_HELP["submissions"],
       project: "positional",
       options: ["date", "days", "json"],
       run({ parsed, io, root, overrides }) {
@@ -43495,12 +43844,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "timeline",
-      usage: "timeline [path]",
-      summary: [
-        "Show scenes in story-time order (marking scenes told",
-        "out of order), POV balance, and character presence"
-      ],
+      ...COMMAND_HELP["timeline"],
       project: "positional",
       options: ["json"],
       run({ parsed, io, root, overrides }) {
@@ -43513,14 +43857,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "prose",
-      usage: "prose [path|-]",
-      summary: [
-        "Lint chapter prose: filter words, adverbs, dialogue",
-        "tags, echoes, rhythm, repeated phrases, similar",
-        "names, and style-sheet.md spellings and watch words;",
-        "- lints a passage from stdin"
-      ],
+      ...COMMAND_HELP["prose"],
       project: "positional",
       options: ["json", "max-filter-words", "max-adverbs", "max-bookisms", "baseline"],
       run({ parsed, io, cwd, root, overrides }) {
@@ -43534,13 +43871,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "diagram",
-      usage: "diagram <kind>",
-      summary: [
-        "Print Mermaid source for relationships (family",
-        "tree), locations (route map), timeline, clues, or",
-        "arcs; --out writes it to a file"
-      ],
+      ...COMMAND_HELP["diagram"],
       project: "flag",
       args: 1,
       options: ["out", ...WRITE_OPTIONS],
@@ -43565,13 +43896,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "names",
-      usage: "names <name...>",
-      summary: [
-        "Check candidate names against characters, places,",
-        "factions, artifacts, systems, and glossary terms:",
-        "clashes are errors, look-alikes are warnings"
-      ],
+      ...COMMAND_HELP["names"],
       project: "flag",
       args: Infinity,
       options: ["json"],
@@ -43586,14 +43911,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "mentions",
-      usage: "mentions [<kind> <id>]",
-      summary: [
-        "List each place chapter prose names an entity, by",
-        "name, given name, or alias; with no entity, warn",
-        "about names a chapter does not list and mentions",
-        "it never names"
-      ],
+      ...COMMAND_HELP["mentions"],
       project: "flag",
       args: 2,
       options: ["json"],
@@ -43609,13 +43927,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "pacing",
-      usage: "pacing [path]",
-      summary: [
-        "Show words, scenes, sequels, scene outcomes, and",
-        "chapter hooks per chapter; flag easy-win runs,",
-        "missing sequels, and length outliers"
-      ],
+      ...COMMAND_HELP["pacing"],
       project: "positional",
       options: ["json"],
       run({ parsed, io, root, overrides }) {
@@ -43628,13 +43940,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "clues",
-      usage: "clues [path]",
-      summary: [
-        "Show the clue plant/reveal grid by chapter and flag",
-        "fair-play problems: late plants, unplanted reveals,",
-        "and red herrings never debunked"
-      ],
+      ...COMMAND_HELP["clues"],
       project: "positional",
       options: ["json"],
       run({ parsed, io, root, overrides }) {
@@ -43647,14 +43953,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "grid",
-      usage: "grid [path]",
-      summary: [
-        "Print the plot grid: arcs by chapter from",
-        "arcs-advanced, with each chapter's beat, hook,",
-        "and scene outcomes, as a markdown table or",
-        "--format csv"
-      ],
+      ...COMMAND_HELP["grid"],
       project: "positional",
       options: ["format", "from", "to", "json"],
       run({ parsed, io, root }) {
@@ -43671,13 +43970,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "list",
-      usage: "list [kind]",
-      summary: [
-        "List the chapters, scenes, characters, or other",
-        "entities whose frontmatter matches every --where",
-        "filter, or a story.md query, in book order"
-      ],
+      ...COMMAND_HELP["list"],
       project: "flag",
       args: 1,
       options: ["where", "query", "json"],
@@ -43697,14 +43990,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "voices",
-      usage: "voices [path|-]",
-      summary: [
-        "Fingerprint each character's tagged dialogue and flag",
-        "voice-avoid words, unused voice-words, and",
-        "characters who sound alike; - checks a passage",
-        "from stdin"
-      ],
+      ...COMMAND_HELP["voices"],
       project: "positional",
       options: ["json"],
       run({ parsed, io, cwd, root, overrides }) {
@@ -43717,9 +44003,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "series",
-      usage: "series [path]",
-      summary: ["Order linked prequels and sequels and check shared", "canon across books"],
+      ...COMMAND_HELP["series"],
       project: "positional",
       options: ["json"],
       run({ parsed, io, root, overrides }) {
@@ -43732,15 +44016,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "translation",
-      usage: "translation [path]",
-      summary: [
-        "Compare a translation with the source project its",
-        "story.md translation-of names: chapters, scenes,",
-        "and ids in one only, paragraph counts, and source",
-        "chapters changed since they were translated;",
-        "--record notes the source-hash of each chapter"
-      ],
+      ...COMMAND_HELP["translation"],
       project: "positional",
       options: ["record", "chapter", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.record),
@@ -43777,13 +44053,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "passes",
-      usage: "passes [path]",
-      summary: [
-        "Show the named revision passes in story.md;",
-        "--init adds the default ladder, --start and --done",
-        "mark a pass. Use --chapter for a chapter review"
-      ],
+      ...COMMAND_HELP["passes"],
       project: "positional",
       options: ["init", "start", "done", "chapter", "expect-hash", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.init) || options.start !== undefined || options.done !== undefined,
@@ -43824,16 +44094,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "snapshot",
-      usage: "snapshot <name>",
-      summary: [
-        "Save a named copy of the project's markdown in",
-        ".snapshots/ to compare with later (compare",
-        "--snapshot); --list shows the saved snapshots;",
-        "--restore checks the saved hashes when available,",
-        "saves the project and puts the snapshot back.",
-        "Use --only to recover a single file"
-      ],
+      ...COMMAND_HELP["snapshot"],
       project: "flag",
       args: 1,
       options: ["id", "list", "restore", "only", "force", ...WRITE_OPTIONS],
@@ -43893,9 +44154,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "report",
-      usage: "report [path]",
-      summary: ["Summarize project inventory, progress, and checks"],
+      ...COMMAND_HELP["report"],
       project: "positional",
       options: ["actionable", "json"],
       run({ parsed, io, root, overrides }) {
@@ -43908,13 +44167,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "next",
-      usage: "next [path]",
-      summary: [
-        "Recommend the next writing and maintenance actions,",
-        "the next serial release (--date for today), and",
-        "submissions due a follow-up (--days)"
-      ],
+      ...COMMAND_HELP["next"],
       project: "positional",
       options: ["date", "days", "json"],
       run({ parsed, io, root, overrides }) {
@@ -43927,9 +44180,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "doctor",
-      usage: "doctor [path]",
-      summary: ["Show health checks plus actionable repair steps;", "--fix applies the safe repairs first"],
+      ...COMMAND_HELP["doctor"],
       project: "positional",
       options: ["fix", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.fix),
@@ -43953,9 +44204,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "migrate",
-      usage: "migrate [path]",
-      summary: ["Upgrade a project to the current schema"],
+      ...COMMAND_HELP["migrate"],
       project: "positional",
       options: WRITE_OPTIONS,
       writes: true,
@@ -43964,9 +44213,7 @@ var init_commands = __esm(() => {
 `)
     },
     {
-      name: "add",
-      usage: "add <kind> <name>",
-      summary: ["Create an entity file and reindex registries"],
+      ...COMMAND_HELP["add"],
       project: "flag",
       args: Infinity,
       options: [...new Set(Object.values(ADD_KIND_OPTIONS).flat()), ...WRITE_OPTIONS],
@@ -43984,9 +44231,7 @@ var init_commands = __esm(() => {
       }
     },
     {
-      name: "rename",
-      usage: "rename <kind> <id> <name>",
-      summary: ["Rename an entity and update id references"],
+      ...COMMAND_HELP["rename"],
       project: "flag",
       args: Infinity,
       options: ["id", "prose", ...WRITE_OPTIONS],
@@ -44009,9 +44254,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
       }
     },
     {
-      name: "remove",
-      usage: "remove <kind> <id>",
-      summary: ["Remove an entity and scrub id references"],
+      ...COMMAND_HELP["remove"],
       project: "flag",
       args: 2,
       options: WRITE_OPTIONS,
@@ -44028,13 +44271,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
       }
     },
     {
-      name: "move",
-      usage: "move <kind> <id>",
-      summary: [
-        "Renumber a chapter (--number) or move a scene",
-        "(--chapter, --scene): renames files and rewrites",
-        "references"
-      ],
+      ...COMMAND_HELP["move"],
       project: "flag",
       args: 2,
       options: ["number", "chapter", "scene", ...WRITE_OPTIONS],
@@ -44056,13 +44293,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
       }
     },
     {
-      name: "split",
-      usage: "split <chapter-id>",
-      summary: [
-        "Split a chapter in two at --at (a scene break",
-        "number, a heading, or a line of its text),",
-        "renumbering the chapters after it"
-      ],
+      ...COMMAND_HELP["split"],
       project: "flag",
       args: 1,
       options: ["at", "title", ...WRITE_OPTIONS],
@@ -44078,12 +44309,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       }
     },
     {
-      name: "merge",
-      usage: "merge <chapter-id> <next-chapter-id>",
-      summary: [
-        "Merge the next chapter into a chapter, rewriting",
-        "references and renumbering the chapters after it"
-      ],
+      ...COMMAND_HELP["merge"],
       project: "flag",
       args: 2,
       options: WRITE_OPTIONS,
@@ -44099,14 +44325,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       }
     },
     {
-      name: "impact",
-      usage: "impact <command> <args...>",
-      summary: [
-        "Test a change before making it: run rename, remove,",
-        "move, split, merge, or die <character-id>",
-        "<chapter-id> on a copy of the project and list the",
-        "check findings it adds and clears; writes nothing"
-      ],
+      ...COMMAND_HELP["impact"],
       project: "flag",
       args: Infinity,
       options: ["strict", "json", "id", "prose", "number", "chapter", "scene", "at", "title"],
@@ -44146,9 +44365,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       }
     },
     {
-      name: "export",
-      usage: "export [path]",
-      summary: ["Combine front matter, chapters, and back matter into a", "manuscript markdown file"],
+      ...COMMAND_HELP["export"],
       project: "positional",
       options: ["out", "include-pending", ...WRITE_OPTIONS],
       run({ parsed, io, root, overrides }) {
@@ -44172,22 +44389,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       }
     },
     {
-      name: "build",
-      usage: "build [path]",
-      summary: [
-        "Build a disposable book artifact in dist/: markdown,",
-        "epub, docx, shunn, html (review copy with paragraph",
-        "anchors), print (paged-media interior; --pdf",
-        "renders print or shunn to PDF),",
-        "narration (audiobook script), metadata (retailer",
-        "sheet), fountain (screenplay scene skeleton),",
-        "twee (Twine story from chapter choices), ink",
-        "(ink story from chapter choices), ics (calendar of",
-        "the deadline, release dates, and daily target),",
-        "codex (story bible as linked HTML pages in",
-        "dist/codex/), or post (each chapter as a serial",
-        "episode to paste, HTML and text, in dist/posts/)"
-      ],
+      ...COMMAND_HELP["build"],
       project: "positional",
       options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", "max-words", ...WRITE_OPTIONS],
       run({ parsed, io, cwd, root, overrides, defaulted }) {
@@ -44234,9 +44436,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       }
     },
     {
-      name: "synopsis",
-      usage: "synopsis [path]",
-      summary: ["Build a deterministic 1- or 3-page synopsis from arcs"],
+      ...COMMAND_HELP["synopsis"],
       project: "positional",
       options: ["pages", "out", ...WRITE_OPTIONS],
       run({ parsed, io, root }) {
@@ -44260,14 +44460,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       }
     },
     {
-      name: "lsp",
-      usage: "lsp",
-      summary: [
-        "Run the language server for editors over stdin and",
-        "stdout: live check diagnostics, go to definition,",
-        "references, hover, id completion, rename, and",
-        "quick fixes"
-      ],
+      ...COMMAND_HELP["lsp"],
       project: "none",
       options: ["stdio"],
       run({ io }) {
@@ -44320,22 +44513,6 @@ function formatKindsHelp(kinds, options) {
       line += line.length > KIND_COLUMN ? ` ${flag}` : flag;
     }
     lines.push(line);
-  }
-  return lines;
-}
-function formatCommandsHelp() {
-  const lines = [];
-  for (const command of COMMANDS) {
-    const head = `  ${command.usage}`;
-    const [first, ...rest] = command.summary;
-    if (head.length < COMMAND_COLUMN - 1) {
-      lines.push(`${head.padEnd(COMMAND_COLUMN)}${first}`);
-    } else {
-      lines.push(head, `${" ".repeat(COMMAND_COLUMN)}${first}`);
-    }
-    for (const line of rest) {
-      lines.push(`${" ".repeat(COMMAND_COLUMN)}${line}`);
-    }
   }
   return lines;
 }
@@ -44530,8 +44707,9 @@ function resolveRoot(cwd, parsed, name) {
   }
   return path48.resolve(cwd, flagPath ?? positionalPath ?? ".");
 }
-var COMMANDS_BY_NAME, COMMAND_COLUMN = 21, KIND_COLUMN = 14, HELP_WIDTH = 80, HELP, CONFIG_REPAIR_COMMANDS, FILE_ERROR_ACTIONS;
+var COMMANDS_BY_NAME, KIND_COLUMN = 14, HELP_WIDTH = 80, CONFIG_REPAIR_COMMANDS, FILE_ERROR_ACTIONS;
 var init_cli = __esm(() => {
+  init_help();
   init_commands();
   init_config();
   init_json();
@@ -44544,19 +44722,6 @@ var init_cli = __esm(() => {
   init_undo();
   init_output_error();
   COMMANDS_BY_NAME = new Map(COMMANDS.map((command) => [command.name, command]));
-  HELP = [
-    "Usage: story <command> [options]",
-    "",
-    "Commands:",
-    ...formatCommandsHelp(),
-    "",
-    "Options:",
-    ...formatOptionsHelp(),
-    "",
-    "Values beginning with a dash may also use the --option=value form.",
-    ""
-  ].join(`
-`);
   CONFIG_REPAIR_COMMANDS = new Set(["validate", "report", "next", "doctor"]);
   FILE_ERROR_ACTIONS = { open: "open", scandir: "list", stat: "check", statx: "check", lstat: "check", rename: "replace", mkdir: "create the folder", unlink: "delete", rmdir: "delete", copyfile: "copy", access: "write to", write: "write to", rm: "delete" };
 });
@@ -44571,6 +44736,10 @@ var argv = process.argv.slice(2);
 if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v")) {
   process.stdout.write(`${VERSION}
 `);
+} else if (argv.length === 0 || argv.length === 1 && ["--help", "-h", "help"].includes(argv[0])) {
+  Promise.resolve().then(() => (init_help(), {})).then(({}) => {
+    process.stdout.write(HELP);
+  }).catch((error) => handleOutputError(error, process));
 } else {
   Promise.resolve().then(() => (init_cli(), {})).then(({}) => {
     process.exitCode = runCli(argv, {

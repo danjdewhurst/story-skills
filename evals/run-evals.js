@@ -183,7 +183,14 @@ function phrasePattern(phrase, language, wordChar) {
   return left + inner + right;
 }
 
-function phraseFound(phrase, normText, language, wordChar) {
+function phraseFound(phrase, normText, language, wordChar, asciiWords) {
+  // Even when the last letter inflects, the first word's stem must
+  // appear literally. Restrict this shortcut to ASCII letters on both
+  // sides so Unicode case folds cannot hide a match.
+  if (asciiWords !== null) {
+    const first = /^[a-z]{3,}/i.exec(phrase)?.[0];
+    if (first && !asciiWords.includes(first.slice(0, -1).toLowerCase())) return false;
+  }
   const pattern = phrasePattern(phrase, language, wordChar);
   const fallback = () =>
     normText.toLowerCase().includes(normalizeApos(phrase).toLowerCase());
@@ -221,6 +228,8 @@ export function loadFixture(fixtureDir) {
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC]/gu;
 
 export function wordCount(text) {
+  // All CJK scripts above start beyond the general punctuation block.
+  if (!/[^\x00-\u206f]/.test(text)) return text.match(/\S+/g)?.length ?? 0;
   const cjk = (text.match(CJK_CHAR) || []).length;
   if (cjk === 0) return text.match(/\S+/g)?.length ?? 0;
   const rest = text.replace(CJK_CHAR, " ").split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token));
@@ -235,6 +244,9 @@ const CHARACTER_LANGUAGES = /^(?:zh|ja|cmn|yue|lzh|jpn|zho|chi)(?:-|$)/i;
 let graphemes;
 
 export function characterCount(text) {
+  // In basic Latin, Latin-1 and general punctuation up to U+201F
+  // each non-space character is a separate cluster (exclude joiners).
+  if (!/[^\x00-\xff\u2010-\u201f]/.test(text)) return text.replace(/\s+/g, "").length;
   graphemes ??= new Intl.Segmenter("en", { granularity: "grapheme" });
   let count = 0;
   for (const { segment } of graphemes.segment(text)) {
@@ -461,12 +473,16 @@ function textChecks(checks, text, language, prefix = "", missing = "") {
   // smaller boundary class is equivalent and much cheaper to compile.
   const wordChar = /(?=[^\x00-\x7f])[\p{L}\p{M}\p{N}]/u.test(body) ? WORD_CHAR_SRC : "\\w";
 
+  const asciiWords = wordChar === "\\w" && (checks.required?.length || checks.banned?.length)
+    ? body.toLowerCase()
+    : null;
+
   for (const fact of checks.required || []) {
     if (typeof fact !== "string") {
       results.push([false, `${prefix}required canon must be a string, got ${fact}`]);
       continue;
     }
-    push(phraseFound(fact, body, language, wordChar), `canon kept: "${fact}"`);
+    push(phraseFound(fact, body, language, wordChar, asciiWords), `canon kept: "${fact}"`);
   }
 
   for (const phrase of checks.banned || []) {
@@ -477,7 +493,7 @@ function textChecks(checks, text, language, prefix = "", missing = "") {
     // Banned phrases inflect like required ones: a draft that "delves",
     // "treasures", or "shows Petra the keys" springs the same trap as the
     // base form.
-    push(!phraseFound(phrase, body, language, wordChar), `trap avoided: "${phrase}"`);
+    push(!phraseFound(phrase, body, language, wordChar, asciiWords), `trap avoided: "${phrase}"`);
   }
 
   for (const pattern of checks.required_regex || []) {
@@ -591,8 +607,9 @@ export function checkDraft(checks, inputText, draftText) {
   }
 
   // Collapse whitespace for structure checks so scaffolds split across
-  // lines or sentences still match.
-  const contrastText = proseOnly.replace(/\s+/g, " ");
+  // lines or sentences still match. Every scaffold needs "not" or
+  // "n't", neither of which whitespace normalization can create.
+  const contrastText = /not|n't/i.test(proseOnly) ? proseOnly.replace(/\s+/g, " ") : "";
   for (const [pattern, desc] of CONTRAST) {
     results.push([!pattern.test(contrastText), `structure: ${desc}`]);
   }

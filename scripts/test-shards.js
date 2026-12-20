@@ -10,7 +10,7 @@
 // repository, follows plugins/story-skills (a symlink to the repo root), and
 // exits ELOOP on Windows.
 //
-// Coverage uses the same hints to start expensive files first. A file
+// Coverage uses the macOS hints to start expensive files first. A file
 // without a measurement still runs with the default weight.
 import fs from "node:fs";
 import path from "node:path";
@@ -20,10 +20,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 export const DEFAULT_WEIGHT_SECONDS = 2;
 
-// For each file, sum test durations separately on macOS and Windows and
-// take the larger estimate. Run 48912070637 used serial workers on both
-// platforms. Adjust estimates after fixture changes (draft and exit codes)
-// or when one shard repeatedly finishes much later than the others.
+// macOS and coverage retain the larger per-file estimate from the two
+// platforms in run 48912070637. That run used serial workers.
+// Update weights when a shard repeatedly finishes later than the others.
 export const FILE_WEIGHT_SECONDS = {
   "split-merge.test.js": 20.5,
   "apply.test.js": 18.5,
@@ -46,6 +45,31 @@ export const FILE_WEIGHT_SECONDS = {
   "import.test.js": 6.1,
   "skill-conventions.test.js": 5.3,
   "schema.test.js": 5.1
+};
+
+// Windows skips most doc samples and spends more time on file operations.
+// Average the per-file sums of Bun case times across runs 50556237393,
+// 50556593289, 50559838841 and 50614635318. Files below ten seconds
+// average about two seconds, so they use the default.
+export const WINDOWS_FILE_WEIGHT_SECONDS = {
+  "split-merge.test.js": 57.3,
+  "release-run.test.js": 56.5,
+  "apply.test.js": 49.6,
+  "validate-schema-property.test.js": 46.3,
+  "draft-workflow.test.js": 38.2,
+  "undo.test.js": 26.7,
+  "apply-property.test.js": 25.8,
+  "story.test.js": 24.4,
+  "impact.test.js": 20,
+  "continuity.test.js": 17.6,
+  "rename-remove.test.js": 17.3,
+  "similarity.test.js": 15.3,
+  "eval-runners.test.js": 14.4,
+  "codex-labels.test.js": 13.5,
+  "import.test.js": 13.3,
+  "snapshot.test.js": 12.2,
+  "paragraph-breaks.test.js": 10.4,
+  "exit-codes.test.js": 10.3
 };
 
 // The same set `bun test ./test/*.test.js` runs: files in this directory
@@ -111,9 +135,13 @@ export function auditAssignment(files, shards) {
 }
 
 export function parseShardArgs(argv) {
-  const options = { writeTimings: null, dir: null };
+  const options = { writeTimings: null, dir: null, windows: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "--windows") {
+      options.windows = true;
+      continue;
+    }
     if (arg !== "--write-timings" && arg !== "--dir") {
       throw new Error(`Unknown argument ${arg}`);
     }
@@ -141,7 +169,7 @@ export function main(argv, { log = console.log, error = console.error, testDir =
   try {
     options = parseShardArgs(argv);
     files = testFiles(options.dir ?? testDir);
-    document = timingsDocument(files);
+    document = timingsDocument(files, options.windows ? WINDOWS_FILE_WEIGHT_SECONDS : FILE_WEIGHT_SECONDS);
   } catch (problem) {
     error(problem.message);
     return 1;

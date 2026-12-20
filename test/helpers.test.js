@@ -197,6 +197,16 @@ test("growth compares work but the absolute limit still checks elapsed time", ()
   expect(() => expectLinearGrowthFresh((size) => ({ work: size ** 2, wall: size ** 2 }), 100)).toThrow();
 });
 
+test("growth pairs each elapsed time with its own control", () => {
+  let round = -1;
+  expectLinearGrowthFresh((size) => {
+    if (size === 0) round += 1;
+    // Only the first round has an unusually fast control.
+    const wall = round === 0 && size === 25 ? 1 : size * 10;
+    return { work: size, wall };
+  }, 100, { limit: 2000 });
+});
+
 test("the temp probe respects the environment, capacity and executable mounts", () => {
   const root = makeTempDir();
   const options = {

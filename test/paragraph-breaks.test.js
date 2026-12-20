@@ -1,10 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { shunnHtml } from "../src/packaging.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, readArchiveText, writeMarkdown } from "./helpers.js";
+import { makeTempDir, nodeBuilds, readArchiveText, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
@@ -237,7 +236,7 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
 });
 
 describe("paragraph breaks under Node (#551, #599)", () => {
-  test("bin/story.js and the fallback under node build what Bun builds", () => {
+  test("bin/story.js and the fallback under node build what Bun builds", async () => {
     const root = project("ja", [
       "一行目の文。",
       "二行目の文。",
@@ -258,15 +257,20 @@ describe("paragraph breaks under Node (#551, #599)", () => {
     // Bun and Node deflate archives differently, so archives compare by their
     // entries.
     const text = (file) => (/\.(?:epub|docx)$/.test(file) ? readArchiveText(file) : fs.readFileSync(file, "utf8"));
+    const jobs = [];
     for (const [format, extension, ...flags] of formats) {
       const expected = text(buildBook(root, { format, shunn: flags.length > 0, out: `dist/bun-${format}${flags.join("")}.${extension}` }).outFile);
       for (const cli of [path.join(repoRoot, "bin", "story.js"), path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js")]) {
-        const out = path.join(root, "dist", `node-${format}${flags.join("")}.${extension}`);
-        const node = spawnSync("node", [cli, "build", root, "--format", format, ...flags, "--out", out], { encoding: "utf8" });
-        expect({ format, flags, cli, status: node.status, stderr: node.stderr }).toEqual({ format, flags, cli, status: 0, stderr: node.stderr });
-        expect({ format, flags, cli, same: text(out) === expected }).toEqual({ format, flags, cli, same: true });
+        jobs.push({
+          cli, args: ["--format", format, ...flags],
+          name: `node-${jobs.length}-${format}${flags.join("")}.${extension}`,
+          check(out) {
+            expect({ format, flags, cli, same: text(out) === expected }).toEqual({ format, flags, cli, same: true });
+          }
+        });
       }
     }
+    await nodeBuilds(root, jobs);
   });
 });
 
