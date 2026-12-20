@@ -144,6 +144,15 @@ locations: [fort, sort, gale, distant]
   expect(messages(errors)).toContain("chapters/chapter-01.md references missing character sort; did you mean port?");
 });
 
+test("a date-shaped location suggestion stays text in YAML readers that recognize dates", () => {
+  const root = newProject();
+  writeMarkdown(path.join(root, "worldbuilding/locations/2024-01-02.md"), "name: Station");
+  writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nlocations: [2024-01-0x]");
+  expect(messages(validateLinks(root).errors)).toEqual([
+    'chapters/chapter-01.md references missing location 2024-01-0x; did you mean "2024-01-02"?'
+  ]);
+});
+
 test("the location hint limit preserves cached hints and reports every broken reference", () => {
   const root = newProject();
   createEntity(root, { kind: "location", name: "Gull Rock" });
