@@ -41,6 +41,14 @@ export function outputText(text, { lines = false } = {}) {
   return String(text).replace(UNSAFE_LINES, escapeCharacter).replace(WORKFLOW_COMMAND, "$1$2\\u003a");
 }
 
+// A different cast can change the suggestion without changing the broken
+// reference. Keep the hint for display, but ignore it for identity and ranges.
+export function withoutCastHint(finding, message = finding.message) {
+  return finding.code === "missing-reference"
+    ? message.replace(/; did you mean [a-z0-9-]+\?$/, "")
+    : message;
+}
+
 export function err(code, message, file = null, chapter = null) {
   return { code, message, file: portablePath(file), chapter };
 }

@@ -322,6 +322,12 @@ describe("finding locations", () => {
     expect(atId("character mei")).toEqual(range(14, 16, 14, 19));
   });
 
+  test("a stale cast error never points at the suggested ID after a correction", () => {
+    const find = findingLocator(() => "---\ncharacters: [sera-voss]\n---\n");
+    expect(find("a.md", { file: "a.md", code: "missing-reference", message: "a.md references missing character seravoss; did you mean sera-voss?" }))
+      .toEqual(range(0, 0, 0, 3));
+  });
+
   test("a parse error since the check still gives the editor a range", () => {
     const find = findingLocator(() => "---\ncharacters: [kai\n---\n");
     expect(find("a.md", { file: "a.md", code: "missing-reference", message: "a.md references missing character kai" }))

@@ -83,9 +83,16 @@ export function validateLinksOf(project) {
   const arcs = new Map(project.arcs.map((item) => [item.id, item]));
   const factions = new Map(project.factions.map((item) => [item.id, item]));
   const hasCharacter = (id) => characters.has(id);
+  // Bound optional work in the editor for a corrupt cast with thousands
+  // of distinct broken references. Never suggest from a partial scan.
+  let hintBudget = 1_000_000;
   const castHints = new Map();
   function castHint(id) {
     if (!castHints.has(id)) {
+      if (!characters.size || hintBudget < characters.size) {
+        return "";
+      }
+      hintBudget -= characters.size;
       castHints.set(id, characterHint(id, characters.keys()));
     }
     return castHints.get(id);

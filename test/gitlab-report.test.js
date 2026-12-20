@@ -66,6 +66,17 @@ describe("story check --format gitlab", () => {
     expect(missing.out).toBe("");
   });
 
+  test("a cast hint changes the description but not the fingerprint", () => {
+    const root = createStoryProject({ cwd: makeTempDir(), title: "Cast" }).root;
+    writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\ncharacters: [mera]");
+    const row = () => JSON.parse(check(root, format).out).find(item => item.check_name === "missing-reference");
+    const before = row();
+    writeMarkdown(path.join(root, "characters/mara.md"), "name: Mara");
+    const after = row();
+    expect(after.description).toBe(before.description + "; did you mean mara?");
+    expect(after.fingerprint).toBe(before.fingerprint);
+  });
+
   test("fingerprints survive a moved line, a different runner and --strict, but distinguish books", () => {
     const first = JSON.parse(check(thread, format).out);
     const workspace = makeTempDir();

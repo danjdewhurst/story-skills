@@ -44,6 +44,16 @@ function setFrontmatter(file, key, value) {
 }
 
 describe("story impact", () => {
+  test("losing a cast suggestion leaves the same broken reference", () => {
+    const root = exampleCopy("the-unraveled-thread");
+    const chapter = path.join(root, "chapters/chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("  - edran-vale\n", "  - edran-vael\n"));
+    expect(invoke(root, ["links"]).err).toContain("did you mean edran-vale?");
+    const result = invoke(root, ["impact", "remove", "character", "edran-vale"]);
+    expect(result.code).toBe(EXIT_CODES.ok);
+    expect(result.out).not.toContain("edran-vael");
+  });
+
   test("die lists the posthumous appearances the death adds, exits 1, and writes nothing", () => {
     const root = exampleCopy("bo-and-the-missing-moon");
     const before = treeSnapshot(root);
