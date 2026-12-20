@@ -482,7 +482,7 @@ export function scanProject(root, { chapterHash } = {}) {
       const title = String(data.title ?? titleCaseSlug(id));
       const prose = chapterProse(markdown.body);
       const empty = prose.trim() === "";
-      const entry = {
+      return {
         id,
         file,
         title,
@@ -499,10 +499,6 @@ export function scanProject(root, { chapterHash } = {}) {
         images: empty ? [] : fileImages(markdown),
         footnotes: empty ? { definitions: [], markers: [] } : fileFootnotes(markdown)
       };
-      // Keep the text and permission from the same file revision. Do not
-      // include manuscript text in serialized project summaries.
-      Object.defineProperty(entry, "prose", { value: prose });
-      return entry;
     }, scanErrors).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id, "en")),
     exemptions: readExemptions(projectRoot, scanErrors),
     styleSheet: readStyleSheet(projectRoot, scanErrors),

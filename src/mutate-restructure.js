@@ -262,7 +262,8 @@ function rewrittenFiles(root, kind, ids) {
   const story = path.join(root, "story.md");
   if (kind === "chapter" && !plan.has(story)) {
     const data = parseFrontmatter(readTextFile(story), story).data;
-    if (contexts.some(({ id, isReferenceKey }) =>
+    // Split and merge both keep the first chapter ID.
+    if (contexts.slice(1).some(({ id, isReferenceKey }) =>
       [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
       files.push(story);
     }

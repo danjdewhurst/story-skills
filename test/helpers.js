@@ -205,17 +205,23 @@ export function reusableFixture(prefix, build) {
 
 // Call once at file scope. Replays need real child processes but can
 // share bytecode for this checkout. Each file owns its temporary build.
-export function compiledStory() {
+export function compiledStory(run = execFileSync) {
   let dir;
   afterAll(() => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
   return () => {
     if (!dir) {
-      dir = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
-      execFileSync(process.execPath, ["build", "./bin/story.js", "--target=bun", "--bytecode", "--outdir", dir], {
-        cwd: path.resolve(import.meta.dir, ".."), stdio: ["ignore", "ignore", "pipe"]
-      });
+      const temp = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
+      try {
+        run(process.execPath, ["build", "./bin/story.js", "--target=bun", "--bytecode", "--outdir", temp], {
+          cwd: path.resolve(import.meta.dir, ".."), stdio: ["ignore", "ignore", "pipe"]
+        });
+        dir = temp;
+      } catch (error) {
+        fs.rmSync(temp, { recursive: true, force: true });
+        throw error;
+      }
     }
     return path.join(dir, "story.js");
   };
@@ -318,8 +324,7 @@ function emptyGitFile() {
 // variable, such as GIT_DIR from a hook, gets through. The settings go in
 // GIT_CONFIG_COUNT variables, so they also reach the git that a script or the
 // CLI runs. An override set to undefined leaves that variable out.
-export function gitEnv(overrides = {}) {
-  const empty = emptyGitFile();
+export function gitEnv(overrides = {}, empty = emptyGitFile()) {
   const settings = [
     ["user.name", "Test"],
     ["user.email", "test@example.com"],

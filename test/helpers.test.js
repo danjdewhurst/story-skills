@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { canUseSharedMemory, startTimer, SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectLinearGrowthFresh } from "./helpers.js";
+import { compiledStory, canUseSharedMemory, startTimer, SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectLinearGrowthFresh } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
@@ -252,5 +252,23 @@ describe("fixture setup failures", () => {
     expect(build).toThrow("failed setup");
     expect(fs.existsSync(failed)).toBe(false);
     expect(build().value).toBe(2);
+  });
+});
+
+describe("compiled CLI setup", () => {
+  const directories = [];
+  const executable = compiledStory((command, args) => {
+    const dir = args.at(-1);
+    directories.push(dir);
+    fs.writeFileSync(path.join(dir, "story.js"), "test");
+    if (directories.length === 1) throw new Error("incomplete build");
+  });
+  test("removes a partial build and caches only a successful retry", () => {
+    expect(executable).toThrow("incomplete build");
+    expect(fs.existsSync(directories[0])).toBe(false);
+    const entry = executable();
+    expect(fs.existsSync(entry)).toBe(true);
+    expect(executable()).toBe(entry);
+    expect(directories).toHaveLength(2);
   });
 });
