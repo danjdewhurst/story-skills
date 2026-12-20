@@ -30,7 +30,7 @@ function stepScript(name) {
 // to $GH_LOG instead of calling GitHub.
 function fakeTools() {
   const bin = makeTempDir("fake-bin-");
-  fs.writeFileSync(path.join(bin, "story"), `#!/bin/sh\nexec "${process.execPath}" "${replayBin()}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "story"), `#!/bin/sh\nexec "$STORY_TEST_RUNTIME" "$STORY_TEST_ENTRY" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nfor arg in "$@"; do printf '%s\\n' "$arg"; done >> "$GH_LOG"\n`, { mode: 0o755 });
   return `${bin}${path.delimiter}${process.env.PATH}`;
 }
@@ -49,7 +49,7 @@ function runStep(script, cwd, env) {
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), GIT_CONFIG_SYSTEM: systemConfig, STORY_DIR: ".", STORY_VERSION: "0.0.0", MIN_WORDS: "1", MAX_WORDS: "5000", MAX_TURNS: "80", MAX_BUDGET_USD: "5", RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output, ...env }
+    env: { ...process.env, STORY_TEST_RUNTIME: process.execPath, STORY_TEST_ENTRY: replayBin(), HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), GIT_CONFIG_SYSTEM: systemConfig, STORY_DIR: ".", STORY_VERSION: "0.0.0", MIN_WORDS: "1", MAX_WORDS: "5000", MAX_TURNS: "80", MAX_BUDGET_USD: "5", RUNNER_TEMP: runnerTemp, GITHUB_OUTPUT: output, ...env }
   });
   return { ...result, output: fs.readFileSync(output, "utf8"), runnerTemp };
 }

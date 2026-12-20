@@ -1,5 +1,5 @@
 import { err } from "./findings.js";
-import { editDistance } from "./prose.js";
+import { editDistance } from "./edit-distance.js";
 import { usageError } from "./exit-codes.js";
 
 // Named revision passes kept in story.md `revision-passes`. A revision works

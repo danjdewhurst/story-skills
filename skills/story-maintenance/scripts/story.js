@@ -13979,1286 +13979,14 @@ var init_custom_checks = __esm(() => {
   CHECK_LEVELS = ["error", "warning"];
 });
 
-// src/punctuation.js
-function punctuation(pack = languagePack()) {
-  if (!CACHE.has(pack)) {
-    CACHE.set(pack, buildPunctuation(pack));
-  }
-  return CACHE.get(pack);
-}
-function buildPunctuation(pack) {
-  const pairs = (pack.quotes ?? []).map(([open, close]) => ({
-    open,
-    close,
-    kind: APOSTROPHES.has(close) ? "single" : open === close ? "straight" : "explicit"
-  }));
-  const byOpener = new Map;
-  for (const pair of pairs) {
-    byOpener.set(pair.open, [...byOpener.get(pair.open) ?? [], pair]);
-  }
-  const ends = pack.sentenceEnd ?? [];
-  return {
-    pairs,
-    byOpener,
-    openers: unique(pairs.map((pair) => pair.open)),
-    closers: unique(pairs.map((pair) => pair.close)),
-    spacedEnds: unique(ends.filter((mark) => !FULL_WIDTH.test(mark))),
-    fullWidthEnds: unique(ends.filter((mark) => FULL_WIDTH.test(mark))),
-    dashes: pack.dialogueDash ? unique([...[].concat(pack.dialogueDash), QUOTATION_DASH]) : ""
-  };
-}
-function unique(marks) {
-  return [...new Set(marks.join(""))].join("");
-}
-function charClass(marks) {
-  return marks.replace(/[\\\]\[^-]/g, "\\$&");
-}
-function anyOf(marks) {
-  return marks === "" ? "(?!)" : `[${charClass(marks)}]`;
-}
-var SENTENCE_OPENERS = "¿¡", QUESTION_MARKS = "?？؟", EXCLAMATION_MARKS = "!！", QUOTATION_DASH = "―", FULL_WIDTH, APOSTROPHES, CACHE;
-var init_punctuation = __esm(() => {
-  init_languages();
-  FULL_WIDTH = /^[　-〿＀-￯]$/u;
-  APOSTROPHES = new Set(["'", "’"]);
-  CACHE = new WeakMap;
-});
-
-// src/sentences.js
-function sentenceRules(pack) {
-  if (!RULES.has(pack)) {
-    RULES.set(pack, buildRules(pack));
-  }
-  return RULES.get(pack);
-}
-function buildRules(pack) {
-  const words = (name) => (checkList(pack, name) ?? []).map((word) => escapeRegExp(word).replace(/'/g, "['’]"));
-  const either = (list) => list.length === 0 ? NEVER : list.join("|");
-  const marks = punctuation(pack);
-  const openers = charClass(marks.openers + SENTENCE_OPENERS);
-  const closers = charClass(marks.closers);
-  const spacedClosers = [...SPACED_CLOSERS].filter((mark) => marks.closers.includes(mark) && !marks.openers.includes(mark)).join("");
-  const spacedOpeners = [...SPACED_OPENERS].filter((mark) => marks.openers.includes(mark) && !marks.closers.includes(mark)).join("");
-  const opening = `(?:[${openers}${OPENING_MARKS}]|${anyOf(spacedOpeners)} )*`;
-  const dashed = `(?:[${openers}${OPENING_MARKS}]|${anyOf(spacedOpeners)} |${anyOf(marks.dashes)} ?)*`;
-  const ambiguous = [...marks.closers].filter((mark) => marks.openers.includes(mark)).join("");
-  const plainClosers = charClass([...marks.closers].filter((mark) => !ambiguous.includes(mark)).join(""));
-  const ends = [
-    marks.spacedEnds === "" ? null : `(?<!${anyOf(marks.spacedEnds)})${anyOf(marks.spacedEnds)}+(?: ${anyOf(spacedClosers)})?[${closers}${CLOSING_MARKS}]*(?= |$)`,
-    marks.fullWidthEnds === "" ? null : `${anyOf(marks.fullWidthEnds)}+`
-  ].filter(Boolean);
-  const startLetter = pack.cased === false ? "\\p{L}\\p{N}" : "\\p{Lu}\\p{Lo}\\p{N}";
-  const nonNames = either(words("candidateStopwords"));
-  return {
-    title: new RegExp(`(?:^|[\\s${openers}${OPENING_MARKS}])(?:${either(words("titleAbbreviations"))})$`),
-    initial: new RegExp(`(?:^|[\\s${openers}${OPENING_MARKS}])(?:${INITIALS}${pack.capitalInitials === true ? `|${CAPITAL_INITIALS}` : ""})$`, "u"),
-    nextInitial: new RegExp(`^${dashed}\\p{Lu}\\.`, "u"),
-    nextNonName: new RegExp(`^${dashed}(${nonNames})(?![\\p{L}\\p{N}]|['’]\\p{Lu})( \\p{Lu})?`, "u"),
-    particles: checkSet(pack, "titleWords") ?? new Set,
-    dash: new RegExp(`^${anyOf(marks.dashes)}`),
-    context: new RegExp(`(?:^|[\\s${openers}${OPENING_MARKS}])(?:${either([...words("contextAbbreviations"), ...pack.ordinalStop === true ? ["\\d+"] : []])})$`),
-    calendar: new RegExp(`^(?:${either(words("calendarWords"))})(?![\\p{L}\\p{N}])`, "u"),
-    end: new RegExp(ends.join("|") || NEVER, "g"),
-    fullWidth: new RegExp(`^${anyOf(marks.fullWidthEnds)}`),
-    fullWidthCloser: new RegExp(`[${plainClosers}${CLOSING_MARKS}${FULL_WIDTH_CLOSERS}]`),
-    ambiguous,
-    pairs: marks.pairs,
-    start: new RegExp(`^${EMOJI_RUN}(?:${opening}[${startLetter}]|${dashed}\\p{Lu})`, "u"),
-    finished: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}(?: ${anyOf(spacedClosers)})?[${closers})\\]${FULL_WIDTH_CLOSERS}]*$`),
-    firstWord: new RegExp(`^${dashed}([\\p{L}\\p{N}'’]+)`, "u")
-  };
-}
-function closingQuotes(text, start, end, rules, quoteOpen) {
-  let position = end;
-  while (position < text.length) {
-    const mark = text[position];
-    if (!rules.fullWidthCloser.test(mark) && !(rules.ambiguous.includes(mark) && quoteOpen(start, position, mark))) {
-      break;
-    }
-    position += 1;
-  }
-  return position;
-}
-function openQuotes(text, rules) {
-  let start = -1;
-  let read = 0;
-  let counts = new Map;
-  let last = new Map;
-  return (from, position, mark) => {
-    if (from !== start) {
-      start = from;
-      read = from;
-      counts = new Map;
-      last = new Map;
-    }
-    for (;read < position; read += 1) {
-      counts.set(text[read], (counts.get(text[read]) ?? 0) + 1);
-      last.set(text[read], read);
-    }
-    return rules.pairs.some(({ open, close }) => close === mark && (open === close ? (counts.get(mark) ?? 0) % 2 === 1 : (last.get(open) ?? -1) > (last.get(close) ?? -1)));
-  };
-}
-function endsSentence(text, pack = languagePack()) {
-  return sentenceRules(pack).finished.test(String(text).trim());
-}
-function splitSentences(text, { capitalStart = true, pack = languagePack() } = {}) {
-  const normalized = String(text).replace(/\s+/g, " ").trim();
-  if (normalized === "") {
-    return [];
-  }
-  const rules = sentenceRules(pack);
-  const quoteOpen = openQuotes(normalized, rules);
-  const sentences = [];
-  let start = 0;
-  for (const match of normalized.matchAll(rules.end)) {
-    if (rules.fullWidth.test(match[0])) {
-      const stop = match.index + match[0].length;
-      const end = closingQuotes(normalized, start, stop, rules, quoteOpen);
-      if (end > stop && QUOTATIVE.test(normalized.slice(end, end + 2))) {
-        continue;
-      }
-      sentences.push(normalized.slice(start, end).trim());
-      start = end;
-      continue;
-    }
-    const end = match.index + match[0].length;
-    const next = normalized.slice(end + 1, end + 1 + CONTEXT_WINDOW);
-    if (capitalStart && next !== "" && !rules.start.test(next)) {
-      continue;
-    }
-    const from = Math.max(start, match.index - CONTEXT_WINDOW);
-    const before = `${from > start ? "x" : ""}${normalized.slice(from, match.index)}`;
-    const abbreviation = ABBREVIATION_STOP.test(match[0]) && (rules.context.test(before) ? /^[\p{Ll}\p{N}]/u.test(next) || rules.calendar.test(next) || rules.dash.test(next) : rules.title.test(before) || rules.initial.test(before) && !loneCapitalEnds(before, next, rules, pack));
-    const stammer = /^(?:…|\.\.\.)/.test(match[0]) && isStammer(before, next, rules);
-    if (abbreviation || stammer) {
-      continue;
-    }
-    sentences.push(normalized.slice(start, end).trim());
-    start = end;
-  }
-  const tail = normalized.slice(start).trim();
-  if (tail !== "") {
-    sentences.push(rules.finished.test(tail) ? tail : `${tail}.`);
-  }
-  return sentences.filter((sentence) => sentence !== "");
-}
-function loneCapitalEnds(before, next, rules, pack) {
-  if (!/\p{Lu}$/u.test(before) || INITIAL_RUN.test(before) || rules.nextInitial.test(next)) {
-    return false;
-  }
-  const word = rules.nextNonName.exec(next);
-  return word !== null && !(word[2] !== undefined && rules.particles.has(lowerCase(word[1], pack)));
-}
-function isStammer(before, next, rules) {
-  const last = /([\p{L}\p{N}'’]+)$/u.exec(before);
-  const first = rules.firstWord.exec(next);
-  return Boolean(last && first) && last[1].toLowerCase() === first[1].toLowerCase();
-}
-var INITIALS = "(?:[A-Za-z]\\.)*[A-Za-z]", CAPITAL_INITIALS = "(?:\\p{Lu}\\.)*\\p{Lu}", INITIAL_RUN, QUOTATIVE, NEVER = "(?!)", CONTEXT_WINDOW = 64, CLOSING_MARKS = ")\\]*_", OPENING_MARKS = "(\\[*_", ABBREVIATION_STOP, FULL_WIDTH_CLOSERS = "」』）", SPACED_CLOSERS = "»›", SPACED_OPENERS = "«‹", EMOJI_RUN = "(?:\\p{So}[\\p{Sk}\\p{Mn}\\u200D\\uFE0F\\u{E0020}-\\u{E007F}]* ?)*", RULES;
-var init_sentences = __esm(() => {
-  init_languages();
-  init_locale();
-  init_markdown();
-  init_punctuation();
-  INITIAL_RUN = /(?:^|[^\p{L}\p{N}])\p{L}\. ?\p{L}$/u;
-  QUOTATIVE = new RegExp("^(?:と|って)(?:$|[、，。！？!?…―—]" + "|[言云思聞訊尋叫答返呟囁告話笑続頷怒書呼考感述繰漏応唱祈誓説念頼謝断命誘促喚呻唸泣嘆記伝教知信決願望名称認]" + "|い[うっいわえ]|おも[うっいわえ]|わら[うっいわえ]|こたえ|さけ[ぶびん]|つぶや|ささや|たずね)");
-  ABBREVIATION_STOP = new RegExp(`^\\.[${CLOSING_MARKS}]*$`);
-  RULES = new WeakMap;
-});
-
-// src/plural.js
-function plural(count, singular, pluralForm = `${singular}s`) {
-  return `${count} ${count === 1 ? singular : pluralForm}`;
-}
-function roundedShares(values) {
-  const total = values.reduce((sum, value) => sum + value, 0);
-  if (total <= 0) {
-    return values.map(() => 0);
-  }
-  const exact = values.map((value) => value * 100 / total);
-  const shares = exact.map(Math.floor);
-  let left = 100 - shares.reduce((sum, value) => sum + value, 0);
-  const order = exact.map((value, index) => ({ index, remainder: value - Math.floor(value) })).sort((a, b) => b.remainder - a.remainder || a.index - b.index);
-  for (const { index } of order) {
-    if (left <= 0) {
-      break;
-    }
-    shares[index] += 1;
-    left -= 1;
-  }
-  return shares;
-}
-
-// src/voices.js
-function voiceRules(pack) {
-  if (!RULES2.has(pack)) {
-    RULES2.set(pack, buildVoiceRules(pack));
-  }
-  return RULES2.get(pack);
-}
-function buildVoiceRules(pack) {
-  const verbs = checkList(pack, "speechVerbs");
-  const pronouns = checkList(pack, "speechPronouns");
-  const suffixes = checkList(pack, "contractionSuffixes");
-  const contractedIs = checkList(pack, "contractedIs");
-  const elisions = checkList(pack, "elisions") ?? [];
-  const apostrophe = (word) => escape(word).replace(/'/g, "['’]");
-  const marks = punctuation(pack);
-  const closers = `[${charClass(marks.closers)})]*$`;
-  const rules = {
-    marks,
-    opensWithQuote: new RegExp(`^${anyOf(marks.openers)}`),
-    dashOpen: marks.dashes === "" ? null : new RegExp(`^${anyOf(marks.dashes)}\\s*`),
-    dashClose: new RegExp(`\\s${anyOf(marks.dashes)}`),
-    dash: new RegExp(anyOf(marks.dashes)),
-    dashStartsLine: pack.dashStartsLine === true,
-    stop: new RegExp(anyOf(marks.spacedEnds + marks.fullWidthEnds)),
-    stopEnd: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}[${charClass(marks.closers)})]*$`),
-    tagVerb: null,
-    singleOpen: new Map(marks.pairs.filter((pair) => pair.kind === "single" && pair.open !== pair.close).map((pair) => [pair, new RegExp(`(?<![\\p{L}\\p{N}])${anyOf(pair.open)}`, "u")])),
-    question: new RegExp(`${anyOf(QUESTION_MARKS)}${closers}`),
-    exclamation: new RegExp(`${anyOf(EXCLAMATION_MARKS)}${closers}`),
-    verbs: null,
-    tagAfterQuote: null,
-    tagBeforeQuote: null,
-    dashTag: null,
-    dashIncise: null,
-    incise: null,
-    elision: new RegExp(`^(?:${elisions.map(listWord).join("|") || NEVER2})(?![\\p{L}\\p{N}])`, "iu"),
-    contraction: suffixes === null || contractedIs === null ? null : new RegExp(`[\\p{L}](?:${suffixes.map(apostrophe).join("|") || NEVER2})\\b|(?<![\\p{L}\\p{N}])(?:${contractedIs.map(listWord).join("|") || NEVER2})['’]s(?![\\p{L}\\p{N}])`, "giu"),
-    stopwords: checkSet(pack, "voiceStopwords")
-  };
-  if (verbs === null || pronouns === null) {
-    return rules;
-  }
-  const verbAlternation = verbs.map(listWord).join("|") || NEVER2;
-  const pronounAlternation = pronouns.map(listWord).join("|") || NEVER2;
-  const links = (checkList(pack, "inversionLinks") ?? []).map(listWord).join("|");
-  const inciseVerbs = [...new Set([...verbs, ...checkList(pack, "plainTags") ?? [], ...checkList(pack, "saidBookisms") ?? []])].map(listWord).join("|");
-  const incisePronouns = [...new Set([...pronouns, ...checkList(pack, "beatPronouns") ?? []])].map(listWord).join("|");
-  const inciseCore = `(?:(?:${inciseVerbs})(?:${links || NEVER2})(?:${incisePronouns})|(?:${inciseVerbs})\\s+\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}|(?:${incisePronouns})\\s+(?:${inciseVerbs}))(?![\\p{L}\\p{N}])`;
-  const inciseDash = pack.inciseTags === true ? `|,\\s+(?=${inciseCore})|(?<=[?!…])\\s+(?=${inciseCore})` : "";
-  const inverted = links === "" ? "" : `|(?:${verbAlternation})(?:${links})(?:${pronounAlternation})`;
-  const pronounTag = `(?:(?:${pronounAlternation})\\s+(?:${verbAlternation})|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
-  return {
-    ...rules,
-    verbs,
-    tagVerb: new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbAlternation})(?![\\p{L}\\p{N}])`, "iu"),
-    tagAfterQuote: new RegExp(`^[\\s,.;:!?…()—–-]*${pronounTag}`, "iu"),
-    tagBeforeQuote: new RegExp(`(?<![\\p{L}\\p{N}])${pronounTag}[\\s,:…()—–-]*$`, "iu"),
-    incise: pack.inciseTags === true ? new RegExp(`(?:,|(?<=[?!…]))\\s+${inciseCore}\\s*(?:,|[.!?…]?\\s*$)`, "u") : null,
-    dashIncise: pack.inciseTags === true ? new RegExp(`^,\\s+${inciseCore}[^,.!?;:…—–«»"“”]*,`, "u") : null,
-    dashTag: new RegExp(`(?:,\\s+(?:(?:${verbAlternation})\\s+\\p{Lu}|(?:${pronounAlternation})\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}])${inverted === "" ? "" : `${inverted}(?![\\p{L}\\p{N}])`}|\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}]))${inciseDash})`, "u")
-  };
-}
-function buildVoices(project, chapters) {
-  const pack = project.pack ?? languagePack();
-  const rules = voiceRules(pack);
-  const speakers = speakerPatterns(project.characters, pack, rules);
-  const lines = new Map(project.characters.map((character) => [character.id, []]));
-  let unattributed = 0;
-  for (const chapter of chapters) {
-    let pending = [];
-    let chainSpeaker = null;
-    const credit = (speaker, texts) => {
-      if (speaker === null) {
-        unattributed += texts.length;
-      } else {
-        lines.get(speaker).push(...texts.map((text) => ({ chapter: chapter.id, text })));
-      }
-    };
-    for (const paragraph of chapter.paragraphs) {
-      const continues = (pending.length > 0 || chainSpeaker !== null) && rules.opensWithQuote.test(paragraph);
-      if (!continues) {
-        credit(null, pending);
-        pending = [];
-        chainSpeaker = null;
-      }
-      const quotes = quotedSpans(paragraph, pack);
-      const open = splitOpenSpeech(paragraph, pack).open;
-      if (open !== null) {
-        quotes.push(open);
-      }
-      if (quotes.length === 0) {
-        continue;
-      }
-      const speaker = attribute(paragraph, speakers, pack) ?? chainSpeaker;
-      if (open !== null && speaker === null) {
-        pending.push(...quotes);
-        continue;
-      }
-      credit(speaker, [...pending, ...quotes]);
-      pending = [];
-      chainSpeaker = open === null ? null : speaker;
-    }
-    credit(null, pending);
-  }
-  const profiles = project.characters.map((character) => profile(character, lines.get(character.id), pack, rules)).filter((entry) => entry.lines > 0);
-  signatureWords(profiles, pack);
-  const warnings = [];
-  const matchers = new Map;
-  const says = (pattern, line) => {
-    if (!matchers.has(line)) {
-      matchers.set(line, wordMatcher(line.text, matchingText(line.text, pack)));
-    }
-    return matchers.get(line)(pattern, { first: true }).length > 0;
-  };
-  for (const character of project.characters) {
-    const said = lines.get(character.id);
-    for (const phrase of stringList(character.voiceAvoid)) {
-      const pattern = phrasePattern(phrase, pack);
-      const chaptersUsing = [...new Set(said.filter((line) => says(pattern, line)).map((line) => line.chapter))];
-      if (chaptersUsing.length > 0) {
-        warnings.push(warn("voice-avoid", `${character.id} says "${phrase}", which is in their voice-avoid list (${chaptersUsing.join(", ")})`));
-      }
-    }
-    if (said.length >= VOICE_THRESHOLDS.minLines) {
-      for (const phrase of stringList(character.voiceWords)) {
-        const pattern = phrasePattern(phrase, pack);
-        if (!said.some((line) => says(pattern, line))) {
-          warnings.push(warn("voice-words-unused", `${character.id} does not say "${phrase}" from their voice-words list in ${said.length} attributed lines of dialogue`));
-        }
-      }
-    }
-  }
-  const eligible = profiles.filter((entry) => entry.lines >= VOICE_THRESHOLDS.minLines);
-  for (let left = 0;left < eligible.length; left += 1) {
-    for (let right = left + 1;right < eligible.length; right += 1) {
-      if (similarVoices(eligible[left], eligible[right])) {
-        const measures = rules.contraction === null ? "sentence length, questions" : "sentence length, contractions, questions";
-        warnings.push(warn("voice-sound-alike", `${eligible[left].id} and ${eligible[right].id} may sound alike: similar ${measures}, and exclamations`));
-      }
-    }
-  }
-  return {
-    profiles: profiles.sort((left, right) => right.words - left.words || left.id.localeCompare(right.id, "en")),
-    unattributed,
-    warnings,
-    language: pack.tag,
-    skipped: skippedChecks(pack, VOICE_CHECKS)
-  };
-}
-function hasPronounTag(paragraph, pack) {
-  const rules = voiceRules(pack);
-  return rules.tagAfterQuote !== null && quoteMatches(paragraph, pack).some((match) => rules.tagAfterQuote.test(paragraph.slice(match.end, match.end + TAG_WINDOW)) || rules.tagBeforeQuote.test(paragraph.slice(Math.max(0, match.start - TAG_WINDOW), match.start)));
-}
-function speakerPatterns(characters, pack, rules) {
-  const verbs = rules.verbs === null ? null : rules.verbs.flatMap((verb) => [verb, `${verb[0].toUpperCase()}${verb.slice(1)}`]).map(listWord).join("|") || NEVER2;
-  return characters.filter((character) => character.status !== "cut").map((character) => {
-    const names = new Set;
-    const full = nfc(String(character.name ?? "").trim());
-    if (full !== "") {
-      names.add(full);
-      const first = givenName(full, pack);
-      if (first.length >= 2) {
-        names.add(first);
-      }
-    }
-    for (const alias of stringList(character.aliases)) {
-      names.add(nfc(alias));
-    }
-    const alternatives = [...names].sort((left, right) => right.length - left.length).map(escape).join("|");
-    if (alternatives === "") {
-      return null;
-    }
-    const keys = new Set([...names].map((entry) => entry.split(NON_WORD)[0]));
-    return {
-      id: character.id,
-      keys,
-      name: new RegExp(`(?<!${SPACED_LETTER2})(?:${alternatives})(?!${SPACED_LETTER2})`, "gu"),
-      subject: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})\\s+(?:${verbs})(?![\\p{L}\\p{N}])`, "u"),
-      inverted: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbs})\\s+(?:${alternatives})(?![\\p{L}\\p{N}])`, "u")
-    };
-  }).filter(Boolean);
-}
-function attribute(paragraph, allSpeakers, pack) {
-  const narration = nfc(`${splitOpenSpeech(paragraph, pack).narration} `);
-  const words = new Set(narration.split(NON_WORD));
-  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER2.test(key) && narration.includes(key)));
-  for (const form of ["subject", "inverted"]) {
-    const tagged = speakers.filter((speaker) => speaker[form] !== null && speaker[form].test(narration));
-    if (tagged.length === 1) {
-      return tagged[0].id;
-    }
-    if (tagged.length > 1) {
-      return null;
-    }
-  }
-  if (hasPronounTag(paragraph, pack)) {
-    return null;
-  }
-  const findWords = wordMatcher(narration);
-  const named = speakers.filter((speaker) => findWords(speaker.name, { first: true }).length > 0);
-  return named.length === 1 ? named[0].id : null;
-}
-function quoteMatches(paragraph, pack = languagePack()) {
-  const rules = voiceRules(pack);
-  const matches = [];
-  const next = new Map;
-  const find = (key, from) => {
-    const known = next.get(key) ?? -1;
-    if (known !== Infinity && known < from) {
-      const found = paragraph.indexOf(key, from);
-      next.set(key, found === -1 ? Infinity : found);
-    }
-    return next.get(key);
-  };
-  const singles = singleQuoteMarks(paragraph, rules);
-  let index = dashMatches(paragraph, rules, matches);
-  while (index < paragraph.length) {
-    let close = Infinity;
-    for (const pair of rules.marks.byOpener.get(paragraph[index]) ?? []) {
-      close = Math.min(close, pair.kind === "single" ? singleClose(singles.get(pair), index) : find(pair.close, index + 1));
-    }
-    if (close === Infinity) {
-      index += 1;
-      continue;
-    }
-    matches.push(...splitIncise({ start: index, end: close + 1, text: paragraph.slice(index + 1, close).trim() }, paragraph, rules));
-    index = close + 1;
-  }
-  return matches;
-}
-function splitIncise(match, paragraph, rules) {
-  const tag = rules.incise === null ? null : rules.incise.exec(paragraph.slice(match.start + 1, match.end - 1));
-  if (tag === null) {
-    return [match];
-  }
-  const tagStart = match.start + 1 + tag.index;
-  const tagEnd = tagStart + tag[0].length;
-  const first = { start: match.start, end: tagStart, text: paragraph.slice(match.start + 1, tagStart).trim() };
-  const rest = paragraph.slice(tagEnd, match.end - 1).trim();
-  return rest === "" ? [first] : [first, { start: tagEnd - 1, end: match.end, text: rest }];
-}
-function dashMatches(paragraph, rules, matches) {
-  const dash = rules.dashOpen === null ? null : rules.dashOpen.exec(paragraph);
-  if (!dash) {
-    return 0;
-  }
-  const search = (pattern) => {
-    const global = new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`);
-    let found = { index: -1 };
-    return (from) => {
-      if (found !== null && found.index < from) {
-        global.lastIndex = from;
-        found = global.exec(paragraph);
-      }
-      return found === null ? Infinity : found.index;
-    };
-  };
-  const nextTag = rules.dashTag === null ? () => Infinity : search(rules.dashTag);
-  const nextClosing = search(rules.dashClose);
-  const nextDash = search(rules.dash);
-  let start = 0;
-  let from = dash[0].length;
-  let index;
-  do {
-    const tag = nextTag(from);
-    const closing = nextClosing(from) + 1;
-    const close = Math.min(tag, closing, paragraph.length);
-    const text = paragraph.slice(from, close).trim();
-    const closedByDash = closing < Math.min(tag, paragraph.length);
-    const newLine = closedByDash && rules.dashStartsLine && rules.stopEnd.test(text) && /^\s*\p{Lu}/u.test(paragraph.slice(close + 1, close + 4)) && !(rules.tagVerb !== null && rules.tagVerb.test(text));
-    matches.push({ start, end: newLine ? close : Math.min(close + 1, paragraph.length), text });
-    index = close + 1;
-    start = Infinity;
-    const incise = !closedByDash && close === tag && rules.dashIncise !== null ? rules.dashIncise.exec(paragraph.slice(close, close + 120)) : null;
-    if (newLine) {
-      start = close;
-    } else if (incise !== null) {
-      start = close + incise[0].length - 1;
-    } else if (closedByDash) {
-      const next = nextDash(index);
-      start = next !== Infinity && tagCloses(paragraph, index, next, rules) ? next : Infinity;
-    }
-    from = start === Infinity ? Infinity : start + 1 + /^[\s.,;:]*/.exec(paragraph.slice(start + 1, start + 65))[0].length;
-  } while (from < paragraph.length);
-  return index;
-}
-function tagCloses(paragraph, from, dash, rules) {
-  const tag = paragraph.slice(from, dash).trimEnd();
-  if (rules.tagVerb !== null && !rules.tagVerb.test(tag)) {
-    return false;
-  }
-  if (/\s/.test(paragraph[dash - 1] ?? "")) {
-    return /[.!?…,;:]$/.test(tag) && !rules.stop.test(tag.slice(0, -1));
-  }
-  return !LETTER.test(paragraph[dash + 1] ?? "") && !rules.stop.test(tag);
-}
-function singleQuoteMarks(paragraph, rules) {
-  const marks = new Map;
-  for (const pair of rules.marks.pairs) {
-    if (pair.kind !== "single") {
-      continue;
-    }
-    const open = [];
-    const close = [];
-    for (let index = paragraph.indexOf(pair.open);index !== -1; index = paragraph.indexOf(pair.open, index + 1)) {
-      const before = paragraph[index - 1] ?? "";
-      const after = paragraph[index + 1] ?? "";
-      if (pair.open === pair.close) {
-        if (!LETTER.test(before) && LETTER.test(after) && !rules.elision.test(paragraph.slice(index + 1))) {
-          open.push(index);
-        } else if (!LETTER.test(after) && before !== "" && !/\s/.test(before)) {
-          close.push(index);
-        }
-      } else if (!LETTER.test(before)) {
-        open.push(index);
-      }
-    }
-    if (pair.open !== pair.close) {
-      for (let index = paragraph.indexOf(pair.close);index !== -1; index = paragraph.indexOf(pair.close, index + 1)) {
-        if (!LETTER.test(paragraph[index + 1] ?? "")) {
-          close.push(index);
-        }
-      }
-    }
-    marks.set(pair, { open, close, opens: new Set(open), paragraph });
-  }
-  return marks;
-}
-function singleClose(marks, index) {
-  if (!marks.opens.has(index)) {
-    return Infinity;
-  }
-  const nextOpen = firstAfter(marks.open, index);
-  let position = firstIndexAfter(marks.close, index);
-  if (position === -1 || marks.close[position] > nextOpen) {
-    return Infinity;
-  }
-  while (position + 1 < marks.close.length && marks.close[position + 1] < nextOpen && looksPossessive(marks.paragraph, marks.close[position])) {
-    position += 1;
-  }
-  return marks.close[position];
-}
-function looksPossessive(paragraph, index) {
-  return /[sS]/.test(paragraph[index - 1] ?? "") && /^\s+\p{Ll}/u.test(paragraph.slice(index + 1, index + 4));
-}
-function firstIndexAfter(sorted, value) {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = low + high >> 1;
-    if (sorted[middle] <= value) {
-      low = middle + 1;
-    } else {
-      high = middle;
-    }
-  }
-  return low < sorted.length ? low : -1;
-}
-function firstAfter(sorted, value) {
-  const position = firstIndexAfter(sorted, value);
-  return position === -1 ? Infinity : sorted[position];
-}
-function replaceQuotes(paragraph, pack = languagePack()) {
-  let result = "";
-  let position = 0;
-  for (const match of quoteMatches(paragraph, pack)) {
-    result += `${paragraph.slice(position, match.start)} `;
-    position = match.end;
-  }
-  return result + paragraph.slice(position);
-}
-function quotedSpans(paragraph, pack = languagePack()) {
-  return quoteMatches(paragraph, pack).map((match) => match.text.trim()).filter((text) => text !== "");
-}
-function splitOpenSpeech(paragraph, pack = languagePack()) {
-  const text = replaceQuotes(paragraph, pack);
-  const rules = voiceRules(pack);
-  const cuts = rules.marks.pairs.map((pair) => {
-    const { open, close, kind } = pair;
-    if (kind === "straight") {
-      return text.indexOf(open);
-    }
-    if (kind === "explicit") {
-      return text.indexOf(open, text.lastIndexOf(close) + 1);
-    }
-    if (open !== close) {
-      const lastClose = text.lastIndexOf(close);
-      const single = rules.singleOpen.get(pair).exec(text.slice(lastClose + 1));
-      return single ? lastClose + 1 + single.index : -1;
-    }
-    return text.startsWith(open) && /^[\s\S][\p{L}\p{N}]/u.test(text) && !rules.elision.test(text.slice(1)) ? 0 : -1;
-  }).filter((cut) => cut !== -1);
-  if (cuts.length === 0) {
-    return { narration: text, open: null };
-  }
-  const cut = Math.min(...cuts);
-  const open = text.slice(cut + 1).trim();
-  return { narration: text.slice(0, cut), open: open === "" ? null : open };
-}
-function narrationOnly(paragraph, pack = languagePack()) {
-  return splitOpenSpeech(paragraph, pack).narration;
-}
-function profile(character, said, pack, rules) {
-  const text = said.map((line) => line.text).join(" ");
-  const words = splitWords(text);
-  const sentences = said.flatMap((line) => splitSentences(line.text, { pack }).filter((sentence) => splitWords(sentence).length > 0));
-  const questions = sentences.filter((sentence) => rules.question.test(sentence.trim())).length;
-  const exclamations = sentences.filter((sentence) => rules.exclamation.test(sentence.trim())).length;
-  return {
-    id: character.id,
-    lines: said.length,
-    words: words.length,
-    sentenceLength: sentences.length === 0 ? 0 : words.length / sentences.length,
-    contractions: rules.contraction === null ? null : words.length === 0 ? 0 : (text.match(rules.contraction) ?? []).length * 100 / words.length,
-    questions: sentences.length === 0 ? 0 : questions / sentences.length,
-    exclamations: sentences.length === 0 ? 0 : exclamations / sentences.length,
-    counts: wordCounts(words, rules.stopwords, pack),
-    signature: []
-  };
-}
-function wordCounts(words, stopwords, pack) {
-  const counts = new Map;
-  if (stopwords === null) {
-    return counts;
-  }
-  for (const raw of words) {
-    const word = lowerCase(raw, pack).replace(/’/g, "'");
-    if (word.length >= 4 && !stopwords.has(word) && !/^\d+$/.test(word)) {
-      counts.set(word, (counts.get(word) ?? 0) + 1);
-    }
-  }
-  return counts;
-}
-function signatureWords(profiles, pack) {
-  const totals = new Map;
-  let allWords = 0;
-  for (const entry of profiles) {
-    allWords += entry.words;
-    for (const [word, count] of entry.counts) {
-      totals.set(word, (totals.get(word) ?? 0) + count);
-    }
-  }
-  for (const entry of profiles) {
-    const otherWords = allWords - entry.words;
-    const scored = [];
-    for (const [word, count] of entry.counts) {
-      if (count < 2) {
-        continue;
-      }
-      const own = count / entry.words;
-      const others = otherWords === 0 ? 0 : (totals.get(word) - count) / otherWords;
-      if (own > others * 2) {
-        scored.push({ word, count, score: own - others });
-      }
-    }
-    entry.signature = scored.sort((left, right) => right.score - left.score || right.count - left.count || compareText(pack)(left.word, right.word)).slice(0, 5).map((item) => item.word);
-    delete entry.counts;
-  }
-}
-function similarVoices(left, right) {
-  const limits = VOICE_THRESHOLDS;
-  const close = (a, b, limit) => Math.abs(a - b) < limit - 0.000000001;
-  return close(left.sentenceLength, right.sentenceLength, limits.sentenceLength) && (left.contractions === null || close(left.contractions, right.contractions, limits.contractions)) && close(left.questions, right.questions, limits.questions) && close(left.exclamations, right.exclamations, limits.exclamations);
-}
-function phrasePattern(phrase, pack) {
-  const trimmed = nfc(String(phrase).trim());
-  return new RegExp(wholeWords(escape(matchingCase(trimmed, pack)).replace(/['’]/g, "['’]"), trimmed), "giu");
-}
-function listWord(word) {
-  return escape(word).replace(/'/g, "['’]").replace(/ /g, "\\s+");
-}
-function escape(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-function stringList(value) {
-  return (Array.isArray(value) ? value : []).filter((item) => typeof item === "string" && item.trim() !== "");
-}
-function formatVoices(report) {
-  const skipped = report.skipped ?? [];
-  const lines = [`Voices: ${plural(report.profiles.length, "speaking character")}, ${plural(report.unattributed, "unattributed line")}`, ...skippedLines(skipped)];
-  if (report.profiles.length === 0) {
-    lines.push("", `- None: tag dialogue with a character's name and a speech verb ("...," Mara said)`);
-    return `${lines.join(`
-`)}
-`;
-  }
-  const signatures = !skipped.some((entry) => entry.check === "signature-words");
-  for (const entry of report.profiles) {
-    const contractions = entry.contractions === null ? "" : `, contractions ${entry.contractions.toFixed(1)} per 100 words`;
-    lines.push("", `${entry.id}: ${plural(entry.lines, "line")}, ${plural(entry.words, "word")}`, `  Sentence length ${entry.sentenceLength.toFixed(1)}${contractions}, questions ${Math.round(entry.questions * 100)}%, exclamations ${Math.round(entry.exclamations * 100)}%`, ...signatures ? [`  Signature words: ${entry.signature.join(", ") || "none yet"}`] : []);
-  }
-  return `${lines.join(`
-`)}
-`;
-}
-var VOICE_CHECKS, NEVER2 = "(?!)", RULES2, VOICE_THRESHOLDS, TAG_WINDOW = 40, NON_WORD, SPACED_LETTER2, UNSPACED_LETTER2, LETTER;
-var init_voices = __esm(() => {
-  init_findings();
-  init_languages();
-  init_locale();
-  init_markdown();
-  init_names();
-  init_punctuation();
-  init_sentences();
-  init_unicode();
-  init_words();
-  VOICE_CHECKS = [
-    { check: "speech-tags", label: "Speech-tag attribution", lists: ["speechVerbs", "speechPronouns"] },
-    { check: "contractions", label: "Contraction counts", lists: ["contractionSuffixes", "contractedIs"] },
-    { check: "signature-words", label: "Signature words", lists: ["voiceStopwords"] }
-  ];
-  RULES2 = new WeakMap;
-  VOICE_THRESHOLDS = {
-    minLines: 5,
-    sentenceLength: 1.5,
-    contractions: 1.5,
-    questions: 0.1,
-    exclamations: 0.1
-  };
-  NON_WORD = /[^\p{L}\p{N}]+/u;
-  SPACED_LETTER2 = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}]`;
-  UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
-  LETTER = /[\p{L}\p{N}]/u;
-});
-
-// src/prose.js
-function checkRuns(pack, check) {
-  return hasLists(pack, [...PROSE_CHECKS, ...BASELINE_CHECKS].find((definition) => definition.check === check).lists);
-}
-function adverbLabel(pack) {
-  return checkList(pack, "adverbLabel") ?? "adverbs";
-}
-function proseThresholds(options = {}) {
-  const thresholds = { ...PROSE_THRESHOLDS };
-  for (const [flag, key, whole] of [["max-filter-words", "filterPerThousand", false], ["max-adverbs", "adverbsPerThousand", false], ["max-bookisms", "maxBookisms", true]]) {
-    const raw = options[flag];
-    if (raw === undefined) {
-      continue;
-    }
-    const text = String(raw).trim();
-    if (!(whole ? /^\d+$/ : /^\d+(?:\.\d+)?$/).test(text) || !Number.isFinite(Number(text))) {
-      throw usageError(`--${flag} must be ${whole ? "a whole number" : "a number"} 0 or more, such as ${PROSE_THRESHOLDS[key]}`, flag);
-    }
-    thresholds[key] = Number(text);
-  }
-  return thresholds;
-}
-function proseRules(styleData, names, pack = languagePack()) {
-  const data = styleData ?? {};
-  const skipped = skippedChecks(pack, PROSE_CHECKS);
-  const allow = new Set(stringList2(data["allow-words"]).map((word) => normalizeWord(word, pack)));
-  const variants = [];
-  for (const entry of Array.isArray(data.preferred) ? data.preferred : []) {
-    if (entry && typeof entry.use === "string" && typeof entry.avoid === "string" && entry.use.trim() !== "" && entry.avoid.trim() !== "" && normalizeWord(entry.use.trim(), pack) !== normalizeWord(entry.avoid.trim(), pack)) {
-      variants.push({ use: entry.use.trim(), avoid: entry.avoid.trim(), source: "style sheet" });
-    }
-  }
-  const dialect = typeof data.dialect === "string" ? data.dialect : "unspecified";
-  const dialectPairs = checkList(pack, "dialectPairs");
-  if ((dialect === "british" || dialect === "american") && dialectPairs === null) {
-    skipped.push(skippedCheck(pack, DIALECT_CHECK));
-  } else if (dialect === "british" || dialect === "american") {
-    const claimed = new Set(variants.flatMap((variant) => [normalizeWord(variant.use, pack), normalizeWord(variant.avoid, pack)]).concat([...allow]));
-    for (const [british, american] of dialectPairs) {
-      const [use, avoid] = dialect === "british" ? [british, american] : [american, british];
-      if (!claimed.has(use) && !claimed.has(avoid)) {
-        variants.push({ use, avoid, source: `${dialect} dialect` });
-      }
-    }
-  }
-  const nameTokens = new Set;
-  for (const name of names) {
-    for (const token of splitWords(String(name))) {
-      nameTokens.add(nameKey(token, pack));
-    }
-  }
-  const allowed = (name) => {
-    const list = checkList(pack, name);
-    return list === null ? null : new Set(list.filter((word) => !allow.has(word)));
-  };
-  const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
-  return {
-    pack,
-    skipped,
-    allow,
-    variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern2(variant.avoid, pack) })),
-    watch: stringList2(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern2(word, pack) })),
-    filterWords: allowed("filterWords"),
-    bookisms: tags ? allowed("saidBookisms") : null,
-    plainTags: tags ? checkSet(pack, "plainTags") : null,
-    beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
-    inversionLinks: checkList(pack, "inversionLinks") ?? [],
-    adverbSuffixes: checkList(pack, "adverbExceptions") === null ? null : checkList(pack, "adverbSuffixes"),
-    adverbExceptions: checkSet(pack, "adverbExceptions"),
-    adverbBlockers: checkSet(pack, "adverbBlockers"),
-    echoStopwords: checkSet(pack, "echoStopwords"),
-    phraseStopwords: checkSet(pack, "phraseStopwords"),
-    nameTokens
-  };
-}
-function analyzeChapter(prose, rules) {
-  const paragraphs = proseParagraphs(prose);
-  const text = paragraphs.join(`
-
-`);
-  const words = splitWords(text);
-  const narrationText = paragraphs.map((paragraph) => narrationOnly(paragraph, rules.pack)).join(`
-
-`);
-  const narration = narrationText === text ? words : splitWords(narrationText);
-  const phraseSentences = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack }).map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack))));
-  const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
-  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack);
-  const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
-  const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
-  const find = rules.watch.length + rules.variants.length === 0 ? null : wordMatcher(text, matchingText(text, rules.pack));
-  return {
-    words: words.length,
-    narrationWords: narration.length,
-    paragraphs: paragraphs.length,
-    sentences: sentenceStats(sentences),
-    filterWords,
-    adverbs,
-    plainTags: tags.plain,
-    bookisms: tags.bookisms,
-    echoes: echoes(words, rules),
-    watch: rules.watch.map(({ word, pattern }) => ({ word, count: find(pattern).length })).filter((entry) => entry.count > 0),
-    variants: rules.variants.map(({ use, avoid, source, pattern }) => ({ use, avoid, source, count: countVariant(text, find(pattern), rules) })).filter((entry) => entry.count > 0),
-    phraseSentences
-  };
-}
-function chapterFindings(label, analysis, thresholds = PROSE_THRESHOLDS, { baseline = false, pack = languagePack() } = {}) {
-  const findings = [];
-  for (const variant of analysis.variants) {
-    findings.push(warn("prose-avoided-spelling", `${label} uses "${variant.avoid}" ${times(variant.count)}; ${variant.source} prefers "${variant.use}"`, label));
-  }
-  const rated = analysis.narrationWords >= thresholds.minRateWords;
-  const filterRate = perThousand(total(analysis.filterWords), analysis.narrationWords);
-  if (!baseline && rated && filterRate > thresholds.filterPerThousand) {
-    findings.push(warn("prose-filter-words", `${label} has ${formatAgainst(filterRate, thresholds.filterPerThousand, "over")} filter words per 1,000 narration words (over ${thresholds.filterPerThousand}): ${formatCounts(analysis.filterWords, 5)}`, label));
-  }
-  const adverbRate = perThousand(total(analysis.adverbs), analysis.narrationWords);
-  if (!baseline && rated && adverbRate > thresholds.adverbsPerThousand) {
-    findings.push(warn("prose-adverbs", `${label} has ${formatAgainst(adverbRate, thresholds.adverbsPerThousand, "over")} ${adverbLabel(pack)} per 1,000 narration words (over ${thresholds.adverbsPerThousand}): ${formatCounts(analysis.adverbs, 5)}`, label));
-  }
-  const bookisms = total(analysis.bookisms);
-  if (bookisms > thresholds.maxBookisms) {
-    findings.push(warn("prose-bookisms", `${label} has ${bookisms} said-bookism dialogue tags: ${formatCounts(analysis.bookisms, 5)}`, label));
-  }
-  const stats = analysis.sentences;
-  if (stats.count >= thresholds.uniformMinSentences && stats.spread < thresholds.uniformSpread) {
-    findings.push(warn("prose-uniform-sentences", `${label} sentence lengths are uniform (spread ${formatAgainst(stats.spread, thresholds.uniformSpread, "under")} words over ${stats.count} sentences); vary the rhythm`, label));
-  }
-  return findings;
-}
-function baselineProfile(samples, pack = languagePack()) {
-  const analyses = samples.map((sample) => sample.analysis);
-  const sum = (pick) => analyses.reduce((total, analysis) => total + pick(analysis), 0);
-  const words = sum((analysis) => analysis.words);
-  const narrationWords = sum((analysis) => analysis.narrationWords);
-  const lengths = samples.flatMap((sample) => sample.sentenceLengths);
-  const counts = new Map;
-  for (const sample of samples) {
-    for (const word of sample.contentWords) {
-      increment(counts, word);
-    }
-  }
-  return {
-    samples: samples.map((sample) => sample.file),
-    words,
-    narrationWords,
-    sentences: sentenceStats(lengths),
-    paragraphMean: sum((analysis) => analysis.paragraphs) === 0 ? 0 : words / sum((analysis) => analysis.paragraphs),
-    dialogueShare: words === 0 ? 0 : (words - narrationWords) * 100 / words,
-    filterPerThousand: checkRuns(pack, "filter-words") ? perThousand(sum((analysis) => total(analysis.filterWords)), narrationWords) : null,
-    adverbsPerThousand: checkRuns(pack, "adverbs") ? perThousand(sum((analysis) => total(analysis.adverbs)), narrationWords) : null,
-    signatureWords: checkRuns(pack, "signature-words") ? sortCounts(counts, pack).filter((entry) => entry.count >= BASELINE_TOLERANCES.signatureMinCount).slice(0, BASELINE_TOLERANCES.signatureWords).map((entry) => entry.word) : null,
-    usable: narrationWords >= BASELINE_TOLERANCES.minSampleWords
-  };
-}
-function contentWords(prose, rules) {
-  if (rules.echoStopwords === null || rules.phraseStopwords === null) {
-    return [];
-  }
-  return splitWords(proseParagraphs(prose).join(`
-
-`)).map((word) => normalizeWord(word, rules.pack)).filter((word) => word.length >= 4 && !rules.echoStopwords.has(word) && !rules.phraseStopwords.has(word) && !isName2(word, rules) && !/^\p{N}+$/u.test(word));
-}
-function sentenceLengths(prose, pack = languagePack()) {
-  return proseParagraphs(prose).flatMap((paragraph) => splitSentences(paragraph, { pack })).map((sentence) => splitWords(sentence).length).filter((count) => count > 0);
-}
-function baselineFigures(analysis, profile, chapterWords) {
-  const used = new Set(chapterWords);
-  return {
-    sentenceMean: analysis.sentences.mean,
-    paragraphMean: analysis.paragraphs === 0 ? 0 : analysis.words / analysis.paragraphs,
-    dialogueShare: analysis.words === 0 ? 0 : (analysis.words - analysis.narrationWords) * 100 / analysis.words,
-    filterPerThousand: profile.filterPerThousand === null ? null : perThousand(total(analysis.filterWords), analysis.narrationWords),
-    adverbsPerThousand: profile.adverbsPerThousand === null ? null : perThousand(total(analysis.adverbs), analysis.narrationWords),
-    signatureWordsUsed: profile.signatureWords === null ? null : profile.signatureWords.filter((word) => used.has(word)).length
-  };
-}
-function baselineFindings(label, analysis, figures, profile, tolerances = BASELINE_TOLERANCES, pack = languagePack()) {
-  const findings = [];
-  if (!profile.usable || analysis.words < PROSE_THRESHOLDS.minRateWords) {
-    return findings;
-  }
-  const rated = analysis.narrationWords >= PROSE_THRESHOLDS.minRateWords;
-  const relative = (value, base, share) => base > 0 && Math.abs(value - base) > base * share;
-  const direction = (value, base, more, fewer) => value > base ? more : fewer;
-  if (analysis.sentences.count >= tolerances.minSentences && relative(figures.sentenceMean, profile.sentences.mean, tolerances.sentenceLength)) {
-    findings.push(warn("prose-baseline-sentences", `${label} sentences average ${formatRate(figures.sentenceMean)} words, ${direction(figures.sentenceMean, profile.sentences.mean, "longer", "shorter")} than your samples' ${formatRate(profile.sentences.mean)} (tolerance ${tolerances.sentenceLength * 100}%)`, label));
-  }
-  if (relative(figures.paragraphMean, profile.paragraphMean, tolerances.paragraphLength)) {
-    findings.push(warn("prose-baseline-paragraphs", `${label} paragraphs average ${formatRate(figures.paragraphMean)} words, ${direction(figures.paragraphMean, profile.paragraphMean, "longer", "shorter")} than your samples' ${formatRate(profile.paragraphMean)} (tolerance ${tolerances.paragraphLength * 100}%)`, label));
-  }
-  if (Math.abs(figures.dialogueShare - profile.dialogueShare) > tolerances.dialogueShare) {
-    findings.push(warn("prose-baseline-dialogue", `${label} is ${formatRate(figures.dialogueShare)}% dialogue, ${direction(figures.dialogueShare, profile.dialogueShare, "more", "less")} than your samples' ${formatRate(profile.dialogueShare)}% (tolerance ${tolerances.dialogueShare} points)`, label));
-  }
-  const rateDrift = (name, field) => {
-    if (profile[field] === null) {
-      return null;
-    }
-    const allowed = Math.max(tolerances.rateFloor, profile[field] * tolerances.rateShare);
-    return Math.abs(figures[field] - profile[field]) > allowed ? `${label} has ${formatRate(figures[field])} ${name} per 1,000 narration words, ${direction(figures[field], profile[field], "more", "fewer")} than your samples' ${formatRate(profile[field])} (tolerance ${formatRate(allowed)})` : null;
-  };
-  const filterDrift = rated ? rateDrift("filter words", "filterPerThousand") : null;
-  if (filterDrift !== null) {
-    findings.push(warn("prose-baseline-filter-words", filterDrift, label));
-  }
-  const adverbDrift = rated ? rateDrift(adverbLabel(pack), "adverbsPerThousand") : null;
-  if (adverbDrift !== null) {
-    findings.push(warn("prose-baseline-adverbs", adverbDrift, label));
-  }
-  return findings;
-}
-function repeatedPhrases(analyses, thresholds = PROSE_THRESHOLDS, pack = languagePack()) {
-  const stopwords = checkSet(pack, "phraseStopwords");
-  if (stopwords === null) {
-    return [];
-  }
-  const counts = new Map;
-  const size = thresholds.phraseLength;
-  for (const analysis of analyses) {
-    for (const sentence of analysis.phraseSentences) {
-      for (let index = 0;index + size <= sentence.length; index += 1) {
-        const gram = sentence.slice(index, index + size);
-        if (gram.every((word) => stopwords.has(word))) {
-          continue;
-        }
-        const key = gram.join(" ");
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-    }
-  }
-  const repeated = new Map([...counts].filter(([, count]) => count >= thresholds.phraseMinCount));
-  return sortCounts(repeated, pack).slice(0, thresholds.phraseLimit).map((entry) => ({ phrase: entry.word, count: entry.count }));
-}
-function similarNames(characters, pack = languagePack()) {
-  const firsts = characters.map((character) => ({ id: character.id, name: String(character.name), first: lowerCase(givenName(character.name, pack), pack) })).filter((entry) => entry.first.length >= 3).sort((left, right) => left.id.localeCompare(right.id, "en"));
-  const pairs = [];
-  for (let left = 0;left < firsts.length; left += 1) {
-    for (let right = left + 1;right < firsts.length; right += 1) {
-      const a = firsts[left].first;
-      const b = firsts[right].first;
-      const limit = Math.min(a.length, b.length) >= 5 ? 2 : 1;
-      if (a === b || a.slice(0, 3) === b.slice(0, 3) || editDistance(a, b) <= limit) {
-        pairs.push([firsts[left], firsts[right]]);
-      }
-    }
-  }
-  return pairs;
-}
-function formatProseReport(report) {
-  const chapterCount = `${report.chapters.length} ${report.chapters.length === 1 ? "chapter" : "chapters"}`;
-  const lines = [`Prose report: ${report.passage ? "passage from stdin" : chapterCount}, ${report.words} words`];
-  if (!report.styleSheet) {
-    lines.push("No style-sheet.md: spelling and watch-word checks are off");
-  }
-  const skipped = report.skipped ?? [];
-  lines.push(...skippedLines(skipped));
-  const runs = (check) => !skipped.some((entry) => entry.check === check);
-  const adverbs = adverbLabel(languagePack(report.language));
-  const profile = report.baseline;
-  if (profile) {
-    const stats = profile.sentences;
-    const rates = [];
-    if (profile.filterPerThousand !== null) {
-      rates.push(`${formatRate(profile.filterPerThousand)} filter words`);
-    }
-    if (profile.adverbsPerThousand !== null) {
-      rates.push(`${formatRate(profile.adverbsPerThousand)} ${adverbs}`);
-    }
-    const rateText = rates.length === 0 ? "" : `, ${rates.join(" and ")} per 1k narration words`;
-    lines.push(`Baseline from ${profile.samples.length} ${profile.samples.length === 1 ? "sample" : "samples"} (${profile.words} words): sentences ${formatRate(stats.mean)} words (spread ${formatRate(stats.spread)}), paragraphs ${formatRate(profile.paragraphMean)} words, ${formatRate(profile.dialogueShare)}% dialogue${rateText}`);
-    if (!profile.usable) {
-      lines.push(`  Too few sample words to compare with (${profile.narrationWords} of ${BASELINE_TOLERANCES.minSampleWords} narration words): the fixed limits apply`);
-    } else if (profile.signatureWords !== null) {
-      lines.push(`  Signature words: ${profile.signatureWords.join(", ") || "none"}`);
-    }
-  }
-  for (const chapter of report.chapters) {
-    const analysis = chapter.analysis;
-    const stats = analysis.sentences;
-    lines.push("", `${chapter.file}: ${chapter.title} (${analysis.words} words)`);
-    lines.push(`  Sentences: ${stats.count}, average ${formatRate(stats.mean)} words, longest ${stats.longest}, spread ${formatRate(stats.spread)}`);
-    if (runs("filter-words")) {
-      lines.push(`  Filter words: ${formatRate(perThousand(total(analysis.filterWords), analysis.narrationWords))} per 1k narration words${countSuffix(analysis.filterWords)}`);
-    }
-    if (runs("adverbs")) {
-      lines.push(`  ${adverbs[0].toUpperCase()}${adverbs.slice(1)}: ${formatRate(perThousand(total(analysis.adverbs), analysis.narrationWords))} per 1k narration words${countSuffix(analysis.adverbs)}`);
-    }
-    if (runs("dialogue-tags")) {
-      lines.push(`  Dialogue tags: ${formatCounts(analysis.plainTags, 4) || "none plain"}; said-bookisms: ${formatCounts(analysis.bookisms, 5) || "none"}`);
-    }
-    if (chapter.sample) {
-      lines.push("  A sample: part of the baseline, so not compared with it");
-    } else if (chapter.baseline && profile.usable) {
-      const figures = chapter.baseline;
-      const signature = figures.signatureWordsUsed === null ? "" : `, signature words ${figures.signatureWordsUsed} of ${profile.signatureWords.length}`;
-      lines.push(`  Against the baseline: paragraphs ${formatRate(figures.paragraphMean)} words, ${formatRate(figures.dialogueShare)}% dialogue${signature}`);
-    }
-    if (runs("echoes")) {
-      lines.push(`  Echoes within ${PROSE_THRESHOLDS.echoWindow} words: ${formatCounts(analysis.echoes, 5) || "none"}`);
-    }
-    if (analysis.watch.length > 0) {
-      lines.push(`  Watch words: ${analysis.watch.map((entry) => `${entry.word} ${entry.count}`).join(", ")}`);
-    }
-    if (analysis.variants.length > 0) {
-      lines.push(`  Spelling: ${analysis.variants.map((entry) => `${entry.avoid} ${entry.count} (use ${entry.use})`).join(", ")}`);
-    }
-  }
-  const whole = [];
-  if (runs("repeated-phrases")) {
-    whole.push(`  Repeated ${PROSE_THRESHOLDS.phraseLength}-word phrases: ${report.phrases.map((entry) => `"${entry.phrase}" ${entry.count}`).join(", ") || "none"}`);
-  }
-  if (!report.passage) {
-    whole.push(`  Similar character names: ${report.similarNames.map(([a, b]) => `${a.name} / ${b.name}`).join(", ") || "none"}`);
-  }
-  if (whole.length > 0) {
-    lines.push("", report.passage ? "Passage:" : "Manuscript:", ...whole);
-  }
-  return `${lines.join(`
-`)}
-`;
-}
-function proseParagraphs(prose) {
-  return withoutFenceMarkers(scanComments(String(prose), " ").text).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.split(/\r?\n/).filter((line) => !/^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line)).join(" ")).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !/^([*_-])( ?\1){2,}$/.test(paragraph));
-}
-function dialogueTags(paragraphs, rules) {
-  const plain = new Map;
-  const bookisms = new Map;
-  for (const paragraph of paragraphs) {
-    for (const match of quoteMatches(paragraph, rules.pack)) {
-      const after = splitWords(paragraph.slice(match.end, match.end + 200).split(/[.!?;:“"]/)[0]).slice(0, 3);
-      const tag = tagKind(match.text, after[0] ?? "", rules);
-      if (tag === "none") {
-        continue;
-      }
-      for (const raw of after) {
-        const word = tagWord(normalizeWord(raw, rules.pack), rules);
-        if (rules.plainTags.has(word)) {
-          increment(plain, word);
-          break;
-        }
-        if (tag === "any" && rules.bookisms.has(word)) {
-          increment(bookisms, word);
-          break;
-        }
-      }
-    }
-  }
-  return { plain: sortCounts(plain, rules.pack), bookisms: sortCounts(bookisms, rules.pack) };
-}
-function tagWord(word, rules) {
-  for (const link of rules.inversionLinks) {
-    const index = word.indexOf(link);
-    if (index > 0 && rules.beatPronouns.has(word.slice(index + link.length))) {
-      return word.slice(0, index);
-    }
-  }
-  return word;
-}
-function tagKind(quoted, nextWord, rules) {
-  const end = quoted.trim().replace(/(?<!["'”’)\]*_])["'”’)\]*_]+$/, "").slice(-1);
-  if (end === ".") {
-    return "none";
-  }
-  if (/[?!…—–-]/.test(end) && /^\p{Lu}/u.test(nextWord)) {
-    return rules.beatPronouns.has(lowerCase(nextWord, rules.pack)) ? "none" : "plain";
-  }
-  return "any";
-}
-function countAdverbs(words, rules) {
-  if (rules.adverbBlockers === null) {
-    return countMatching(words, (word) => isAdverb(word, rules), rules.pack);
-  }
-  const counts = new Map;
-  let previous = "";
-  for (const raw of words) {
-    const word = normalizeWord(raw, rules.pack);
-    const elision = /^\p{L}{1,2}'(?=\p{L})/u.exec(word)?.[0] ?? "";
-    const bare = word.slice(elision.length);
-    if (!rules.adverbBlockers.has(previous) && !rules.adverbBlockers.has(elision) && isAdverb(bare, rules)) {
-      increment(counts, bare);
-    }
-    previous = word;
-  }
-  return sortCounts(counts, rules.pack);
-}
-function isAdverb(word, rules) {
-  return word.length > 4 && rules.adverbSuffixes.some((suffix) => word.endsWith(suffix)) && !rules.adverbExceptions.has(word) && !rules.allow.has(word) && !isName2(word, rules);
-}
-function isName2(word, rules) {
-  return rules.nameTokens.has(word) || rules.nameTokens.has(nameKey(word, rules.pack));
-}
-function normalizeWord(word, pack) {
-  if (!/[A-Z]|[^\x00-\x7f]/.test(word))
-    return word;
-  return lowerCase(nfc(word), pack).replace(/’/g, "'");
-}
-function nameKey(word, pack) {
-  return normalizeWord(word, pack).replace(/'s$/, "");
-}
-function countVariant(text, spans, rules) {
-  let count = 0;
-  for (const [start, end] of spans) {
-    const first = splitWords(text.slice(start, end))[0] ?? "";
-    if (/^\p{Lu}/u.test(first) && isName2(first, rules)) {
-      continue;
-    }
-    count += 1;
-  }
-  return count;
-}
-function echoes(words, rules) {
-  if (rules.echoStopwords === null) {
-    return [];
-  }
-  const lastSeen = new Map;
-  const counts = new Map;
-  words.forEach((raw, index) => {
-    const word = normalizeWord(raw, rules.pack);
-    if (word.length < PROSE_THRESHOLDS.echoMinLength || rules.echoStopwords.has(word) || isName2(word, rules) || rules.allow.has(word) || /^\p{N}+$/u.test(word)) {
-      return;
-    }
-    if (lastSeen.has(word) && index - lastSeen.get(word) <= PROSE_THRESHOLDS.echoWindow) {
-      increment(counts, word);
-    }
-    lastSeen.set(word, index);
-  });
-  return sortCounts(counts, rules.pack);
-}
-function sentenceStats(lengths) {
-  if (lengths.length === 0) {
-    return { count: 0, mean: 0, longest: 0, spread: 0 };
-  }
-  const mean = lengths.reduce((sum, value) => sum + value, 0) / lengths.length;
-  const variance = lengths.reduce((sum, value) => sum + (value - mean) ** 2, 0) / lengths.length;
-  const longest = lengths.reduce((most, value) => Math.max(most, value));
-  return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
-}
-function countMatching(words, predicate, pack) {
-  const counts = new Map;
-  for (const raw of words) {
-    const word = normalizeWord(raw, pack);
-    if (predicate(word)) {
-      increment(counts, word);
-    }
-  }
-  return sortCounts(counts, pack);
-}
-function phrasePattern2(phrase, pack) {
-  const trimmed = nfc(phrase.trim());
-  const body = matchingCase(trimmed, pack).split(/\s+/).map((word) => escapeRegExp(word).replace(/['’]/g, "['’]")).join("\\s+");
-  return new RegExp(wholeWords(body, trimmed), "giu");
-}
-function formatAgainst(value, threshold, side) {
-  for (let places = 1;places < 6; places += 1) {
-    const shown = Number(value.toFixed(places));
-    if (side === "over" ? shown > threshold : shown < threshold) {
-      return value.toFixed(places);
-    }
-  }
-  return String(value);
-}
-function increment(counts, key) {
-  counts.set(key, (counts.get(key) ?? 0) + 1);
-}
-function sortCounts(counts, pack) {
-  return [...counts.entries()].map(([word, count]) => ({ word, count })).sort((left, right) => right.count - left.count || compareText(pack)(left.word, right.word));
-}
-function stringList2(value) {
-  return Array.isArray(value) ? value.filter((item) => typeof item === "string" && item.trim() !== "").map((item) => item.trim()) : [];
-}
-function total(counts) {
-  return counts.reduce((sum, entry) => sum + entry.count, 0);
-}
-function perThousand(count, words) {
-  return words === 0 ? 0 : count * 1000 / words;
-}
-function formatRate(value) {
-  return value.toFixed(1);
-}
-function formatCounts(counts, limit) {
-  return counts.slice(0, limit).map((entry) => `${entry.word} ${entry.count}`).join(", ");
-}
-function countSuffix(counts) {
-  return counts.length === 0 ? "" : ` (${formatCounts(counts, 5)})`;
-}
-function times(count) {
-  return count === 1 ? "once" : `${count} times`;
-}
-var PROSE_CHECKS, BASELINE_CHECKS, DIALECT_CHECK, PROSE_THRESHOLDS, BASELINE_TOLERANCES;
-var init_prose = __esm(() => {
-  init_exit_codes();
-  init_findings();
-  init_languages();
-  init_locale();
-  init_markdown();
-  init_names();
-  init_sentences();
-  init_unicode();
-  init_voices();
-  init_words();
-  PROSE_CHECKS = [
-    { check: "filter-words", label: "Filter words", lists: ["filterWords"] },
-    { check: "adverbs", label: "Adverbs", lists: ["adverbSuffixes", "adverbExceptions"] },
-    { check: "dialogue-tags", label: "Dialogue tags", lists: ["plainTags", "saidBookisms", "beatPronouns"] },
-    { check: "echoes", label: "Echoes", lists: ["echoStopwords"] },
-    { check: "repeated-phrases", label: "Repeated phrases", lists: ["phraseStopwords"] }
-  ];
-  BASELINE_CHECKS = [
-    { check: "signature-words", label: "Baseline signature words", lists: ["echoStopwords", "phraseStopwords"] }
-  ];
-  DIALECT_CHECK = { check: "dialect-spellings", label: "British and American spellings", lists: ["dialectPairs"] };
-  PROSE_THRESHOLDS = {
-    filterPerThousand: 10,
-    adverbsPerThousand: 12,
-    minRateWords: 300,
-    maxBookisms: 2,
-    echoWindow: 30,
-    echoMinLength: 5,
-    uniformMinSentences: 20,
-    uniformSpread: 5,
-    phraseLength: 4,
-    phraseMinCount: 3,
-    phraseLimit: 10
-  };
-  BASELINE_TOLERANCES = {
-    minSampleWords: 2000,
-    minSentences: 10,
-    sentenceLength: 0.3,
-    paragraphLength: 0.5,
-    dialogueShare: 20,
-    rateFloor: 3,
-    rateShare: 0.5,
-    signatureWords: 20,
-    signatureMinCount: 3
-  };
-});
-
 // src/names.js
 import path6 from "node:path";
 function nameWords(name) {
   const text = nfc(name);
-  if (!UNSPACED_LETTER3.test(text)) {
+  if (!UNSPACED_LETTER2.test(text)) {
     return splitWords(text);
   }
-  return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER3.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
+  return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER2.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
 }
 function givenName(name, pack = languagePack()) {
   const titles = checkSet(pack, "titleWords") ?? NO_WORDS;
@@ -15377,18 +14105,17 @@ function formatNames(report) {
 `)}
 `;
 }
-var MAJOR_ROLES, NO_WORDS, UNSPACED_LETTER3, NAME_DOT, EDGE_PUNCTUATION;
+var MAJOR_ROLES, NO_WORDS, UNSPACED_LETTER2, NAME_DOT, EDGE_PUNCTUATION;
 var init_names = __esm(() => {
   init_findings();
   init_languages();
   init_locale();
   init_markdown();
-  init_prose();
   init_unicode();
   init_words();
   MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
   NO_WORDS = new Set;
-  UNSPACED_LETTER3 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+  UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
   NAME_DOT = /[・·()（）[\]［］【】「」『』]/u;
   EDGE_PUNCTUATION = /^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu;
 });
@@ -15645,17 +14372,17 @@ function withStyleLists(pack, styleData) {
     cleared.add(key);
     if (part !== undefined) {
       const current = fresh && part === "words" ? { joiners: checks.numberWords?.joiners ?? [] } : { ...checks.numberWords };
-      checks.numberWords = { ...current, [part]: unique2([...fresh ? [] : current[part] ?? [], ...written]) };
+      checks.numberWords = { ...current, [part]: unique([...fresh ? [] : current[part] ?? [], ...written]) };
     } else if (list === "dialectPairs") {
       const pairs = written.map((pair) => pair.split("/").map((word) => word.trim())).filter((pair) => pair.length === 2 && pair.every((word) => word !== ""));
       checks.dialectPairs = [...fresh ? [] : checks.dialectPairs ?? [], ...pairs];
     } else {
-      checks[list] = unique2([...fresh ? [] : checks[list] ?? [], ...written]);
+      checks[list] = unique([...fresh ? [] : checks[list] ?? [], ...written]);
     }
   }
   return deepFreeze({ ...pack, checks });
 }
-function unique2(words) {
+function unique(words) {
   return [...new Set(words)];
 }
 var STYLE_LISTS, STYLE_LIST_FIELDS;
@@ -19860,7 +18587,7 @@ function scanProject(root, { chapterHash } = {}) {
       const title = String(data.title ?? titleCaseSlug(id));
       const prose = chapterProse(markdown.body);
       const empty = prose.trim() === "";
-      return {
+      const entry = {
         id,
         file,
         title,
@@ -19873,6 +18600,8 @@ function scanProject(root, { chapterHash } = {}) {
         images: empty ? [] : fileImages(markdown),
         footnotes: empty ? { definitions: [], markers: [] } : fileFootnotes(markdown)
       };
+      Object.defineProperty(entry, "prose", { value: prose });
+      return entry;
     }, scanErrors).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id, "en")),
     exemptions: readExemptions(projectRoot, scanErrors),
     styleSheet: readStyleSheet(projectRoot, scanErrors),
@@ -22556,6 +21285,29 @@ var init_context = __esm(() => {
   ]);
 });
 
+// src/plural.js
+function plural(count, singular, pluralForm = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+function roundedShares(values) {
+  const total = values.reduce((sum, value) => sum + value, 0);
+  if (total <= 0) {
+    return values.map(() => 0);
+  }
+  const exact = values.map((value) => value * 100 / total);
+  const shares = exact.map(Math.floor);
+  let left = 100 - shares.reduce((sum, value) => sum + value, 0);
+  const order = exact.map((value, index) => ({ index, remainder: value - Math.floor(value) })).sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (const { index } of order) {
+    if (left <= 0) {
+      break;
+    }
+    shares[index] += 1;
+    left -= 1;
+  }
+  return shares;
+}
+
 // src/pacing.js
 function buildPacing(project) {
   const characterBook = project.unit?.name === "characters";
@@ -23936,7 +22688,7 @@ function paragraphEdits(before, after) {
   }
   return edits;
 }
-function proseParagraphs2(prose) {
+function proseParagraphs(prose) {
   return separateSceneBreaks(withoutFencedCode(String(prose))).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
 }
 function pairChapters(previous, current) {
@@ -24403,6 +23155,1255 @@ var init_pdf = __esm(() => {
   ENGINE_NAMES = PDF_ENGINES.map((engine) => engine.name);
   ENGINE_ALIASES = { pagedjs: "pagedjs-cli", "paged.js": "pagedjs-cli" };
   ENGINE_TIMEOUT_MS = 10 * 60 * 1000;
+});
+
+// src/punctuation.js
+function punctuation(pack = languagePack()) {
+  if (!CACHE.has(pack)) {
+    CACHE.set(pack, buildPunctuation(pack));
+  }
+  return CACHE.get(pack);
+}
+function buildPunctuation(pack) {
+  const pairs = (pack.quotes ?? []).map(([open, close]) => ({
+    open,
+    close,
+    kind: APOSTROPHES.has(close) ? "single" : open === close ? "straight" : "explicit"
+  }));
+  const byOpener = new Map;
+  for (const pair of pairs) {
+    byOpener.set(pair.open, [...byOpener.get(pair.open) ?? [], pair]);
+  }
+  const ends = pack.sentenceEnd ?? [];
+  return {
+    pairs,
+    byOpener,
+    openers: unique2(pairs.map((pair) => pair.open)),
+    closers: unique2(pairs.map((pair) => pair.close)),
+    spacedEnds: unique2(ends.filter((mark) => !FULL_WIDTH.test(mark))),
+    fullWidthEnds: unique2(ends.filter((mark) => FULL_WIDTH.test(mark))),
+    dashes: pack.dialogueDash ? unique2([...[].concat(pack.dialogueDash), QUOTATION_DASH]) : ""
+  };
+}
+function unique2(marks) {
+  return [...new Set(marks.join(""))].join("");
+}
+function charClass(marks) {
+  return marks.replace(/[\\\]\[^-]/g, "\\$&");
+}
+function anyOf(marks) {
+  return marks === "" ? "(?!)" : `[${charClass(marks)}]`;
+}
+var SENTENCE_OPENERS = "¿¡", QUESTION_MARKS = "?？؟", EXCLAMATION_MARKS = "!！", QUOTATION_DASH = "―", FULL_WIDTH, APOSTROPHES, CACHE;
+var init_punctuation = __esm(() => {
+  init_languages();
+  FULL_WIDTH = /^[　-〿＀-￯]$/u;
+  APOSTROPHES = new Set(["'", "’"]);
+  CACHE = new WeakMap;
+});
+
+// src/sentences.js
+function sentenceRules(pack) {
+  if (!RULES.has(pack)) {
+    RULES.set(pack, buildRules(pack));
+  }
+  return RULES.get(pack);
+}
+function buildRules(pack) {
+  const words = (name) => (checkList(pack, name) ?? []).map((word) => escapeRegExp(word).replace(/'/g, "['’]"));
+  const either = (list) => list.length === 0 ? NEVER : list.join("|");
+  const marks = punctuation(pack);
+  const openers = charClass(marks.openers + SENTENCE_OPENERS);
+  const closers = charClass(marks.closers);
+  const spacedClosers = [...SPACED_CLOSERS].filter((mark) => marks.closers.includes(mark) && !marks.openers.includes(mark)).join("");
+  const spacedOpeners = [...SPACED_OPENERS].filter((mark) => marks.openers.includes(mark) && !marks.closers.includes(mark)).join("");
+  const opening = `(?:[${openers}${OPENING_MARKS}]|${anyOf(spacedOpeners)} )*`;
+  const dashed = `(?:[${openers}${OPENING_MARKS}]|${anyOf(spacedOpeners)} |${anyOf(marks.dashes)} ?)*`;
+  const ambiguous = [...marks.closers].filter((mark) => marks.openers.includes(mark)).join("");
+  const plainClosers = charClass([...marks.closers].filter((mark) => !ambiguous.includes(mark)).join(""));
+  const ends = [
+    marks.spacedEnds === "" ? null : `(?<!${anyOf(marks.spacedEnds)})${anyOf(marks.spacedEnds)}+(?: ${anyOf(spacedClosers)})?[${closers}${CLOSING_MARKS}]*(?= |$)`,
+    marks.fullWidthEnds === "" ? null : `${anyOf(marks.fullWidthEnds)}+`
+  ].filter(Boolean);
+  const startLetter = pack.cased === false ? "\\p{L}\\p{N}" : "\\p{Lu}\\p{Lo}\\p{N}";
+  const nonNames = either(words("candidateStopwords"));
+  return {
+    title: new RegExp(`(?:^|[\\s${openers}${OPENING_MARKS}])(?:${either(words("titleAbbreviations"))})$`),
+    initial: new RegExp(`(?:^|[\\s${openers}${OPENING_MARKS}])(?:${INITIALS}${pack.capitalInitials === true ? `|${CAPITAL_INITIALS}` : ""})$`, "u"),
+    nextInitial: new RegExp(`^${dashed}\\p{Lu}\\.`, "u"),
+    nextNonName: new RegExp(`^${dashed}(${nonNames})(?![\\p{L}\\p{N}]|['’]\\p{Lu})( \\p{Lu})?`, "u"),
+    particles: checkSet(pack, "titleWords") ?? new Set,
+    dash: new RegExp(`^${anyOf(marks.dashes)}`),
+    context: new RegExp(`(?:^|[\\s${openers}${OPENING_MARKS}])(?:${either([...words("contextAbbreviations"), ...pack.ordinalStop === true ? ["\\d+"] : []])})$`),
+    calendar: new RegExp(`^(?:${either(words("calendarWords"))})(?![\\p{L}\\p{N}])`, "u"),
+    end: new RegExp(ends.join("|") || NEVER, "g"),
+    fullWidth: new RegExp(`^${anyOf(marks.fullWidthEnds)}`),
+    fullWidthCloser: new RegExp(`[${plainClosers}${CLOSING_MARKS}${FULL_WIDTH_CLOSERS}]`),
+    ambiguous,
+    pairs: marks.pairs,
+    start: new RegExp(`^${EMOJI_RUN}(?:${opening}[${startLetter}]|${dashed}\\p{Lu})`, "u"),
+    finished: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}(?: ${anyOf(spacedClosers)})?[${closers})\\]${FULL_WIDTH_CLOSERS}]*$`),
+    firstWord: new RegExp(`^${dashed}([\\p{L}\\p{N}'’]+)`, "u")
+  };
+}
+function closingQuotes(text, start, end, rules, quoteOpen) {
+  let position = end;
+  while (position < text.length) {
+    const mark = text[position];
+    if (!rules.fullWidthCloser.test(mark) && !(rules.ambiguous.includes(mark) && quoteOpen(start, position, mark))) {
+      break;
+    }
+    position += 1;
+  }
+  return position;
+}
+function openQuotes(text, rules) {
+  let start = -1;
+  let read = 0;
+  let counts = new Map;
+  let last = new Map;
+  return (from, position, mark) => {
+    if (from !== start) {
+      start = from;
+      read = from;
+      counts = new Map;
+      last = new Map;
+    }
+    for (;read < position; read += 1) {
+      counts.set(text[read], (counts.get(text[read]) ?? 0) + 1);
+      last.set(text[read], read);
+    }
+    return rules.pairs.some(({ open, close }) => close === mark && (open === close ? (counts.get(mark) ?? 0) % 2 === 1 : (last.get(open) ?? -1) > (last.get(close) ?? -1)));
+  };
+}
+function endsSentence(text, pack = languagePack()) {
+  return sentenceRules(pack).finished.test(String(text).trim());
+}
+function splitSentences(text, { capitalStart = true, pack = languagePack() } = {}) {
+  const normalized = String(text).replace(/\s+/g, " ").trim();
+  if (normalized === "") {
+    return [];
+  }
+  const rules = sentenceRules(pack);
+  const quoteOpen = openQuotes(normalized, rules);
+  const sentences = [];
+  let start = 0;
+  for (const match of normalized.matchAll(rules.end)) {
+    if (rules.fullWidth.test(match[0])) {
+      const stop = match.index + match[0].length;
+      const end = closingQuotes(normalized, start, stop, rules, quoteOpen);
+      if (end > stop && QUOTATIVE.test(normalized.slice(end, end + 2))) {
+        continue;
+      }
+      sentences.push(normalized.slice(start, end).trim());
+      start = end;
+      continue;
+    }
+    const end = match.index + match[0].length;
+    const next = normalized.slice(end + 1, end + 1 + CONTEXT_WINDOW);
+    if (capitalStart && next !== "" && !rules.start.test(next)) {
+      continue;
+    }
+    const from = Math.max(start, match.index - CONTEXT_WINDOW);
+    const before = `${from > start ? "x" : ""}${normalized.slice(from, match.index)}`;
+    const abbreviation = ABBREVIATION_STOP.test(match[0]) && (rules.context.test(before) ? /^[\p{Ll}\p{N}]/u.test(next) || rules.calendar.test(next) || rules.dash.test(next) : rules.title.test(before) || rules.initial.test(before) && !loneCapitalEnds(before, next, rules, pack));
+    const stammer = /^(?:…|\.\.\.)/.test(match[0]) && isStammer(before, next, rules);
+    if (abbreviation || stammer) {
+      continue;
+    }
+    sentences.push(normalized.slice(start, end).trim());
+    start = end;
+  }
+  const tail = normalized.slice(start).trim();
+  if (tail !== "") {
+    sentences.push(rules.finished.test(tail) ? tail : `${tail}.`);
+  }
+  return sentences.filter((sentence) => sentence !== "");
+}
+function loneCapitalEnds(before, next, rules, pack) {
+  if (!/\p{Lu}$/u.test(before) || INITIAL_RUN.test(before) || rules.nextInitial.test(next)) {
+    return false;
+  }
+  const word = rules.nextNonName.exec(next);
+  return word !== null && !(word[2] !== undefined && rules.particles.has(lowerCase(word[1], pack)));
+}
+function isStammer(before, next, rules) {
+  const last = /([\p{L}\p{N}'’]+)$/u.exec(before);
+  const first = rules.firstWord.exec(next);
+  return Boolean(last && first) && last[1].toLowerCase() === first[1].toLowerCase();
+}
+var INITIALS = "(?:[A-Za-z]\\.)*[A-Za-z]", CAPITAL_INITIALS = "(?:\\p{Lu}\\.)*\\p{Lu}", INITIAL_RUN, QUOTATIVE, NEVER = "(?!)", CONTEXT_WINDOW = 64, CLOSING_MARKS = ")\\]*_", OPENING_MARKS = "(\\[*_", ABBREVIATION_STOP, FULL_WIDTH_CLOSERS = "」』）", SPACED_CLOSERS = "»›", SPACED_OPENERS = "«‹", EMOJI_RUN = "(?:\\p{So}[\\p{Sk}\\p{Mn}\\u200D\\uFE0F\\u{E0020}-\\u{E007F}]* ?)*", RULES;
+var init_sentences = __esm(() => {
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_punctuation();
+  INITIAL_RUN = /(?:^|[^\p{L}\p{N}])\p{L}\. ?\p{L}$/u;
+  QUOTATIVE = new RegExp("^(?:と|って)(?:$|[、，。！？!?…―—]" + "|[言云思聞訊尋叫答返呟囁告話笑続頷怒書呼考感述繰漏応唱祈誓説念頼謝断命誘促喚呻唸泣嘆記伝教知信決願望名称認]" + "|い[うっいわえ]|おも[うっいわえ]|わら[うっいわえ]|こたえ|さけ[ぶびん]|つぶや|ささや|たずね)");
+  ABBREVIATION_STOP = new RegExp(`^\\.[${CLOSING_MARKS}]*$`);
+  RULES = new WeakMap;
+});
+
+// src/voices.js
+function voiceRules(pack) {
+  if (!RULES2.has(pack)) {
+    RULES2.set(pack, buildVoiceRules(pack));
+  }
+  return RULES2.get(pack);
+}
+function buildVoiceRules(pack) {
+  const verbs = checkList(pack, "speechVerbs");
+  const pronouns = checkList(pack, "speechPronouns");
+  const suffixes = checkList(pack, "contractionSuffixes");
+  const contractedIs = checkList(pack, "contractedIs");
+  const elisions = checkList(pack, "elisions") ?? [];
+  const apostrophe = (word) => escape(word).replace(/'/g, "['’]");
+  const marks = punctuation(pack);
+  const closers = `[${charClass(marks.closers)})]*$`;
+  const rules = {
+    marks,
+    opensWithQuote: new RegExp(`^${anyOf(marks.openers)}`),
+    dashOpen: marks.dashes === "" ? null : new RegExp(`^${anyOf(marks.dashes)}\\s*`),
+    dashClose: new RegExp(`\\s${anyOf(marks.dashes)}`),
+    dash: new RegExp(anyOf(marks.dashes)),
+    dashStartsLine: pack.dashStartsLine === true,
+    stop: new RegExp(anyOf(marks.spacedEnds + marks.fullWidthEnds)),
+    stopEnd: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}[${charClass(marks.closers)})]*$`),
+    tagVerb: null,
+    singleOpen: new Map(marks.pairs.filter((pair) => pair.kind === "single" && pair.open !== pair.close).map((pair) => [pair, new RegExp(`(?<![\\p{L}\\p{N}])${anyOf(pair.open)}`, "u")])),
+    question: new RegExp(`${anyOf(QUESTION_MARKS)}${closers}`),
+    exclamation: new RegExp(`${anyOf(EXCLAMATION_MARKS)}${closers}`),
+    verbs: null,
+    tagAfterQuote: null,
+    tagBeforeQuote: null,
+    dashTag: null,
+    dashIncise: null,
+    incise: null,
+    elision: new RegExp(`^(?:${elisions.map(listWord).join("|") || NEVER2})(?![\\p{L}\\p{N}])`, "iu"),
+    contraction: suffixes === null || contractedIs === null ? null : new RegExp(`[\\p{L}](?:${suffixes.map(apostrophe).join("|") || NEVER2})\\b|(?<![\\p{L}\\p{N}])(?:${contractedIs.map(listWord).join("|") || NEVER2})['’]s(?![\\p{L}\\p{N}])`, "giu"),
+    stopwords: checkSet(pack, "voiceStopwords")
+  };
+  if (verbs === null || pronouns === null) {
+    return rules;
+  }
+  const verbAlternation = verbs.map(listWord).join("|") || NEVER2;
+  const pronounAlternation = pronouns.map(listWord).join("|") || NEVER2;
+  const links = (checkList(pack, "inversionLinks") ?? []).map(listWord).join("|");
+  const inciseVerbs = [...new Set([...verbs, ...checkList(pack, "plainTags") ?? [], ...checkList(pack, "saidBookisms") ?? []])].map(listWord).join("|");
+  const incisePronouns = [...new Set([...pronouns, ...checkList(pack, "beatPronouns") ?? []])].map(listWord).join("|");
+  const inciseCore = `(?:(?:${inciseVerbs})(?:${links || NEVER2})(?:${incisePronouns})|(?:${inciseVerbs})\\s+\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}|(?:${incisePronouns})\\s+(?:${inciseVerbs}))(?![\\p{L}\\p{N}])`;
+  const inciseDash = pack.inciseTags === true ? `|,\\s+(?=${inciseCore})|(?<=[?!…])\\s+(?=${inciseCore})` : "";
+  const inverted = links === "" ? "" : `|(?:${verbAlternation})(?:${links})(?:${pronounAlternation})`;
+  const pronounTag = `(?:(?:${pronounAlternation})\\s+(?:${verbAlternation})|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
+  return {
+    ...rules,
+    verbs,
+    tagVerb: new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbAlternation})(?![\\p{L}\\p{N}])`, "iu"),
+    tagAfterQuote: new RegExp(`^[\\s,.;:!?…()—–-]*${pronounTag}`, "iu"),
+    tagBeforeQuote: new RegExp(`(?<![\\p{L}\\p{N}])${pronounTag}[\\s,:…()—–-]*$`, "iu"),
+    incise: pack.inciseTags === true ? new RegExp(`(?:,|(?<=[?!…]))\\s+${inciseCore}\\s*(?:,|[.!?…]?\\s*$)`, "u") : null,
+    dashIncise: pack.inciseTags === true ? new RegExp(`^,\\s+${inciseCore}[^,.!?;:…—–«»"“”]*,`, "u") : null,
+    dashTag: new RegExp(`(?:,\\s+(?:(?:${verbAlternation})\\s+\\p{Lu}|(?:${pronounAlternation})\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}])${inverted === "" ? "" : `${inverted}(?![\\p{L}\\p{N}])`}|\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}]))${inciseDash})`, "u")
+  };
+}
+function buildVoices(project, chapters) {
+  const pack = project.pack ?? languagePack();
+  const rules = voiceRules(pack);
+  const speakers = speakerPatterns(project.characters, pack, rules);
+  const lines = new Map(project.characters.map((character) => [character.id, []]));
+  let unattributed = 0;
+  for (const chapter of chapters) {
+    let pending = [];
+    let chainSpeaker = null;
+    const credit = (speaker, texts) => {
+      if (speaker === null) {
+        unattributed += texts.length;
+      } else {
+        lines.get(speaker).push(...texts.map((text) => ({ chapter: chapter.id, text })));
+      }
+    };
+    for (const paragraph of chapter.paragraphs) {
+      const continues = (pending.length > 0 || chainSpeaker !== null) && rules.opensWithQuote.test(paragraph);
+      if (!continues) {
+        credit(null, pending);
+        pending = [];
+        chainSpeaker = null;
+      }
+      const quotes = quotedSpans(paragraph, pack);
+      const open = splitOpenSpeech(paragraph, pack).open;
+      if (open !== null) {
+        quotes.push(open);
+      }
+      if (quotes.length === 0) {
+        continue;
+      }
+      const speaker = attribute(paragraph, speakers, pack) ?? chainSpeaker;
+      if (open !== null && speaker === null) {
+        pending.push(...quotes);
+        continue;
+      }
+      credit(speaker, [...pending, ...quotes]);
+      pending = [];
+      chainSpeaker = open === null ? null : speaker;
+    }
+    credit(null, pending);
+  }
+  const profiles = project.characters.map((character) => profile(character, lines.get(character.id), pack, rules)).filter((entry) => entry.lines > 0);
+  signatureWords(profiles, pack);
+  const warnings = [];
+  const matchers = new Map;
+  const says = (pattern, line) => {
+    if (!matchers.has(line)) {
+      matchers.set(line, wordMatcher(line.text, matchingText(line.text, pack)));
+    }
+    return matchers.get(line)(pattern, { first: true }).length > 0;
+  };
+  for (const character of project.characters) {
+    const said = lines.get(character.id);
+    for (const phrase of stringList(character.voiceAvoid)) {
+      const pattern = phrasePattern(phrase, pack);
+      const chaptersUsing = [...new Set(said.filter((line) => says(pattern, line)).map((line) => line.chapter))];
+      if (chaptersUsing.length > 0) {
+        warnings.push(warn("voice-avoid", `${character.id} says "${phrase}", which is in their voice-avoid list (${chaptersUsing.join(", ")})`));
+      }
+    }
+    if (said.length >= VOICE_THRESHOLDS.minLines) {
+      for (const phrase of stringList(character.voiceWords)) {
+        const pattern = phrasePattern(phrase, pack);
+        if (!said.some((line) => says(pattern, line))) {
+          warnings.push(warn("voice-words-unused", `${character.id} does not say "${phrase}" from their voice-words list in ${said.length} attributed lines of dialogue`));
+        }
+      }
+    }
+  }
+  const eligible = profiles.filter((entry) => entry.lines >= VOICE_THRESHOLDS.minLines);
+  for (let left = 0;left < eligible.length; left += 1) {
+    for (let right = left + 1;right < eligible.length; right += 1) {
+      if (similarVoices(eligible[left], eligible[right])) {
+        const measures = rules.contraction === null ? "sentence length, questions" : "sentence length, contractions, questions";
+        warnings.push(warn("voice-sound-alike", `${eligible[left].id} and ${eligible[right].id} may sound alike: similar ${measures}, and exclamations`));
+      }
+    }
+  }
+  return {
+    profiles: profiles.sort((left, right) => right.words - left.words || left.id.localeCompare(right.id, "en")),
+    unattributed,
+    warnings,
+    language: pack.tag,
+    skipped: skippedChecks(pack, VOICE_CHECKS)
+  };
+}
+function hasPronounTag(paragraph, pack) {
+  const rules = voiceRules(pack);
+  return rules.tagAfterQuote !== null && quoteMatches(paragraph, pack).some((match) => rules.tagAfterQuote.test(paragraph.slice(match.end, match.end + TAG_WINDOW)) || rules.tagBeforeQuote.test(paragraph.slice(Math.max(0, match.start - TAG_WINDOW), match.start)));
+}
+function speakerPatterns(characters, pack, rules) {
+  const verbs = rules.verbs === null ? null : rules.verbs.flatMap((verb) => [verb, `${verb[0].toUpperCase()}${verb.slice(1)}`]).map(listWord).join("|") || NEVER2;
+  return characters.filter((character) => character.status !== "cut").map((character) => {
+    const names = new Set;
+    const full = nfc(String(character.name ?? "").trim());
+    if (full !== "") {
+      names.add(full);
+      const first = givenName(full, pack);
+      if (first.length >= 2) {
+        names.add(first);
+      }
+    }
+    for (const alias of stringList(character.aliases)) {
+      names.add(nfc(alias));
+    }
+    const alternatives = [...names].sort((left, right) => right.length - left.length).map(escape).join("|");
+    if (alternatives === "") {
+      return null;
+    }
+    const keys = new Set([...names].map((entry) => entry.split(NON_WORD)[0]));
+    return {
+      id: character.id,
+      keys,
+      name: new RegExp(`(?<!${SPACED_LETTER2})(?:${alternatives})(?!${SPACED_LETTER2})`, "gu"),
+      subject: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})\\s+(?:${verbs})(?![\\p{L}\\p{N}])`, "u"),
+      inverted: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbs})\\s+(?:${alternatives})(?![\\p{L}\\p{N}])`, "u")
+    };
+  }).filter(Boolean);
+}
+function attribute(paragraph, allSpeakers, pack) {
+  const narration = nfc(`${splitOpenSpeech(paragraph, pack).narration} `);
+  const words = new Set(narration.split(NON_WORD));
+  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER3.test(key) && narration.includes(key)));
+  for (const form of ["subject", "inverted"]) {
+    const tagged = speakers.filter((speaker) => speaker[form] !== null && speaker[form].test(narration));
+    if (tagged.length === 1) {
+      return tagged[0].id;
+    }
+    if (tagged.length > 1) {
+      return null;
+    }
+  }
+  if (hasPronounTag(paragraph, pack)) {
+    return null;
+  }
+  const findWords = wordMatcher(narration);
+  const named = speakers.filter((speaker) => findWords(speaker.name, { first: true }).length > 0);
+  return named.length === 1 ? named[0].id : null;
+}
+function quoteMatches(paragraph, pack = languagePack()) {
+  const rules = voiceRules(pack);
+  const matches = [];
+  const next = new Map;
+  const find = (key, from) => {
+    const known = next.get(key) ?? -1;
+    if (known !== Infinity && known < from) {
+      const found = paragraph.indexOf(key, from);
+      next.set(key, found === -1 ? Infinity : found);
+    }
+    return next.get(key);
+  };
+  const singles = singleQuoteMarks(paragraph, rules);
+  let index = dashMatches(paragraph, rules, matches);
+  while (index < paragraph.length) {
+    let close = Infinity;
+    for (const pair of rules.marks.byOpener.get(paragraph[index]) ?? []) {
+      close = Math.min(close, pair.kind === "single" ? singleClose(singles.get(pair), index) : find(pair.close, index + 1));
+    }
+    if (close === Infinity) {
+      index += 1;
+      continue;
+    }
+    matches.push(...splitIncise({ start: index, end: close + 1, text: paragraph.slice(index + 1, close).trim() }, paragraph, rules));
+    index = close + 1;
+  }
+  return matches;
+}
+function splitIncise(match, paragraph, rules) {
+  const tag = rules.incise === null ? null : rules.incise.exec(paragraph.slice(match.start + 1, match.end - 1));
+  if (tag === null) {
+    return [match];
+  }
+  const tagStart = match.start + 1 + tag.index;
+  const tagEnd = tagStart + tag[0].length;
+  const first = { start: match.start, end: tagStart, text: paragraph.slice(match.start + 1, tagStart).trim() };
+  const rest = paragraph.slice(tagEnd, match.end - 1).trim();
+  return rest === "" ? [first] : [first, { start: tagEnd - 1, end: match.end, text: rest }];
+}
+function dashMatches(paragraph, rules, matches) {
+  const dash = rules.dashOpen === null ? null : rules.dashOpen.exec(paragraph);
+  if (!dash) {
+    return 0;
+  }
+  const search = (pattern) => {
+    const global = new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`);
+    let found = { index: -1 };
+    return (from) => {
+      if (found !== null && found.index < from) {
+        global.lastIndex = from;
+        found = global.exec(paragraph);
+      }
+      return found === null ? Infinity : found.index;
+    };
+  };
+  const nextTag = rules.dashTag === null ? () => Infinity : search(rules.dashTag);
+  const nextClosing = search(rules.dashClose);
+  const nextDash = search(rules.dash);
+  let start = 0;
+  let from = dash[0].length;
+  let index;
+  do {
+    const tag = nextTag(from);
+    const closing = nextClosing(from) + 1;
+    const close = Math.min(tag, closing, paragraph.length);
+    const text = paragraph.slice(from, close).trim();
+    const closedByDash = closing < Math.min(tag, paragraph.length);
+    const newLine = closedByDash && rules.dashStartsLine && rules.stopEnd.test(text) && /^\s*\p{Lu}/u.test(paragraph.slice(close + 1, close + 4)) && !(rules.tagVerb !== null && rules.tagVerb.test(text));
+    matches.push({ start, end: newLine ? close : Math.min(close + 1, paragraph.length), text });
+    index = close + 1;
+    start = Infinity;
+    const incise = !closedByDash && close === tag && rules.dashIncise !== null ? rules.dashIncise.exec(paragraph.slice(close, close + 120)) : null;
+    if (newLine) {
+      start = close;
+    } else if (incise !== null) {
+      start = close + incise[0].length - 1;
+    } else if (closedByDash) {
+      const next = nextDash(index);
+      start = next !== Infinity && tagCloses(paragraph, index, next, rules) ? next : Infinity;
+    }
+    from = start === Infinity ? Infinity : start + 1 + /^[\s.,;:]*/.exec(paragraph.slice(start + 1, start + 65))[0].length;
+  } while (from < paragraph.length);
+  return index;
+}
+function tagCloses(paragraph, from, dash, rules) {
+  const tag = paragraph.slice(from, dash).trimEnd();
+  if (rules.tagVerb !== null && !rules.tagVerb.test(tag)) {
+    return false;
+  }
+  if (/\s/.test(paragraph[dash - 1] ?? "")) {
+    return /[.!?…,;:]$/.test(tag) && !rules.stop.test(tag.slice(0, -1));
+  }
+  return !LETTER.test(paragraph[dash + 1] ?? "") && !rules.stop.test(tag);
+}
+function singleQuoteMarks(paragraph, rules) {
+  const marks = new Map;
+  for (const pair of rules.marks.pairs) {
+    if (pair.kind !== "single") {
+      continue;
+    }
+    const open = [];
+    const close = [];
+    for (let index = paragraph.indexOf(pair.open);index !== -1; index = paragraph.indexOf(pair.open, index + 1)) {
+      const before = paragraph[index - 1] ?? "";
+      const after = paragraph[index + 1] ?? "";
+      if (pair.open === pair.close) {
+        if (!LETTER.test(before) && LETTER.test(after) && !rules.elision.test(paragraph.slice(index + 1))) {
+          open.push(index);
+        } else if (!LETTER.test(after) && before !== "" && !/\s/.test(before)) {
+          close.push(index);
+        }
+      } else if (!LETTER.test(before)) {
+        open.push(index);
+      }
+    }
+    if (pair.open !== pair.close) {
+      for (let index = paragraph.indexOf(pair.close);index !== -1; index = paragraph.indexOf(pair.close, index + 1)) {
+        if (!LETTER.test(paragraph[index + 1] ?? "")) {
+          close.push(index);
+        }
+      }
+    }
+    marks.set(pair, { open, close, opens: new Set(open), paragraph });
+  }
+  return marks;
+}
+function singleClose(marks, index) {
+  if (!marks.opens.has(index)) {
+    return Infinity;
+  }
+  const nextOpen = firstAfter(marks.open, index);
+  let position = firstIndexAfter(marks.close, index);
+  if (position === -1 || marks.close[position] > nextOpen) {
+    return Infinity;
+  }
+  while (position + 1 < marks.close.length && marks.close[position + 1] < nextOpen && looksPossessive(marks.paragraph, marks.close[position])) {
+    position += 1;
+  }
+  return marks.close[position];
+}
+function looksPossessive(paragraph, index) {
+  return /[sS]/.test(paragraph[index - 1] ?? "") && /^\s+\p{Ll}/u.test(paragraph.slice(index + 1, index + 4));
+}
+function firstIndexAfter(sorted, value) {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = low + high >> 1;
+    if (sorted[middle] <= value) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low < sorted.length ? low : -1;
+}
+function firstAfter(sorted, value) {
+  const position = firstIndexAfter(sorted, value);
+  return position === -1 ? Infinity : sorted[position];
+}
+function replaceQuotes(paragraph, pack = languagePack()) {
+  let result = "";
+  let position = 0;
+  for (const match of quoteMatches(paragraph, pack)) {
+    result += `${paragraph.slice(position, match.start)} `;
+    position = match.end;
+  }
+  return result + paragraph.slice(position);
+}
+function quotedSpans(paragraph, pack = languagePack()) {
+  return quoteMatches(paragraph, pack).map((match) => match.text.trim()).filter((text) => text !== "");
+}
+function splitOpenSpeech(paragraph, pack = languagePack()) {
+  const text = replaceQuotes(paragraph, pack);
+  const rules = voiceRules(pack);
+  const cuts = rules.marks.pairs.map((pair) => {
+    const { open, close, kind } = pair;
+    if (kind === "straight") {
+      return text.indexOf(open);
+    }
+    if (kind === "explicit") {
+      return text.indexOf(open, text.lastIndexOf(close) + 1);
+    }
+    if (open !== close) {
+      const lastClose = text.lastIndexOf(close);
+      const single = rules.singleOpen.get(pair).exec(text.slice(lastClose + 1));
+      return single ? lastClose + 1 + single.index : -1;
+    }
+    return text.startsWith(open) && /^[\s\S][\p{L}\p{N}]/u.test(text) && !rules.elision.test(text.slice(1)) ? 0 : -1;
+  }).filter((cut) => cut !== -1);
+  if (cuts.length === 0) {
+    return { narration: text, open: null };
+  }
+  const cut = Math.min(...cuts);
+  const open = text.slice(cut + 1).trim();
+  return { narration: text.slice(0, cut), open: open === "" ? null : open };
+}
+function narrationOnly(paragraph, pack = languagePack()) {
+  return splitOpenSpeech(paragraph, pack).narration;
+}
+function profile(character, said, pack, rules) {
+  const text = said.map((line) => line.text).join(" ");
+  const words = splitWords(text);
+  const sentences = said.flatMap((line) => splitSentences(line.text, { pack }).filter((sentence) => splitWords(sentence).length > 0));
+  const questions = sentences.filter((sentence) => rules.question.test(sentence.trim())).length;
+  const exclamations = sentences.filter((sentence) => rules.exclamation.test(sentence.trim())).length;
+  return {
+    id: character.id,
+    lines: said.length,
+    words: words.length,
+    sentenceLength: sentences.length === 0 ? 0 : words.length / sentences.length,
+    contractions: rules.contraction === null ? null : words.length === 0 ? 0 : (text.match(rules.contraction) ?? []).length * 100 / words.length,
+    questions: sentences.length === 0 ? 0 : questions / sentences.length,
+    exclamations: sentences.length === 0 ? 0 : exclamations / sentences.length,
+    counts: wordCounts(words, rules.stopwords, pack),
+    signature: []
+  };
+}
+function wordCounts(words, stopwords, pack) {
+  const counts = new Map;
+  if (stopwords === null) {
+    return counts;
+  }
+  for (const raw of words) {
+    const word = lowerCase(raw, pack).replace(/’/g, "'");
+    if (word.length >= 4 && !stopwords.has(word) && !/^\d+$/.test(word)) {
+      counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+function signatureWords(profiles, pack) {
+  const totals = new Map;
+  let allWords = 0;
+  for (const entry of profiles) {
+    allWords += entry.words;
+    for (const [word, count] of entry.counts) {
+      totals.set(word, (totals.get(word) ?? 0) + count);
+    }
+  }
+  for (const entry of profiles) {
+    const otherWords = allWords - entry.words;
+    const scored = [];
+    for (const [word, count] of entry.counts) {
+      if (count < 2) {
+        continue;
+      }
+      const own = count / entry.words;
+      const others = otherWords === 0 ? 0 : (totals.get(word) - count) / otherWords;
+      if (own > others * 2) {
+        scored.push({ word, count, score: own - others });
+      }
+    }
+    entry.signature = scored.sort((left, right) => right.score - left.score || right.count - left.count || compareText(pack)(left.word, right.word)).slice(0, 5).map((item) => item.word);
+    delete entry.counts;
+  }
+}
+function similarVoices(left, right) {
+  const limits = VOICE_THRESHOLDS;
+  const close = (a, b, limit) => Math.abs(a - b) < limit - 0.000000001;
+  return close(left.sentenceLength, right.sentenceLength, limits.sentenceLength) && (left.contractions === null || close(left.contractions, right.contractions, limits.contractions)) && close(left.questions, right.questions, limits.questions) && close(left.exclamations, right.exclamations, limits.exclamations);
+}
+function phrasePattern(phrase, pack) {
+  const trimmed = nfc(String(phrase).trim());
+  return new RegExp(wholeWords(escape(matchingCase(trimmed, pack)).replace(/['’]/g, "['’]"), trimmed), "giu");
+}
+function listWord(word) {
+  return escape(word).replace(/'/g, "['’]").replace(/ /g, "\\s+");
+}
+function escape(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function stringList(value) {
+  return (Array.isArray(value) ? value : []).filter((item) => typeof item === "string" && item.trim() !== "");
+}
+function formatVoices(report) {
+  const skipped = report.skipped ?? [];
+  const lines = [`Voices: ${plural(report.profiles.length, "speaking character")}, ${plural(report.unattributed, "unattributed line")}`, ...skippedLines(skipped)];
+  if (report.profiles.length === 0) {
+    lines.push("", `- None: tag dialogue with a character's name and a speech verb ("...," Mara said)`);
+    return `${lines.join(`
+`)}
+`;
+  }
+  const signatures = !skipped.some((entry) => entry.check === "signature-words");
+  for (const entry of report.profiles) {
+    const contractions = entry.contractions === null ? "" : `, contractions ${entry.contractions.toFixed(1)} per 100 words`;
+    lines.push("", `${entry.id}: ${plural(entry.lines, "line")}, ${plural(entry.words, "word")}`, `  Sentence length ${entry.sentenceLength.toFixed(1)}${contractions}, questions ${Math.round(entry.questions * 100)}%, exclamations ${Math.round(entry.exclamations * 100)}%`, ...signatures ? [`  Signature words: ${entry.signature.join(", ") || "none yet"}`] : []);
+  }
+  return `${lines.join(`
+`)}
+`;
+}
+var VOICE_CHECKS, NEVER2 = "(?!)", RULES2, VOICE_THRESHOLDS, TAG_WINDOW = 40, NON_WORD, SPACED_LETTER2, UNSPACED_LETTER3, LETTER;
+var init_voices = __esm(() => {
+  init_findings();
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_names();
+  init_punctuation();
+  init_sentences();
+  init_unicode();
+  init_words();
+  VOICE_CHECKS = [
+    { check: "speech-tags", label: "Speech-tag attribution", lists: ["speechVerbs", "speechPronouns"] },
+    { check: "contractions", label: "Contraction counts", lists: ["contractionSuffixes", "contractedIs"] },
+    { check: "signature-words", label: "Signature words", lists: ["voiceStopwords"] }
+  ];
+  RULES2 = new WeakMap;
+  VOICE_THRESHOLDS = {
+    minLines: 5,
+    sentenceLength: 1.5,
+    contractions: 1.5,
+    questions: 0.1,
+    exclamations: 0.1
+  };
+  NON_WORD = /[^\p{L}\p{N}]+/u;
+  SPACED_LETTER2 = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}]`;
+  UNSPACED_LETTER3 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+  LETTER = /[\p{L}\p{N}]/u;
+});
+
+// src/prose.js
+function checkRuns(pack, check) {
+  return hasLists(pack, [...PROSE_CHECKS, ...BASELINE_CHECKS].find((definition) => definition.check === check).lists);
+}
+function adverbLabel(pack) {
+  return checkList(pack, "adverbLabel") ?? "adverbs";
+}
+function proseThresholds(options = {}) {
+  const thresholds = { ...PROSE_THRESHOLDS };
+  for (const [flag, key, whole] of [["max-filter-words", "filterPerThousand", false], ["max-adverbs", "adverbsPerThousand", false], ["max-bookisms", "maxBookisms", true]]) {
+    const raw = options[flag];
+    if (raw === undefined) {
+      continue;
+    }
+    const text = String(raw).trim();
+    if (!(whole ? /^\d+$/ : /^\d+(?:\.\d+)?$/).test(text) || !Number.isFinite(Number(text))) {
+      throw usageError(`--${flag} must be ${whole ? "a whole number" : "a number"} 0 or more, such as ${PROSE_THRESHOLDS[key]}`, flag);
+    }
+    thresholds[key] = Number(text);
+  }
+  return thresholds;
+}
+function proseRules(styleData, names, pack = languagePack()) {
+  const data = styleData ?? {};
+  const skipped = skippedChecks(pack, PROSE_CHECKS);
+  const allow = new Set(stringList2(data["allow-words"]).map((word) => normalizeWord(word, pack)));
+  const variants = [];
+  for (const entry of Array.isArray(data.preferred) ? data.preferred : []) {
+    if (entry && typeof entry.use === "string" && typeof entry.avoid === "string" && entry.use.trim() !== "" && entry.avoid.trim() !== "" && normalizeWord(entry.use.trim(), pack) !== normalizeWord(entry.avoid.trim(), pack)) {
+      variants.push({ use: entry.use.trim(), avoid: entry.avoid.trim(), source: "style sheet" });
+    }
+  }
+  const dialect = typeof data.dialect === "string" ? data.dialect : "unspecified";
+  const dialectPairs = checkList(pack, "dialectPairs");
+  if ((dialect === "british" || dialect === "american") && dialectPairs === null) {
+    skipped.push(skippedCheck(pack, DIALECT_CHECK));
+  } else if (dialect === "british" || dialect === "american") {
+    const claimed = new Set(variants.flatMap((variant) => [normalizeWord(variant.use, pack), normalizeWord(variant.avoid, pack)]).concat([...allow]));
+    for (const [british, american] of dialectPairs) {
+      const [use, avoid] = dialect === "british" ? [british, american] : [american, british];
+      if (!claimed.has(use) && !claimed.has(avoid)) {
+        variants.push({ use, avoid, source: `${dialect} dialect` });
+      }
+    }
+  }
+  const nameTokens = new Set;
+  for (const name of names) {
+    for (const token of splitWords(String(name))) {
+      nameTokens.add(nameKey(token, pack));
+    }
+  }
+  const allowed = (name) => {
+    const list = checkList(pack, name);
+    return list === null ? null : new Set(list.filter((word) => !allow.has(word)));
+  };
+  const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
+  return {
+    pack,
+    skipped,
+    allow,
+    variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern2(variant.avoid, pack) })),
+    watch: stringList2(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern2(word, pack) })),
+    filterWords: allowed("filterWords"),
+    bookisms: tags ? allowed("saidBookisms") : null,
+    plainTags: tags ? checkSet(pack, "plainTags") : null,
+    beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
+    inversionLinks: checkList(pack, "inversionLinks") ?? [],
+    adverbSuffixes: checkList(pack, "adverbExceptions") === null ? null : checkList(pack, "adverbSuffixes"),
+    adverbExceptions: checkSet(pack, "adverbExceptions"),
+    adverbBlockers: checkSet(pack, "adverbBlockers"),
+    echoStopwords: checkSet(pack, "echoStopwords"),
+    phraseStopwords: checkSet(pack, "phraseStopwords"),
+    nameTokens
+  };
+}
+function analyzeChapter(prose, rules) {
+  const paragraphs = proseParagraphs2(prose);
+  const text = paragraphs.join(`
+
+`);
+  const words = splitWords(text);
+  const narrationText = paragraphs.map((paragraph) => narrationOnly(paragraph, rules.pack)).join(`
+
+`);
+  const narration = narrationText === text ? words : splitWords(narrationText);
+  const phraseSentences = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack }).map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack))));
+  const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
+  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack);
+  const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
+  const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
+  const find = rules.watch.length + rules.variants.length === 0 ? null : wordMatcher(text, matchingText(text, rules.pack));
+  return {
+    words: words.length,
+    narrationWords: narration.length,
+    paragraphs: paragraphs.length,
+    sentences: sentenceStats(sentences),
+    filterWords,
+    adverbs,
+    plainTags: tags.plain,
+    bookisms: tags.bookisms,
+    echoes: echoes(words, rules),
+    watch: rules.watch.map(({ word, pattern }) => ({ word, count: find(pattern).length })).filter((entry) => entry.count > 0),
+    variants: rules.variants.map(({ use, avoid, source, pattern }) => ({ use, avoid, source, count: countVariant(text, find(pattern), rules) })).filter((entry) => entry.count > 0),
+    phraseSentences
+  };
+}
+function chapterFindings(label, analysis, thresholds = PROSE_THRESHOLDS, { baseline = false, pack = languagePack() } = {}) {
+  const findings = [];
+  for (const variant of analysis.variants) {
+    findings.push(warn("prose-avoided-spelling", `${label} uses "${variant.avoid}" ${times(variant.count)}; ${variant.source} prefers "${variant.use}"`, label));
+  }
+  const rated = analysis.narrationWords >= thresholds.minRateWords;
+  const filterRate = perThousand(total(analysis.filterWords), analysis.narrationWords);
+  if (!baseline && rated && filterRate > thresholds.filterPerThousand) {
+    findings.push(warn("prose-filter-words", `${label} has ${formatAgainst(filterRate, thresholds.filterPerThousand, "over")} filter words per 1,000 narration words (over ${thresholds.filterPerThousand}): ${formatCounts(analysis.filterWords, 5)}`, label));
+  }
+  const adverbRate = perThousand(total(analysis.adverbs), analysis.narrationWords);
+  if (!baseline && rated && adverbRate > thresholds.adverbsPerThousand) {
+    findings.push(warn("prose-adverbs", `${label} has ${formatAgainst(adverbRate, thresholds.adverbsPerThousand, "over")} ${adverbLabel(pack)} per 1,000 narration words (over ${thresholds.adverbsPerThousand}): ${formatCounts(analysis.adverbs, 5)}`, label));
+  }
+  const bookisms = total(analysis.bookisms);
+  if (bookisms > thresholds.maxBookisms) {
+    findings.push(warn("prose-bookisms", `${label} has ${bookisms} said-bookism dialogue tags: ${formatCounts(analysis.bookisms, 5)}`, label));
+  }
+  const stats = analysis.sentences;
+  if (stats.count >= thresholds.uniformMinSentences && stats.spread < thresholds.uniformSpread) {
+    findings.push(warn("prose-uniform-sentences", `${label} sentence lengths are uniform (spread ${formatAgainst(stats.spread, thresholds.uniformSpread, "under")} words over ${stats.count} sentences); vary the rhythm`, label));
+  }
+  return findings;
+}
+function baselineProfile(samples, pack = languagePack()) {
+  const analyses = samples.map((sample) => sample.analysis);
+  const sum = (pick) => analyses.reduce((total, analysis) => total + pick(analysis), 0);
+  const words = sum((analysis) => analysis.words);
+  const narrationWords = sum((analysis) => analysis.narrationWords);
+  const lengths = samples.flatMap((sample) => sample.sentenceLengths);
+  const counts = new Map;
+  for (const sample of samples) {
+    for (const word of sample.contentWords) {
+      increment(counts, word);
+    }
+  }
+  return {
+    samples: samples.map((sample) => sample.file),
+    words,
+    narrationWords,
+    sentences: sentenceStats(lengths),
+    paragraphMean: sum((analysis) => analysis.paragraphs) === 0 ? 0 : words / sum((analysis) => analysis.paragraphs),
+    dialogueShare: words === 0 ? 0 : (words - narrationWords) * 100 / words,
+    filterPerThousand: checkRuns(pack, "filter-words") ? perThousand(sum((analysis) => total(analysis.filterWords)), narrationWords) : null,
+    adverbsPerThousand: checkRuns(pack, "adverbs") ? perThousand(sum((analysis) => total(analysis.adverbs)), narrationWords) : null,
+    signatureWords: checkRuns(pack, "signature-words") ? sortCounts(counts, pack).filter((entry) => entry.count >= BASELINE_TOLERANCES.signatureMinCount).slice(0, BASELINE_TOLERANCES.signatureWords).map((entry) => entry.word) : null,
+    usable: narrationWords >= BASELINE_TOLERANCES.minSampleWords
+  };
+}
+function contentWords(prose, rules) {
+  if (rules.echoStopwords === null || rules.phraseStopwords === null) {
+    return [];
+  }
+  return splitWords(proseParagraphs2(prose).join(`
+
+`)).map((word) => normalizeWord(word, rules.pack)).filter((word) => word.length >= 4 && !rules.echoStopwords.has(word) && !rules.phraseStopwords.has(word) && !isName2(word, rules) && !/^\p{N}+$/u.test(word));
+}
+function sentenceLengths(prose, pack = languagePack()) {
+  return proseParagraphs2(prose).flatMap((paragraph) => splitSentences(paragraph, { pack })).map((sentence) => splitWords(sentence).length).filter((count) => count > 0);
+}
+function baselineFigures(analysis, profile, chapterWords) {
+  const used = new Set(chapterWords);
+  return {
+    sentenceMean: analysis.sentences.mean,
+    paragraphMean: analysis.paragraphs === 0 ? 0 : analysis.words / analysis.paragraphs,
+    dialogueShare: analysis.words === 0 ? 0 : (analysis.words - analysis.narrationWords) * 100 / analysis.words,
+    filterPerThousand: profile.filterPerThousand === null ? null : perThousand(total(analysis.filterWords), analysis.narrationWords),
+    adverbsPerThousand: profile.adverbsPerThousand === null ? null : perThousand(total(analysis.adverbs), analysis.narrationWords),
+    signatureWordsUsed: profile.signatureWords === null ? null : profile.signatureWords.filter((word) => used.has(word)).length
+  };
+}
+function baselineFindings(label, analysis, figures, profile, tolerances = BASELINE_TOLERANCES, pack = languagePack()) {
+  const findings = [];
+  if (!profile.usable || analysis.words < PROSE_THRESHOLDS.minRateWords) {
+    return findings;
+  }
+  const rated = analysis.narrationWords >= PROSE_THRESHOLDS.minRateWords;
+  const relative = (value, base, share) => base > 0 && Math.abs(value - base) > base * share;
+  const direction = (value, base, more, fewer) => value > base ? more : fewer;
+  if (analysis.sentences.count >= tolerances.minSentences && relative(figures.sentenceMean, profile.sentences.mean, tolerances.sentenceLength)) {
+    findings.push(warn("prose-baseline-sentences", `${label} sentences average ${formatRate(figures.sentenceMean)} words, ${direction(figures.sentenceMean, profile.sentences.mean, "longer", "shorter")} than your samples' ${formatRate(profile.sentences.mean)} (tolerance ${tolerances.sentenceLength * 100}%)`, label));
+  }
+  if (relative(figures.paragraphMean, profile.paragraphMean, tolerances.paragraphLength)) {
+    findings.push(warn("prose-baseline-paragraphs", `${label} paragraphs average ${formatRate(figures.paragraphMean)} words, ${direction(figures.paragraphMean, profile.paragraphMean, "longer", "shorter")} than your samples' ${formatRate(profile.paragraphMean)} (tolerance ${tolerances.paragraphLength * 100}%)`, label));
+  }
+  if (Math.abs(figures.dialogueShare - profile.dialogueShare) > tolerances.dialogueShare) {
+    findings.push(warn("prose-baseline-dialogue", `${label} is ${formatRate(figures.dialogueShare)}% dialogue, ${direction(figures.dialogueShare, profile.dialogueShare, "more", "less")} than your samples' ${formatRate(profile.dialogueShare)}% (tolerance ${tolerances.dialogueShare} points)`, label));
+  }
+  const rateDrift = (name, field) => {
+    if (profile[field] === null) {
+      return null;
+    }
+    const allowed = Math.max(tolerances.rateFloor, profile[field] * tolerances.rateShare);
+    return Math.abs(figures[field] - profile[field]) > allowed ? `${label} has ${formatRate(figures[field])} ${name} per 1,000 narration words, ${direction(figures[field], profile[field], "more", "fewer")} than your samples' ${formatRate(profile[field])} (tolerance ${formatRate(allowed)})` : null;
+  };
+  const filterDrift = rated ? rateDrift("filter words", "filterPerThousand") : null;
+  if (filterDrift !== null) {
+    findings.push(warn("prose-baseline-filter-words", filterDrift, label));
+  }
+  const adverbDrift = rated ? rateDrift(adverbLabel(pack), "adverbsPerThousand") : null;
+  if (adverbDrift !== null) {
+    findings.push(warn("prose-baseline-adverbs", adverbDrift, label));
+  }
+  return findings;
+}
+function repeatedPhrases(analyses, thresholds = PROSE_THRESHOLDS, pack = languagePack()) {
+  const stopwords = checkSet(pack, "phraseStopwords");
+  if (stopwords === null) {
+    return [];
+  }
+  const counts = new Map;
+  const size = thresholds.phraseLength;
+  for (const analysis of analyses) {
+    for (const sentence of analysis.phraseSentences) {
+      for (let index = 0;index + size <= sentence.length; index += 1) {
+        const gram = sentence.slice(index, index + size);
+        if (gram.every((word) => stopwords.has(word))) {
+          continue;
+        }
+        const key = gram.join(" ");
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  const repeated = new Map([...counts].filter(([, count]) => count >= thresholds.phraseMinCount));
+  return sortCounts(repeated, pack).slice(0, thresholds.phraseLimit).map((entry) => ({ phrase: entry.word, count: entry.count }));
+}
+function similarNames(characters, pack = languagePack()) {
+  const firsts = characters.map((character) => ({ id: character.id, name: String(character.name), first: lowerCase(givenName(character.name, pack), pack) })).filter((entry) => entry.first.length >= 3).sort((left, right) => left.id.localeCompare(right.id, "en"));
+  const pairs = [];
+  for (let left = 0;left < firsts.length; left += 1) {
+    for (let right = left + 1;right < firsts.length; right += 1) {
+      const a = firsts[left].first;
+      const b = firsts[right].first;
+      const limit = Math.min(a.length, b.length) >= 5 ? 2 : 1;
+      if (a === b || a.slice(0, 3) === b.slice(0, 3) || editDistance(a, b) <= limit) {
+        pairs.push([firsts[left], firsts[right]]);
+      }
+    }
+  }
+  return pairs;
+}
+function formatProseReport(report) {
+  const chapterCount = `${report.chapters.length} ${report.chapters.length === 1 ? "chapter" : "chapters"}`;
+  const lines = [`Prose report: ${report.passage ? "passage from stdin" : chapterCount}, ${report.words} words`];
+  if (!report.styleSheet) {
+    lines.push("No style-sheet.md: spelling and watch-word checks are off");
+  }
+  const skipped = report.skipped ?? [];
+  lines.push(...skippedLines(skipped));
+  const runs = (check) => !skipped.some((entry) => entry.check === check);
+  const adverbs = adverbLabel(languagePack(report.language));
+  const profile = report.baseline;
+  if (profile) {
+    const stats = profile.sentences;
+    const rates = [];
+    if (profile.filterPerThousand !== null) {
+      rates.push(`${formatRate(profile.filterPerThousand)} filter words`);
+    }
+    if (profile.adverbsPerThousand !== null) {
+      rates.push(`${formatRate(profile.adverbsPerThousand)} ${adverbs}`);
+    }
+    const rateText = rates.length === 0 ? "" : `, ${rates.join(" and ")} per 1k narration words`;
+    lines.push(`Baseline from ${profile.samples.length} ${profile.samples.length === 1 ? "sample" : "samples"} (${profile.words} words): sentences ${formatRate(stats.mean)} words (spread ${formatRate(stats.spread)}), paragraphs ${formatRate(profile.paragraphMean)} words, ${formatRate(profile.dialogueShare)}% dialogue${rateText}`);
+    if (!profile.usable) {
+      lines.push(`  Too few sample words to compare with (${profile.narrationWords} of ${BASELINE_TOLERANCES.minSampleWords} narration words): the fixed limits apply`);
+    } else if (profile.signatureWords !== null) {
+      lines.push(`  Signature words: ${profile.signatureWords.join(", ") || "none"}`);
+    }
+  }
+  for (const chapter of report.chapters) {
+    const analysis = chapter.analysis;
+    const stats = analysis.sentences;
+    lines.push("", `${chapter.file}: ${chapter.title} (${analysis.words} words)`);
+    lines.push(`  Sentences: ${stats.count}, average ${formatRate(stats.mean)} words, longest ${stats.longest}, spread ${formatRate(stats.spread)}`);
+    if (runs("filter-words")) {
+      lines.push(`  Filter words: ${formatRate(perThousand(total(analysis.filterWords), analysis.narrationWords))} per 1k narration words${countSuffix(analysis.filterWords)}`);
+    }
+    if (runs("adverbs")) {
+      lines.push(`  ${adverbs[0].toUpperCase()}${adverbs.slice(1)}: ${formatRate(perThousand(total(analysis.adverbs), analysis.narrationWords))} per 1k narration words${countSuffix(analysis.adverbs)}`);
+    }
+    if (runs("dialogue-tags")) {
+      lines.push(`  Dialogue tags: ${formatCounts(analysis.plainTags, 4) || "none plain"}; said-bookisms: ${formatCounts(analysis.bookisms, 5) || "none"}`);
+    }
+    if (chapter.sample) {
+      lines.push("  A sample: part of the baseline, so not compared with it");
+    } else if (chapter.baseline && profile.usable) {
+      const figures = chapter.baseline;
+      const signature = figures.signatureWordsUsed === null ? "" : `, signature words ${figures.signatureWordsUsed} of ${profile.signatureWords.length}`;
+      lines.push(`  Against the baseline: paragraphs ${formatRate(figures.paragraphMean)} words, ${formatRate(figures.dialogueShare)}% dialogue${signature}`);
+    }
+    if (runs("echoes")) {
+      lines.push(`  Echoes within ${PROSE_THRESHOLDS.echoWindow} words: ${formatCounts(analysis.echoes, 5) || "none"}`);
+    }
+    if (analysis.watch.length > 0) {
+      lines.push(`  Watch words: ${analysis.watch.map((entry) => `${entry.word} ${entry.count}`).join(", ")}`);
+    }
+    if (analysis.variants.length > 0) {
+      lines.push(`  Spelling: ${analysis.variants.map((entry) => `${entry.avoid} ${entry.count} (use ${entry.use})`).join(", ")}`);
+    }
+  }
+  const whole = [];
+  if (runs("repeated-phrases")) {
+    whole.push(`  Repeated ${PROSE_THRESHOLDS.phraseLength}-word phrases: ${report.phrases.map((entry) => `"${entry.phrase}" ${entry.count}`).join(", ") || "none"}`);
+  }
+  if (!report.passage) {
+    whole.push(`  Similar character names: ${report.similarNames.map(([a, b]) => `${a.name} / ${b.name}`).join(", ") || "none"}`);
+  }
+  if (whole.length > 0) {
+    lines.push("", report.passage ? "Passage:" : "Manuscript:", ...whole);
+  }
+  return `${lines.join(`
+`)}
+`;
+}
+function proseParagraphs2(prose) {
+  return withoutFenceMarkers(scanComments(String(prose), " ").text).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.split(/\r?\n/).filter((line) => !/^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line)).join(" ")).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !/^([*_-])( ?\1){2,}$/.test(paragraph));
+}
+function dialogueTags(paragraphs, rules) {
+  const plain = new Map;
+  const bookisms = new Map;
+  for (const paragraph of paragraphs) {
+    for (const match of quoteMatches(paragraph, rules.pack)) {
+      const after = splitWords(paragraph.slice(match.end, match.end + 200).split(/[.!?;:“"]/)[0]).slice(0, 3);
+      const tag = tagKind(match.text, after[0] ?? "", rules);
+      if (tag === "none") {
+        continue;
+      }
+      for (const raw of after) {
+        const word = tagWord(normalizeWord(raw, rules.pack), rules);
+        if (rules.plainTags.has(word)) {
+          increment(plain, word);
+          break;
+        }
+        if (tag === "any" && rules.bookisms.has(word)) {
+          increment(bookisms, word);
+          break;
+        }
+      }
+    }
+  }
+  return { plain: sortCounts(plain, rules.pack), bookisms: sortCounts(bookisms, rules.pack) };
+}
+function tagWord(word, rules) {
+  for (const link of rules.inversionLinks) {
+    const index = word.indexOf(link);
+    if (index > 0 && rules.beatPronouns.has(word.slice(index + link.length))) {
+      return word.slice(0, index);
+    }
+  }
+  return word;
+}
+function tagKind(quoted, nextWord, rules) {
+  const end = quoted.trim().replace(/(?<!["'”’)\]*_])["'”’)\]*_]+$/, "").slice(-1);
+  if (end === ".") {
+    return "none";
+  }
+  if (/[?!…—–-]/.test(end) && /^\p{Lu}/u.test(nextWord)) {
+    return rules.beatPronouns.has(lowerCase(nextWord, rules.pack)) ? "none" : "plain";
+  }
+  return "any";
+}
+function countAdverbs(words, rules) {
+  if (rules.adverbBlockers === null) {
+    return countMatching(words, (word) => isAdverb(word, rules), rules.pack);
+  }
+  const counts = new Map;
+  let previous = "";
+  for (const raw of words) {
+    const word = normalizeWord(raw, rules.pack);
+    const elision = /^\p{L}{1,2}'(?=\p{L})/u.exec(word)?.[0] ?? "";
+    const bare = word.slice(elision.length);
+    if (!rules.adverbBlockers.has(previous) && !rules.adverbBlockers.has(elision) && isAdverb(bare, rules)) {
+      increment(counts, bare);
+    }
+    previous = word;
+  }
+  return sortCounts(counts, rules.pack);
+}
+function isAdverb(word, rules) {
+  return word.length > 4 && rules.adverbSuffixes.some((suffix) => word.endsWith(suffix)) && !rules.adverbExceptions.has(word) && !rules.allow.has(word) && !isName2(word, rules);
+}
+function isName2(word, rules) {
+  return rules.nameTokens.has(word) || rules.nameTokens.has(nameKey(word, rules.pack));
+}
+function normalizeWord(word, pack) {
+  if (!/[A-Z]|[^\x00-\x7f]/.test(word))
+    return word;
+  return lowerCase(nfc(word), pack).replace(/’/g, "'");
+}
+function nameKey(word, pack) {
+  return normalizeWord(word, pack).replace(/'s$/, "");
+}
+function countVariant(text, spans, rules) {
+  let count = 0;
+  for (const [start, end] of spans) {
+    const first = splitWords(text.slice(start, end))[0] ?? "";
+    if (/^\p{Lu}/u.test(first) && isName2(first, rules)) {
+      continue;
+    }
+    count += 1;
+  }
+  return count;
+}
+function echoes(words, rules) {
+  if (rules.echoStopwords === null) {
+    return [];
+  }
+  const lastSeen = new Map;
+  const counts = new Map;
+  words.forEach((raw, index) => {
+    const word = normalizeWord(raw, rules.pack);
+    if (word.length < PROSE_THRESHOLDS.echoMinLength || rules.echoStopwords.has(word) || isName2(word, rules) || rules.allow.has(word) || /^\p{N}+$/u.test(word)) {
+      return;
+    }
+    if (lastSeen.has(word) && index - lastSeen.get(word) <= PROSE_THRESHOLDS.echoWindow) {
+      increment(counts, word);
+    }
+    lastSeen.set(word, index);
+  });
+  return sortCounts(counts, rules.pack);
+}
+function sentenceStats(lengths) {
+  if (lengths.length === 0) {
+    return { count: 0, mean: 0, longest: 0, spread: 0 };
+  }
+  const mean = lengths.reduce((sum, value) => sum + value, 0) / lengths.length;
+  const variance = lengths.reduce((sum, value) => sum + (value - mean) ** 2, 0) / lengths.length;
+  const longest = lengths.reduce((most, value) => Math.max(most, value));
+  return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
+}
+function countMatching(words, predicate, pack) {
+  const counts = new Map;
+  for (const raw of words) {
+    const word = normalizeWord(raw, pack);
+    if (predicate(word)) {
+      increment(counts, word);
+    }
+  }
+  return sortCounts(counts, pack);
+}
+function phrasePattern2(phrase, pack) {
+  const trimmed = nfc(phrase.trim());
+  const body = matchingCase(trimmed, pack).split(/\s+/).map((word) => escapeRegExp(word).replace(/['’]/g, "['’]")).join("\\s+");
+  return new RegExp(wholeWords(body, trimmed), "giu");
+}
+function formatAgainst(value, threshold, side) {
+  for (let places = 1;places < 6; places += 1) {
+    const shown = Number(value.toFixed(places));
+    if (side === "over" ? shown > threshold : shown < threshold) {
+      return value.toFixed(places);
+    }
+  }
+  return String(value);
+}
+function increment(counts, key) {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+function sortCounts(counts, pack) {
+  return [...counts.entries()].map(([word, count]) => ({ word, count })).sort((left, right) => right.count - left.count || compareText(pack)(left.word, right.word));
+}
+function stringList2(value) {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string" && item.trim() !== "").map((item) => item.trim()) : [];
+}
+function total(counts) {
+  return counts.reduce((sum, entry) => sum + entry.count, 0);
+}
+function perThousand(count, words) {
+  return words === 0 ? 0 : count * 1000 / words;
+}
+function formatRate(value) {
+  return value.toFixed(1);
+}
+function formatCounts(counts, limit) {
+  return counts.slice(0, limit).map((entry) => `${entry.word} ${entry.count}`).join(", ");
+}
+function countSuffix(counts) {
+  return counts.length === 0 ? "" : ` (${formatCounts(counts, 5)})`;
+}
+function times(count) {
+  return count === 1 ? "once" : `${count} times`;
+}
+var PROSE_CHECKS, BASELINE_CHECKS, DIALECT_CHECK, PROSE_THRESHOLDS, BASELINE_TOLERANCES;
+var init_prose = __esm(() => {
+  init_exit_codes();
+  init_findings();
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_names();
+  init_sentences();
+  init_unicode();
+  init_voices();
+  init_words();
+  PROSE_CHECKS = [
+    { check: "filter-words", label: "Filter words", lists: ["filterWords"] },
+    { check: "adverbs", label: "Adverbs", lists: ["adverbSuffixes", "adverbExceptions"] },
+    { check: "dialogue-tags", label: "Dialogue tags", lists: ["plainTags", "saidBookisms", "beatPronouns"] },
+    { check: "echoes", label: "Echoes", lists: ["echoStopwords"] },
+    { check: "repeated-phrases", label: "Repeated phrases", lists: ["phraseStopwords"] }
+  ];
+  BASELINE_CHECKS = [
+    { check: "signature-words", label: "Baseline signature words", lists: ["echoStopwords", "phraseStopwords"] }
+  ];
+  DIALECT_CHECK = { check: "dialect-spellings", label: "British and American spellings", lists: ["dialectPairs"] };
+  PROSE_THRESHOLDS = {
+    filterPerThousand: 10,
+    adverbsPerThousand: 12,
+    minRateWords: 300,
+    maxBookisms: 2,
+    echoWindow: 30,
+    echoMinLength: 5,
+    uniformMinSentences: 20,
+    uniformSpread: 5,
+    phraseLength: 4,
+    phraseMinCount: 3,
+    phraseLimit: 10
+  };
+  BASELINE_TOLERANCES = {
+    minSampleWords: 2000,
+    minSentences: 10,
+    sentenceLength: 0.3,
+    paragraphLength: 0.5,
+    dialogueShare: 20,
+    rateFloor: 3,
+    rateShare: 0.5,
+    signatureWords: 20,
+    signatureMinCount: 3
+  };
 });
 
 // src/similarity.js
@@ -26991,7 +26992,6 @@ function formatPasses(passes, command = "story passes") {
 var PROSE_CONTINUITY = "prose-continuity", PASS_STATUSES, DEFAULT_PASSES, PATH_FLAG_CHECKS, DEFAULTS;
 var init_passes = __esm(() => {
   init_findings();
-  init_prose();
   init_exit_codes();
   PASS_STATUSES = new Set(["pending", "in-progress", "done"]);
   DEFAULT_PASSES = [
@@ -30087,8 +30087,8 @@ function buildTranslation(root, scan, options = {}) {
   const chapters = paired.map((own) => {
     const original = sourceChapters.get(own.id);
     const markdown = readMarkdown(own.file, project.root);
-    const ownParagraphs = proseParagraphs2(chapterProse(markdown.body));
-    const sourceParagraphs = proseParagraphs2(chapterProse(readMarkdown(original.file, source.root).body));
+    const ownParagraphs = proseParagraphs(chapterProse(markdown.body));
+    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body));
     const recorded = recordedHash(markdown.data);
     return {
       own,
@@ -32680,7 +32680,15 @@ function rewrittenFiles(root, kind, ids) {
     }
     return body;
   });
-  return [...plan.keys()];
+  const files = [...plan.keys()];
+  const story = path35.join(root, "story.md");
+  if (kind === "chapter" && !plan.has(story)) {
+    const data = parseFrontmatter(readTextFile(story), story).data;
+    if (contexts.some(({ id, isReferenceKey }) => [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
+      files.push(story);
+    }
+  }
+  return files;
 }
 function assertRestructurable(project, { chapters, scenes, changed, created, chapterTargets }) {
   const root = project.root;
@@ -32730,6 +32738,7 @@ var init_mutate_restructure = __esm(() => {
   init_scan();
   init_mutate_writes();
   init_mutate_references();
+  init_list();
   init_mutate_move();
 });
 
@@ -36422,7 +36431,7 @@ function manuscriptParts(project, action = "build", { includePending = false, wa
     title: entry.title,
     heading: entry.heading,
     copyright: isCopyrightMatter(entry),
-    body: trimBlankLines(chapterProse(readMarkdown(entry.file, project.root).body).replace(/\r\n?/g, `
+    body: trimBlankLines(entry.prose.replace(/\r\n?/g, `
 `))
   }));
   const front = matter("front");
@@ -36997,7 +37006,7 @@ function comparableChapter(id, markdown) {
     id,
     title: String(markdown.data.title ?? titleCaseSlug(id)),
     words: wordCount(prose),
-    paragraphs: proseParagraphs2(prose)
+    paragraphs: proseParagraphs(prose)
   };
 }
 function gitAtRef(root, ref, flag = "compare --ref") {
@@ -37377,7 +37386,7 @@ function proseReviewHash(document) {
 `))]);
 }
 function revisionHash(document) {
-  return sourceHash(String(document.data.title ?? ""), proseParagraphs2(chapterProse(document.body)));
+  return sourceHash(String(document.data.title ?? ""), proseParagraphs(chapterProse(document.body)));
 }
 function namesReport(root, candidates) {
   const list = asArray(candidates).map((name) => String(name).trim()).filter(Boolean);
@@ -37413,8 +37422,8 @@ function voicesReport(root, options = {}) {
   const project = scanProject(root);
   const chapters = options.passage === undefined ? project.chapters.map((chapter) => ({
     id: chapter.id,
-    paragraphs: proseParagraphs2(chapterProse(readMarkdown(chapter.file, project.root).body, " "))
-  })) : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs2(passageProse(options.passage)) }];
+    paragraphs: proseParagraphs(chapterProse(readMarkdown(chapter.file, project.root).body, " "))
+  })) : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(passageProse(options.passage)) }];
   const errors = options.passage === undefined ? [...project.fileErrors] : passageErrors(project);
   return { ok: errors.length === 0, errors, ...buildVoices(project, chapters) };
 }

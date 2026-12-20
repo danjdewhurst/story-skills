@@ -1182,7 +1182,7 @@ export function manuscriptParts(project, action = "build", { includePending = fa
       title: entry.title,
       heading: entry.heading,
       copyright: isCopyrightMatter(entry),
-      body: trimBlankLines(chapterProse(readMarkdown(entry.file, project.root).body).replace(/\r\n?/g, "\n"))
+      body: trimBlankLines(entry.prose.replace(/\r\n?/g, "\n"))
     }));
 
   const front = matter("front");

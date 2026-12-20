@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
-import { buildBook, compareProject, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
+import { scanProject, buildBook, compareProject, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
 import { makeTempDir, memoryIo, readArchiveText, writeMarkdown, messages } from "./helpers.js";
 
 function project(status = "drafting", { cwd = makeTempDir(), dir } = {}) {
@@ -114,6 +114,18 @@ function expectLeftOut(text, label) {
 }
 
 describe("pending permissions in export and build (#558)", () => {
+  test("a concurrent edit cannot mix pending text with an earlier permission", () => {
+    const root = quotedBook("granted");
+    const result = buildBook(root, { format: "markdown" }, (dir) => {
+      const scanned = scanProject(dir);
+      writeMarkdown(path.join(dir, "matter", "epigraph.md"), "title: Epigraph\nplacement: front\npermission: pending", "\nNew pending prose.\n");
+      return scanned;
+    });
+    const text = builtText(result.outFile);
+    expect(text).toContain(QUOTE);
+    expect(text).not.toContain("New pending prose.");
+  });
+
   test("export and every build that prints matter leave both pending pages out, with a warning each", () => {
     const root = quotedBook("pending");
     const exported = exportManuscript(root);

@@ -245,9 +245,12 @@ function run(argv, cwd, home) {
 // These tests are serial. Restore process state before yielding to Bun:
 // some diagnostics use process.cwd() and Git inherits process.env.
 function replayStory(args, cwd, home) {
+  // The language server owns process exit and must have a real child.
+  if (args.includes("lsp")) return run([storyBin, ...args], cwd, home);
   const previous = process.cwd();
   const env = process.env;
   const io = memoryIo(cwd);
+  io.readStdin = () => Buffer.alloc(0);
   io.stdin.end();
   io.stderr = io.stdout;
   try {
@@ -542,7 +545,7 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
 
   test.serial("the source, bytecode and in-process CLI agree on success and failure", () => {
     const { home, cwd } = scratchHome("the-last-ember");
-    for (const args of [["validate", "."], ["validate", "chapters"]]) {
+    for (const args of [["validate", "."], ["validate", "chapters"], ["prose", "-"], ["lsp", "--stdio"]]) {
       const source = run([storyBin, ...args], cwd, home);
       expect(run([replayBin(), ...args], cwd, home)).toEqual(source);
       expect(replayStory(args, cwd, home)).toEqual(source);

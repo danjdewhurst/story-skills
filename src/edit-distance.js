@@ -1,3 +1,4 @@
+// Use UTF-16 code units to match the string lengths and thresholds in callers.
 export function editDistance(a, b) {
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
   for (let i = 1; i <= a.length; i += 1) {
