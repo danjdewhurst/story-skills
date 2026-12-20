@@ -498,6 +498,8 @@ warning: scenes/chapter-03-scene-01.md timestamp runs backward [clock-backward]
 | warning | `<scene> has malformed date "<value>"`, `has malformed time "<value>"`, `has negative travel-hours <n>` | Use `YYYY-MM-DD`, `HH:MM` or a named part of day, and a number of hours that is zero or more. A scene with a malformed date is left out of the clock checks. |
 | warning | `Chapter <n> has malformed date "<value>"` or `malformed time "<value>"` | As above. |
 
+For `travel-too-fast`, the text and JSON reports point to both `time` fields. The first is in the arrival scene. The second is in the scene or chapter the clock used as its reference. For example, after a flashback the reference can be several scenes back.
+
 A dual-timeline book can give each chapter a `strand`, such as `1990` or `2020`. Each strand keeps its own reference point, so switching from a 2020 chapter to a 1990 one is not a backward timestamp, while a 1990 chapter dated before an earlier 1990 chapter still is. Chapters without `strand`, and their scenes, share one strand. The route check reads `strand` the same way: a character's sightings are compared only within one strand, so the same person at the mill in the 1990 strand and the keep in the 2020 strand on one calendar is not a journey. A crossing from one strand to another is not inferred. The scene records have no field for it, so a real crossing stays on one strand, where the route check can see it, or an intentional finding is an [exemption](#exemptions).
 
 Scenes with `flashback-to` are still checked. That field is a free-form note (for example `flashback-to: the night of the fire`) that `story timeline` displays; it does not suppress the backward-timestamp warning.

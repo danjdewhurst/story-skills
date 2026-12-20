@@ -565,7 +565,12 @@ describe("timeline and the clock", () => {
     const root = baseProject(1);
     writeBaseScene(root, 1, 1, "date: 2024-01-01\ntime: \"10:00\"");
     writeBaseScene(root, 1, 2, "date: 2024-01-01\ntime: \"10:20\"\ntravel-hours: 1");
-    expect(messages(continuity(root).errors)).toEqual(["scenes/chapter-01-scene-02.md allows only 0.3h for travel of 1h"]);
+    const { errors } = continuity(root);
+    expect(messages(errors)).toEqual(["scenes/chapter-01-scene-02.md allows only 0.3h for travel of 1h"]);
+    expect(errors[0].locations).toEqual([
+      { file: "scenes/chapter-01-scene-02.md", field: "time", line: 7 },
+      { file: "scenes/chapter-01-scene-01.md", field: "time", line: 7 }
+    ]);
   });
 
   test("an untimed scene does not become the reference point (#154)", () => {

@@ -636,7 +636,7 @@ function parseYamlBlocks(source, record) {
     if (Object.prototype.hasOwnProperty.call(data, key)) {
       fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
     }
-    if (key === "characters" || key === "pov" || key === "died-in") {
+    if (key === "characters" || key === "pov" || key === "died-in" || key === "time") {
       positions[key] = { line: index + 2, items: [] };
     }
     const parsed = inlineValue(after, index);

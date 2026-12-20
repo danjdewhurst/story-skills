@@ -64,12 +64,12 @@
         "chapter": { "type": ["string", "null"], "description": "The id of the chapter the finding shows up in, for the story continuity findings that carry one (docs/continuity.md lists them); null otherwise. An exemption's chapter key matches it." },
         "locations": {
           "type": "array", "minItems": 2, "maxItems": 2,
-          "description": "The appearance and death record in order, with one-based file lines.",
+          "description": "The appearance and death record, or the arrival and reference times, in that order, with one-based file lines.",
           "items": {
             "type": "object", "required": ["file", "field", "line"],
             "properties": {
               "file": { "type": "string", "minLength": 1 },
-              "field": { "enum": ["characters", "pov", "died-in"] },
+              "field": { "enum": ["characters", "pov", "died-in", "time"] },
               "line": { "type": "integer", "minimum": 1 }
             }
           }

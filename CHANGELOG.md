@@ -8,6 +8,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Changed
+
+- Travel time errors now point to both the arrival time and the earlier time used to calculate the gap in text and JSON reports.
+
 ## [0.29.0] - 2026-12-19
 
 ### Changed
