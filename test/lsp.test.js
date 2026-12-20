@@ -438,6 +438,41 @@ describe("project discovery", () => {
 });
 
 describe("language server diagnostics", () => {
+  const related = { textDocument: { publishDiagnostics: { relatedInformation: true } } };
+
+  test("links a posthumous appearance to the death field as edited", () => {
+    const root = storyProject();
+    const client = startServer({ capabilities: related });
+    const file = "characters/edran-vale.md";
+    const text = fs.readFileSync(path.join(root, file), "utf8").replace("died-in:", "\ndied-in:");
+    client.open(root, file, text);
+    const death = client.diagnostics(root, "chapters/chapter-04.md").find((item) => item.code === "posthumous-appearance");
+    expect(death.relatedInformation).toEqual([{
+      location: { uri: uri(root, file), range: range(at(text, "died-in:").line, 0) },
+      message: "Character death recorded here."
+    }]);
+    expect(client.diagnostics(root, "chapters/chapter-03.md")[0]).not.toHaveProperty("relatedInformation");
+  });
+
+  test("links travel to the earlier time before and after the scene is saved", () => {
+    const root = storyProject();
+    const client = startServer({ capabilities: related });
+    const earlier = "scenes/chapter-04-scene-02.md";
+    const arrival = "scenes/chapter-04-scene-03.md";
+    const start = '---\nchapter: chapter-04\nscene: 2\ndate: 2024-05-01\ntime: "10:00"\n---\n';
+    fs.writeFileSync(path.join(root, arrival), '---\nchapter: chapter-04\nscene: 3\ndate: 2024-05-01\ntime: "11:00"\ntravel-hours: 4\n---\n');
+    client.open(root, earlier, start);
+    const travel = () => client.diagnostics(root, arrival).find((item) => item.code === "travel-too-fast");
+    const expected = [{
+      location: { uri: uri(root, earlier), range: range(4, 0) },
+      message: "Earlier time used to calculate the travel interval."
+    }];
+    expect(travel().relatedInformation).toEqual(expected);
+    fs.writeFileSync(path.join(root, earlier), start);
+    client.notify("textDocument/didSave", { textDocument: { uri: uri(root, earlier) } });
+    expect(travel().relatedInformation).toEqual(expected);
+  });
+
   test("checks each workspace project when the editor starts", () => {
     const root = storyProject();
     const client = startServer({ folders: [path.dirname(root)] });
