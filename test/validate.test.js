@@ -279,6 +279,20 @@ describe("rounding and plurals elsewhere (#216)", () => {
 });
 
 describe("#133 [TODO markers in chapter prose", () => {
+  test("the first printed marker points back through the outline, links and removed comments", () => {
+    const { root } = project("Tide");
+    const file = "chapters/chapter-01.md";
+    const body = [
+      "## Outline", "- [TODO plan]", "## Chapter Text", "",
+      '[map](map "[TODO title]")', "<!-- [TODO note]", "end --><!-- another",
+      "note -->[To<!-- split", "-->do first]", "[TODO second]"
+    ];
+    writeMarkdown(path.join(root, file), "number: 1\nstatus: draft", body.join("\r\n"));
+    const todo = validateProject(root).warnings.find((entry) => entry.code === "todo-markers");
+    expect(todo.message).toContain("2 [TODO markers");
+    expect(todo.locations).toEqual([{ file, field: "prose", line: 12 }]);
+  });
+
   test("validate warns and the metadata checklist names the chapter; comments do not count", () => {
     const { root } = project("Gull");
     writeChapter(root, 1, "A boy called Harry Rowe [TODO: check bible] came.\n\n<!-- [TODO: fine here] -->");

@@ -63,13 +63,13 @@
         "file": { "type": ["string", "null"], "description": "The project file the finding is about, relative to the project root (a linked book's file starts with its folder); stdin for a finding about a passage piped to prose - or voices -; or null when it is about no one project file (an import finding about the manuscript names it in source)." },
         "chapter": { "type": ["string", "null"], "description": "The id of the chapter the finding shows up in, for the story continuity findings that carry one (docs/continuity.md lists them); null otherwise. An exemption's chapter key matches it." },
         "locations": {
-          "type": "array", "minItems": 2, "maxItems": 2,
-          "description": "The appearance and death record, or the arrival and reference times, in that order, with one-based file lines.",
+          "type": "array", "minItems": 1, "maxItems": 2,
+          "description": "The first printable chapter TODO, the appearance and death record, or the arrival and reference times, in that order, with one-based file lines.",
           "items": {
             "type": "object", "required": ["file", "field", "line"],
             "properties": {
               "file": { "type": "string", "minLength": 1 },
-              "field": { "enum": ["characters", "pov", "died-in", "time"] },
+              "field": { "enum": ["characters", "pov", "died-in", "time", "prose"] },
               "line": { "type": "integer", "minimum": 1 }
             }
           }

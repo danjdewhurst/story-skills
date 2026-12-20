@@ -82,6 +82,9 @@ export function findingLocator(textOf) {
 function findingRange(document, finding) {
   const { lines } = document;
   const message = withoutReferenceHint(finding, findingMessage(finding));
+  if (finding.code === "todo-markers" && finding.locations) {
+    return lineRange(lines, finding.locations[0].line - 1);
+  }
   const line = sourceLines(finding, message);
   if (line !== null) {
     return lineRange(lines, line.number - 1);

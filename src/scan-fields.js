@@ -2,7 +2,7 @@
 // written by hand, chapter and scene numbers, a chapter's length, and line
 // numbers in the file.
 import path from "node:path";
-import { chapterProse, characterCount, countTodoMarkers, hasUnclosedComment, wordCount } from "./markdown.js";
+import { chapterProse, characterCount, hasUnclosedComment, todoBodyLine, todoMarkers, wordCount } from "./markdown.js";
 import { verseLineCount } from "./packaging.js";
 
 // A chapter's word count and its length in the count unit: `count`, the
@@ -14,6 +14,7 @@ import { verseLineCount } from "./packaging.js";
 export function chapterLength(unit, data, markdown, verse = false) {
   const prose = chapterProse(markdown.body);
   const words = wordCount(prose);
+  const markers = todoMarkers(prose);
   const declared = data[unit.countField];
   const target = data[unit.targetField];
   return {
@@ -24,7 +25,8 @@ export function chapterLength(unit, data, markdown, verse = false) {
     countMissing: declared === undefined,
     targetCount: Number.isInteger(target) && target > 0 ? target : 0,
     unclosedComment: hasUnclosedComment(prose),
-    todoMarkers: countTodoMarkers(prose)
+    todoMarkers: markers.count,
+    todoLine: markers.first === null ? null : fileLines(markdown, [todoBodyLine(markdown.body, markers.first)])[0]
   };
 }
 

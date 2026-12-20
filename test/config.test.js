@@ -150,7 +150,7 @@ describe("severity", () => {
     const result = invoke(cwd, ["validate", root]);
     expect(result.code).toBe(1);
     expect(result.err).toContain("Project validation failed: 1 errors");
-    expect(result.err).toContain("error: chapters/chapter-01.md has 1 [TODO marker in its prose, which every build prints: resolve it or move it into an HTML comment [todo-markers]\n");
+    expect(result.err).toContain("error: chapters/chapter-01.md has 1 [TODO marker in its prose, which every build prints: resolve it or move it into an HTML comment — chapters/chapter-01.md:15 (prose) [todo-markers]\n");
   });
 
   test("off reports the warning as dismissed, and warning keeps it as it was", () => {
@@ -609,6 +609,7 @@ describe("with --json and stdin", () => {
     const json = JSON.parse(result.out);
     expect(json.ok).toBe(false);
     const promoted = json.diagnostics.find((entry) => entry.message.includes("[TODO marker"));
+    expect(promoted.locations).toEqual([{ file: "chapters/chapter-01.md", field: "prose", line: 15 }]);
     expect(promoted).toMatchObject({ severity: "error", file: "chapters/chapter-01.md", code: "todo-markers", check: "validate" });
     const dismissed = json.diagnostics.find((entry) => entry.message.includes("declares 3 words"));
     expect(dismissed).toMatchObject({ severity: "dismissed", exemption: "severity stale-word-count is off in story.md" });
