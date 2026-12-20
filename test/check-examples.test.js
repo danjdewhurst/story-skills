@@ -47,6 +47,14 @@ describe("check-examples", () => {
     expect(result.err).toContain("the-unraveled-thread continuity is missing expected error");
   });
 
+  test("a fresh run reads a changed chapter", () => {
+    const dir = examplesCopy(["kirimi-eki-no-wasuremono"]);
+    expect(run(dir).status).toBe(0);
+    const chapter = path.join(dir, "kirimi-eki-no-wasuremono", "chapters", "chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace(/^hook: .*\n/m, ""));
+    expect(run(dir).err).toContain("pacing warning: chapter-01 has no hook");
+  });
+
   test("a fresh run detects a warning after an exemption file disappears", () => {
     const dir = examplesCopy(["kirimi-eki-no-wasuremono"]);
     expect(run(dir).status).toBe(0);

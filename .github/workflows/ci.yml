@@ -59,7 +59,7 @@ jobs:
         run: node skills/story-maintenance/scripts/story.js --help
 
   # Keep each seed's output together and run both properties alongside
-  # coverage. Each job fails at the first bad seed for that property.
+  # coverage. Each job waits for all seeds and fails if any seed fails.
   properties:
     name: Property ${{ matrix.property }}
     runs-on: ubuntu-latest
@@ -89,14 +89,16 @@ jobs:
           # Run independent seeds together. Wait for every PID and keep
           # the log groups in seed order even when one process fails.
           for seed in 1 2 3 4 5; do
-            STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js" > "$RUNNER_TEMP/$seed.log" 2>&1 &
+            log="$RUNNER_TEMP/$seed.log"
+            : > "$log"
+            STORY_PROPERTY_SEED=$seed bun test "./test/$PROPERTY-property.test.js" >> "$log" 2>&1 &
             pids[$seed]=$!
           done
           status=0
           for seed in 1 2 3 4 5; do
-            wait "${pids[$seed]}" || status=1
             echo "::group::$PROPERTY STORY_PROPERTY_SEED=$seed"
-            cat "$RUNNER_TEMP/$seed.log"
+            tail -n +1 -f --pid="${pids[$seed]}" -s 0.1 "$RUNNER_TEMP/$seed.log"
+            wait "${pids[$seed]}" || status=1
             echo "::endgroup::"
           done
           exit "$status"

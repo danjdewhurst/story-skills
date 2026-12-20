@@ -159,7 +159,8 @@ export function interactiveBuildFindings(root, format, scan = scanProject) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `story-${format}-`));
   try {
     const first = buildBook(root, { format, out: path.join(scratch, `first.${format}`) }, scan);
-    const second = buildBook(root, { format, out: path.join(scratch, `second.${format}`) }, scan);
+    // Check determinism across independent scans, too.
+    const second = buildBook(root, { format, out: path.join(scratch, `second.${format}`) });
     const same = fs.readFileSync(first.outFile, "utf8") === fs.readFileSync(second.outFile, "utf8");
     const warnings = first.warnings.filter((warning) => warning.code !== "derived-ifid").map((warning) => warning.message);
     return [...warnings, ...(same ? [] : [`two ${format} builds differ`])];

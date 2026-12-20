@@ -3,7 +3,7 @@ import { err, warn } from "./findings.js";
 import { checkSet, languagePack } from "./languages/index.js";
 import { lowerCase } from "./languages/locale.js";
 import { foldLatin, splitWords } from "./markdown.js";
-import { editDistance } from "./prose.js";
+import { editDistance } from "./edit-distance.js";
 import { nfc } from "./unicode.js";
 import { UNSPACED_LETTERS } from "./words.js";
 

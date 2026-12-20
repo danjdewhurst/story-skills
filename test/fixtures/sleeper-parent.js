@@ -6,8 +6,14 @@
 import fs from "node:fs";
 import { otherLivePid, processRunning } from "../helpers.js";
 
-const pid = otherLivePid();
-setTimeout(() => {
+const ready = process.argv[2] + ".ready";
+const pid = otherLivePid(ready);
+const deadline = Date.now() + 10000;
+setInterval(() => {
+  if (!fs.existsSync(ready)) {
+    if (!processRunning(pid) || Date.now() >= deadline) process.exit(1);
+    return;
+  }
   fs.writeFileSync(process.argv[2], JSON.stringify({ pid, running: processRunning(pid) }), { flag: "wx" });
   process.kill(process.pid, "SIGKILL");
-}, 250);
+}, 20);

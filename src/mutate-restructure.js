@@ -23,6 +23,7 @@ import {
   planReferenceRewrites,
   REGISTRY_FILES
 } from "./mutate-references.js";
+import { queryFiltersNaming } from "./list.js";
 import { moveChapter } from "./mutate-move.js";
 
 // story split and story merge restructure chapters with the machinery move
@@ -255,7 +256,18 @@ function rewrittenFiles(root, kind, ids) {
       }
       return body;
     });
-  return [...plan.keys()];
+  // Saved filters live outside ordinary reference fields. Chapter moves
+  // retarget them in story.md, so check that file before the first move.
+  const files = [...plan.keys()];
+  const story = path.join(root, "story.md");
+  if (kind === "chapter" && !plan.has(story)) {
+    const data = parseFrontmatter(readTextFile(story), story).data;
+    if (contexts.some(({ id, isReferenceKey }) =>
+      [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
+      files.push(story);
+    }
+  }
+  return files;
 }
 
 // The checks a split or merge runs before its first write, since a step

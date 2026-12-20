@@ -62,6 +62,7 @@ export const SYMLINKS_SUPPORTED = (() => {
 // pid but this user may not signal it, as in src/lock.js. It exits after 30
 // minutes whatever happens, in case another process takes the pid.
 export const SLEEPER_SCRIPT = `const parent = Number(process.argv[1]);
+let ready = process.argv[2];
 setTimeout(() => process.exit(), 30 * 60 * 1000);
 setInterval(() => {
   try {
@@ -71,6 +72,10 @@ setInterval(() => {
       process.exit();
     }
   }
+  if (ready) {
+    require("node:fs").writeFileSync(ready, "", { flag: "wx" });
+    ready = null;
+  }
 }, 100);`;
 
 // The pid of a live process other than this one, standing in for another
@@ -78,9 +83,9 @@ setInterval(() => {
 // the test run ends (the runner's parent is no use: in a container where
 // bun is pid 1 it has pid 0), started on first use.
 let sleeper = null;
-export function otherLivePid() {
+export function otherLivePid(ready = "") {
   if (sleeper === null) {
-    sleeper = spawn(process.execPath, ["-e", SLEEPER_SCRIPT, String(process.pid)], { stdio: "ignore" });
+    sleeper = spawn(process.execPath, ["-e", SLEEPER_SCRIPT, String(process.pid), ready], { stdio: "ignore" });
     sleeper.unref();
     process.on("exit", () => sleeper.kill());
   }

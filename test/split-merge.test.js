@@ -383,6 +383,15 @@ describe("story split", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
+  test.skipIf(READONLY_IGNORED)("checks saved filters before any scene moves", () => {
+    const root = book();
+    setFields(root, "story.md", "queries:\n  - name: middle\n    kind: scenes\n    where: [chapter=chapter-03]\n");
+    fs.chmodSync(path.join(root, "story.md"), 0o444);
+    const before = snapshot(root);
+    expect(() => mergeChapters(root, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot write to story.md");
+    expect(snapshot(root)).toEqual(before);
+  });
+
   test.skipIf(READONLY_IGNORED)("checks a reference to the last shifted chapter before any write", () => {
     const root = book();
     const note = path.join(root, "notes.md");

@@ -394,8 +394,7 @@ export const COMMAND_HELP = {
 
 const COMMAND_COLUMN = 21;
 
-// Help is generated from the command and option tables, so a command cannot
-// be dispatched without being documented, or documented without being wired.
+// test/cli.test.js checks that the help and dispatch tables agree in order.
 export const HELP = [
   "Usage: story <command> [options]",
   "",

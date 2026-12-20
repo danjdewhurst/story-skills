@@ -10,6 +10,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- Builds use the same revision for each matter page and its permission. Split and merge check write access for saved filters before any move.
 - Story now suggests a character ID for a typo in a chapter or scene cast when exactly one ID matches within one edit. [#940](https://github.com/danjdewhurst/story-skills/pull/940)
 - General CLI help starts faster. Markdown builds read the project once.
 - `story split` and `story merge` check which files need write access in fewer passes over the book.
