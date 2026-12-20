@@ -141,7 +141,11 @@ describe("story check", () => {
     const check = (padding, line) => {
       writeMarkdown(path.join(root, file), "number: 1\nstatus: draft", `## Chapter Text\n<!-- [TODO hidden] -->\n${padding}[TODO visible]`);
       const { envelope } = invokeJson(root, ["check", "--json"]);
-      expect(envelope.diagnostics.find((d) => d.code === "todo-markers").locations).toEqual([{ file, field: "prose", line }]);
+      const todo = envelope.diagnostics.find((d) => d.code === "todo-markers");
+      expect(todo.todoLine).toBe(line);
+      expect(todo.locations).toBeUndefined();
+      const preview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]).envelope;
+      expect(preview.diagnostics.find((d) => d.code === "todo-markers").todoLine).toBeUndefined();
       const report = JSON.parse(invoke(root, ["check", "--format", "gitlab"]).out);
       const marker = report.find((entry) => entry.description.includes("[TODO marker"));
       expect(marker.location).toEqual({ path: file, lines: { begin: line } });

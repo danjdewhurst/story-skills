@@ -1802,7 +1802,7 @@ function reportProjectJson(io, command, report, { ok = true, writes = [], diagno
     ok,
     data: { ...rest, checks: checkSummaries(checks) },
     // A repair preview can restore files that do not exist on disk yet.
-    diagnostics: report.fix?.dryRun ? diagnostics.map(({ locations, ...entry }) => entry) : diagnostics,
+    diagnostics: report.fix?.dryRun ? diagnostics.map(({ locations, todoLine, ...entry }) => entry) : diagnostics,
     writes
   });
 }
@@ -1846,6 +1846,7 @@ function printFindings(io, result) {
 
 // Keep positions out of the message used for exemptions and comparisons.
 function findingText(finding) {
+  if (finding.todoLine) return outputText(`${finding.message} — ${finding.file}:${finding.todoLine} (prose)`);
   const locations = finding.locations?.map(({ file, line, field }) => `${file}:${line} (${field})`);
   return outputText(locations ? `${finding.message} — ${locations.join(", ")}` : finding.message);
 }

@@ -89,7 +89,8 @@ function locate(projectRoot, workspace, findings) {
     if (range === null) {
       return { level, finding, file, line: null, endLine: null };
     }
-    return { level, finding, file, line: range.start.line + 1, endLine: range.end.line + 1 };
+    // Keep the scanned line even if a later read sees a shorter chapter.
+    return { level, finding, file, line: finding.todoLine ?? range.start.line + 1, endLine: finding.todoLine ?? range.end.line + 1 };
   });
 }
 
