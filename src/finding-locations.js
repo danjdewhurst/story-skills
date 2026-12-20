@@ -1,4 +1,4 @@
-import { withoutCastHint } from "./findings.js";
+import { withoutReferenceHint } from "./findings.js";
 import { frontmatterValues } from "./frontmatter.js";
 import { frontmatterEnd, lineCursor, lineKey, lineRange, range, textLines, tokenColumns } from "./lsp-text.js";
 import { REFERENCE_FIELD_KINDS } from "./scan-schema.js";
@@ -81,7 +81,7 @@ export function findingLocator(textOf) {
 
 function findingRange(document, finding) {
   const { lines } = document;
-  const message = withoutCastHint(finding, findingMessage(finding));
+  const message = withoutReferenceHint(finding, findingMessage(finding));
   const line = sourceLines(finding, message);
   if (line !== null) {
     return lineRange(lines, line.number - 1);
@@ -191,7 +191,7 @@ function bodyReferenceRanges({ lines }) {
 export function withoutLineNumbers(finding) {
   const line = sourceLines(finding);
   if (line === null) {
-    return withoutCastHint(finding);
+    return withoutReferenceHint(finding);
   }
   const message = `${finding.message.slice(0, line.start)}(line)${finding.message.slice(line.end)}`;
   return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;

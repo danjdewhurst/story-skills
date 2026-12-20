@@ -83,21 +83,8 @@ export function validateLinksOf(project) {
   const arcs = new Map(project.arcs.map((item) => [item.id, item]));
   const factions = new Map(project.factions.map((item) => [item.id, item]));
   const hasCharacter = (id) => characters.has(id);
-  // Bound optional work in the editor for a corrupt cast with thousands
-  // of distinct broken references. Never suggest from a partial scan.
-  const incompleteCast = project.fileErrors?.some(error => error.file?.startsWith("characters/"));
-  let hintBudget = incompleteCast ? 0 : 1_000_000;
-  const castHints = new Map();
-  function castHint(id) {
-    if (!castHints.has(id)) {
-      if (!characters.size || hintBudget < characters.size) {
-        return "";
-      }
-      hintBudget -= characters.size;
-      castHints.set(id, characterHint(id, characters.keys()));
-    }
-    return castHints.get(id);
-  }
+  const castHint = referenceHints(characters, project.fileErrors, "characters/");
+  const locationHint = referenceHints(locations, project.fileErrors, "worldbuilding/locations/");
   const hasLocation = (id) => locations.has(id);
   const hasChapter = (id) => chapters.has(id);
   // A promise or clue may schedule its chapters ahead of drafting: a
@@ -255,7 +242,7 @@ export function validateLinksOf(project) {
       checkIdReference(errors, label, mentionId, "character or artifact", hasMention);
     }
     for (const locationId of chapter.locations) {
-      checkIdReference(errors, label, locationId, "location", hasLocation);
+      checkIdReference(errors, label, locationId, "location", hasLocation, label, locationHint);
     }
     for (const arcId of chapter.arcsAdvanced) {
       checkIdReference(errors, label, arcId, "arc", hasArc);
@@ -534,7 +521,7 @@ function checkBodyLinkTarget(project, label, target, errors) {
 }
 
 // Only one edit is allowed. Compare suffixes after the first mismatch
-// instead of building a distance matrix for each character in a large cast.
+// instead of building a distance matrix for each candidate.
 function oneTypo(a, b) {
   if (Math.abs(a.length - b.length) > 1) {
     return false;
@@ -550,7 +537,27 @@ function oneTypo(a, b) {
     || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)));
 }
 
-function characterHint(id, candidates) {
+// Keep each kind's budget and cache independent. A partial scan could hide
+// a second match, so skip suggestions for that kind.
+function referenceHints(entities, fileErrors, directory) {
+  if (!entities.size || fileErrors?.some(error => error.file?.startsWith(directory))) {
+    return undefined;
+  }
+  let budget = 1_000_000;
+  const hints = new Map();
+  return id => {
+    if (!hints.has(id)) {
+      if (budget < entities.size) {
+        return "";
+      }
+      budget -= entities.size;
+      hints.set(id, uniqueHint(id, entities.keys()));
+    }
+    return hints.get(id);
+  };
+}
+
+function uniqueHint(id, candidates) {
   let match;
   for (const candidate of candidates) {
     if (!oneTypo(id, candidate) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate)) {
