@@ -1798,7 +1798,7 @@ function parseYamlBlocks(source, record) {
     if (Object.prototype.hasOwnProperty.call(data, key)) {
       fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
     }
-    if (key === "characters" || key === "pov" || key === "died-in") {
+    if (key === "characters" || key === "pov" || key === "died-in" || key === "time") {
       positions[key] = { line: index + 2, items: [] };
     }
     const parsed = inlineValue(after, index);
@@ -20922,6 +20922,7 @@ function checkClock(project, errors, warnings) {
       isChapter,
       date: parsed.text,
       time: minutes === undefined ? "" : unit.time.trim(),
+      timeLine: fieldLine(unit.frontmatter, "time"),
       days: parsed.days,
       minutes,
       ...sceneWindow(parsed.days, unit.time, hours),
@@ -21018,7 +21019,14 @@ function checkTravelHours(current, reference, errors) {
   const elapsedHours = (current.latest - reference.earliest) / 60;
   if (elapsedHours < current.travelHours - 0.000000001) {
     const gap = current.exact && reference.exact ? `only ${formatHours(elapsedHours, Math.floor)}` : `at most ${formatHours(elapsedHours, Math.floor)}`;
-    errors.push(err("travel-too-fast", `${current.label} allows ${gap} for travel of ${current.travelHours}h`, current.file, current.chapter));
+    const finding = err("travel-too-fast", `${current.label} allows ${gap} for travel of ${current.travelHours}h`, current.file, current.chapter);
+    if (current.timeLine && reference.timeLine) {
+      finding.locations = [
+        { file: current.file, field: "time", line: current.timeLine },
+        { file: reference.file, field: "time", line: reference.timeLine }
+      ];
+    }
+    errors.push(finding);
   }
 }
 function sceneWindow(days, time, hours = DEFAULT_HOURS_PER_DAY) {

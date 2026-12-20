@@ -207,6 +207,27 @@ describe("story check", () => {
     expect(stderr).toBe("Fix cli-defaults or severity in story.md before running story check (story validate lists every problem): story.md cli-defaults[0] sets stirct, which story check does not accept; did you mean strict?\n");
   });
 
+  test("travel errors point to the arrival and the clock reference across a flashback", () => {
+    const root = sweepProject();
+    const chapter = "chapters/chapter-01.md";
+    const arrival = "scenes/chapter-02-scene-02.md";
+    writeMarkdown(path.join(root, chapter), 'number: 1\ndate: 2024-05-01\ntime: "10:00"', "# Start");
+    writeMarkdown(path.join(root, "chapters/chapter-02.md"), "number: 2", "# Return");
+    writeMarkdown(path.join(root, "scenes/chapter-02-scene-01.md"),
+      'chapter: chapter-02\nscene: 1\ndate: 2020-01-01\ntime: "09:00"\nflashback-to: the war', "# Flashback");
+    writeMarkdown(path.join(root, arrival),
+      "chapter: chapter-02\nscene: 2\ndate: 2024-05-01\ntravel-hours: 4\ntime: morning", "# Arrival");
+    for (const command of ["check", "continuity"]) {
+      const { envelope } = invokeJson(root, [command, "--json"]);
+      const error = envelope.diagnostics.find((d) => d.code === "travel-too-fast");
+      expect(error.locations).toEqual([
+        { file: arrival, field: "time", line: 6 },
+        { file: chapter, field: "time", line: 4 }
+      ]);
+      expect(invoke(root, [command]).err).toContain(`${arrival}:6 (time), ${chapter}:4 (time)`);
+    }
+  });
+
   test("posthumous appearances point to the exact cast or POV and death fields", () => {
     const root = sweepProject();
     const death = { file: "characters/ann.md", field: "died-in", line: 5 };
