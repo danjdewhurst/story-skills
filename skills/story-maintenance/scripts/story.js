@@ -22646,7 +22646,7 @@ function findingRange(document, finding) {
 function missingReference(document, code, message) {
   let target;
   if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
-    target = message.slice(MISSING_REFERENCE.length);
+    target = message.slice(MISSING_REFERENCE.length).replace(/; did you mean [a-z0-9-]+\?$/, "");
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
     if (match) {
@@ -28164,6 +28164,13 @@ function validateLinksOf(project) {
   const arcs = new Map(project.arcs.map((item) => [item.id, item]));
   const factions = new Map(project.factions.map((item) => [item.id, item]));
   const hasCharacter = (id) => characters.has(id);
+  const castHints = new Map;
+  function castHint(id) {
+    if (!castHints.has(id)) {
+      castHints.set(id, characterHint(id, characters.keys()));
+    }
+    return castHints.get(id);
+  }
   const hasLocation = (id) => locations.has(id);
   const hasChapter = (id) => chapters.has(id);
   const existingNumbers = new Set(project.chapters.map((chapter) => chapter.number));
@@ -28293,7 +28300,7 @@ function validateLinksOf(project) {
       }
     }
     for (const characterId of chapter.characters) {
-      checkIdReference(errors, label, characterId, "character", hasCharacter);
+      checkIdReference(errors, label, characterId, "character", hasCharacter, label, castHint);
     }
     for (const mentionId of chapter.mentions) {
       checkIdReference(errors, label, mentionId, "character or artifact", hasMention);
@@ -28350,7 +28357,7 @@ function validateLinksOf(project) {
       checkIdReference(errors, label, scene.location, "location", hasLocation);
     }
     for (const characterId of scene.characters) {
-      checkIdReference(errors, label, characterId, "character", hasCharacter);
+      checkIdReference(errors, label, characterId, "character", hasCharacter, label, castHint);
     }
     for (const mentionId of scene.mentions) {
       checkIdReference(errors, label, mentionId, "character or artifact", hasMention);
@@ -28537,7 +28544,33 @@ function checkBodyLinkTarget(project, label, target, errors) {
     errors.push(err("broken-link", `${label} links to missing file ${cleaned}`, label));
   }
 }
-function checkIdReference(errors, label, value, kind, exists, file = label) {
+function oneTypo(a, b) {
+  if (Math.abs(a.length - b.length) > 1) {
+    return false;
+  }
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) {
+    i++;
+  }
+  if (a.length !== b.length) {
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  }
+  return i < a.length && (a.slice(i + 1) === b.slice(i + 1) || a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+function characterHint(id, candidates) {
+  let match;
+  for (const candidate of candidates) {
+    if (!oneTypo(id, candidate) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate)) {
+      continue;
+    }
+    if (match) {
+      return "";
+    }
+    match = candidate;
+  }
+  return match ? `; did you mean ${match}?` : "";
+}
+function checkIdReference(errors, label, value, kind, exists, file = label, hint) {
   const text = String(value ?? "");
   if (text === "") {
     return;
@@ -28547,7 +28580,7 @@ function checkIdReference(errors, label, value, kind, exists, file = label) {
     return;
   }
   if (!exists(text)) {
-    errors.push(err("missing-reference", `${label} references missing ${kind} ${text}`, file));
+    errors.push(err("missing-reference", `${label} references missing ${kind} ${text}${hint?.(text) ?? ""}`, file));
   }
 }
 function inverseRelationshipTypes(type) {
