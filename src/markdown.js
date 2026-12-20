@@ -1162,8 +1162,35 @@ const TODO_MARKERS = /\[TODO\b/gi;
 // Only text a reader sees counts, so a marker in a link destination or
 // title, a URL, or an HTML tag does not (see maskLinkTargets).
 export function countTodoMarkers(prose) {
+  return todoMarkers(prose).count;
+}
+
+export function todoMarkers(prose) {
   const text = String(prose);
-  return TODO_MARKER.test(text) ? (maskLinkTargets(text).text.match(TODO_MARKERS) ?? []).length : 0;
+  let count = 0;
+  let first = null;
+  if (TODO_MARKER.test(text)) {
+    for (const match of maskLinkTargets(text).text.matchAll(TODO_MARKERS)) {
+      first ??= match.index;
+      count++;
+    }
+  }
+  return { count, first };
+}
+
+// Map the opening bracket back to the body. Comments disappear completely
+// in chapterProse, even when one spans lines or splits a marker in two.
+export function todoBodyLine(body, first) {
+  const start = proseStart(body);
+  let offset = first;
+  const section = body.slice(start);
+  if (section.includes("<!--")) {
+    for (const range of commentRanges(section)) {
+      if (range.start > offset) break;
+      offset += range.end - range.start;
+    }
+  }
+  return body.slice(0, start + offset).split("\n").length - 1;
 }
 
 

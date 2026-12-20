@@ -12508,8 +12508,33 @@ function hasUnclosedComment(prose) {
   return scanComments(String(prose)).unclosed;
 }
 function countTodoMarkers(prose) {
+  return todoMarkers(prose).count;
+}
+function todoMarkers(prose) {
   const text = String(prose);
-  return TODO_MARKER.test(text) ? (maskLinkTargets(text).text.match(TODO_MARKERS) ?? []).length : 0;
+  let count = 0;
+  let first = null;
+  if (TODO_MARKER.test(text)) {
+    for (const match of maskLinkTargets(text).text.matchAll(TODO_MARKERS)) {
+      first ??= match.index;
+      count++;
+    }
+  }
+  return { count, first };
+}
+function todoBodyLine(body, first) {
+  const start = proseStart(body);
+  let offset = first;
+  const section = body.slice(start);
+  if (section.includes("<!--")) {
+    for (const range of commentRanges(section)) {
+      if (range.start > offset)
+        break;
+      offset += range.end - range.start;
+    }
+  }
+  return body.slice(0, start + offset).split(`
+`).length - 1;
 }
 function scanComments(text, replacement = "") {
   const source = String(text);
@@ -17259,6 +17284,7 @@ import path11 from "node:path";
 function chapterLength(unit, data, markdown, verse = false) {
   const prose = chapterProse(markdown.body);
   const words = wordCount(prose);
+  const markers = todoMarkers(prose);
   const declared = data[unit.countField];
   const target = data[unit.targetField];
   return {
@@ -17269,7 +17295,8 @@ function chapterLength(unit, data, markdown, verse = false) {
     countMissing: declared === undefined,
     targetCount: Number.isInteger(target) && target > 0 ? target : 0,
     unclosedComment: hasUnclosedComment(prose),
-    todoMarkers: countTodoMarkers(prose)
+    todoMarkers: markers.count,
+    todoLine: markers.first === null ? null : fileLines(markdown, [todoBodyLine(markdown.body, markers.first)])[0]
   };
 }
 function fileLines(markdown, indexes) {
@@ -21782,6 +21809,9 @@ function findingLocator(textOf) {
 function findingRange(document, finding) {
   const { lines } = document;
   const message = withoutReferenceHint(finding, findingMessage(finding));
+  if (finding.code === "todo-markers" && finding.locations) {
+    return lineRange(lines, finding.locations[0].line - 1);
+  }
   const line = sourceLines(finding, message);
   if (line !== null) {
     return lineRange(lines, line.number - 1);
@@ -29185,7 +29215,9 @@ function validateProjectOf(project) {
       warnings.push(warn("stale-word-count", chapter.countMissing ? `${file} has no ${project.unit.countField} (contains ${chapter.count})` : `${file} declares ${plural(chapter.declaredCount, project.unit.noun)} but contains ${chapter.count}`, file));
     }
     if (chapter.todoMarkers > 0) {
-      warnings.push(warn("todo-markers", `${file} has ${plural(chapter.todoMarkers, "[TODO marker")} in its prose, which every build prints: resolve ${chapter.todoMarkers === 1 ? "it" : "them"} or move ${chapter.todoMarkers === 1 ? "it" : "them"} into an HTML comment`, file));
+      const finding = warn("todo-markers", `${file} has ${plural(chapter.todoMarkers, "[TODO marker")} in its prose, which every build prints: resolve ${chapter.todoMarkers === 1 ? "it" : "them"} or move ${chapter.todoMarkers === 1 ? "it" : "them"} into an HTML comment`, file);
+      finding.locations = [{ file: finding.file, field: "prose", line: chapter.todoLine }];
+      warnings.push(finding);
     }
     if (chapter.unclosedComment) {
       warnings.push(warn("unclosed-comment", `${file} opens an HTML comment (<!--) that never closes, so the text after it shows in builds and word counts`, file));

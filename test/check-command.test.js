@@ -135,6 +135,21 @@ describe("story check", () => {
     expect(invoke(root, ["check"]).code).toBe(0);
   });
 
+  test("chapter TODO locations agree across JSON and GitLab as the prose moves", () => {
+    const root = project();
+    const file = "chapters/chapter-01.md";
+    const check = (padding, line) => {
+      writeMarkdown(path.join(root, file), "number: 1\nstatus: draft", `## Chapter Text\n<!-- [TODO hidden] -->\n${padding}[TODO visible]`);
+      const { envelope } = invokeJson(root, ["check", "--json"]);
+      expect(envelope.diagnostics.find((d) => d.code === "todo-markers").locations).toEqual([{ file, field: "prose", line }]);
+      const report = JSON.parse(invoke(root, ["check", "--format", "gitlab"]).out);
+      const marker = report.find((entry) => entry.description.includes("[TODO marker"));
+      expect(marker.location).toEqual({ path: file, lines: { begin: line } });
+      return marker.fingerprint;
+    };
+    expect(check("", 7)).toBe(check("\n\n", 9));
+  });
+
   test("lists a file that fails to parse once, under validate", () => {
     const root = project();
     fs.writeFileSync(path.join(root, "chapters", "chapter-02.md"), "No frontmatter here.\n", "utf8");
