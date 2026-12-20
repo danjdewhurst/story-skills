@@ -143,7 +143,15 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       for (const [severity, findings] of [[SEVERITY.error, result.errors], [SEVERITY.warning, result.warnings]]) {
         for (const finding of findings) {
           const file = path.join(root, finding.file ?? "story.md");
-          add(file, { range: rangeOf(file, finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) });
+          const diagnostic = { range: rangeOf(file, finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) };
+          const other = finding.locations?.[1];
+          if (other && capabilities.textDocument?.publishDiagnostics?.relatedInformation === true) {
+            diagnostic.relatedInformation = [{
+              location: { uri: uriFor(path.join(root, other.file)), range: range(other.line - 1, 0) },
+              message: other.field === "died-in" ? "Character death recorded here." : "Earlier time used to calculate the travel interval."
+            }];
+          }
+          add(file, diagnostic);
         }
       }
     } catch (error) {
@@ -191,7 +199,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       const { errors, warnings } = projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
       // The preview remaps paths in enumerable fields only. Carry the
       // parser's private sourceLine through in the editor's own result.
-      const forEditor = ({ code, file, message, sourceLine }) => ({ code, file, message, sourceLine });
+      const forEditor = ({ code, file, message, sourceLine, locations }) => ({ code, file, message, sourceLine, locations });
       return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }

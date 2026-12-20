@@ -38481,7 +38481,15 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       for (const [severity, findings] of [[SEVERITY.error, result.errors], [SEVERITY.warning, result.warnings]]) {
         for (const finding of findings) {
           const file = path43.join(root, finding.file ?? "story.md");
-          add(file, { range: rangeOf(file, finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) });
+          const diagnostic = { range: rangeOf(file, finding), severity, code: finding.code, source: SOURCE, message: findingMessage(finding) };
+          const other = finding.locations?.[1];
+          if (other && capabilities.textDocument?.publishDiagnostics?.relatedInformation === true) {
+            diagnostic.relatedInformation = [{
+              location: { uri: uriFor(path43.join(root, other.file)), range: range(other.line - 1, 0) },
+              message: other.field === "died-in" ? "Character death recorded here." : "Earlier time used to calculate the travel interval."
+            }];
+          }
+          add(file, diagnostic);
         }
       }
     } catch (error) {
@@ -38516,7 +38524,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     return previewChanges(root, (copyRoot) => {
       writeUnsaved(root, copyRoot);
       const { errors, warnings } = projectCheck(copyRoot, { overrides: projectOverrides(copyRoot) });
-      const forEditor = ({ code, file, message, sourceLine }) => ({ code, file, message, sourceLine });
+      const forEditor = ({ code, file, message, sourceLine, locations }) => ({ code, file, message, sourceLine, locations });
       return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }
