@@ -10,6 +10,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- Story now suggests a character ID for a typo in a chapter or scene cast when exactly one ID matches within one edit.
+
 - In compatible editors, you can now jump from a posthumous appearance to the character’s death record or from a travel time error to the earlier time. [#939](https://github.com/danjdewhurst/story-skills/pull/939)
 - Travel time errors now point to both the arrival time and the earlier time used to calculate the gap in text and JSON reports.
   - If you validate JSON with a local copy of `schemas/result.schema.json`, update it to accept `time` in `locations[].field`.

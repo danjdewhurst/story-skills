@@ -81,6 +81,32 @@ function sweepProject(title = "Sweep") {
   return createStoryProject({ cwd, title }).root;
 }
 
+test("cast hints require exactly one character ID one edit away", () => {
+  const root = newProject();
+  for (const name of ["Sera Voss", "Mara", "Mira"]) {
+    createEntity(root, { kind: "character", name });
+  }
+  writeMarkdown(path.join(root, "chapters/chapter-01.md"), `
+title: One
+number: 1
+characters: [sera-voss, sera-vos, sera-vosss, sera-vass, sera-vsos, mera, distant]
+`, "One");
+  writeMarkdown(path.join(root, "scenes/chapter-01-scene-01.md"), `
+title: First
+chapter: chapter-01
+scene: 1
+characters: [sera-vos]
+`, "First");
+  const errors = messages(validateLinks(root).errors);
+  expect(errors).toEqual([
+    ...["sera-vos", "sera-vosss", "sera-vass", "sera-vsos"].map(id =>
+      `chapters/chapter-01.md references missing character ${id}; did you mean sera-voss?`),
+    "chapters/chapter-01.md references missing character mera",
+    "chapters/chapter-01.md references missing character distant",
+    "scenes/chapter-01-scene-01.md references missing character sera-vos; did you mean sera-voss?"
+  ]);
+});
+
 describe("#112 scheduled chapters in arc bodies", () => {
   test("a planned plot point may name a chapter not yet written", () => {
     const root = newProject();

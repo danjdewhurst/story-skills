@@ -131,7 +131,7 @@ function findingRange(document, finding) {
 function missingReference(document, code, message) {
   let target;
   if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
-    target = message.slice(MISSING_REFERENCE.length);
+    target = message.slice(MISSING_REFERENCE.length).replace(/; did you mean [a-z0-9-]+\?$/, "");
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
     if (match) {

@@ -290,6 +290,7 @@ describe("finding locations", () => {
     const find = findingLocator(() => lines.join("\n"));
     const atId = (target) => find("a.md", { file: "a.md", code: "missing-reference", message: `a.md references missing ${target}` });
     expect(atId("character kai")).toEqual(range(3, 23, 3, 26));
+    expect(atId("character kai; did you mean mai?")).toEqual(range(3, 23, 3, 26));
     expect(atId("POV character kai")).toEqual(range(2, 5, 2, 8));
     expect(atId("location kai")).toEqual(range(5, 4, 5, 7));
     expect(atId("chapter chapter-10")).toEqual(range(8, 4, 8, 14));
