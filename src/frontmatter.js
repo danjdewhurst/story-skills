@@ -904,7 +904,7 @@ function parseScalar(value) {
   return trimmed;
 }
 
-function formatScalar(value) {
+export function formatScalar(value) {
   // A list inside a list item is written as a flow list.
   if (Array.isArray(value)) {
     return flowList(value, formatFlowEntry);

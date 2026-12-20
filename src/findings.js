@@ -45,7 +45,7 @@ export function outputText(text, { lines = false } = {}) {
 // reference. Keep the hint for display, but ignore it for identity and ranges.
 export function withoutReferenceHint(finding, message = finding.message) {
   return finding.code === "missing-reference"
-    ? message.replace(/; did you mean [a-z0-9-]+\?$/, "")
+    ? message.replace(/; did you mean (?:[a-z0-9-]+|"[a-z0-9-]+")\?$/, "")
     : message;
 }
 

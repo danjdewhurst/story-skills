@@ -77,6 +77,21 @@ describe("story check --format gitlab", () => {
     expect(after.fingerprint).toBe(before.fingerprint);
   });
 
+  test("a numeric location hint preserves leading zeros without changing the fingerprint", () => {
+    const root = createStoryProject({ cwd: makeTempDir(), title: "Locations" }).root;
+    const chapter = path.join(root, "chapters/chapter-01.md");
+    const writeLocation = id => writeMarkdown(chapter, `title: One\nnumber: 1\nlocations: [${id}]`);
+    writeLocation("00x");
+    const row = () => JSON.parse(check(root, format).out).find(item => item.check_name === "missing-reference");
+    const before = row();
+    writeMarkdown(path.join(root, "worldbuilding/locations/007.md"), "name: Station");
+    const after = row();
+    expect(after.description).toBe(before.description + '; did you mean "007"?');
+    expect(after.fingerprint).toBe(before.fingerprint);
+    writeLocation('"007"');
+    expect(row()).toBeUndefined();
+  });
+
   test("fingerprints survive a moved line, a different runner and --strict, but distinguish books", () => {
     const first = JSON.parse(check(thread, format).out);
     const workspace = makeTempDir();
