@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { readBookFrontmatter, seriesLinks } from "../src/series.js";
@@ -158,8 +158,7 @@ function samples(file, text = fs.readFileSync(path.join(repoRoot, file), "utf8")
 // Give each sample fresh, writable copies of the examples named by its
 // working directory or arguments. A path to the whole collection needs all
 // examples. Setups that create their own book only need an empty parent.
-function scratchHome(folder, steps = []) {
-  const home = fs.realpathSync(makeTempDir("story-doc-samples-"));
+function scratchHome(folder, steps = [], home = fs.realpathSync(makeTempDir("story-doc-samples-"))) {
   const copy = path.join(home, folder === undefined ? "story-skills" : "stories");
   const examples = folder === undefined ? path.join(copy, "examples") : copy;
   const cwd = folder === undefined ? copy : path.join(copy, folder);
@@ -227,13 +226,15 @@ function commandLine(line, cwd, home) {
 
 const replayBin = compiledStory();
 
-// Keep real executable probes and the schema script in child processes.
-function run(argv, cwd, home) {
+// Replay every published command with its real working directory, stdin
+// at EOF and isolated git config. One file keeps both streams in order.
+async function run(argv, cwd, home) {
   const capture = path.join(home, "output.txt");
+  const empty = path.join(home, "git-empty");
   const fd = fs.openSync(capture, "w");
   let status;
   try {
-    status = spawnSync(process.execPath, argv, { cwd, stdio: ["ignore", fd, fd], env: gitEnv() }).status;
+    status = await Bun.spawn([process.execPath, ...argv], { cwd, stdio: ["ignore", fd, fd], env: gitEnv({}, empty) }).exited;
   } finally {
     fs.closeSync(fd);
   }
@@ -242,30 +243,9 @@ function run(argv, cwd, home) {
   return { output, status };
 }
 
-// These tests are serial. Restore process state before yielding to Bun:
-// some diagnostics use process.cwd() and Git inherits process.env.
-function replayStory(args, cwd, home) {
-  // The language server owns process exit and must have a real child.
-  if (args.includes("lsp")) return run([storyBin, ...args], cwd, home);
-  const previous = process.cwd();
-  const env = process.env;
-  const io = memoryIo(cwd);
-  io.readStdin = () => Buffer.alloc(0);
-  io.stdin.end();
-  io.stderr = io.stdout;
-  try {
-    process.chdir(cwd);
-    process.env = gitEnv();
-    const status = runCli(args, io);
-    return { output: io.output().split(home).join("~"), status };
-  } finally {
-    process.env = env;
-    process.chdir(previous);
-  }
-}
-
 // A story command for a setup, which must succeed.
 function setupStory(cwd, ...args) {
+  // Only our fixed fixture builders bypass the executable.
   const io = memoryIo(cwd);
   const status = runCli(args, io);
   if (status !== 0) {
@@ -543,26 +523,42 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
     expect(fs.statSync(path.join(examples, file)).ino).not.toBe(fs.statSync(path.join(second.copy, file)).ino);
   });
 
-  test.serial("the source, bytecode and in-process CLI agree on success and failure", () => {
-    const { home, cwd } = scratchHome("the-last-ember");
+  // Limit child processes even when Bun schedules every test concurrently.
+  let available = Math.min(6, os.availableParallelism());
+  const waiting = [];
+  function testReplay(title, folder, steps, check) {
+    test.concurrent(title, async () => {
+      if (available > 0) available -= 1;
+      else await new Promise((resolve) => waiting.push(resolve));
+      // afterEach removes all makeTempDir paths, including other active tests.
+      let home;
+      try {
+        home = fs.mkdtempSync(path.join(os.tmpdir(), "story-doc-samples-"));
+        fs.writeFileSync(path.join(home, "git-empty"), "");
+        await check(scratchHome(folder, steps, fs.realpathSync(home)));
+      } finally {
+        if (waiting.length) waiting.shift()();
+        else available += 1;
+        if (home) fs.rmSync(home, { recursive: true, force: true });
+      }
+    });
+  }
+
+  testReplay("the source and bytecode agree on success and failure", "the-last-ember", [], async ({ home, cwd }) => {
     for (const args of [["validate", "."], ["validate", "chapters"], ["prose", "-"], ["lsp", "--stdio"]]) {
-      const source = run([storyBin, ...args], cwd, home);
-      expect(run([replayBin(), ...args], cwd, home)).toEqual(source);
-      expect(replayStory(args, cwd, home)).toEqual(source);
+      expect(await run([replayBin(), ...args], cwd, home)).toEqual(await run([storyBin, ...args], cwd, home));
     }
   });
 
-  test.serial("a missing-project hint uses the sample directory", () => {
-    const { home, cwd } = scratchHome("the-last-ember");
-    const result = run([storyBin, "validate", "chapters"], cwd, home);
+  testReplay("a missing-project hint uses the sample directory", "the-last-ember", [], async ({ home, cwd }) => {
+    const result = await run([storyBin, "validate", "chapters"], cwd, home);
     expect(result.status).toBe(3);
     expect(result.output).toContain("project root looks like .");
   });
 
   for (const sample of all) {
     const shown = sample.steps.flatMap((step) => step.commands).join("; ");
-    test.serial(`${sample.where} ${shown}`, () => {
-      const { home, copy, cwd } = scratchHome(sample.folder, sample.steps);
+    testReplay(`${sample.where} ${shown}`, sample.folder, sample.steps, async ({ home, copy, cwd }) => {
       if (sample.setup !== undefined) {
         SETUPS[sample.setup](home, copy);
       }
@@ -573,7 +569,8 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
         for (const command of step.commands) {
           const argv = commandLine(command, cwd, home);
           const before = sample.exit(index) === 0 ? null : treeSnapshot(copy);
-          const result = argv[0] === storyBin ? replayStory(argv.slice(1), cwd, home) : run(argv, cwd, home);
+          const args = argv[0] === storyBin ? [replayBin(), ...argv.slice(1)] : argv;
+          const result = await run(args, cwd, home);
           output += result.output;
           expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });
           // A refused command writes nothing.

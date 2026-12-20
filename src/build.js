@@ -1174,6 +1174,15 @@ export function manuscriptParts(project, action = "build", { includePending = fa
     warnings.push(warn("matter-placement-left-out", `${label} placement is ${placement}, which is neither front nor back, so it is left out`, label));
   }
   const matterPages = written.filter((entry) => !leftOutMatter.includes(entry));
+  // Recheck the permission from the same read as the text. An editor
+  // may have replaced the page since the initial project scan.
+  function matterBody(entry) {
+    const page = readMarkdown(entry.file, project.root);
+    if (!includePending && unclearedPermission({ frontmatter: page.data })) {
+      throw projectError(`${relative(project, entry.file)}: permission changed during the build; retry the command`);
+    }
+    return trimBlankLines(chapterProse(page.body).replace(/\r\n?/g, "\n"));
+  }
   const matter = (placement) => matterPages
     .filter((entry) => entry.placement === placement)
     .map((entry) => ({
@@ -1182,7 +1191,7 @@ export function manuscriptParts(project, action = "build", { includePending = fa
       title: entry.title,
       heading: entry.heading,
       copyright: isCopyrightMatter(entry),
-      body: trimBlankLines(entry.prose.replace(/\r\n?/g, "\n"))
+      body: matterBody(entry)
     }));
 
   const front = matter("front");

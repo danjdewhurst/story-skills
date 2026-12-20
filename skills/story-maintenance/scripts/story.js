@@ -18587,7 +18587,7 @@ function scanProject(root, { chapterHash } = {}) {
       const title = String(data.title ?? titleCaseSlug(id));
       const prose = chapterProse(markdown.body);
       const empty = prose.trim() === "";
-      const entry = {
+      return {
         id,
         file,
         title,
@@ -18600,8 +18600,6 @@ function scanProject(root, { chapterHash } = {}) {
         images: empty ? [] : fileImages(markdown),
         footnotes: empty ? { definitions: [], markers: [] } : fileFootnotes(markdown)
       };
-      Object.defineProperty(entry, "prose", { value: prose });
-      return entry;
     }, scanErrors).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id, "en")),
     exemptions: readExemptions(projectRoot, scanErrors),
     styleSheet: readStyleSheet(projectRoot, scanErrors),
@@ -32684,7 +32682,7 @@ function rewrittenFiles(root, kind, ids) {
   const story = path35.join(root, "story.md");
   if (kind === "chapter" && !plan.has(story)) {
     const data = parseFrontmatter(readTextFile(story), story).data;
-    if (contexts.some(({ id, isReferenceKey }) => [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
+    if (contexts.slice(1).some(({ id, isReferenceKey }) => [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
       files.push(story);
     }
   }
@@ -36425,14 +36423,21 @@ function manuscriptParts(project, action = "build", { includePending = false, wa
     warnings.push(warn("matter-placement-left-out", `${label} placement is ${placement}, which is neither front nor back, so it is left out`, label));
   }
   const matterPages = written.filter((entry) => !leftOutMatter.includes(entry));
+  function matterBody(entry) {
+    const page = readMarkdown(entry.file, project.root);
+    if (!includePending && unclearedPermission({ frontmatter: page.data })) {
+      throw projectError(`${relative(project, entry.file)}: permission changed during the build; retry the command`);
+    }
+    return trimBlankLines(chapterProse(page.body).replace(/\r\n?/g, `
+`));
+  }
   const matter = (placement) => matterPages.filter((entry) => entry.placement === placement).map((entry) => ({
     id: entry.id,
     file: entry.file,
     title: entry.title,
     heading: entry.heading,
     copyright: isCopyrightMatter(entry),
-    body: trimBlankLines(entry.prose.replace(/\r\n?/g, `
-`))
+    body: matterBody(entry)
   }));
   const front = matter("front");
   const back = matter("back");

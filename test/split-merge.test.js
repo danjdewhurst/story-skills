@@ -383,6 +383,18 @@ describe("story split", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
+  test.skipIf(READONLY_IGNORED)("allows a read-only filter on the chapter that keeps its ID", () => {
+    for (const operation of ["split", "merge"]) {
+      const root = book();
+      setFields(root, "story.md", "queries:\n  - name: kept\n    kind: scenes\n    where: [chapter=chapter-02]\n");
+      fs.chmodSync(path.join(root, "story.md"), 0o444);
+      const before = read(root, "story.md");
+      if (operation === "split") splitChapter(root, { id: "chapter-02", at: "1" });
+      else mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+      expect(read(root, "story.md")).toBe(before);
+    }
+  });
+
   test.skipIf(READONLY_IGNORED)("checks saved filters before any scene moves", () => {
     const root = book();
     setFields(root, "story.md", "queries:\n  - name: middle\n    kind: scenes\n    where: [chapter=chapter-03]\n");
