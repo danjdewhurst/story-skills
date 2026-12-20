@@ -411,6 +411,14 @@ status: alive
       (n) => `${"0".repeat(n)}-`,
       (n) => `${"-".repeat(n)}`
     ];
+    const growth = (regex, short, long, repeat) => {
+      const ratios = [];
+      for (let round = 0; round < 3; round += 1) {
+        const baseline = time(regex, short, repeat);
+        ratios.push(time(regex, long, repeat) / baseline);
+      }
+      return ratios.sort((a, b) => a - b)[1];
+    };
     const slow = [];
     for (const [pointer, source] of Object.entries(patterns ??= generatedPatterns())) {
       const regex = new RegExp(source, "u");
@@ -422,12 +430,15 @@ status: alive
           repeat *= 2;
         }
         const long = input(4000);
-        const ratios = [];
-        for (let round = 0; round < 3; round += 1) {
-          const baseline = time(regex, short, repeat);
-          ratios.push(time(regex, long, repeat) / baseline);
+        let ratio = growth(regex, short, long, repeat);
+        if (ratio > 24) {
+          // A short batch can be below the timer resolution after JIT
+          // warmup. Confirm with longer paired samples at the same limit.
+          while (time(regex, short, repeat) < 1 && repeat < 1 << 14) {
+            repeat *= 2;
+          }
+          ratio = growth(regex, short, long, repeat);
         }
-        const ratio = ratios.sort((a, b) => a - b)[1];
         if (ratio > 24) {
           slow.push(`${pointer} input ${index}: ${ratio.toFixed(1)} times the work`);
         }

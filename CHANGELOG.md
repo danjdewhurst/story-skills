@@ -8,11 +8,16 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Fixed
+
+- Builds recheck permissions when they read matter text.
+- Split and merge check write access for saved filters before any move.
+
 ### Changed
 
-- Builds recheck permissions when they read matter text. Split and merge check write access for saved filters before any move.
 - Story now suggests a character ID for a typo in a chapter or scene cast when exactly one ID matches within one edit. [#940](https://github.com/danjdewhurst/story-skills/pull/940)
-- General CLI help starts faster. Markdown builds read the project once.
+- General CLI help starts faster.
+- Markdown builds scan the project once.
 - `story split` and `story merge` check which files need write access in fewer passes over the book.
 - `story similarity` uses less memory for repeated passages and stops the search for a chapter once a match reaches its end.
 - Checks for vertical text and native chapter numbers use less memory when a language has no matching pack.
