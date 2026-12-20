@@ -1504,7 +1504,7 @@ function outputText(text, { lines = false } = {}) {
   return String(text).replace(UNSAFE_LINES, escapeCharacter).replace(WORKFLOW_COMMAND, "$1$2\\u003a");
 }
 function withoutReferenceHint(finding, message = finding.message) {
-  return finding.code === "missing-reference" ? message.replace(/; did you mean [a-z0-9-]+\?$/, "") : message;
+  return finding.code === "missing-reference" ? message.replace(/; did you mean (?:[a-z0-9-]+|"[a-z0-9-]+")\?$/, "") : message;
 }
 function err(code, message, file = null, chapter = null) {
   return { code, message, file: portablePath(file), chapter };
@@ -29014,7 +29014,7 @@ function uniqueHint(id, candidates) {
     }
     match = candidate;
   }
-  return match ? `; did you mean ${match}?` : "";
+  return match ? `; did you mean ${formatScalar(match)}?` : "";
 }
 function checkIdReference(errors, label, value, kind, exists, file = label, hint) {
   const text = String(value ?? "");
@@ -29040,6 +29040,7 @@ var init_validate_links = __esm(() => {
   init_continuity();
   init_files();
   init_markdown();
+  init_frontmatter();
   init_series();
   init_translation();
   init_collect();

@@ -5,6 +5,7 @@ import path from "node:path";
 import { idText } from "./continuity.js";
 import { isPathInside } from "./files.js";
 import { kebabCase } from "./markdown.js";
+import { formatScalar } from "./frontmatter.js";
 import { canonicalPath, seriesLinks, validateSeriesLinks } from "./series.js";
 import { validateTranslationLink } from "./translation.js";
 import { collectionStories } from "./collect.js";
@@ -568,7 +569,7 @@ function uniqueHint(id, candidates) {
     }
     match = candidate;
   }
-  return match ? `; did you mean ${match}?` : "";
+  return match ? `; did you mean ${formatScalar(match)}?` : "";
 }
 
 function checkIdReference(errors, label, value, kind, exists, file = label, hint) {
