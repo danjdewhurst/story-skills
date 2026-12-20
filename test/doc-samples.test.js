@@ -1,10 +1,10 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { gitEnv, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
+import { readBookFrontmatter, seriesLinks } from "../src/series.js";
+import { compiledStory, gitEnv, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
 
 // Replays the command samples in the docs that a replay comment marks, so a
 // change to what the CLI prints, or to its exit code, fails here until the
@@ -155,16 +155,44 @@ function samples(file, text = fs.readFileSync(path.join(repoRoot, file), "utf8")
   return found;
 }
 
-// A scratch home folder, shown in output as ~, with a copy of the examples:
-// as ~/stories, for a sample run in one of them (or, with ".", in ~/stories
-// itself) beside the books it links to, or, for a sample with no folder, as
-// ~/story-skills/examples. Only examples/ is copied, so a sample replayed
-// from ~/story-skills can name nothing else in the repository.
-function scratchHome(folder) {
+// Give each sample fresh, writable copies of the examples named by its
+// working directory or arguments. A path to the whole collection needs all
+// examples. Setups that create their own book only need an empty parent.
+function scratchHome(folder, steps = []) {
   const home = fs.realpathSync(makeTempDir("story-doc-samples-"));
-  const copy = folder === undefined ? path.join(home, "story-skills") : path.join(home, "stories");
-  fs.cpSync(path.join(repoRoot, "examples"), folder === undefined ? path.join(copy, "examples") : copy, { recursive: true });
-  return { home, copy, cwd: folder === undefined ? copy : path.join(copy, folder) };
+  const copy = path.join(home, folder === undefined ? "story-skills" : "stories");
+  const examples = folder === undefined ? path.join(copy, "examples") : copy;
+  const cwd = folder === undefined ? copy : path.join(copy, folder);
+  fs.mkdirSync(examples, { recursive: true });
+
+  const needed = new Set();
+  if (EXAMPLES.includes(folder)) needed.add(folder);
+  for (const command of steps.flatMap((step) => step.commands)) {
+    for (const arg of commandLine(command, cwd, home).slice(1)) {
+      const target = path.resolve(cwd, arg.replace(/^--[\w-]+=/, ""));
+      const name = path.relative(examples, target).split(path.sep)[0];
+      if (name === "") {
+        for (const example of EXAMPLES) needed.add(example);
+      } else if (EXAMPLES.includes(name)) {
+        needed.add(name);
+      }
+    }
+  }
+
+  // Set iteration visits newly added siblings once, even for reciprocal links.
+  const source = path.join(repoRoot, "examples");
+  for (const name of needed) {
+    const root = path.join(source, name);
+    fs.cpSync(root, path.join(examples, name), { recursive: true });
+    const data = readBookFrontmatter(root);
+    for (const field of ["follows", "precedes"]) {
+      for (const link of seriesLinks(root, data, field)) {
+        const sibling = path.relative(source, link);
+        if (EXAMPLES.includes(sibling)) needed.add(sibling);
+      }
+    }
+  }
+  return { home, copy, cwd };
 }
 
 // The program and arguments for one sample command. A story command may
@@ -197,29 +225,9 @@ function commandLine(line, cwd, home) {
   return [storyBin, ...args];
 }
 
-// Compile the current source once. Each replay still starts a fresh Bun
-// process with its own cwd, environment and streams, but does not have to
-// parse the entire CLI again.
-let bundleDir;
-afterAll(() => {
-  if (bundleDir) fs.rmSync(bundleDir, { recursive: true, force: true });
-});
+const replayBin = compiledStory();
 
-function replayBin() {
-  if (!bundleDir) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
-    const result = spawnSync(process.execPath, ["build", storyBin, "--target=bun", "--bytecode", "--outdir", dir], { cwd: repoRoot, encoding: "utf8" });
-    if (result.status !== 0) {
-      fs.rmSync(dir, { recursive: true, force: true });
-      throw result.error ?? new Error(result.stderr);
-    }
-    bundleDir = dir;
-  }
-  return path.join(bundleDir, "story.js");
-}
-
-// Replay every published command with its real working directory, stdin
-// at EOF and isolated git config. One file keeps both streams in order.
+// Keep real executable probes and the schema script in child processes.
 function run(argv, cwd, home) {
   const capture = path.join(home, "output.txt");
   const fd = fs.openSync(capture, "w");
@@ -234,9 +242,27 @@ function run(argv, cwd, home) {
   return { output, status };
 }
 
+// These tests are serial. Restore process state before yielding to Bun:
+// some diagnostics use process.cwd() and Git inherits process.env.
+function replayStory(args, cwd, home) {
+  const previous = process.cwd();
+  const env = process.env;
+  const io = memoryIo(cwd);
+  io.stdin.end();
+  io.stderr = io.stdout;
+  try {
+    process.chdir(cwd);
+    process.env = gitEnv();
+    const status = runCli(args, io);
+    return { output: io.output().split(home).join("~"), status };
+  } finally {
+    process.env = env;
+    process.chdir(previous);
+  }
+}
+
 // A story command for a setup, which must succeed.
 function setupStory(cwd, ...args) {
-  // Only our fixed fixture builders bypass the executable.
   const io = memoryIo(cwd);
   const status = runCli(args, io);
   if (status !== 0) {
@@ -505,14 +531,25 @@ describe("doc sample markers", () => {
 // The samples show POSIX paths and a POSIX shell, so they run where those
 // hold.
 describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
-  test("the source and bytecode agree on success and failure", () => {
+  test("each replay gets independent copies of named examples and their series links", () => {
+    const first = scratchHome(undefined, [{ commands: ["story series --path=examples/the-last-ember"] }]);
+    const examples = path.join(first.copy, "examples");
+    expect(fs.readdirSync(examples).sort()).toEqual(["the-fall-of-the-citadel", "the-last-ember"]);
+    const file = path.join("the-last-ember", "story.md");
+    const second = scratchHome("the-last-ember");
+    expect(fs.statSync(path.join(examples, file)).ino).not.toBe(fs.statSync(path.join(second.copy, file)).ino);
+  });
+
+  test.serial("the source, bytecode and in-process CLI agree on success and failure", () => {
     const { home, cwd } = scratchHome("the-last-ember");
     for (const args of [["validate", "."], ["validate", "chapters"]]) {
-      expect(run([replayBin(), ...args], cwd, home)).toEqual(run([storyBin, ...args], cwd, home));
+      const source = run([storyBin, ...args], cwd, home);
+      expect(run([replayBin(), ...args], cwd, home)).toEqual(source);
+      expect(replayStory(args, cwd, home)).toEqual(source);
     }
   });
 
-  test("a missing-project hint uses the sample directory", () => {
+  test.serial("a missing-project hint uses the sample directory", () => {
     const { home, cwd } = scratchHome("the-last-ember");
     const result = run([storyBin, "validate", "chapters"], cwd, home);
     expect(result.status).toBe(3);
@@ -521,8 +558,8 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
 
   for (const sample of all) {
     const shown = sample.steps.flatMap((step) => step.commands).join("; ");
-    test(`${sample.where} ${shown}`, () => {
-      const { home, copy, cwd } = scratchHome(sample.folder);
+    test.serial(`${sample.where} ${shown}`, () => {
+      const { home, copy, cwd } = scratchHome(sample.folder, sample.steps);
       if (sample.setup !== undefined) {
         SETUPS[sample.setup](home, copy);
       }
@@ -533,8 +570,7 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
         for (const command of step.commands) {
           const argv = commandLine(command, cwd, home);
           const before = sample.exit(index) === 0 ? null : treeSnapshot(copy);
-          const args = argv[0] === storyBin ? [replayBin(), ...argv.slice(1)] : argv;
-          const result = run(args, cwd, home);
+          const result = argv[0] === storyBin ? replayStory(argv.slice(1), cwd, home) : run(argv, cwd, home);
           output += result.output;
           expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });
           // A refused command writes nothing.

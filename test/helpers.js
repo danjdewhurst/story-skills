@@ -1,9 +1,10 @@
 import { afterAll, expect, spyOn } from "bun:test";
 import { Buffer } from "node:buffer";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { PassThrough } from "node:stream";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { TEMPORARY_FILE_PATTERN } from "../src/files.js";
@@ -54,7 +55,7 @@ export const SYMLINKS_SUPPORTED = (() => {
   }
 })();
 
-// The script of the sleeper otherLivePid starts. Each second it checks that
+// The script of the sleeper otherLivePid starts. It checks that
 // the process whose pid is its first argument, the one that started it, is
 // still there, and exits once it is gone: bun test runs no exit handlers,
 // so nothing else ends it when the run ends. EPERM means a process has the
@@ -70,7 +71,7 @@ setInterval(() => {
       process.exit();
     }
   }
-}, 1000);`;
+}, 100);`;
 
 // The pid of a live process other than this one, standing in for another
 // story command that holds a project lock. It is a child that sleeps until
@@ -195,6 +196,47 @@ export function reusableFixture(prefix, build) {
     fs.cpSync(template, copy, { recursive: true, verbatimSymlinks: true });
     return { copy, value };
   };
+}
+
+// Call once at file scope. Replays need real child processes but can
+// share bytecode for this checkout. Each file owns its temporary build.
+export function compiledStory() {
+  let dir;
+  afterAll(() => {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return () => {
+    if (!dir) {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "story-replay-"));
+      execFileSync(process.execPath, ["build", "./bin/story.js", "--target=bun", "--bytecode", "--outdir", dir], {
+        cwd: path.resolve(import.meta.dir, ".."), stdio: ["ignore", "ignore", "pipe"]
+      });
+    }
+    return path.join(dir, "story.js");
+  };
+}
+
+// Compare multiple formats under real Node processes. Each worker owns a
+// separate copy so the CLI never competes for the same book lock. Wait for
+// all children before afterEach removes the projects, even on error.
+export async function nodeBuilds(root, jobs) {
+  const run = promisify(execFile);
+  const env = { ...process.env, NODE_COMPILE_CACHE: makeTempDir("node-cache-") };
+  const queue = jobs.values();
+  const worker = async () => {
+    const book = path.join(makeTempDir(), path.basename(root));
+    fs.cpSync(root, book, { recursive: true, filter: (file) => file !== path.join(root, "dist") });
+    for (const { cli, args, name, check } of queue) {
+      const out = path.join(book, "dist", name);
+      const { stderr } = await run("node", [cli, "build", book, ...args, "--out", out], { env });
+      check(out, stderr);
+    }
+  };
+  const count = Math.min(jobs.length, 4, os.availableParallelism());
+  const results = await Promise.allSettled(Array.from({ length: count }, worker));
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
 }
 
 // Windows' node and npm, for driving the default runners of
@@ -496,10 +538,13 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
   const sizes = [0, size / 4, size];
   const best = sizes.map(() => ({ wall: Infinity, work: Infinity }));
   const [fixed, small, large] = best;
-  // Preserve a separate check for blocked work (I/O, subprocesses).
-  // Confirm a slow batch once before failing on scheduler noise.
+  // Compare elapsed times within each round. A single unusually fast
+  // control on a quiet CPU must not set the limit for every busy round.
+  // Keep the independent CPU and absolute elapsed-time limits.
   for (let batch = 0; batch < 2; batch += 1) {
+    const wallRatios = [];
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      const walls = [];
       for (const [index, count] of sizes.entries()) {
         const sample = timeRun(count);
         if (!Number.isFinite(sample?.work) || !Number.isFinite(sample?.wall)) {
@@ -507,16 +552,19 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
         }
         best[index].work = Math.min(best[index].work, sample.work);
         best[index].wall = Math.min(best[index].wall, sample.wall);
+        walls.push(sample.wall);
       }
+      const [base, quarter, full] = walls;
+      wallRatios.push((full - base) / (14 * Math.max(quarter - base, 0) + 100));
     }
     const workLimit = 8 * Math.max(small.work - fixed.work, 0) + 25;
-    const wallLimit = 14 * Math.max(small.wall - fixed.wall, 0) + 100;
-    if (batch === 0 && (large.work - fixed.work >= workLimit || large.wall - fixed.wall >= wallLimit)) {
+    const wallRatio = wallRatios.sort((a, b) => a - b)[1];
+    if (batch === 0 && (large.work - fixed.work >= workLimit || wallRatio >= 1)) {
       continue;
     }
     expect(large.wall).toBeLessThan(limit);
     expect(large.work - fixed.work).toBeLessThan(workLimit);
-    expect(large.wall - fixed.wall).toBeLessThan(wallLimit);
+    expect(wallRatio).toBeLessThan(1);
     break;
   }
 }

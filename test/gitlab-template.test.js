@@ -4,8 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { createStoryProject } from "../src/story.js";
 import { VERSION } from "../src/version.js";
-import { makeTempDir, writeMarkdown } from "./helpers.js";
+import { compiledStory, makeTempDir, writeMarkdown } from "./helpers.js";
 
+const replayBin = compiledStory();
 const repo = path.resolve(import.meta.dir, "..");
 const pipeline = Bun.YAML.parse(fs.readFileSync(path.join(repo, "templates/gitlab/.gitlab-ci.yml"), "utf8"));
 const cli = pipeline[".story-cli"];
@@ -40,7 +41,7 @@ cp "$TMPDIR/cli" bin/story
       CI_PROJECT_DIR: cwd,
       CI_COMMIT_SHORT_SHA: "1234abcd",
       RUNTIME: process.execPath,
-      ENTRY: path.join(repo, "bin/story.js"),
+      ENTRY: replayBin(),
       TMPDIR: temp,
       PATH: `${temp}${path.delimiter}${process.env.PATH}`
     }

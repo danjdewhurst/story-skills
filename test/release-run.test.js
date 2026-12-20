@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { git as gitIn, makeTempDir } from "./helpers.js";
+import { git as gitIn, makeTempDir, reusableFixture } from "./helpers.js";
 import { MISSING_BUN_MESSAGE } from "../scripts/bun-missing.js";
 import { PREFLIGHT, USAGE, parseReleaseArgs, releaseDeps, runRelease } from "../scripts/release.js";
 
@@ -15,8 +15,7 @@ import { PREFLIGHT, USAGE, parseReleaseArgs, releaseDeps, runRelease } from "../
 const FALLBACK = "skills/story-maintenance/scripts/story.js";
 
 // A throwaway release root with every file the release rewrites.
-function releaseFixture({ unreleased = "- Added a thing.\n" } = {}) {
-  const dir = makeTempDir("story-release-run-");
+function releaseFixture({ unreleased = "- Added a thing.\n" } = {}, dir = makeTempDir("story-release-run-")) {
   const write = (relativePath, text) => {
     fs.mkdirSync(path.dirname(path.join(dir, relativePath)), { recursive: true });
     fs.writeFileSync(path.join(dir, relativePath), text, "utf8");
@@ -420,18 +419,38 @@ describe("release run with stubbed commands", () => {
 // from a hook that would point it at another repository.
 // The release fixture, plus a file the release never writes, committed on
 // main in a real repository with a bare origin that already has the commit.
-function gitFixture() {
-  const root = releaseFixture();
+// A relative remote keeps each copy and its bare repository independent.
+const copyGitFixture = reusableFixture("story-release-git-", (dir) => {
+  const root = releaseFixture({}, path.join(dir, "work"));
   fs.writeFileSync(path.join(root, "docs", "notes.md"), "Notes.\n");
-  const origin = path.join(makeTempDir("story-release-origin-"), "origin.git");
-  gitIn(path.dirname(origin), "init", "-q", "--bare", origin);
-  gitIn(root, "init", "-q");
+  const origin = path.join(dir, "origin.git");
+  gitIn(path.dirname(origin), "init", "-q", "--template=", "--bare", origin);
+  gitIn(root, "init", "-q", "--template=");
   gitIn(root, "add", "-A");
   gitIn(root, "commit", "-q", "-m", "initial");
-  gitIn(root, "remote", "add", "origin", origin);
+  gitIn(root, "remote", "add", "origin", "../origin.git");
   gitIn(root, "push", "-q", "origin", "main");
+  packFixture(root, origin);
   const head = gitIn(root, "rev-parse", "HEAD").trim();
   const files = Object.fromEntries(gitIn(root, "ls-files").trim().split("\n").map((file) => [file, read(root, file)]));
+  return { head, files };
+});
+
+// Copy a few pack files instead of a directory and loose object for
+// almost every file. Each test still owns both object stores and all refs.
+function packFixture(root, origin) {
+  for (const dir of [root, origin]) {
+    gitIn(dir, "repack", "-adq");
+  }
+}
+
+function gitFixture() {
+  return gitRepo(copyGitFixture());
+}
+
+function gitRepo({ copy, value: { head, files } }) {
+  const root = path.join(copy, "work");
+  const origin = path.join(copy, "origin.git");
   return {
     root,
     origin,
@@ -662,7 +681,7 @@ describe("release run against a throwaway git origin", () => {
 });
 
 // Simulate GitHub rebasing the PR, then accepting unrelated work on main.
-async function mergedFixture() {
+async function prepareMerge() {
   const repo = gitFixture();
   const prepared = await gitRelease(repo);
   expect(prepared.err).toBe("");
@@ -676,6 +695,24 @@ async function mergedFixture() {
   repo.git("commit", "--allow-empty", "-m", "later");
   repo.git("push", "origin", "main");
   const head = repo.git("rev-parse", "HEAD").trim();
+  packFixture(repo.root, repo.origin);
+  return { repo, sha, candidate, head };
+}
+
+// Keep the local repository and its relative bare remote together. Each
+// finish test changes refs only in its own copy of the merged state.
+let merge;
+const copyMerge = reusableFixture("story-release-merged-", (dir) => {
+  const { repo, sha, candidate, head } = merge;
+  fs.cpSync(path.dirname(repo.root), dir, { recursive: true });
+  return { head: repo.head, files: repo.files, sha, candidate, mergedHead: head };
+});
+
+async function mergedFixture() {
+  merge ??= await prepareMerge();
+  const fixture = copyMerge();
+  const repo = gitRepo(fixture);
+  const { sha, candidate, mergedHead: head } = fixture.value;
   const finish = (overrides = {}, dry = false, git = repo.git) =>
     releaseWith(["--finish", "0.5.1", ...(dry ? ["--dry-run"] : [])], {
       root: repo.root, git,
@@ -820,8 +857,11 @@ import { runRelease } from ${JSON.stringify(pathToFileURL(path.join(import.meta.
 
 const [root, pausedAt] = process.argv.slice(2);
 const pause = () => {
-  process.stdout.write("READY\\n");
-  execFileSync(process.execPath, ["-e", "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500)"]);
+  // Keep the release blocked in a synchronous command until the parent
+  // delivers the signal and closes stdin. Only the release gets the signal.
+  execFileSync(process.execPath, ["-e", "process.stdin.resume(); console.log('READY')"], {
+    stdio: ["inherit", "inherit", "inherit"], timeout: 15000
+  });
 };
 const refused = (stderr) => Object.assign(new Error(\`Command failed\\n\${stderr}\`), { stderr });
 
@@ -850,7 +890,7 @@ async function releaseSignalled(repo, signal, pausedAt) {
   fs.writeFileSync(script, RELEASE_CHILD);
   // The child has no afterEach hook to remove its temporary git config.
   const child = spawn(process.execPath, [script, repo.root, pausedAt], {
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
     env: { ...process.env, TMPDIR: path.dirname(script) }
   });
   let stdout = "";
@@ -863,6 +903,7 @@ async function releaseSignalled(repo, signal, pausedAt) {
     if (!sent && stdout.includes("READY")) {
       sent = true;
       child.kill(signal);
+      child.stdin.end();
     }
   });
   child.stderr.on("data", (chunk) => {

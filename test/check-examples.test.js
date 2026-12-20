@@ -47,8 +47,9 @@ describe("check-examples", () => {
     expect(result.err).toContain("the-unraveled-thread continuity is missing expected error");
   });
 
-  test("fails an example whose mentions or pacing warning is not dismissed", () => {
+  test("a fresh run detects a warning after an exemption file disappears", () => {
     const dir = examplesCopy(["kirimi-eki-no-wasuremono"]);
+    expect(run(dir).status).toBe(0);
     fs.rmSync(path.join(dir, "kirimi-eki-no-wasuremono", "continuity", "exemptions.md"));
     const result = run(dir);
     expect(result.status).toBe(1);

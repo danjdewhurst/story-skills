@@ -15,6 +15,10 @@ process.on("uncaughtException", (error) => handleOutputError(error, process));
 const argv = process.argv.slice(2);
 if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v")) {
   process.stdout.write(`${VERSION}\n`);
+} else if (argv.length === 0 || (argv.length === 1 && ["--help", "-h", "help"].includes(argv[0]))) {
+  import("../src/help.js").then(({ HELP }) => {
+    process.stdout.write(HELP);
+  }).catch((error) => handleOutputError(error, process));
 } else {
   import("../src/cli.js").then(({ runCli }) => {
     process.exitCode = runCli(argv, {

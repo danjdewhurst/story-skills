@@ -140,8 +140,7 @@ export function hanScript(language) {
 }
 
 // hanScript for a Chinese language (zh, cmn, yue, zh-yue), else null.
-export function chineseScript(language) {
-  const { primary, macrolanguage } = parseTag(language);
+export function chineseScript(language, { primary, macrolanguage } = parseTag(language)) {
   return CHINESE_SCRIPTS[primary] !== undefined || macrolanguage === "zh" ? hanScript(language) : null;
 }
 

@@ -177,6 +177,16 @@ describe("similarity matching", () => {
     expect(report.passages.map((passage) => passage.words)).toEqual([8, 10]);
   });
 
+  test("a match to the end of one chapter still leaves later chapters to check", () => {
+    const report = compareSimilarity(
+      [doc("first.md", `Intro ${SHARED}`), doc("second.md", SHARED)],
+      [doc("a.txt", SHARED), doc("b.txt", SHARED)],
+      { minWords: 5, label: "r" }
+    );
+    expect(report.passages.map(({ file, reference }) => [file, reference.file]))
+      .toEqual([["first.md", "a.txt"], ["second.md", "a.txt"]]);
+  });
+
   test("highly repetitive text on both sides stays fast", () => {
     const compare = (text) => compareSimilarity([doc("c.md", text)], [doc("r.txt", text)], { minWords: 8, label: "r" });
     const the = (n) => Array.from({ length: n / 4 }, () => "the").join(" ");

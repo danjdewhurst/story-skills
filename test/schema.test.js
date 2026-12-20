@@ -8,7 +8,7 @@ import { validateChapterNumerals } from "../src/numerals.js";
 import { validateWritingMode } from "../src/typesetting.js";
 import { SCHEMA_PATH, buildSchemaDocument, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
 import { calendarDayPattern, generatedPatterns, main as writeSchemaPatterns, tableCodes, withGeneratedPatterns } from "../scripts/schema-patterns.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, startTimer, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
@@ -258,13 +258,12 @@ status: alive
     }]
   ];
   const isTag = (value) => /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$/.test(value);
-  // The tags in `tags` (and `forms` of each) where the schema's pattern for
-  // a rule and validate disagree, and how many validate accepts.
-  function compareLanguages(at, validates, tags, forms = (tag) => [tag]) {
+  // Compare each rule with validate over the same expanded inputs.
+  function compareLanguages(at, validates, languages) {
     const pattern = new RegExp(schema.properties.story.allOf[at].then.properties.language.pattern, "u");
     const disagreements = [];
     let accepted = 0;
-    for (const language of tags.filter(isTag).flatMap(forms)) {
+    for (const language of languages) {
       const valid = validates(language);
       accepted += valid ? 1 : 0;
       if (pattern.test(language) !== valid) {
@@ -297,8 +296,9 @@ status: alive
       }
     }
     const forms = (tag) => (tag.split("-")[1]?.length === 3 ? [tag] : [tag, tag.toUpperCase(), ` ${tag}\t`]);
+    const languages = [...tags].filter(isTag).flatMap(forms);
     for (const [name, at, validates] of LANGUAGE_RULES) {
-      const { disagreements, accepted } = compareLanguages(at, validates, [...tags], forms);
+      const { disagreements, accepted } = compareLanguages(at, validates, languages);
       expect(disagreements, name).toEqual([]);
       expect(accepted, name).toBeGreaterThan(1000);
     }
@@ -310,8 +310,9 @@ status: alive
     const letters = [..."abcdefghijklmnopqrstuvwxyz"];
     const codes = letters.flatMap((first) => letters.flatMap((second) => [`${first}${second}`, ...letters.map((third) => `${first}${second}${third}`)]));
     const forms = (code) => [code, `${code}-TW`, `${code}-IR`, `${code}-yue`, `${code}-prs-AF`, `${code}-Hani`];
+    const languages = codes.filter(isTag).flatMap(forms);
     for (const [name, at, validates] of LANGUAGE_RULES) {
-      const { disagreements, accepted } = compareLanguages(at, validates, codes, forms);
+      const { disagreements, accepted } = compareLanguages(at, validates, languages);
       expect(disagreements, name).toEqual([]);
       expect(accepted, name).toBeGreaterThan(10000);
     }
@@ -382,23 +383,22 @@ status: alive
     expect(errors("2024-13-45", { calendar: [{ month: "Thaw", days: 50 }] })).toEqual([]);
   });
 
+  let patterns;
+
   // Editors check frontmatter against the schema with backtracking regex
   // engines, where two quantifiers that can match the same text, such as
   // \s*(?:day)?\s*, take quadratic time on a long value that fails. So each
   // generated pattern must do about 8 times the work on input 8 times as
-  // long; quadratic work would be about 64 times. Each run is repeated
-  // until it takes long enough to time, and the best of three counts.
+  // long; quadratic work would be about 64 times. Pair adjacent samples
+  // so a change in host load affects both sides of the comparison.
   test("the generated patterns take linear time on long input that fails", () => {
     const time = (regex, text, repeat) => {
-      let best = Infinity;
-      for (let round = 0; round < 3; round += 1) {
-        const start = performance.now();
-        for (let index = 0; index < repeat; index += 1) {
-          regex.test(text);
-        }
-        best = Math.min(best, performance.now() - start);
+      const stop = startTimer();
+      for (let index = 0; index < repeat; index += 1) {
+        regex.test(text);
       }
-      return best;
+      const { work, wall } = stop();
+      return work || wall;
     };
     const inputs = [
       (n) => `${" ".repeat(n)}x`,
@@ -412,22 +412,22 @@ status: alive
       (n) => `${"-".repeat(n)}`
     ];
     const slow = [];
-    for (const [pointer, source] of Object.entries(generatedPatterns())) {
+    for (const [pointer, source] of Object.entries(patterns ??= generatedPatterns())) {
       const regex = new RegExp(source, "u");
       for (const [index, input] of inputs.entries()) {
         const short = input(500);
         let repeat = 1;
-        while (time(regex, short, repeat) < 1 && repeat < 1 << 14) {
+        // Use short batches for the median. Cap repeats for constant-time failures.
+        while (time(regex, short, repeat) < 0.1 && repeat < 1 << 11) {
           repeat *= 2;
         }
-        // These sub-millisecond samples need the high-resolution wall
-        // clock. Confirm a slow batch in case another worker preempted it.
         const long = input(4000);
-        const baseline = time(regex, short, repeat);
-        let ratio = time(regex, long, repeat) / baseline;
-        if (ratio > 24) {
-          ratio = Math.min(ratio, time(regex, long, repeat) / baseline);
+        const ratios = [];
+        for (let round = 0; round < 3; round += 1) {
+          const baseline = time(regex, short, repeat);
+          ratios.push(time(regex, long, repeat) / baseline);
         }
+        const ratio = ratios.sort((a, b) => a - b)[1];
         if (ratio > 24) {
           slow.push(`${pointer} input ${index}: ${ratio.toFixed(1)} times the work`);
         }
@@ -437,7 +437,7 @@ status: alive
   });
 
   test("the generated patterns are up to date (run node scripts/schema-patterns.js)", () => {
-    for (const [pointer, pattern] of Object.entries(generatedPatterns())) {
+    for (const [pointer, pattern] of Object.entries(patterns ??= generatedPatterns())) {
       expect(pointer.split("/").slice(1).reduce((node, key) => node[key], schema), pointer).toBe(pattern);
     }
     expect(withGeneratedPatterns(fs.readFileSync(SCHEMA_PATH, "utf8"))).toBe(fs.readFileSync(SCHEMA_PATH, "utf8"));

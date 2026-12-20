@@ -10,4 +10,4 @@ const pid = otherLivePid();
 setTimeout(() => {
   fs.writeFileSync(process.argv[2], JSON.stringify({ pid, running: processRunning(pid) }), { flag: "wx" });
   process.kill(process.pid, "SIGKILL");
-}, 1500);
+}, 250);

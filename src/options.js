@@ -1,4 +1,4 @@
-import { editDistance } from "./prose.js";
+import { editDistance } from "./edit-distance.js";
 import { usageError } from "./exit-codes.js";
 
 // Every CLI option, in help order. `value` names the argument shown in help

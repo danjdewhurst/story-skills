@@ -5,7 +5,7 @@ import path from "node:path";
 import { makeTempDir } from "./helpers.js";
 import {
   DEFAULT_WEIGHT_SECONDS,
-  FILE_WEIGHT_SECONDS,
+  WINDOWS_FILE_WEIGHT_SECONDS,
   auditAssignment,
   main,
   parseShardArgs,
@@ -119,9 +119,14 @@ describe("test shards", () => {
 
   test.each([2, 4])("bun --shard across %i jobs runs every test file exactly once", (count) => {
     const timingsPath = path.join(makeTempDir("shards-timings-"), "timings.json");
-    const written = capture(["--write-timings", timingsPath]);
+    const written = capture(["--write-timings", timingsPath, ...(count === 4 ? ["--windows"] : [])]);
     expect(written.code).toBe(0);
-    const keys = Object.keys(JSON.parse(fs.readFileSync(timingsPath, "utf8")).files);
+    const weights = JSON.parse(fs.readFileSync(timingsPath, "utf8")).files;
+    const keys = Object.keys(weights);
+    if (count === 4) {
+      expect(weights["test/validate-schema-property.test.js"]).toBe(WINDOWS_FILE_WEIGHT_SECONDS["validate-schema-property.test.js"] * 1000);
+      expect(weights["test\\doc-samples.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
+    }
     const files = testFiles(testDir);
     const runs = Array.from({ length: count }, (_, i) => bunShardTimings(i + 1, count, timingsPath));
     // Bun names each file the way the timings file does, so it finds the
@@ -135,10 +140,10 @@ describe("test shards", () => {
       expect(new Set(shard).size).toBe(shard.length);
     }
     expect(auditAssignment(files, shards)).toEqual([]);
-    const loads = shards.map((shard) => shard.reduce((sum, file) => sum + (FILE_WEIGHT_SECONDS[file] ?? DEFAULT_WEIGHT_SECONDS), 0));
+    const loads = shards.map((shard) => shard.reduce((sum, file) => sum + weights[`test/${file}`], 0));
     const total = loads.reduce((sum, load) => sum + load, 0);
-    // Cap the heaviest shard at 62.5% of a two-way split or 40% of four.
-    expect(Math.max(...loads)).toBeLessThan(total * (count === 2 ? 0.625 : 0.4));
+    // Cap the heaviest shard at 62.5% of a two-way split or 35% of four.
+    expect(Math.max(...loads)).toBeLessThan(total * (count === 2 ? 0.625 : 0.35));
   });
 
   test("the CLI writes timings for every test file", () => {
@@ -152,7 +157,8 @@ describe("test shards", () => {
   test("arguments are refused when a value is missing", () => {
     expect(parseShardArgs(["--dir", "test", "--write-timings", "out.json"])).toEqual({
       writeTimings: "out.json",
-      dir: "test"
+      dir: "test",
+      windows: false
     });
     const refusals = [
       [["--write-timings"], "--write-timings needs a value"],

@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { git, makeTempDir, reusableFixture } from "./helpers.js";
+import { compiledStory, git, makeTempDir, memoryIo, reusableFixture } from "./helpers.js";
+import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 
+const replayBin = compiledStory();
 const repoRoot = path.resolve(import.meta.dir, "..");
 const WORKFLOW = fs.readFileSync(path.join(repoRoot, "templates", "github", "draft-next-chapter.yml"), "utf8");
 
@@ -28,7 +30,7 @@ function stepScript(name) {
 // to $GH_LOG instead of calling GitHub.
 function fakeTools() {
   const bin = makeTempDir("fake-bin-");
-  fs.writeFileSync(path.join(bin, "story"), `#!/bin/sh\nexec "${process.execPath}" "${path.join(repoRoot, "bin", "story.js")}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "story"), `#!/bin/sh\nexec "${process.execPath}" "${replayBin()}" "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\nfor arg in "$@"; do printf '%s\\n' "$arg"; done >> "$GH_LOG"\n`, { mode: 0o755 });
   return `${bin}${path.delimiter}${process.env.PATH}`;
 }
@@ -52,10 +54,16 @@ function runStep(script, cwd, env) {
   return { ...result, output: fs.readFileSync(output, "utf8"), runnerTemp };
 }
 
+function setupStory(repo, ...args) {
+  const io = memoryIo(repo);
+  const status = runCli(args, io);
+  if (status !== 0) throw new Error(`story ${args.join(" ")} exited ${status}: ${io.error()}`);
+}
+
 // A repository holding a story project, as the checkout sees it.
 const draftFixture = reusableFixture("draft-repo-", (repo) => {
-  execFileSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), "init", "Draft Story", "--dir", repo, "--force"], { encoding: "utf8" });
-  execFileSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), "add", "chapter", "Opening", "--path", repo], { encoding: "utf8" });
+  setupStory(repo, "init", "Draft Story", "--dir", repo, "--force");
+  setupStory(repo, "add", "chapter", "Opening");
   git(repo, "init", "-q");
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "start");
@@ -73,18 +81,28 @@ function writeChapterProse(repo, words) {
   fs.writeFileSync(file, text);
 }
 
-// What the draft job leaves behind: the agent's commits on `branch`, bundled.
-function agentCommit(repo, base, branch, change) {
-  git(repo, "checkout", "-q", "-b", branch);
+// Prepare both checkouts once. The publish job starts at a detached HEAD
+// and can only see the agent's new commits through the bundle.
+const checkouts = reusableFixture("draft-jobs-", (dir) => {
+  const { repo, base } = storyRepo();
+  const publisher = path.join(dir, "publisher");
+  fs.cpSync(repo, publisher, { recursive: true });
+  git(publisher, "checkout", "-q", base);
+  git(repo, "checkout", "-q", "-b", "draft/chapter-1");
+  fs.cpSync(repo, path.join(dir, "agent"), { recursive: true });
+  return base;
+});
+
+function agentCommit(change) {
+  const { copy, value: base } = checkouts();
+  const repo = path.join(copy, "agent");
   change(repo);
   git(repo, "add", "-A");
   git(repo, "commit", "-qm", "Draft chapter 1: Opening\n\nThe tide comes in.");
   const temp = makeTempDir("runner-");
   fs.mkdirSync(path.join(temp, "draft"));
-  git(repo, "bundle", "create", path.join(temp, "draft", "draft.bundle"), `refs/heads/${branch}`, `^${base}`);
-  git(repo, "checkout", "-q", base);
-  git(repo, "branch", "-q", "-D", branch);
-  return temp;
+  git(repo, "bundle", "create", path.join(temp, "draft", "draft.bundle"), "refs/heads/draft/chapter-1", `^${base}`);
+  return { repo: path.join(copy, "publisher"), base, temp };
 }
 
 describe("draft-next-chapter guardrails (#294)", () => {
@@ -148,7 +166,7 @@ describe("draft-next-chapter guardrails (#294)", () => {
     const { repo } = storyRepo();
     const config = fs.readFileSync(path.join(repo, ".git", "config"), "utf8");
     for (const args of [["export", ".", "--out", ".git/config"], ["build", ".", "--format", "markdown", "--out", path.join(repo, ".git", "config")]]) {
-      const result = spawnSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), ...args], { cwd: repo, encoding: "utf8" });
+      const result = spawnSync(process.execPath, [replayBin(), ...args], { cwd: repo, encoding: "utf8" });
       expect(result.status, args.join(" ")).toBe(4);
       expect(result.stderr).toContain("it is inside a .git folder");
     }
@@ -236,8 +254,7 @@ describe("draft-next-chapter guardrails (#294)", () => {
     const script = stepScript("Check what the agent committed");
 
     test("accepts markdown changes inside the story project and checks out the branch", () => {
-      const { repo, base } = storyRepo();
-      const temp = agentCommit(repo, base, "draft/chapter-1", (dir) => writeChapterProse(dir, 20));
+      const { repo, base, temp } = agentCommit((dir) => writeChapterProse(dir, 20));
       const result = runStep(script, repo, { BASE: base, BRANCH: "draft/chapter-1", RUNNER_TEMP: temp });
       expect(result.status).toBe(0);
       expect(git(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("draft/chapter-1\n");
@@ -247,8 +264,7 @@ describe("draft-next-chapter guardrails (#294)", () => {
     // does not end in .md. Windows folders cannot hold a quote or a tab.
     for (const name of ["José.md", 'The "Captain".md', "Tab\tx.md"]) {
       test.skipIf(process.platform === "win32" && name !== "José.md")(`accepts a story file named ${JSON.stringify(name)} (#687)`, () => {
-        const { repo, base } = storyRepo();
-        const temp = agentCommit(repo, base, "draft/chapter-1", (dir) => {
+        const { repo, base, temp } = agentCommit((dir) => {
           fs.mkdirSync(path.join(dir, "characters"), { recursive: true });
           fs.writeFileSync(path.join(dir, "characters", name), `# ${name}\n`);
         });
@@ -277,8 +293,7 @@ describe("draft-next-chapter guardrails (#294)", () => {
       }, "notes.sh (not a markdown file)"]
     ]) {
       test(`refuses ${label}`, () => {
-        const { repo, base } = storyRepo();
-        const temp = agentCommit(repo, base, "draft/chapter-1", change);
+        const { repo, base, temp } = agentCommit(change);
         const result = runStep(script, repo, { BASE: base, BRANCH: "draft/chapter-1", RUNNER_TEMP: temp });
         expect(result.status).toBe(1);
         expect(result.stdout).toContain("The agent changed files a draft may not touch");
@@ -288,8 +303,7 @@ describe("draft-next-chapter guardrails (#294)", () => {
 
     // Windows file names cannot hold a colon.
     test.skipIf(process.platform === "win32")("prints each refused name after a prefix, so none starts a workflow command", () => {
-      const { repo, base } = storyRepo();
-      const temp = agentCommit(repo, base, "draft/chapter-1", (dir) => fs.writeFileSync(path.join(dir, "::warning::forged.md"), "x"));
+      const { repo, base, temp } = agentCommit((dir) => fs.writeFileSync(path.join(dir, "::warning::forged.md"), "x"));
       const result = runStep(script, repo, { BASE: base, BRANCH: "draft/chapter-1", RUNNER_TEMP: temp });
       expect(result.status).toBe(1);
       expect(result.stdout).toContain("refused: ::warning::forged.md (not a story file)");
@@ -345,16 +359,14 @@ describe("draft-next-chapter guardrails (#294)", () => {
     });
 
     test("refuses a change outside STORY_DIR when the project is in a subfolder", () => {
-      const { repo, base } = storyRepo();
-      const temp = agentCommit(repo, base, "draft/chapter-1", (dir) => fs.writeFileSync(path.join(dir, "story.md"), "hi"));
+      const { repo, base, temp } = agentCommit((dir) => fs.writeFileSync(path.join(dir, "story.md"), "hi"));
       const result = runStep(script, repo, { BASE: base, BRANCH: "draft/chapter-1", RUNNER_TEMP: temp, STORY_DIR: "./book" });
       expect(result.status).toBe(1);
       expect(result.stdout).toContain("story.md (outside book)");
     });
 
     test("refuses a branch name the draft job would not produce", () => {
-      const { repo, base } = storyRepo();
-      const temp = agentCommit(repo, base, "draft/chapter-1", (dir) => writeChapterProse(dir, 20));
+      const { repo, base, temp } = agentCommit((dir) => writeChapterProse(dir, 20));
       const result = runStep(script, repo, { BASE: base, BRANCH: "draft/chapter-1:main", RUNNER_TEMP: temp });
       expect(result.status).toBe(1);
       expect(result.stdout).toContain("Unexpected branch name");
@@ -417,7 +429,7 @@ describe("draft-next-chapter guardrails (#294)", () => {
       const PATH = fakeTools();
       const { repo } = storyRepo();
       writeChapterProse(repo, 30);
-      execFileSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), "wordcount", repo, "--write"]);
+      setupStory(repo, "wordcount", ".", "--write");
       const result = runStep(script, repo, { PATH, BRANCH: "draft/chapter-1", MIN_WORDS: "10", MAX_WORDS: "100" });
       expect(result.status).toBe(0);
       expect(result.output).toBe("passed=true\n");

@@ -79,7 +79,7 @@ function indexReference(references, size) {
       const places = index.get(key);
       if (places === undefined) {
         index.set(key, [[doc, at]]);
-      } else {
+      } else if (places.length < MAX_PLACES) {
         places.push([doc, at]);
       }
     }
@@ -109,7 +109,7 @@ function alignments(source, doc, index, references, minWords) {
     if (places === undefined) {
       continue;
     }
-    for (const [refDoc, refAt] of places.length > MAX_PLACES ? places.slice(0, MAX_PLACES) : places) {
+    for (const [refDoc, refAt] of places) {
       const target = references[refDoc].words;
       // Already part of the alignment that starts a word earlier.
       if (at > 0 && refAt > 0 && words[at - 1].word === target[refAt - 1].word) {
@@ -121,6 +121,10 @@ function alignments(source, doc, index, references, minWords) {
       const length = runLength(words, at, target, refAt);
       found.push({ doc, at, refDoc, refAt, length });
       reach = Math.max(reach, at + length);
+      // No later alignment can extend beyond the end of this chapter.
+      if (reach === words.length) {
+        return found;
+      }
     }
   }
   return found;

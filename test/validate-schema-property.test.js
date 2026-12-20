@@ -1,11 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../src/frontmatter.js";
+import * as scanFiles from "../src/scan-files.js";
 import { checkProjectContinuity, validateLinks, validateProject } from "../src/story.js";
 import { SCHEMA_PATH, buildSchemaDocument, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir } from "./helpers.js";
+import { makeTempDir, reusableFixture } from "./helpers.js";
 
 // story validate and schemas/story.schema.json check the same frontmatter,
 // and have drifted apart before (#132). This test writes a valid project
@@ -110,8 +111,7 @@ function kinds() {
 
 // A valid project with one of every entity, a progress log, and an
 // exemptions log.
-function baseProject() {
-  const cwd = makeTempDir();
+const copyProject = reusableFixture("story-property-", (cwd) => {
   const io = { cwd, stdout: { write() {} }, stderr: { write() {} } };
   const run = (...args) => {
     const code = runCli(args, io);
@@ -145,7 +145,10 @@ function baseProject() {
     type: "exemption-log",
     exemptions: [{ code: "clock-backward", chapter: "chapter-01", reason: "A flashback opens the book." }]
   })}# Exemptions\n`);
-  return root;
+});
+
+function baseProject() {
+  return path.join(copyProject().copy, "book");
 }
 
 // Values from the example projects, per field name: realistic valid values,
@@ -257,6 +260,30 @@ function withField(text, key, lines) {
   return `---\n${kept.join("\n")}\n---\n${text.slice(match[0].length)}`;
 }
 
+// Reuse only unchanged Markdown reads. The scanner still derives the whole
+// project afresh (including fields that depend on story.md), and both the
+// scanner and validator read the changed file from disk as usual.
+function projectValidator(root) {
+  const cache = new Map();
+  const readMarkdown = scanFiles.readMarkdown;
+  return (target) => {
+    const spy = spyOn(scanFiles, "readMarkdown").mockImplementation((file, base) => {
+      if (base !== root || file === target) {
+        return readMarkdown(file, base);
+      }
+      if (!cache.has(file)) {
+        cache.set(file, readMarkdown(file, base));
+      }
+      return cache.get(file);
+    });
+    try {
+      return validateProject(root);
+    } finally {
+      spy.mockRestore();
+    }
+  };
+}
+
 function explained(kind, field, side, reasons) {
   return EXCEPTIONS.some((entry) => entry.kind === kind && entry.field === field && entry.side === side
     && (entry.match === undefined || reasons.every((reason) => entry.match.test(reason))));
@@ -301,8 +328,13 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
     const rng = generator(SEED);
     const table = kinds();
     const pristine = Object.fromEntries(table.map(([, file]) => [file, fs.readFileSync(path.join(root, file), "utf8")]));
+    // Only one file changes at a time. Repeated examples and required-key
+    // removals can give identical projects. Reuse the two raw verdicts,
+    // but still check exceptions and record disagreements for every draw.
+    const results = new Map(table.map(([, file]) => [file, new Map()]));
     const disagreements = [];
     const checked = new Set();
+    const validateWithChange = projectValidator(root);
 
     for (let run = 0; run < RUNS; run += 1) {
       const [kind, file, prefix, definition] = rng.pick(table);
@@ -326,19 +358,29 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
         ({ lines, how } = generate(rng, field, definition.properties[field], examples));
       }
       const text = withField(pristine[file], field, lines);
-      fs.writeFileSync(path.join(root, file), text);
-      try {
-        // A file that does not parse is an error for both, and not a
-        // question of rules.
-        parseFrontmatter(text);
-      } catch {
-        fs.writeFileSync(path.join(root, file), pristine[file]);
-        continue;
+      const byText = results.get(file);
+      if (!byText.has(text)) {
+        try {
+          // A file that does not parse is an error for both, and not a
+          // question of rules.
+          parseFrontmatter(text);
+        } catch {
+          continue;
+        }
+        const target = path.join(root, file);
+        fs.writeFileSync(target, text);
+        const validation = validateWithChange(target);
+        // Compare the first case of each kind with an uncached scan.
+        if (!checked.has(kind)) {
+          expect(validation, file).toEqual(validateProject(root));
+        }
+        const validateErrors = validation.errors.filter((error) => error.file === file);
+        const schemaErrors = validateAgainstSchema(buildSchemaDocument(root), schema)
+          .filter((error) => (kind === "state" ? /^\$\.continuity\.(?:current-chapter|character-state|object-state|knowledge-state)\b/.test(error) : error.startsWith(prefix)));
+        fs.writeFileSync(target, pristine[file]);
+        byText.set(text, { validateErrors, schemaErrors });
       }
-      const validateErrors = validateProject(root).errors.filter((error) => error.file === file);
-      const schemaErrors = validateAgainstSchema(buildSchemaDocument(root), schema)
-        .filter((error) => (kind === "state" ? /^\$\.continuity\.(?:current-chapter|character-state|object-state|knowledge-state)\b/.test(error) : error.startsWith(prefix)));
-      fs.writeFileSync(path.join(root, file), pristine[file]);
+      const { validateErrors, schemaErrors } = byText.get(text);
       checked.add(kind);
 
       const validateRejects = validateErrors.length > 0;

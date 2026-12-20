@@ -596,18 +596,13 @@ function applyRun(dir, file, base, dryRun) {
 
 const has = (texts, token) => texts.some((text) => new RegExp(`\\b${token}\\b`).test(text));
 
-// Runs apply on a copy of the project at `source` and returns each
-// invariant it breaks, as "S<n> ...".
-function checkRun({ source, file, base, baseTokens }) {
+// Both projects start with the same files and diagnostics. Keep the
+// baseline independent of either run so a dry-run change still fails S5.
+function checkRun({ dir, file, base, baseTokens, baseline }) {
   const failures = [];
-  const dir = makeTempDir("story-apply-run-");
   const root = path.join(dir, "book");
-  fs.cpSync(source, root, { recursive: true });
-  const before = projectTokens(root);
+  const { before, scopeBefore, errorsBefore, doc } = baseline;
   const tree = fullTree(root);
-  const scopeBefore = scope(root);
-  const errorsBefore = validateErrors(dir);
-  const doc = documentTokens(file);
 
   const dry = applyRun(dir, file, base, true);
   if (dry.code !== 0 || dry.json === null) {
@@ -721,9 +716,23 @@ function runCase(seed, index) {
     fs.rmSync(keep, { recursive: true, force: true });
     fs.cpSync(book.dir, keep, { recursive: true });
   }
+  const baseline = {
+    before: projectTokens(book.root),
+    scopeBefore: scope(book.root),
+    errorsBefore: validateErrors(book.dir),
+    doc: documentTokens(file),
+  };
+  // Only the three-way run needs the sent snapshot. Give the other run
+  // an independent copy of the current project without the snapshot tree.
+  const copy = makeTempDir("story-apply-run-");
+  const snapshots = path.join(book.root, ".snapshots");
+  fs.cpSync(book.root, path.join(copy, "book"), { recursive: true, filter: (file) => file !== snapshots });
   const failures = [];
-  for (const [label, base, tokens] of [["with a base", ["--snapshot", "sent"], baseTokens], ["without a base", [], null]]) {
-    for (const failure of checkRun({ source: book.root, file, base, baseTokens: tokens })) {
+  for (const [label, dir, base, tokens] of [
+    ["with a base", book.dir, ["--snapshot", "sent"], baseTokens],
+    ["without a base", copy, [], null],
+  ]) {
+    for (const failure of checkRun({ dir, file, base, baseTokens: tokens, baseline })) {
       failures.push(`${label}: ${failure}`);
     }
   }

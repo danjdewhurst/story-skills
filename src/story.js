@@ -280,12 +280,12 @@ export function draftingContext(root, targetId, options = {}) {
   return buildContext(project, targetId, (file) => readMarkdown(file, project.root).body, { budget, scenes });
 }
 
-export function seriesReport(root) {
+export function seriesReport(root, scan = scanProject) {
   const projectRoot = path.resolve(root);
   requireStoryFile(projectRoot);
   // Linked books resolve relative to the real folder, so a book reached
   // through a symlinked path finds its siblings.
-  return buildSeries(fs.realpathSync(projectRoot), scanProject);
+  return buildSeries(fs.realpathSync(projectRoot), scan);
 }
 
 // Compares a translation with the source project its story.md
@@ -1018,11 +1018,11 @@ export function namesReport(root, candidates) {
 
 // Where chapter prose names one entity (`kind` and `id`), or, with neither,
 // each drafted chapter's unlisted names and unnamed mentions as warnings.
-export function mentionsReport(root, { kind, id } = {}) {
+export function mentionsReport(root, { kind, id } = {}, scan = scanProject) {
   if ((kind === undefined) !== (id === undefined)) {
     throw usageError("Usage: story mentions [<kind> <id>] [--path <project>]");
   }
-  const project = scanProject(root);
+  const project = scan(root);
   const errors = [...project.fileErrors];
   if (kind === undefined) {
     const warnings = auditMentions(project, { unnamed: true });
@@ -1055,8 +1055,8 @@ export function voicesReport(root, options = {}) {
 }
 
 // Pacing dashboard over chapters and scene records. Findings are advisory.
-export function pacingReport(root) {
-  const project = scanProject(root);
+export function pacingReport(root, scan = scanProject) {
+  const project = scan(root);
   return { ok: project.fileErrors.length === 0, errors: [...project.fileErrors], ...buildPacing(project) };
 }
 

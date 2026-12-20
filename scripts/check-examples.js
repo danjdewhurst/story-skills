@@ -123,10 +123,10 @@ export function compareFindings(failures, exampleName, kind, expected, findings,
 // Runs story mentions and story pacing as the CLI does, with the example's
 // exemptions and severity overrides, and fails on any warning not listed in
 // EXPECTED_WARNINGS for that example.
-export function collectAdvisory(failures, exampleName, root, expected = EXPECTED_WARNINGS[exampleName] ?? {}) {
+export function collectAdvisory(failures, exampleName, root, expected = EXPECTED_WARNINGS[exampleName] ?? {}, scan = scanProject) {
   const overrides = findingOverrides(readCliConfig(root));
-  for (const [command, report] of [["mentions", mentionsReport], ["pacing", pacingReport]]) {
-    const result = applySeverity(report(root), overrides);
+  for (const [command, report] of [["mentions", mentionsReport(root, {}, scan)], ["pacing", pacingReport(root, scan)]]) {
+    const result = applySeverity(report, overrides);
     if (expected[command]) {
       collectResult(failures, exampleName, command, { errors: result.errors, warnings: [] });
       compareFindings(failures, exampleName, "warning", expected[command].warnings, result.warnings, command);
@@ -155,11 +155,11 @@ export function staleRegistries(root) {
 // and every passage or knot must come out the same on each rebuild. The
 // linear examples set no ifid, so the warning that the IFID was derived is
 // expected there.
-export function interactiveBuildFindings(root, format) {
+export function interactiveBuildFindings(root, format, scan = scanProject) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `story-${format}-`));
   try {
-    const first = buildBook(root, { format, out: path.join(scratch, `first.${format}`) });
-    const second = buildBook(root, { format, out: path.join(scratch, `second.${format}`) });
+    const first = buildBook(root, { format, out: path.join(scratch, `first.${format}`) }, scan);
+    const second = buildBook(root, { format, out: path.join(scratch, `second.${format}`) }, scan);
     const same = fs.readFileSync(first.outFile, "utf8") === fs.readFileSync(second.outFile, "utf8");
     const warnings = first.warnings.filter((warning) => warning.code !== "derived-ifid").map((warning) => warning.message);
     return [...warnings, ...(same ? [] : [`two ${format} builds differ`])];
@@ -174,6 +174,16 @@ export function interactiveBuildFindings(root, format) {
 export function checkExamples(examplesDir = examplesRoot, { log = console.log, error = console.error } = {}) {
   const failures = characterCountFailures();
   const summaries = [];
+  // Linked books can also be examples. Keep scans local to this read-only
+  // pass. Reindex still scans its own scratch copy.
+  const projects = new Map();
+  function scan(root) {
+    const key = path.resolve(root);
+    if (!projects.has(key)) {
+      projects.set(key, scanProject(key));
+    }
+    return projects.get(key);
+  }
 
   for (const name of fs.readdirSync(examplesDir).sort()) {
     const root = path.join(examplesDir, name);
@@ -182,7 +192,7 @@ export function checkExamples(examplesDir = examplesRoot, { log = console.log, e
     }
 
     // These checks all read the same, unchanged example.
-    const project = scanProject(root);
+    const project = scan(root);
     const validation = validateProjectOf(project);
     const links = validateLinksOf(project);
     const continuity = checkContinuity(project);
@@ -196,7 +206,7 @@ export function checkExamples(examplesDir = examplesRoot, { log = console.log, e
       failures.push(`${name} schema error: ${error}`);
     }
     for (const format of ["twee", "ink"]) {
-      for (const finding of interactiveBuildFindings(root, format)) {
+      for (const finding of interactiveBuildFindings(root, format, scan)) {
         failures.push(`${name} ${format} build: ${finding}`);
       }
     }
@@ -204,8 +214,8 @@ export function checkExamples(examplesDir = examplesRoot, { log = console.log, e
       failures.push(`${name} registry is stale: ${registry} (run story reindex)`);
     }
     // Linked examples (the-last-ember and its prequel) must agree on shared canon.
-    collectResult(failures, name, "series", seriesReport(root));
-    collectAdvisory(failures, name, root);
+    collectResult(failures, name, "series", seriesReport(root, scan));
+    collectAdvisory(failures, name, root, undefined, scan);
 
     if (expected) {
       compareFindings(failures, name, "error", expected.errors, continuity.errors);

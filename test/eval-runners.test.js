@@ -884,8 +884,7 @@ describe("the checker's prose checks", () => {
     expect(ok("story passes\nstory reindex\n")).toBe(false);
   });
 
-  // Six draft shapes for every fixture. Locally this takes about seven
-  // seconds, more than bun's default five-second test timeout.
+  // Six draft shapes for every fixture can exceed Bun's default timeout.
   test("every fixture's checks stay fast on long, repetitive drafts", () => {
     const fragment =
       'story passes . --start continuity story reindex . story wordcount . --write story add clue "key hour" --planted chapter-01 ' +
@@ -893,19 +892,19 @@ describe("the checker's prose checks", () => {
       "status: revised answers who learned-in: since: object-state: knowledge-state: fact: romance 1. no ";
     const reps = Math.ceil(100_000 / fragment.length);
     // The six draft shapes, each built from `count` repeats of its piece.
-    const draftsOf = (count) => [
-      `## Chapter Text\n${fragment.repeat(count)}`,
-      `## Chapter Text\n${`${fragment}\n`.repeat(count)}`,
-      `${"---\nstatus: revised\nnumber: 3\n".repeat(count * 4)}## Chapter Text\nI took it.`,
-      "object-state:\n  - x: y\nknowledge-state:\n  - fact: z\n---\n".repeat(count * 3),
-      `## Chapter Text\n${" 'a “b «c \"d ".repeat(count * 6)}`,
-      `1. ${"no word ".repeat(50)}romance\n`.repeat(count),
+    const drafts = [
+      (count) => `## Chapter Text\n${fragment.repeat(count)}`,
+      (count) => `## Chapter Text\n${`${fragment}\n`.repeat(count)}`,
+      (count) => `${"---\nstatus: revised\nnumber: 3\n".repeat(count * 4)}## Chapter Text\nI took it.`,
+      (count) => "object-state:\n  - x: y\nknowledge-state:\n  - fact: z\n---\n".repeat(count * 3),
+      (count) => `## Chapter Text\n${" 'a “b «c \"d ".repeat(count * 6)}`,
+      (count) => `1. ${"no word ".repeat(50)}romance\n`.repeat(count),
     ];
     const fixturesDir = path.join(repoRoot, "evals", "fixtures");
     for (const name of fs.readdirSync(fixturesDir)) {
       const { checks, inputText } = loadFixture(path.join(fixturesDir, name));
-      draftsOf(reps).forEach((_, index) => {
-        expectLinearTime((draft) => checkDraft(checks, inputText, draft), (count) => draftsOf(count)[index], { length: reps });
+      drafts.forEach((makeDraft) => {
+        expectLinearTime((draft) => checkDraft(checks, inputText, draft), makeDraft, { length: reps });
       });
     }
   }, 60000);
@@ -1133,6 +1132,7 @@ describe("#98 banned-phrase inflection", () => {
   }
 
   test("silent-e and y-to-ies forms are caught", () => {
+    expect(trapResults(["key"], "The Key.")).toEqual([[false, 'trap avoided: "key"']]);
     expect(trapResults(["delve"], "We kept delving deeper.")).toEqual([[false, 'trap avoided: "delve"']]);
     expect(trapResults(["delve"], "She delved and delves.")).toEqual([[false, 'trap avoided: "delve"']]);
     expect(trapResults(["tapestry"], "Rich tapestries hung there.")).toEqual([[false, 'trap avoided: "tapestry"']]);
@@ -1156,6 +1156,7 @@ describe("eval checker in other languages", () => {
   });
 
   test("a Chinese or Japanese fixture measures length in characters, punctuation included, as story wordcount does", () => {
+    expect(characterCount("“Café”\r\n— voilà")).toBe(12);
     expect(characterCount("　「ただいま」\n\nが")).toBe(7);
     expect(results({ language: "ja", max_words: 6 }, "「ただいま」", "length")).toEqual([[true, "length 6 characters <= 6 (absolute cap)"]]);
     expect(results({ language: "zh-Hant", max_words: 5 }, "「你好！」", "length")).toEqual([[true, "length 5 characters <= 5 (absolute cap)"]]);
