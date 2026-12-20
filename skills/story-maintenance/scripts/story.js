@@ -29014,7 +29014,11 @@ function uniqueHint(id, candidates) {
     }
     match = candidate;
   }
-  return match ? `; did you mean ${formatScalar(match)}?` : "";
+  if (!match) {
+    return "";
+  }
+  const value = /^\d{4}-\d{1,2}-\d{1,2}$/.test(match) ? JSON.stringify(match) : formatScalar(match);
+  return `; did you mean ${value}?`;
 }
 function checkIdReference(errors, label, value, kind, exists, file = label, hint) {
   const text = String(value ?? "");
