@@ -4,8 +4,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProjectSchema } from "../scripts/check-schema.js";
 import { runCli } from "../src/cli.js";
+import { validateLinksOf } from "../src/validate-links.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
-import { buildBook, createEntity, createStoryProject, validateLinks, validateProject } from "../src/story.js";
+import { buildBook, createEntity, createStoryProject, scanProject, validateLinks, validateProject } from "../src/story.js";
 import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
 
 function newProject(title = "Gull") {
@@ -116,6 +117,48 @@ test("a broken character file can hide a second match, so cast hints stay off", 
   expect(errors.some(error => error.code === "unreadable-file" && error.file === "characters/mira.md")).toBe(true);
   expect(messages(errors)).toContain("chapters/chapter-01.md references missing character mera");
   expect(messages(errors)).toContain("chapters/chapter-01.md references missing character mira");
+});
+
+test("chapter location hints use only locations, even for the same typo in the cast", () => {
+  const root = newProject();
+  createEntity(root, { kind: "character", name: "Port" });
+  for (const name of ["Fort", "Vale", "Dale"]) {
+    createEntity(root, { kind: "location", name });
+  }
+  writeMarkdown(path.join(root, "chapters/chapter-01.md"), `
+title: One
+number: 1
+characters: [sort]
+locations: [fort, sort, gale, distant]
+`, "One");
+  expect(messages(validateLinks(root).errors)).toEqual([
+    "chapters/chapter-01.md references missing character sort; did you mean port?",
+    "chapters/chapter-01.md references missing location sort; did you mean fort?",
+    "chapters/chapter-01.md references missing location gale",
+    "chapters/chapter-01.md references missing location distant"
+  ]);
+  fs.writeFileSync(path.join(root, "worldbuilding/locations/port.md"), "---\nname: Port\n");
+  const errors = validateLinks(root).errors;
+  expect(errors.some(error => error.code === "unreadable-file" && error.file === "worldbuilding/locations/port.md")).toBe(true);
+  expect(messages(errors)).toContain("chapters/chapter-01.md references missing location sort");
+  expect(messages(errors)).toContain("chapters/chapter-01.md references missing character sort; did you mean port?");
+});
+
+test("the location hint limit preserves cached hints and reports every broken reference", () => {
+  const root = newProject();
+  createEntity(root, { kind: "location", name: "Gull Rock" });
+  writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1");
+  const project = scanProject(root);
+  const [rock] = project.locations;
+  // 1,000 distinct lookups at 1,000 candidates each exhaust the budget.
+  const ids = Array.from({ length: 999 }, (_, i) => `island-${i}`);
+  project.locations.push(...ids.map(id => ({ ...rock, id, frontmatter: rock.frontmatter })));
+  project.chapters[0].locations = ["gull-rok", ...ids.map(id => `missing-${id}`), "gul-rock", "gull-rok"];
+  const errors = messages(validateLinksOf(project).errors);
+  expect(errors).toHaveLength(1002);
+  expect(errors[0]).toContain("did you mean gull-rock?");
+  expect(errors.at(-2)).toBe("chapters/chapter-01.md references missing location gul-rock");
+  expect(errors.at(-1)).toBe(errors[0]);
 });
 
 describe("#112 scheduled chapters in arc bodies", () => {

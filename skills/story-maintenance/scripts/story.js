@@ -1503,7 +1503,7 @@ function outputText(text, { lines = false } = {}) {
   }
   return String(text).replace(UNSAFE_LINES, escapeCharacter).replace(WORKFLOW_COMMAND, "$1$2\\u003a");
 }
-function withoutCastHint(finding, message = finding.message) {
+function withoutReferenceHint(finding, message = finding.message) {
   return finding.code === "missing-reference" ? message.replace(/; did you mean [a-z0-9-]+\?$/, "") : message;
 }
 function err(code, message, file = null, chapter = null) {
@@ -21781,7 +21781,7 @@ function findingLocator(textOf) {
 }
 function findingRange(document, finding) {
   const { lines } = document;
-  const message = withoutCastHint(finding, findingMessage(finding));
+  const message = withoutReferenceHint(finding, findingMessage(finding));
   const line = sourceLines(finding, message);
   if (line !== null) {
     return lineRange(lines, line.number - 1);
@@ -21878,7 +21878,7 @@ function bodyReferenceRanges({ lines }) {
 function withoutLineNumbers(finding) {
   const line = sourceLines(finding);
   if (line === null) {
-    return withoutCastHint(finding);
+    return withoutReferenceHint(finding);
   }
   const message = `${finding.message.slice(0, line.start)}(line)${finding.message.slice(line.end)}`;
   return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;
@@ -28598,19 +28598,8 @@ function validateLinksOf(project) {
   const arcs = new Map(project.arcs.map((item) => [item.id, item]));
   const factions = new Map(project.factions.map((item) => [item.id, item]));
   const hasCharacter = (id) => characters.has(id);
-  const incompleteCast = project.fileErrors?.some((error) => error.file?.startsWith("characters/"));
-  let hintBudget = incompleteCast ? 0 : 1e6;
-  const castHints = new Map;
-  function castHint(id) {
-    if (!castHints.has(id)) {
-      if (!characters.size || hintBudget < characters.size) {
-        return "";
-      }
-      hintBudget -= characters.size;
-      castHints.set(id, characterHint(id, characters.keys()));
-    }
-    return castHints.get(id);
-  }
+  const castHint = referenceHints(characters, project.fileErrors, "characters/");
+  const locationHint = referenceHints(locations, project.fileErrors, "worldbuilding/locations/");
   const hasLocation = (id) => locations.has(id);
   const hasChapter = (id) => chapters.has(id);
   const existingNumbers = new Set(project.chapters.map((chapter) => chapter.number));
@@ -28746,7 +28735,7 @@ function validateLinksOf(project) {
       checkIdReference(errors, label, mentionId, "character or artifact", hasMention);
     }
     for (const locationId of chapter.locations) {
-      checkIdReference(errors, label, locationId, "location", hasLocation);
+      checkIdReference(errors, label, locationId, "location", hasLocation, label, locationHint);
     }
     for (const arcId of chapter.arcsAdvanced) {
       checkIdReference(errors, label, arcId, "arc", hasArc);
@@ -28997,7 +28986,24 @@ function oneTypo(a, b) {
   }
   return i < a.length && (a.slice(i + 1) === b.slice(i + 1) || a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
 }
-function characterHint(id, candidates) {
+function referenceHints(entities, fileErrors, directory) {
+  if (!entities.size || fileErrors?.some((error) => error.file?.startsWith(directory))) {
+    return;
+  }
+  let budget = 1e6;
+  const hints = new Map;
+  return (id) => {
+    if (!hints.has(id)) {
+      if (budget < entities.size) {
+        return "";
+      }
+      budget -= entities.size;
+      hints.set(id, uniqueHint(id, entities.keys()));
+    }
+    return hints.get(id);
+  };
+}
+function uniqueHint(id, candidates) {
   let match;
   for (const candidate of candidates) {
     if (!oneTypo(id, candidate) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate)) {
@@ -39654,7 +39660,7 @@ function difference(list, other) {
   return list.filter((finding) => !keys.has(findingKey(finding)));
 }
 function findingKey(finding) {
-  return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutCastHint(finding)].join(`
+  return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutReferenceHint(finding)].join(`
 `);
 }
 function carriedText(outcome) {
@@ -39669,7 +39675,7 @@ function carriedText(outcome) {
   return steps.length === 0 ? null : (text) => steps.reduce((value, step) => step(value), text);
 }
 function carriedKey(finding, carry) {
-  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutCastHint(finding))].join(`
+  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutReferenceHint(finding))].join(`
 `);
 }
 function counts(result) {

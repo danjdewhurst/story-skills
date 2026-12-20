@@ -5,7 +5,7 @@
 // its lock is not taken, and the change, its undo log, and its reindex are
 // all written in the copy.
 import { readTextFile, writeFile } from "./files.js";
-import { warn, withoutCastHint } from "./findings.js";
+import { warn, withoutReferenceHint } from "./findings.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { usageError } from "./exit-codes.js";
 import { escapeRegExp } from "./markdown.js";
@@ -98,7 +98,7 @@ function difference(list, other) {
 }
 
 function findingKey(finding) {
-  return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutCastHint(finding)].join("\n");
+  return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutReferenceHint(finding)].join("\n");
 }
 
 // A finding the project already had, which the change only gave new ids,
@@ -123,7 +123,7 @@ function carriedText(outcome) {
 const CHAPTER_IDS = /(?<![\p{L}\p{N}-])chapter-\d+(?:-scene-\d+)?(?![\p{L}\p{N}-])/gu;
 
 function carriedKey(finding, carry) {
-  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutCastHint(finding))].join("\n");
+  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutReferenceHint(finding))].join("\n");
 }
 
 function counts(result) {
