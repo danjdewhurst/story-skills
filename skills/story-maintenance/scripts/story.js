@@ -765,6 +765,9 @@ function outputText(text, { lines = false } = {}) {
   }
   return String(text).replace(UNSAFE_LINES, escapeCharacter).replace(WORKFLOW_COMMAND, "$1$2\\u003a");
 }
+function withoutCastHint(finding, message = finding.message) {
+  return finding.code === "missing-reference" ? message.replace(/; did you mean [a-z0-9-]+\?$/, "") : message;
+}
 function err(code, message, file = null, chapter = null) {
   return { code, message, file: portablePath(file), chapter };
 }
@@ -22599,7 +22602,7 @@ function findingLocator(textOf) {
 }
 function findingRange(document, finding) {
   const { lines } = document;
-  const message = findingMessage(finding);
+  const message = withoutCastHint(finding, findingMessage(finding));
   const line = sourceLines(finding, message);
   if (line !== null) {
     return lineRange(lines, line.number - 1);
@@ -22646,7 +22649,7 @@ function findingRange(document, finding) {
 function missingReference(document, code, message) {
   let target;
   if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
-    target = message.slice(MISSING_REFERENCE.length).replace(/; did you mean [a-z0-9-]+\?$/, "");
+    target = message.slice(MISSING_REFERENCE.length);
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
     if (match) {
@@ -22696,7 +22699,7 @@ function bodyReferenceRanges({ lines }) {
 function withoutLineNumbers(finding) {
   const line = sourceLines(finding);
   if (line === null) {
-    return finding.message;
+    return withoutCastHint(finding);
   }
   const message = `${finding.message.slice(0, line.start)}(line)${finding.message.slice(line.end)}`;
   return finding.code === "unused-footnote" ? message.replace(/, on line \d+$/, "") : message;
@@ -22767,6 +22770,7 @@ function listItems(lines, frontmatter, key) {
 }
 var NUMBERED_FINDINGS, LINE_NUMBERS, MESSAGE_TOKEN, TRAILING_PUNCTUATION = "./\\-", MAX_MESSAGE_LENGTH = 2000, FIELD_PATH, SPECIFIC, NUMBER, LIST_ITEM2, RELATIONSHIP_ID, MISSING_REFERENCE = "references missing ", FIELD_LABELS, COMMAND_HINT;
 var init_finding_locations = __esm(() => {
+  init_findings();
   init_frontmatter();
   init_lsp_text();
   init_scan_schema();
@@ -28164,9 +28168,14 @@ function validateLinksOf(project) {
   const arcs = new Map(project.arcs.map((item) => [item.id, item]));
   const factions = new Map(project.factions.map((item) => [item.id, item]));
   const hasCharacter = (id) => characters.has(id);
+  let hintBudget = 1e6;
   const castHints = new Map;
   function castHint(id) {
     if (!castHints.has(id)) {
+      if (!characters.size || hintBudget < characters.size) {
+        return "";
+      }
+      hintBudget -= characters.size;
       castHints.set(id, characterHint(id, characters.keys()));
     }
     return castHints.get(id);
@@ -39189,7 +39198,7 @@ function difference(list, other) {
   return list.filter((finding) => !keys.has(findingKey(finding)));
 }
 function findingKey(finding) {
-  return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", finding.message].join(`
+  return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutCastHint(finding)].join(`
 `);
 }
 function carriedText(outcome) {
@@ -39204,7 +39213,7 @@ function carriedText(outcome) {
   return steps.length === 0 ? null : (text) => steps.reduce((value, step) => step(value), text);
 }
 function carriedKey(finding, carry) {
-  return [finding.check, finding.code, carry(finding.file ?? ""), carry(finding.message)].join(`
+  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutCastHint(finding))].join(`
 `);
 }
 function counts(result) {
