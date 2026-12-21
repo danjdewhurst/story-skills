@@ -492,8 +492,10 @@ function fastestTime(task, wallLimit = Infinity) {
 // slows one of the two more than the other, and the bound still fails
 // a quadratic run. The long run must also take less than HANG_LIMIT_MS, a
 // backstop for a run that never ends. `make(n)` builds an input of about n
-// characters. The slack covers timer noise when both are quick.
-export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}) {
+// characters. The slack, in milliseconds, covers timer noise when both are
+// quick. Raise it for regexes that JavaScriptCore runs in its slower mode
+// only on the long input, a fixed step of about ten times.
+export function expectLinearTime(run, make, { length = 32000, pieces = 16, slack = 25 } = {}) {
   const short = make(length / pieces);
   const long = make(length);
   const shortTime = fastestTime(() => {
@@ -503,7 +505,7 @@ export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}
   });
   const wallLimit = 12 * shortTime.wall + 100;
   const longTime = fastestTime(() => run(long), wallLimit);
-  expect(longTime.work).toBeLessThan(8 * shortTime.work + 25);
+  expect(longTime.work).toBeLessThan(8 * shortTime.work + slack);
   expect(longTime.wall).toBeLessThan(wallLimit);
   expect(longTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
