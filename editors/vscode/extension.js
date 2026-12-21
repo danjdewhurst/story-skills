@@ -7,8 +7,7 @@ const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 
 let client;
-// Starts and stops run one at a time: a client cannot be stopped while it
-// is still starting.
+// Clients are replaced one at a time, so two servers never run at once.
 let queue = Promise.resolve();
 let waiting = false;
 let deactivated = false;
@@ -20,6 +19,9 @@ function createClient() {
   // argument, so the configured arguments are the whole command line.
   const command = settings.get("command", "story");
   const args = settings.get("args", ["lsp"]);
+  if (!Array.isArray(args) || args.some((arg) => typeof arg !== "string")) {
+    throw new Error('story.server.args must be a list of strings, such as ["lsp"].');
+  }
   // The server learns its folders from the editor, so it runs from the home
   // folder: on Windows a bare command is looked up in the working folder
   // first, and a story.exe in an opened project must not be the one found.
@@ -40,9 +42,12 @@ function createClient() {
 function restart() {
   if (!waiting) {
     waiting = true;
+    // Outside the queue, so a server that never answers does not hold it up:
+    // disposing a client that is still starting ends its server after about
+    // two seconds, which settles the start.
+    client?.dispose().catch(() => {});
     queue = queue.then(replaceClient).catch((error) => {
-      // Such as story.server.args set to something other than a list. The
-      // next change still gets its turn.
+      // The next change still gets its turn.
       vscode.window.showErrorMessage(`Story Skills could not start its server: ${error.message}`);
     });
   }
@@ -52,8 +57,8 @@ function restart() {
 async function replaceClient() {
   waiting = false;
   // A client that failed to start rejects a stop, and there is nothing left
-  // to stop then. A disposed client never starts itself again either, as one
-  // whose server crashed would.
+  // to stop then. Disposed rather than stopped, so it does not restart a
+  // server that crashed.
   await client?.dispose().catch(() => {});
   client = undefined;
   if (!deactivated) {

@@ -1164,10 +1164,10 @@ describe("other people's text", () => {
     expect(problems).toEqual([]);
   });
 
-  test("a skill that lists issues sets a limit, since gh stops at 30", () => {
-    const lists = markdownFiles(skillsDir).flatMap((file) => flat(file).match(/`gh issue list[^`]*`/g) ?? []);
+  test("a skill that lists or searches with gh sets a limit, since gh stops at 30", () => {
+    const lists = markdownFiles(skillsDir).flatMap((file) => flat(file).match(/`gh (?:(?:issue|pr) list|search)[^`]*`/g) ?? []);
     expect(lists.length).toBeGreaterThan(0);
-    expect(lists.filter((command) => !/ --limit \d+/.test(command))).toEqual([]);
+    expect(lists.filter((command) => !/ (?:--limit|-L)[ =]?\d+/.test(command))).toEqual([]);
   });
 
   test("the issue pattern finds the ways a skill could load issue text", () => {
