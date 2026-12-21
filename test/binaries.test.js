@@ -354,19 +354,21 @@ done
   });
 
   // Needs GNU sort, as the workflow's Ubuntu runner has.
-  test.skipIf(process.platform !== "linux")("the tap update never moves the formula back a version", () => {
+  test.skipIf(process.platform !== "linux" || !NODE_ON_PATH)("the tap update never moves the formula back a version", () => {
     const publish = readRepo(".github/workflows/publish.yml");
-    const step = publish.slice(publish.indexOf("- name: Update the formula in the tap"));
+    const start = publish.indexOf("- name: Update the formula in the tap");
+    expect(start).toBeGreaterThan(0);
+    const step = publish.slice(start);
     const script = step.slice(step.indexOf("run: |\n") + 7).match(/^(?: {10}.*\n|\n)+/)[0].replace(/^ {10}/gm, "");
     const sums = (version) => TARGETS.map((target) => `${"a".repeat(64)}  ${archiveName(version, target)}`).join("\n");
-    for (const [current, next, kept] of [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"]]) {
+    for (const [current, next, kept] of [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"], ["unreadable", "0.28.0", "unreadable"]]) {
       const temp = makeTempDir("tap-");
       const seed = path.join(temp, "seed");
       const tap = path.join(temp, "tap.git");
       fs.mkdirSync(seed);
       git(seed, "init", "-q", "-b", "main");
       if (current !== null) {
-        fs.writeFileSync(path.join(seed, "story-skills.rb"), formula(current, parseChecksums(sums(current))));
+        fs.writeFileSync(path.join(seed, "story-skills.rb"), current === "unreadable" ? 'version "unreadable"\n' : formula(current, parseChecksums(sums(current))));
       }
       fs.writeFileSync(path.join(seed, "README.md"), "Tap\n");
       git(seed, "add", ".");
@@ -377,9 +379,10 @@ done
       const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", script], {
         cwd: repoRoot,
         encoding: "utf8",
-        env: { ...process.env, TAG: `v${next}`, TAP_KEY: "unused", RUNNER_TEMP: temp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${tap}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:danjdewhurst/homebrew-tap.git" }
+        env: { ...process.env, HOME: temp, XDG_CONFIG_HOME: temp, TAG: `v${next}`, TAP_KEY: "unused", RUNNER_TEMP: temp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${tap}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:danjdewhurst/homebrew-tap.git" }
       });
-      expect(result.status, result.stderr).toBe(0);
+      expect(result.status, result.stderr).toBe(current === "unreadable" ? 1 : 0);
+      expect(result.stdout.includes("::error::")).toBe(current === "unreadable");
       expect(git(tap, "show", "main:story-skills.rb")).toContain(`version "${kept}"`);
       expect(result.stdout.includes("::notice::")).toBe(current === "0.29.0");
     }

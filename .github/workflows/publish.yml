@@ -408,7 +408,11 @@ jobs:
           # Publishing an older tag again, or two releases finishing out of
           # order, must not move everyone who upgrades back a version.
           if [ -f "$tap/story-skills.rb" ]; then
-            current="$(sed -n 's/^  version "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' "$tap/story-skills.rb")"
+            current="$(sed -n 's/^  version "\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' "$tap/story-skills.rb")"
+            if [ -z "$current" ]; then
+              echo "::error::The tap's story-skills.rb has no version line this job can read, so it was left as it is. Restore the generated formula in the tap, then re-run this job."
+              exit 1
+            fi
             newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)"
             if [ "$newest" != "$version" ]; then
               echo "::notice::The tap has story-skills $current, which is newer than $TAG, so its formula was left as it is."
