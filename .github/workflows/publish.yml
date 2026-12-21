@@ -405,6 +405,16 @@ jobs:
           echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$ssh_dir/known_hosts"
           export GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o StrictHostKeyChecking=yes"
           git clone --depth 1 git@github.com:danjdewhurst/homebrew-tap.git "$tap"
+          # Publishing an older tag again, or two releases finishing out of
+          # order, must not move everyone who upgrades back a version.
+          if [ -f "$tap/story-skills.rb" ]; then
+            current="$(sed -n 's/^  version "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' "$tap/story-skills.rb")"
+            newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)"
+            if [ "$newest" != "$version" ]; then
+              echo "::notice::The tap has story-skills $current, which is newer than $TAG, so its formula was left as it is."
+              exit 0
+            fi
+          fi
           node scripts/homebrew-formula.js "$version" "$RUNNER_TEMP/checksums/story-skills_${version}_checksums.txt" > "$tap/story-skills.rb"
           cd "$tap"
           if git diff --quiet && [ -z "$(git status --porcelain)" ]; then

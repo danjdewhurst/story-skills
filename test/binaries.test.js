@@ -8,7 +8,7 @@ import { ALPINE_IMAGE, ALPINE_SMOKE_SCRIPT, COMPILE_SAFETY_FLAGS, TARGETS, alpin
 import { formula, parseChecksums } from "../scripts/homebrew-formula.js";
 import { writeZip } from "../src/packaging.js";
 import { VERSION } from "../src/version.js";
-import { makeTempDir, NODE_ON_PATH } from "./helpers.js";
+import { git, makeTempDir, NODE_ON_PATH } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const readRepo = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
@@ -351,5 +351,37 @@ done
     expect(publish).toContain("StrictHostKeyChecking=yes");
     expect(publish).toContain("if: steps.token.outputs.present == 'true'");
     expect(publish).toContain('node scripts/homebrew-formula.js "$version"');
+  });
+
+  // Needs GNU sort, as the workflow's Ubuntu runner has.
+  test.skipIf(process.platform !== "linux")("the tap update never moves the formula back a version", () => {
+    const publish = readRepo(".github/workflows/publish.yml");
+    const step = publish.slice(publish.indexOf("- name: Update the formula in the tap"));
+    const script = step.slice(step.indexOf("run: |\n") + 7).match(/^(?: {10}.*\n|\n)+/)[0].replace(/^ {10}/gm, "");
+    const sums = (version) => TARGETS.map((target) => `${"a".repeat(64)}  ${archiveName(version, target)}`).join("\n");
+    for (const [current, next, kept] of [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"]]) {
+      const temp = makeTempDir("tap-");
+      const seed = path.join(temp, "seed");
+      const tap = path.join(temp, "tap.git");
+      fs.mkdirSync(seed);
+      git(seed, "init", "-q", "-b", "main");
+      if (current !== null) {
+        fs.writeFileSync(path.join(seed, "story-skills.rb"), formula(current, parseChecksums(sums(current))));
+      }
+      fs.writeFileSync(path.join(seed, "README.md"), "Tap\n");
+      git(seed, "add", ".");
+      git(seed, "commit", "-q", "-m", "Seed");
+      git(temp, "clone", "-q", "--bare", seed, tap);
+      fs.mkdirSync(path.join(temp, "checksums"));
+      fs.writeFileSync(path.join(temp, "checksums", `story-skills_${next}_checksums.txt`), sums(next));
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", script], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: { ...process.env, TAG: `v${next}`, TAP_KEY: "unused", RUNNER_TEMP: temp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${tap}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:danjdewhurst/homebrew-tap.git" }
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(git(tap, "show", "main:story-skills.rb")).toContain(`version "${kept}"`);
+      expect(result.stdout.includes("::notice::")).toBe(current === "0.29.0");
+    }
   });
 });
