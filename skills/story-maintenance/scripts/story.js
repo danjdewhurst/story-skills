@@ -30891,13 +30891,13 @@ function resolveLinkTarget(root, file, target) {
 }
 function targetFileName(target, id) {
   const destination = /^\s*(?:<[^>]*|\S*)/.exec(target)[0];
-  const path = /^[^#?]*/.exec(destination)[0];
-  const start = /^(?:.*(?:\/|%2F)|\s*<?)/is.exec(path)[0].length;
-  let name = path.slice(start);
+  const filePart = /^[^#?]*/.exec(destination)[0];
+  const start = /^(?:.*(?:\/|%2F)|\s*<?)/is.exec(filePart)[0].length;
+  let name = filePart.slice(start);
   try {
     name = decodeURIComponent(name);
   } catch {}
-  return name === `${id}.md` ? [start, path.length] : null;
+  return name === `${id}.md` ? [start, filePart.length] : null;
 }
 function renameLinkTargets(root, file, body, context, newId) {
   const { id } = context;
@@ -33105,7 +33105,7 @@ function splitAt(body, index, marker, chapterId) {
   if (lost !== null) {
     throw refusedError(`Cannot split ${chapterId}: footnote [^${lost}] cannot go with its marker, because a comment or HTML block at the note or at the end of the text is not closed before it. Close it, or move the note beside its marker, first; nothing was changed`);
   }
-  assertProse(proseParagraphs3(first), proseParagraphs3(`${CHAPTER_TEXT}${second}`));
+  assertProse(...[first, `${CHAPTER_TEXT}${second}`].map((text) => proseParagraphs3(splitFootnotes(text).text)));
   return {
     index,
     first: `${first.trimEnd()}
