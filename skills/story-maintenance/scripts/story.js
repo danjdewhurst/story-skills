@@ -36551,8 +36551,8 @@ function chapterKey(chapter, keys) {
     return `ch${String(chapter.displayNumber).padStart(2, "0")}`;
   }
   let key = kebabCase(chapter.title, { transliterate: false });
-  const partOf = (id, parent) => id.startsWith(`${parent}-`) && /^(?:p|fn|fnref)\d+(?:-\d+)?$/.test(id.slice(parent.length + 1));
-  if (key === "" || keys.has(key) || /^(?:ch\d+(?:$|-(?:p|fn|fnref)\d)|front-|back-|matter-|unnumbered-)/.test(key) || [...keys].some((other) => partOf(key, other) || partOf(other, key))) {
+  const partOf = (id, parent) => id.startsWith(`${parent}-`) && CHAPTER_LABEL_TAIL.test(id.slice(parent.length + 1));
+  if (key === "" || keys.has(key) || RESERVED_KEY.test(key) || [...keys].some((other) => partOf(key, other) || partOf(other, key))) {
     key = `unnumbered-${String(chapter.number).padStart(2, "0")}`;
   }
   keys.add(key);
@@ -36689,7 +36689,7 @@ function sampleChapters(project, all, selection) {
   }
   return sample;
 }
-var EXPORT_FILE = "dist/manuscript.md", MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md", CODEX_FOLDER, POST_FOLDER, CODEX_HEAD_BYTES = 4096, POST_FILE, POST_MANIFEST = ".story-posts.json", POST_GENERATOR = "story build --format post", POST_MANIFEST_BYTES, SCAFFOLD_SENTENCES, COMMON_OPENERS, MAX_PAGE_IMAGE_BYTES, MAX_ARCHIVE_IMAGE_BYTES, PAGE_IMAGES, CLEARED_PERMISSIONS, HAND_EDITED_DIRECTORIES, PROTECTED_NAMES, NO_MATTER_FORMATS, BUILD_EXTENSIONS, SHUNN_DOCX_EXTENSION = "shunn.docx", PDF_EXTENSIONS, BUILD_FORMAT_ALIASES;
+var EXPORT_FILE = "dist/manuscript.md", MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md", CODEX_FOLDER, POST_FOLDER, CODEX_HEAD_BYTES = 4096, POST_FILE, POST_MANIFEST = ".story-posts.json", POST_GENERATOR = "story build --format post", POST_MANIFEST_BYTES, SCAFFOLD_SENTENCES, COMMON_OPENERS, MAX_PAGE_IMAGE_BYTES, MAX_ARCHIVE_IMAGE_BYTES, PAGE_IMAGES, CLEARED_PERMISSIONS, LABEL_TAIL, CHAPTER_LABEL_TAIL, RESERVED_KEY, HAND_EDITED_DIRECTORIES, PROTECTED_NAMES, NO_MATTER_FORMATS, BUILD_EXTENSIONS, SHUNN_DOCX_EXTENSION = "shunn.docx", PDF_EXTENSIONS, BUILD_FORMAT_ALIASES;
 var init_build = __esm(() => {
   init_calendar();
   init_chronology();
@@ -36783,6 +36783,9 @@ var init_build = __esm(() => {
   MAX_ARCHIVE_IMAGE_BYTES = 1024 * 1024 * 1024;
   PAGE_IMAGES = { limit: MAX_PAGE_IMAGE_BYTES, perUse: true };
   CLEARED_PERMISSIONS = new Set(["not-needed", "granted", "public-domain"]);
+  LABEL_TAIL = String.raw`(?:p\d+|fn\d+|fnref\d+(?:-\d+)?)$`;
+  CHAPTER_LABEL_TAIL = new RegExp(`^${LABEL_TAIL}`);
+  RESERVED_KEY = new RegExp(`^(?:ch\\d+(?:$|-${LABEL_TAIL})|front-|back-|matter-|unnumbered-)`);
   HAND_EDITED_DIRECTORIES = ["feedback", "submission", "publishing", "adaptations"];
   PROTECTED_NAMES = [...SOURCE_ROOT_FILES, ...SOURCE_DIRECTORIES, ...HAND_EDITED_DIRECTORIES];
   NO_MATTER_FORMATS = new Set(["shunn", "metadata", "fountain", "twee", "ink", "codex", "ics", "post"]);

@@ -1276,6 +1276,11 @@ function assertMatterTitles(project, manuscript) {
   }
 }
 
+// What follows a chapter's key in the ids of its paragraphs and footnotes.
+const LABEL_TAIL = String.raw`(?:p\d+|fn\d+|fnref\d+(?:-\d+)?)$`;
+const CHAPTER_LABEL_TAIL = new RegExp(`^${LABEL_TAIL}`);
+const RESERVED_KEY = new RegExp(`^(?:ch\\d+(?:$|-${LABEL_TAIL})|front-|back-|matter-|unnumbered-)`);
+
 // The review copy's paragraph-label prefix: ch03 for Chapter 3, or the
 // title's slug (prologue) for an unnumbered chapter. A slug that is blank,
 // looks like another label, or repeats one takes the file number instead, and
@@ -1288,8 +1293,8 @@ function chapterKey(chapter, keys) {
     return `ch${String(chapter.displayNumber).padStart(2, "0")}`;
   }
   let key = kebabCase(chapter.title, { transliterate: false });
-  const partOf = (id, parent) => id.startsWith(`${parent}-`) && /^(?:p|fn|fnref)\d+(?:-\d+)?$/.test(id.slice(parent.length + 1));
-  if (key === "" || keys.has(key) || /^(?:ch\d+(?:$|-(?:p|fn|fnref)\d)|front-|back-|matter-|unnumbered-)/.test(key)
+  const partOf = (id, parent) => id.startsWith(`${parent}-`) && CHAPTER_LABEL_TAIL.test(id.slice(parent.length + 1));
+  if (key === "" || keys.has(key) || RESERVED_KEY.test(key)
     || [...keys].some((other) => partOf(key, other) || partOf(other, key))) {
     key = `unnumbered-${String(chapter.number).padStart(2, "0")}`;
   }
