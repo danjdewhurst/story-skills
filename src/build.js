@@ -1278,7 +1278,9 @@ function assertMatterTitles(project, manuscript) {
 
 // The review copy's paragraph-label prefix: ch03 for Chapter 3, or the
 // title's slug (prologue) for an unnumbered chapter. A slug that is blank,
-// looks like another label, or repeats one takes the file number instead.
+// looks like another label, or repeats one takes the file number instead, and
+// so does one that reads as a paragraph or footnote of another chapter
+// (prologue-p1, beside a chapter called Prologue), or the other way round.
 // The slug is not transliterated, so labels readers have quoted from an
 // earlier review copy stay the same.
 function chapterKey(chapter, keys) {
@@ -1286,7 +1288,9 @@ function chapterKey(chapter, keys) {
     return `ch${String(chapter.displayNumber).padStart(2, "0")}`;
   }
   let key = kebabCase(chapter.title, { transliterate: false });
-  if (key === "" || keys.has(key) || /^(?:ch\d+$|front-|back-|matter-|unnumbered-)/.test(key)) {
+  const partOf = (id, parent) => id.startsWith(`${parent}-`) && /^(?:p|fn|fnref)\d+(?:-\d+)?$/.test(id.slice(parent.length + 1));
+  if (key === "" || keys.has(key) || /^(?:ch\d+(?:$|-(?:p|fn|fnref)\d)|front-|back-|matter-|unnumbered-)/.test(key)
+    || [...keys].some((other) => partOf(key, other) || partOf(other, key))) {
     key = `unnumbered-${String(chapter.number).padStart(2, "0")}`;
   }
   keys.add(key);

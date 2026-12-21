@@ -310,6 +310,28 @@ describe("unnumbered chapters (#244)", () => {
   });
 });
 
+describe("unnumbered titles beside each other's labels", () => {
+  test.each([
+    [["Prologue", "Prologue P1"], ["prologue", "unnumbered-02"]],
+    [["Prologue Fn1", "Prologue"], ["prologue-fn1", "unnumbered-02"]],
+    [["Prologue", "Prologue Fnref1 2"], ["prologue", "unnumbered-02"]],
+    [["Ch02 P1", "Two"], ["unnumbered-01", "two"]],
+    [["Prologue", "Prologue Part 1"], ["prologue", "prologue-part-1"]],
+    [["Platform P1", "Platform 9"], ["platform-p1", "platform-9"]]
+  ])("%p", (titles, keys) => {
+    const { root } = storyWithFields();
+    titles.forEach((title, index) => writeChapterFile(root, index + 1, `title: ${title}\nnumbered: false`, "Text.[^1] More.[^1]\n\n[^1]: Note."));
+    for (const format of ["html", "print"]) {
+      const html = fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
+      const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+      expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+      for (const key of keys) {
+        expect(ids).toContain(key);
+      }
+    }
+  });
+});
+
 describe("localised labels (#243)", () => {
   test("chapter-label and contents-label replace the English labels in every build", () => {
     const { root } = storyWithFields("Die Glocke", "language: de\nchapter-label: Kapitel\ncontents-label: Inhalt\n");

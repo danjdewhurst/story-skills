@@ -127,6 +127,22 @@ describe("custom calendar dates (#407)", () => {
     expect(problem("12nd Thaw 12")).toBe("write 12th, not 12nd");
   });
 
+  test("names that are longer in lower case keep the year whole", () => {
+    const { calendar } = parseCalendar([
+      { month: "İkinci İlkbahar", days: 30 },
+      { month: "Yaz", days: 30 },
+      { weekdays: ["İİİ Gün", "Pazar"] },
+      { era: "AE" }
+    ]);
+    const plain = parseCalendar([{ month: "Ikinci", days: 30 }, { month: "Yaz", days: 30 }, { era: "AE" }]).calendar;
+    const days = parseCalendarDate("3 Ikinci 301 AE", plain).days;
+    expect(days).toBeGreaterThan(0);
+    for (const text of ["3 İkinci İlkbahar 301 AE", "3 i̇kinci i̇lkbahar, 301 AE", "İİİ Gün, 3 İkinci İlkbahar 301 AE"]) {
+      expect(parseCalendarDate(text, calendar)).toMatchObject({ days });
+    }
+    expect(parseCalendarDate("3 İkinci İlkbahar 5 AE", calendar).days).toBe(parseCalendarDate("3 Ikinci 5 AE", plain).days);
+  });
+
   test("a month may be called Of", () => {
     const odd = parseCalendar([{ month: "Thaw", days: 10 }, { month: "Of", days: 10 }]).calendar;
     expect(parseCalendarDate("3 of 1", odd).days).toBe(12);

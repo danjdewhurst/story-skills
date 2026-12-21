@@ -225,11 +225,25 @@ function repeated(names, what, problems) {
 // the end, a space, or a comma), longest first, and the text after it.
 function leadingName(text, names) {
   const lower = text.toLowerCase();
+  // A letter can be longer in lower case (İ is), so an offset in `lower` is
+  // found again in `text` a letter at a time.
+  const offset = (length) => {
+    let index = 0;
+    let lowered = 0;
+    for (const letter of text) {
+      if (lowered >= length) {
+        break;
+      }
+      lowered += letter.toLowerCase().length;
+      index += letter.length;
+    }
+    return index;
+  };
   const sorted = [...names].sort((left, right) => right.length - left.length);
   for (const name of sorted) {
     const key = name.toLowerCase();
     if (lower.startsWith(key) && (lower.length === key.length || lower[key.length] === " " || lower[key.length] === ",")) {
-      return { name, rest: text.slice(key.length).replace(/^,?\s*/, "") };
+      return { name, rest: text.slice(offset(key.length)).replace(/^,?\s*/, "") };
     }
   }
   return null;
