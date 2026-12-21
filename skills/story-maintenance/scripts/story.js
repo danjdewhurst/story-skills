@@ -482,9 +482,6 @@ function withUndoLog(root, command, run) {
     }
   }
 }
-function refusedByUndoLog(target) {
-  return undoLog !== null && isPathInside(undoLog.root, target) && !isUndoablePath(projectPath(undoLog.root, target));
-}
 function logUndo(target, after) {
   const log = undoLog;
   if (log === null || !isPathInside(log.root, target)) {
@@ -29912,7 +29909,7 @@ function undoReferencePlan(root, plan) {
     writeFile(file, plan.originals.get(file), { root, unchangedFrom: contents });
   }
 }
-function assertWritable(root, changed, created = []) {
+function assertWritable(root, changed, created = [], { logged = true } = {}) {
   const problems = new Map;
   const check = (target, label) => {
     try {
@@ -29934,8 +29931,8 @@ function assertWritable(root, changed, created = []) {
     if (fs13.existsSync(file)) {
       check(file, projectPath(root, file));
     }
-    if (refusedByUndoLog(file)) {
-      problems.set(projectPath(root, file), "its name holds a character the undo log cannot record, such as a backslash");
+    if (logged && !isUndoablePath(projectPath(root, file))) {
+      problems.set(projectPath(root, file), "the undo log cannot record this file name, so rename the file");
     }
     folder(file);
   }
@@ -30185,7 +30182,7 @@ function buildTranslation(root, scan, options = {}) {
   const recorded = [];
   if (record) {
     const targets = chapters.filter(({ entry }) => (chapter === undefined || entry.id === chapter) && entry.recordedHash !== entry.sourceHash);
-    assertWritable(project.root, targets.map(({ own }) => own.file));
+    assertWritable(project.root, targets.map(({ own }) => own.file), [], { logged: false });
     for (const { own, markdown, entry } of targets) {
       writeFile(own.file, replaceFrontmatter(markdown.rawMarkdown, {
         ...parseFrontmatter(markdown.rawMarkdown, own.file).data,
@@ -30892,9 +30889,25 @@ function resolveLinkTarget(root, file, target) {
   }
   return decoded.startsWith("/") ? path29.resolve(root, `.${decoded}`) : path29.resolve(path29.dirname(file), decoded);
 }
-function renameInlineTargets(body, retarget, oldId, newId) {
+function targetFileName(target, id) {
+  const destination = /^\s*(?:<[^>]*|\S*)/.exec(target)[0];
+  const path = /^[^#?]*/.exec(destination)[0];
+  const start = /^(?:.*(?:\/|%2F)|\s*<?)/is.exec(path)[0].length;
+  let name = path.slice(start);
+  try {
+    name = decodeURIComponent(name);
+  } catch {}
+  return name === `${id}.md` ? [start, path.length] : null;
+}
+function renameLinkTargets(root, file, body, context, newId) {
+  const { id } = context;
+  const nameIn = (target) => resolveLinkTarget(root, file, target) === context.entityFile ? targetFileName(target, id) : null;
   let result = "";
   let position = 0;
+  const replace = (start, end, text) => {
+    result += body.slice(position, start) + text;
+    position = end;
+  };
   let close = -1;
   for (let open = body.indexOf("](");open !== -1; ) {
     const start = open + 2;
@@ -30905,26 +30918,20 @@ function renameInlineTargets(body, retarget, oldId, newId) {
       }
     }
     const next = body.indexOf("](", start);
-    const end = next === -1 ? close : Math.min(close, next);
-    const target = body.slice(start, end);
-    const renamed = retarget(target);
-    if (renamed !== target) {
-      const textStart = open - oldId.length;
-      const named = textStart > position && body[textStart - 1] === "[" && body.startsWith(oldId, textStart);
-      result += `${named ? `${body.slice(position, textStart)}${newId}` : body.slice(position, open)}](${renamed}`;
-      position = end;
+    const name = nameIn(body.slice(start, next === -1 ? close : Math.min(close, next)));
+    if (name !== null) {
+      const text = open - id.length;
+      if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
+        replace(text, open, newId);
+      }
+      replace(start + name[0], start + name[1], `${newId}.md`);
     }
     open = next;
   }
-  return result + body.slice(position);
-}
-function renameLinkTargets(root, file, body, context, newId) {
-  const retarget = (target) => target.replace(new RegExp(`(^\\s*|/|<)${escapeRegExp(context.id)}\\.md(?=$|[#?>\\s])`), `$1${newId}.md`);
-  return renameInlineTargets(body, (target) => resolveLinkTarget(root, file, target) === context.entityFile ? retarget(target) : target, context.id, newId).replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
-    if (resolveLinkTarget(root, file, target) !== context.entityFile) {
-      return match;
-    }
-    return `${match.slice(0, match.length - target.length)}${retarget(target)}`;
+  return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
+    const name = nameIn(target);
+    const start = match.length - target.length;
+    return name === null ? match : `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
   });
 }
 function replaceEntityReferences(root, kind, oldId, newId, overrides) {
@@ -31424,7 +31431,7 @@ function computeWordCounts(root, options = {}) {
   const chapters = [];
   const needsCount = (chapter) => chapter.declaredWordCount !== chapter.wordCount || chapter.declaredCount !== chapter.count;
   if (options.write) {
-    assertWritable(project.root, project.chapters.filter(needsCount).map((chapter) => chapter.file));
+    assertWritable(project.root, project.chapters.filter(needsCount).map((chapter) => chapter.file), [], { logged: false });
     planChanges(project.root, () => reindexProject(project.root));
   }
   for (const chapter of project.chapters) {
@@ -32845,17 +32852,24 @@ function separateFootnotes(texts, start) {
   const located = texts.map((text) => text.includes("[^") ? locateFootnotes(text, start) : { definitions: [], markers: [] });
   const taken = new Set(located.flatMap(({ definitions, markers }) => [...definitions, ...markers].map((entry) => footnoteLabel(entry.label))));
   let number = [...taken].reduce((highest, label) => NUMERIC_LABEL.test(label) ? Math.max(highest, Number(label)) : highest, 0);
-  const freeLabel = (label) => {
+  const suffixes = new Map;
+  const nextLabel = (label) => {
     if (NUMERIC_LABEL.test(label)) {
       number += 1;
       return String(number);
     }
-    let suffix = 2;
-    while (taken.has(footnoteLabel(`${label}-${suffix}`))) {
-      suffix += 1;
+    const suffix = (suffixes.get(footnoteLabel(label)) ?? 1) + 1;
+    suffixes.set(footnoteLabel(label), suffix);
+    const end = `-${suffix}`;
+    return `${label.slice(0, MAX_LABEL - end.length).replace(/[\uD800-\uDBFF]$/, "")}${end}`;
+  };
+  const freeLabel = (label) => {
+    let free = nextLabel(label);
+    while (taken.has(footnoteLabel(free))) {
+      free = nextLabel(label);
     }
-    taken.add(footnoteLabel(`${label}-${suffix}`));
-    return `${label}-${suffix}`;
+    taken.add(footnoteLabel(free));
+    return free;
   };
   const joined = new Map;
   return texts.map((text, index) => {
@@ -32873,7 +32887,10 @@ function separateFootnotes(texts, start) {
       if (before !== undefined && clashes(before, roles)) {
         renamed.set(key, freeLabel(roles.label));
       } else {
-        joined.set(key, { defined: roles.defined || before?.defined === true, used: roles.used || before?.used === true });
+        joined.set(key, {
+          defined: roles.defined || before?.defined === true,
+          bound: roles.defined && roles.used || before?.bound === true
+        });
       }
     }
     let result = "";
@@ -32888,16 +32905,12 @@ function separateFootnotes(texts, start) {
     return result + text.slice(position);
   });
 }
-function clashes(left, right) {
-  if (!left.defined && !right.defined) {
-    return false;
-  }
-  const restores = (note, marker) => note.defined && !note.used && !marker.defined;
-  return !restores(left, right) && !restores(right, left);
+function clashes(before, { defined, used }) {
+  return before.defined && defined || before.bound || defined && used;
 }
 function divideFootnotes(first, second) {
   if (!first.includes("[^") || !second.includes("[^")) {
-    return [first, second];
+    return { halves: [first, second], lost: null };
   }
   const halves = [half(first), half(second, 0)];
   const moved = new Set;
@@ -32912,10 +32925,14 @@ function divideFootnotes(first, second) {
       const to = halves[1 - home];
       const text = from.lines.slice(definition.start, definition.end).join(`
 `);
-      if (!to.used.has(key) || maskMarkup(text) !== from.masked.slice(definition.start, definition.end).join(`
-`)) {
+      if (!to.used.has(key)) {
         continue;
       }
+      if (maskMarkup(text) !== from.masked.slice(definition.start, definition.end).join(`
+`)) {
+        return { halves: [first, second], lost: definition.label };
+      }
+      to.gained.set(key, definition.label);
       const other = to.firstDefinitions.get(key);
       if (other === undefined) {
         to.added.push(text);
@@ -32929,11 +32946,21 @@ function divideFootnotes(first, second) {
       }
     }
   }
-  return halves.map(halfText);
+  const texts = halves.map(halfText);
+  for (const [index, { gained, start }] of halves.entries()) {
+    const defined = new Set(locateFootnotes(texts[index], start).definitions.map((entry) => footnoteLabel(entry.label)));
+    for (const [key, label] of gained) {
+      if (!defined.has(key)) {
+        return { halves: [first, second], lost: label };
+      }
+    }
+  }
+  return { halves: texts, lost: null };
 }
 function half(text, start) {
   const { definitions, markers, masked } = locateFootnotes(text, start);
   return {
+    start,
     lines: text.split(`
 `),
     masked: masked.split(`
@@ -32942,6 +32969,7 @@ function half(text, start) {
     firstDefinitions: new Map([...definitions].reverse().map((entry) => [footnoteLabel(entry.label), entry])),
     used: new Set(markers.map((marker) => footnoteLabel(marker.label))),
     removed: new Set,
+    gained: new Map,
     above: new Map,
     added: []
   };
@@ -32984,7 +33012,7 @@ function halfText({ lines, definitions, removed, above, added }) {
 `)}
 `;
 }
-var NUMERIC_LABEL;
+var NUMERIC_LABEL, MAX_LABEL = 999;
 var init_footnotes = __esm(() => {
   init_markdown();
   NUMERIC_LABEL = /^\d{1,9}$/;
@@ -33064,7 +33092,8 @@ function splitAt(body, index, marker, chapterId) {
     }
   };
   assertProse(before, after);
-  let cut = after[0].start;
+  const opening = after[0].start;
+  let cut = commentRanges(body).find((range) => range.start < opening && range.end > opening)?.start ?? opening;
   let start = cut;
   if (atBreak) {
     const { start: lineStart, end } = before.at(-1);
@@ -33072,7 +33101,10 @@ function splitAt(body, index, marker, chapterId) {
     cut = lineStart + line.length - line.trimStart().length;
     start = lineStart + line.trimEnd().length;
   }
-  const [first, second] = divideFootnotes(body.slice(0, cut), body.slice(start).replace(/^(?:[ \t]*\n)+/, ""));
+  const { halves: [first, second], lost } = divideFootnotes(body.slice(0, cut), body.slice(start).replace(/^(?:[ \t]*\n)+/, ""));
+  if (lost !== null) {
+    throw refusedError(`Cannot split ${chapterId}: footnote [^${lost}] cannot go with its marker, because a comment or HTML block at the note or at the end of the text is not closed before it. Close it, or move the note beside its marker, first; nothing was changed`);
+  }
   assertProse(proseParagraphs3(first), proseParagraphs3(`${CHAPTER_TEXT}${second}`));
   return {
     index,
@@ -40211,7 +40243,7 @@ function findGitRoot(start) {
 }
 function parseVersion(value) {
   const match = VERSION_PATTERN.exec(value);
-  if (match === null || (match[4] ?? "").length > MAX_LABEL || (match[5] ?? "").length > MAX_LABEL) {
+  if (match === null || (match[4] ?? "").length > MAX_LABEL2 || (match[5] ?? "").length > MAX_LABEL2) {
     return null;
   }
   const numbers = match.slice(1, 4).map(Number);
@@ -40256,7 +40288,7 @@ function isNumeric(identifier) {
 function action2(title, detail) {
   return { priority: "P3", title, detail };
 }
-var ENV_LINE, GITLAB_CI = ".gitlab-ci.yml", GITLAB_VARIABLES, BLOCK_VALUE, VERSION_PATTERN, MAX_LABEL = 64, SHOWN_REF, RELEASES = "https://github.com/danjdewhurst/story-skills/releases";
+var ENV_LINE, GITLAB_CI = ".gitlab-ci.yml", GITLAB_VARIABLES, BLOCK_VALUE, VERSION_PATTERN, MAX_LABEL2 = 64, SHOWN_REF, RELEASES = "https://github.com/danjdewhurst/story-skills/releases";
 var init_workflows = __esm(() => {
   init_files();
   ENV_LINE = /^(STORY_VERSION|STORY_REF|STORY_PACKAGE)\s*:\s*/;

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   assertExistingAncestorInsideRoot,
+  isUndoablePath,
   assertLexicallyInsideRoot,
   assertSafeProjectDirectory,
   assertSafeProjectPath,
@@ -11,7 +12,6 @@ import {
   projectPath,
   readTextFile,
   recordChanges,
-  refusedByUndoLog,
   removeFile,
   withUndoLog,
   writeFile
@@ -170,8 +170,10 @@ const UNWRITABLE_REASONS = { EACCES: "permission denied", EPERM: "permission den
 // a read-only file stops the command with the project unchanged instead of
 // half renamed. `changed` lists files rewritten or deleted, `created` new
 // files. Writes replace files through a temporary file in the same folder,
-// so the folder must be writable too.
-export function assertWritable(root, changed, created = []) {
+// so the folder must be writable too. A file the undo log could not put
+// back is refused here as well, before the log opens or a write reaches it;
+// `logged` is false for a command that keeps no log.
+export function assertWritable(root, changed, created = [], { logged = true } = {}) {
   const problems = new Map();
   const check = (target, label) => {
     try {
@@ -194,8 +196,8 @@ export function assertWritable(root, changed, created = []) {
     if (fs.existsSync(file)) {
       check(file, projectPath(root, file));
     }
-    if (refusedByUndoLog(file)) {
-      problems.set(projectPath(root, file), "its name holds a character the undo log cannot record, such as a backslash");
+    if (logged && !isUndoablePath(projectPath(root, file))) {
+      problems.set(projectPath(root, file), "the undo log cannot record this file name, so rename the file");
     }
     folder(file);
   }

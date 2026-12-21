@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { divideFootnotes, separateFootnotes } from "../src/footnotes.js";
+import { divideFootnotes as divide, separateFootnotes } from "../src/footnotes.js";
 import { chapterProse, footnoteUses } from "../src/markdown.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { createStoryProject, mergeChapters, splitChapter } from "../src/story.js";
@@ -57,9 +57,23 @@ describe("separateFootnotes", () => {
     expect(separate("A.\n\n[^1]: b", "B.[^1]")[1]).toBe("B.[^1]");
   });
 
+  test("any number of texts without the note share one that no marker used", () => {
+    expect(separate("A.[^Note]", "B.\n\n[^NOTE]: b", "C.[^note]", "D.[^note]\n\n[^note]: d")).toEqual(["A.[^Note]", "B.\n\n[^NOTE]: b", "C.[^note]", "D.[^note-2]\n\n[^note-2]: d"]);
+    expect(separate("A.\n\n[^1]: a", "B.[^1]", "C.[^1]")).toEqual(["A.\n\n[^1]: a", "B.[^1]", "C.[^1]"]);
+  });
+
+  test("a new label is free and never too long to be read", () => {
+    const high = "A.[^999999999] B.[^1000000000]\n\n[^999999999]: a\n[^1000000000]: b";
+    expect(separate(high, "C.[^999999999]\n\n[^999999999]: c")[1]).toBe("C.[^1000000001]\n\n[^1000000001]: c");
+    const long = `${"n".repeat(996)}🌊n`;
+    const [, second] = separate(`A.[^${long}]\n\n[^${long}]: a`, `B.[^${long}]\n\n[^${long}]: b`);
+    const label = `${"n".repeat(996)}-2`;
+    expect(second).toBe(`B.[^${label}]\n\n[^${label}]: b`);
+  });
+
   test("stays linear over many chapters", () => {
     expectLinearGrowthFresh((size) => {
-      const texts = Array.from({ length: size }, () => "A.[^1] B.[^2]\n\n[^1]: a\n[^2]: b");
+      const texts = Array.from({ length: size }, () => "A.[^1] B.[^n]\n\n[^1]: a\n[^n]: b");
       const elapsed = startTimer();
       separateFootnotes(texts, 0);
       return elapsed();
@@ -68,6 +82,8 @@ describe("separateFootnotes", () => {
 });
 
 describe("divideFootnotes", () => {
+  const divideFootnotes = (first, second) => divide(first, second).halves;
+
   test("puts each note with its marker, and one both halves use in both", () => {
     expect(divideFootnotes("A.[^1] B.[^3]\n", "C.[^2] D.[^3]\n\n[^1]: one\n[^2]: two\n[^3]: three\nwrapped\n")).toEqual([
       "A.[^1] B.[^3]\n\n[^1]: one\n[^3]: three\nwrapped\n",
@@ -88,11 +104,13 @@ describe("divideFootnotes", () => {
     expect(divideFootnotes("A.[^1]\n", "B.\n[^1]: one\n---\nC. [^x]\n")[1]).toBe("B.\n\n---\nC. [^x]\n");
   });
 
-  test("leaves unused notes, and a note a comment runs out of", () => {
+  test("leaves unused notes, and says when a marker would lose its note", () => {
     const unused = ["A. [^x]\n", "B.\n\n[^1]: one\n"];
     expect(divideFootnotes(...unused)).toEqual(unused);
     const comment = ["A.[^1]\n", "B.\n\n[^1]: one <!-- a\n\nb -->\n"];
-    expect(divideFootnotes(...comment)).toEqual(comment);
+    expect(divide(...comment)).toEqual({ halves: comment, lost: "1" });
+    const unclosed = ["A.\n\n[^Note]: one\n", "B.[^note]\n\n<!-- todo\n"];
+    expect(divide(...unclosed)).toEqual({ halves: unclosed, lost: "Note" });
   });
 });
 
@@ -114,6 +132,13 @@ describe("split and merge with footnotes", () => {
     const root = book("First.[^1]\n\n* * *\n\n[^1]: One.\n");
     const before = body(root, "chapter-01");
     expect(() => splitChapter(root, { id: "chapter-01", at: "1" })).toThrow("so the new chapter would be empty");
+    expect(body(root, "chapter-01")).toBe(before);
+  });
+
+  test("split refuses to part a marker from its note", () => {
+    const root = book("First.\n\n[^1]: One.\n\n* * *\n\nSecond.[^1]\n\n<!-- never closed\n");
+    const before = body(root, "chapter-01");
+    expect(() => splitChapter(root, { id: "chapter-01", at: "1" })).toThrow("Cannot split chapter-01: footnote [^1] cannot go with its marker");
     expect(body(root, "chapter-01")).toBe(before);
   });
 

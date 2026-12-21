@@ -315,7 +315,7 @@ export function buildTranslation(root, scan, options = {}) {
   const recorded = [];
   if (record) {
     const targets = chapters.filter(({ entry }) => (chapter === undefined || entry.id === chapter) && entry.recordedHash !== entry.sourceHash);
-    assertWritable(project.root, targets.map(({ own }) => own.file));
+    assertWritable(project.root, targets.map(({ own }) => own.file), [], { logged: false });
     for (const { own, markdown, entry } of targets) {
       // An editor saving the chapter meanwhile keeps its save.
       writeFile(own.file, replaceFrontmatter(markdown.rawMarkdown, {

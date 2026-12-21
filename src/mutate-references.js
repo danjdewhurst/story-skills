@@ -377,15 +377,38 @@ export function resolveLinkTarget(root, file, target) {
     : path.resolve(path.dirname(file), decoded);
 }
 
-// `body` with `retarget` applied to the target of each inline link, and the
-// link text too where it is the bare `oldId`. A target is any `](` up to the
-// next `)`, across line breaks, as extractMarkdownLinkTargets reads one, so
-// every link that `story links` checks is one a rename follows, whatever its
-// text holds. One with another `](` before that `)` ends there, which keeps
-// a run of unclosed `](` linear.
-function renameInlineTargets(body, retarget, oldId, newId) {
+// Where the file name is in a link target that names `id`'s file, as
+// [start, end], or null. The name may be percent-encoded, as
+// resolveLinkTarget reads it.
+function targetFileName(target, id) {
+  const destination = /^\s*(?:<[^>]*|\S*)/.exec(target)[0];
+  const path = /^[^#?]*/.exec(destination)[0];
+  const start = /^(?:.*(?:\/|%2F)|\s*<?)/is.exec(path)[0].length;
+  let name = path.slice(start);
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // Not percent-encoded, only a name with a % in it.
+  }
+  return name === `${id}.md` ? [start, path.length] : null;
+}
+
+// `body` with each link to the entity's file pointing at `newId`, and the
+// text of an inline link too where it is the bare id. An inline target is
+// any `](` up to the next `)`, across line breaks, as
+// extractMarkdownLinkTargets reads one, so every link that `story links`
+// checks is one a rename follows, whatever its text holds. One with another
+// `](` before that `)` ends there, which also finds links after an unclosed
+// one and keeps a run of them linear.
+export function renameLinkTargets(root, file, body, context, newId) {
+  const { id } = context;
+  const nameIn = (target) => (resolveLinkTarget(root, file, target) === context.entityFile ? targetFileName(target, id) : null);
   let result = "";
   let position = 0;
+  const replace = (start, end, text) => {
+    result += body.slice(position, start) + text;
+    position = end;
+  };
   let close = -1;
   for (let open = body.indexOf("]("); open !== -1;) {
     const start = open + 2;
@@ -396,27 +419,20 @@ function renameInlineTargets(body, retarget, oldId, newId) {
       }
     }
     const next = body.indexOf("](", start);
-    const end = next === -1 ? close : Math.min(close, next);
-    const target = body.slice(start, end);
-    const renamed = retarget(target);
-    if (renamed !== target) {
-      const textStart = open - oldId.length;
-      const named = textStart > position && body[textStart - 1] === "[" && body.startsWith(oldId, textStart);
-      result += `${named ? `${body.slice(position, textStart)}${newId}` : body.slice(position, open)}](${renamed}`;
-      position = end;
+    const name = nameIn(body.slice(start, next === -1 ? close : Math.min(close, next)));
+    if (name !== null) {
+      const text = open - id.length;
+      if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
+        replace(text, open, newId);
+      }
+      replace(start + name[0], start + name[1], `${newId}.md`);
     }
     open = next;
   }
-  return result + body.slice(position);
-}
-
-export function renameLinkTargets(root, file, body, context, newId) {
-  const retarget = (target) => target.replace(new RegExp(`(^\\s*|/|<)${escapeRegExp(context.id)}\\.md(?=$|[#?>\\s])`), `$1${newId}.md`);
-  return renameInlineTargets(body, (target) => (resolveLinkTarget(root, file, target) === context.entityFile ? retarget(target) : target), context.id, newId).replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
-    if (resolveLinkTarget(root, file, target) !== context.entityFile) {
-      return match;
-    }
-    return `${match.slice(0, match.length - target.length)}${retarget(target)}`;
+  return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
+    const name = nameIn(target);
+    const start = match.length - target.length;
+    return name === null ? match : `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
   });
 }
 
