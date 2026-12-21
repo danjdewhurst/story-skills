@@ -111,4 +111,5 @@ Any editor with a language server client can run the server: point it at the com
 - **Nothing is underlined.** Check that the file is inside a folder with a `story.md` at or above it, and that `story --version` works in the shell the editor starts from. A GUI editor on macOS may not see the `PATH` your terminal sets; give the full path to `story`.
 - **A finding points at the first line.** Its message names nothing in the file to point at, such as a registry that lacks an entry. The message says what to change.
 - **Rename says it cannot move files.** The editor cannot create or delete files in an edit. Run [`story rename`](cli-reference.md#rename) in a terminal instead.
+- **A changed `story.server` setting does nothing in VS Code.** A server that started but never answered holds up the next one. Run **Developer: Reload Window**.
 - **The server stopped.** The editor's language server log (in VS Code, the Story Skills output channel) shows why. Errors the server hits are logged there too.
