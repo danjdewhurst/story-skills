@@ -192,7 +192,7 @@ function planCollection(root, sourceRoot, force, cwd) {
   // A story whose folder was renamed or moved keeps its chapter, and the
   // fields set on it, when that chapter still holds what collect wrote.
   for (const entry of planned.filter((candidate) => candidate.previous === undefined)) {
-    const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && candidate.markdown.data["collected-hash"] === entry.content.hash);
+    const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && entry.content.hashes.includes(candidate.markdown.data["collected-hash"]));
     if (renamed) {
       claimed.add(renamed);
       entry.previous = renamed;
@@ -342,7 +342,11 @@ function storyContent(story, ownAuthors, cwd) {
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   // A collection by one writer credits them once, on its title page.
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
-  return { title, authors, prose, hash: contentHash(JSON.stringify([title, authors, prose])) };
+  const hashOf = (text) => contentHash(JSON.stringify([title, authors, text]));
+  // `hashes` also holds the hash 0.29.0 and earlier wrote, which joined the
+  // chapters without renaming footnotes, so a story collected by one and
+  // renamed since is still known.
+  return { title, authors, prose, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
 }
 
 // Chapters in number order, then by id, compared by code point so the order

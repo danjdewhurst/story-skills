@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { importManuscript } from "../src/import.js";
 import { createStoryProject, validateLinks, validateProject } from "../src/story.js";
-import { UNDO_LOG } from "../src/files.js";
+import { UNDO_LOG, contentHash } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { SYMLINKS_SUPPORTED, makeTempDir, memoryIo, treeSnapshot, writeMarkdown } from "./helpers.js";
@@ -343,6 +343,27 @@ describe("story collect (#885)", () => {
     expect(json.data.stories[1]).toMatchObject({ path: "../salt-works", status: "unchanged", from: null });
     expect(json.data.removed).toEqual([]);
     expect(parseFrontmatter(readChapter(collection, 2)).data).toMatchObject({ status: "final", "collected-from": "../salt-works" });
+  });
+
+  test("a renamed story collected by 0.29.0, with one footnote label twice, keeps its chapter", () => {
+    const { parent, salt, collection } = shelf();
+    chapter(salt, 1, "Morning", "Raked.[^1]\n\n[^1]: One.");
+    chapter(salt, 2, "Evening", "Dry.[^1]\n\n[^1]: Two.");
+    run(collection);
+    const file = path.join(collection, "chapters", "chapter-02.md");
+    const text = fs.readFileSync(file, "utf8");
+    // As 0.29.0 wrote it: the labels as they are, and a hash of that.
+    const earlier = text.replaceAll("[^2]", "[^1]").replace("status: draft", "status: final");
+    expect(earlier).not.toBe(text);
+    const prose = "Raked.[^1]\n\n[^1]: One.\n\n* * *\n\nDry.[^1]\n\n[^1]: Two.";
+    fs.writeFileSync(file, earlier.replace(/collected-hash: .*/, `collected-hash: ${contentHash(JSON.stringify(["Salt", ["Ben Other"], prose]))}`), "utf8");
+    fs.renameSync(path.join(parent, "salt"), path.join(parent, "salt-works"));
+    setStories(collection, ["../low-tide", "../salt-works"]);
+    const json = JSON.parse(run(collection, "--json").out);
+    expect(json.data.stories[1]).toMatchObject({ path: "../salt-works", status: "changed", from: null });
+    expect(json.data.removed).toEqual([]);
+    expect(parseFrontmatter(readChapter(collection, 2)).data.status).toBe("final");
+    expect(readChapter(collection, 2)).toContain("[^2]: Two.");
   });
 
   test("refuses to move or remove a collected chapter that scenes or other records name", () => {
