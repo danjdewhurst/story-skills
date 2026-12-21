@@ -361,14 +361,15 @@ done
     const step = publish.slice(start);
     const script = step.slice(step.indexOf("run: |\n") + 7).match(/^(?: {10}.*\n|\n)+/)[0].replace(/^ {10}/gm, "");
     const sums = (version) => TARGETS.map((target) => `${"a".repeat(64)}  ${archiveName(version, target)}`).join("\n");
-    for (const [current, next, kept] of [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"], ["unreadable", "0.28.0", "unreadable"]]) {
+    for (const [current, next, kept] of [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"], ["unreadable", "0.28.0", "unreadable"], ["1..0", "0.28.0", "1..0"]]) {
+      const broken = current !== null && !/^\d+\.\d+\.\d+$/.test(current);
       const temp = makeTempDir("tap-");
       const seed = path.join(temp, "seed");
       const tap = path.join(temp, "tap.git");
       fs.mkdirSync(seed);
       git(seed, "init", "-q", "-b", "main");
       if (current !== null) {
-        fs.writeFileSync(path.join(seed, "story-skills.rb"), current === "unreadable" ? 'version "unreadable"\n' : formula(current, parseChecksums(sums(current))));
+        fs.writeFileSync(path.join(seed, "story-skills.rb"), broken ? `  version "${current}"\n` : formula(current, parseChecksums(sums(current))));
       }
       fs.writeFileSync(path.join(seed, "README.md"), "Tap\n");
       git(seed, "add", ".");
@@ -381,8 +382,8 @@ done
         encoding: "utf8",
         env: { ...process.env, HOME: temp, XDG_CONFIG_HOME: temp, TAG: `v${next}`, TAP_KEY: "unused", RUNNER_TEMP: temp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${tap}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:danjdewhurst/homebrew-tap.git" }
       });
-      expect(result.status, result.stderr).toBe(current === "unreadable" ? 1 : 0);
-      expect(result.stdout.includes("::error::")).toBe(current === "unreadable");
+      expect(result.status, result.stderr).toBe(broken ? 1 : 0);
+      expect(result.stdout.includes("::error::")).toBe(broken);
       expect(git(tap, "show", "main:story-skills.rb")).toContain(`version "${kept}"`);
       expect(result.stdout.includes("::notice::")).toBe(current === "0.29.0");
     }
