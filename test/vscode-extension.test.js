@@ -7,7 +7,8 @@ const source = fs.readFileSync(path.join(import.meta.dir, "..", "editors", "vsco
 // The extension with stand-ins for VS Code and its language client. As in
 // vscode-languageclient 9, a client starts once, and rejects a stop unless
 // it is running, stopped, or was never started. `settings.command` "missing"
-// fails to start.
+// fails to start, and "hung" never answers, so its start settles only once a
+// dispose has ended the server.
 function load() {
   const settings = { command: "missing" };
   const clients = [];
@@ -22,8 +23,14 @@ function load() {
 
     async start() {
       this.state = "starting";
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      if (this.command === "missing") {
+      await new Promise((resolve) => {
+        if (this.command === "hung") {
+          this.kill = resolve;
+        } else {
+          setTimeout(resolve, 5);
+        }
+      });
+      if (this.command === "missing" || this.command === "hung") {
         this.state = "startFailed";
         throw new Error("couldn't create connection to server");
       }
@@ -34,6 +41,7 @@ function load() {
     // is rejected.
     async dispose() {
       this.disposed = true;
+      this.kill?.();
       if (this.state === "startFailed" || this.state === "starting") {
         throw new Error(`Client is not running and can't be stopped. It's current state is: ${this.state}`);
       }
@@ -84,12 +92,22 @@ test("changes made while a server starts wait for it, and only the last one runs
   expect(states(extension)).toEqual([["missing", "startFailed"], ["story", "running"]]);
 });
 
+test("a server that never answers does not hold up the corrected one", async () => {
+  const extension = load();
+  await extension.activate({ subscriptions: [] });
+  const hung = extension.change({ command: "hung" });
+  await tick();
+  expect(states(extension)).toEqual([["missing", "startFailed"], ["hung", "starting"]]);
+  await Promise.all([hung, extension.change({ command: "story" })]);
+  expect(states(extension)).toEqual([["missing", "startFailed"], ["hung", "startFailed"], ["story", "running"]]);
+});
+
 test("a setting of the wrong type is reported, and the corrected one starts", async () => {
   const extension = load();
   await extension.activate({ subscriptions: [] });
   await extension.change({ command: "story", args: "lsp" });
   expect(extension.shown).toHaveLength(1);
-  expect(extension.shown[0]).toStartWith("Story Skills could not start its server:");
+  expect(extension.shown[0]).toBe('Story Skills could not start its server: story.server.args must be a list of strings, such as ["lsp"].');
   await extension.change({ args: ["lsp"] });
   expect(states(extension)).toEqual([["missing", "startFailed"], ["story", "running"]]);
 });

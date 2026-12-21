@@ -17,6 +17,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The `feedback-triage` skill now collects every open reader note from GitHub.
   - `gh issue list` stops at 30 issues by default, so later notes were left out with no warning.
 - The VS Code extension starts the server after you correct a `story.server` setting that stopped it from starting, without a window reload.
+  - This includes a command that starts but never answers. A `story.server.args` that is not a list of strings now gives an error that names the setting.
 - Builds recheck permissions when they read matter text.
 - Split and merge check write access for saved filters before any move.
 
