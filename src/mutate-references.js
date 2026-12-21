@@ -377,15 +377,42 @@ export function resolveLinkTarget(root, file, target) {
     : path.resolve(path.dirname(file), decoded);
 }
 
-export function renameLinkTargets(root, file, body, context, newId) {
-  const retarget = (target) => target.replace(new RegExp(`(^|/|<)${escapeRegExp(context.id)}\\.md(?=$|[#?>\\s])`), `$1${newId}.md`);
-  return body.replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (match, text, target) => {
-    if (resolveLinkTarget(root, file, target) !== context.entityFile) {
-      return match;
+// `body` with `retarget` applied to the target of each inline link, and the
+// link text too where it is the bare `oldId`. A target is any `](` up to the
+// next `)`, across line breaks, as extractMarkdownLinkTargets reads one, so
+// every link that `story links` checks is one a rename follows, whatever its
+// text holds. One with another `](` before that `)` ends there, which keeps
+// a run of unclosed `](` linear.
+function renameInlineTargets(body, retarget, oldId, newId) {
+  let result = "";
+  let position = 0;
+  let close = -1;
+  for (let open = body.indexOf("]("); open !== -1;) {
+    const start = open + 2;
+    if (close < start) {
+      close = body.indexOf(")", start);
+      if (close === -1) {
+        break;
+      }
     }
-    const nextText = text === context.id ? newId : text;
-    return `[${nextText}](${retarget(target)})`;
-  }).replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
+    const next = body.indexOf("](", start);
+    const end = next === -1 ? close : Math.min(close, next);
+    const target = body.slice(start, end);
+    const renamed = retarget(target);
+    if (renamed !== target) {
+      const textStart = open - oldId.length;
+      const named = textStart > position && body[textStart - 1] === "[" && body.startsWith(oldId, textStart);
+      result += `${named ? `${body.slice(position, textStart)}${newId}` : body.slice(position, open)}](${renamed}`;
+      position = end;
+    }
+    open = next;
+  }
+  return result + body.slice(position);
+}
+
+export function renameLinkTargets(root, file, body, context, newId) {
+  const retarget = (target) => target.replace(new RegExp(`(^\\s*|/|<)${escapeRegExp(context.id)}\\.md(?=$|[#?>\\s])`), `$1${newId}.md`);
+  return renameInlineTargets(body, (target) => (resolveLinkTarget(root, file, target) === context.entityFile ? retarget(target) : target), context.id, newId).replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
     if (resolveLinkTarget(root, file, target) !== context.entityFile) {
       return match;
     }

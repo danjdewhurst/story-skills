@@ -687,6 +687,12 @@ export function withUndoLog(root, command, run) {
 // Adds the line for a change to `target` (`after` is what it is about to
 // hold, or null when it is deleted) to the open undo log, making the log
 // headed by its command at the first change, and flushes it to disk.
+// Whether the command running under an undo log would be refused `target`
+// when its turn to be written came, for a check before the first write.
+export function refusedByUndoLog(target) {
+  return undoLog !== null && isPathInside(undoLog.root, target) && !isUndoablePath(projectPath(undoLog.root, target));
+}
+
 function logUndo(target, after) {
   const log = undoLog;
   if (log === null || !isPathInside(log.root, target)) {

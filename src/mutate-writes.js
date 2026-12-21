@@ -11,6 +11,7 @@ import {
   projectPath,
   readTextFile,
   recordChanges,
+  refusedByUndoLog,
   removeFile,
   withUndoLog,
   writeFile
@@ -192,6 +193,9 @@ export function assertWritable(root, changed, created = []) {
   for (const file of changed) {
     if (fs.existsSync(file)) {
       check(file, projectPath(root, file));
+    }
+    if (refusedByUndoLog(file)) {
+      problems.set(projectPath(root, file), "its name holds a character the undo log cannot record, such as a backslash");
     }
     folder(file);
   }

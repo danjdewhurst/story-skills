@@ -25,6 +25,7 @@ import { reindexProject } from "./mutate-maintenance.js";
 import { assertWritable, withUndo } from "./mutate-writes.js";
 import { interruptedChange } from "./undo.js";
 import { lockedByAnother } from "./lock.js";
+import { separateFootnotes } from "./footnotes.js";
 import { removeEntityReferences } from "./mutate-references.js";
 import { mirrorFolderNames } from "./preview.js";
 import { SNAPSHOTS_DIR, nextSnapshotId, snapshotProject } from "./snapshots.js";
@@ -332,10 +333,11 @@ function storyContent(story, ownAuthors, cwd) {
   if (chapters.length === 0) {
     throw projectError(`Cannot collect: ${label} has no chapters yet; write the story, or take it out of story.md stories`);
   }
-  const prose = chapters
+  const texts = chapters
     .map((chapter) => chapterProseText(readMarkdown(chapter.file, project.root).body))
-    .filter((text) => text !== "")
-    .join(CHAPTER_JOIN);
+    .filter((text) => text !== "");
+  // Every chapter may have a [^1] of its own.
+  const prose = separateFootnotes(texts, 0).join(CHAPTER_JOIN);
   const title = String(story.data.title ?? "").replace(/\s+/g, " ").trim() || path.basename(story.root);
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   // A collection by one writer credits them once, on its title page.

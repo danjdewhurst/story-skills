@@ -2,7 +2,8 @@
 import path from "node:path";
 import { replaceFrontmatter, stringifyFrontmatter } from "./frontmatter.js";
 import { projectPath, writeFile } from "./files.js";
-import { chapterHeading } from "./markdown.js";
+import { chapterHeading, maskMarkup } from "./markdown.js";
+import { divideFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { refusedError, usageError } from "./exit-codes.js";
 import {
@@ -97,13 +98,19 @@ function refuseSplitAdoption(project, chapter, run) {
   throw refusedError(`${listedItems(named)} ${named.length === 1 ? "names" : "name"} ${target}, which has no file yet, and ${change}, so ${it} would point at that chapter. Point ${them} at the chapter ${means} first: ${keep}, or ${canonicalChapterId(number + 1)} for the chapter after it; nothing was changed`);
 }
 
+const CHAPTER_TEXT = "## Chapter Text\n\n";
+
+// The text to split, with LF line ends; the writes put the file's own back.
+function splitText(body) {
+  return body.replace(/\r\n/g, "\n");
+}
+
 // Where `--at` splits a chapter body. A number is a scene break, counted from
 // 1, and the break itself is dropped. Any other marker names a line of the
 // prose: first a line whose text, without heading hashes, is exactly the
 // marker, else the one line that contains it; the split falls at the start of
-// its paragraph, dropping a scene break just before it. Returns the offset
-// the first chapter ends at (`cut`), where the second starts (`start`), how
-// many scene breaks come before the split, and whether it falls on one.
+// its paragraph, dropping a scene break just before it. Returns what splitAt
+// does.
 function splitPoint(body, marker, chapterId, headerLines) {
   const paragraphs = proseParagraphs(body);
   const breaks = paragraphs.filter((paragraph) => paragraph.sceneBreak);
@@ -131,26 +138,46 @@ function splitPoint(body, marker, chapterId, headerLines) {
     }
     index = paragraphs.indexOf(matches[0].paragraph);
   }
-  return splitAt(paragraphs, index, marker, chapterId);
+  return splitAt(body, index, marker, chapterId);
 }
 
-// The split before paragraph `index` (see splitPoint), which also locates
-// it again after the renumbering has rewritten links in the chapter.
-function splitAt(paragraphs, index, marker, chapterId) {
+// The split before paragraph `index` (see splitPoint), which also makes
+// it again after the renumbering has rewritten links in the chapter: the
+// text of each half, how many scene breaks come before the split, and
+// whether it falls on one. Only the break itself is dropped: comments and
+// code fences are in no paragraph, so those after it open the second half.
+// Each footnote goes with its marker.
+function splitAt(body, index, marker, chapterId) {
+  const paragraphs = proseParagraphs(body);
   const breaks = paragraphs.filter((paragraph) => paragraph.sceneBreak);
   const before = paragraphs.slice(0, index);
   const after = paragraphs.slice(index);
   const atBreak = before.length > 0 && before.at(-1).sceneBreak;
-  if (!before.some((paragraph) => !paragraph.sceneBreak)) {
-    throw usageError(`--at "${marker}" is at the start of the chapter text of ${chapterId}, so nothing would stay in it: split at a later point`);
+  const assertProse = (first, second) => {
+    if (!first.some((paragraph) => !paragraph.sceneBreak)) {
+      throw usageError(`--at "${marker}" is at the start of the chapter text of ${chapterId}, so nothing would stay in it: split at a later point`);
+    }
+    if (!second.some((paragraph) => !paragraph.sceneBreak)) {
+      throw usageError(`--at "${marker}" is at the end of the chapter text of ${chapterId}, so the new chapter would be empty: split at an earlier point`);
+    }
+  };
+  assertProse(before, after);
+  let cut = after[0].start;
+  let start = cut;
+  if (atBreak) {
+    // The break without the spaces around it, which may be a comment.
+    const { start: lineStart, end } = before.at(-1);
+    const line = maskMarkup(body).slice(lineStart, end);
+    cut = lineStart + line.length - line.trimStart().length;
+    start = lineStart + line.trimEnd().length;
   }
-  if (!after.some((paragraph) => !paragraph.sceneBreak)) {
-    throw usageError(`--at "${marker}" is at the end of the chapter text of ${chapterId}, so the new chapter would be empty: split at an earlier point`);
-  }
+  const [first, second] = divideFootnotes(body.slice(0, cut), body.slice(start).replace(/^(?:[ \t]*\n)+/, ""));
+  // A half may have held nothing but the other's footnotes.
+  assertProse(proseParagraphs(first), proseParagraphs(`${CHAPTER_TEXT}${second}`));
   return {
     index,
-    cut: atBreak ? before.at(-1).start : after[0].start,
-    start: after[0].start,
+    first: `${first.trimEnd()}\n`,
+    second: `${second.trimEnd()}\n`,
     breaksBefore: before.filter((paragraph) => paragraph.sceneBreak).length,
     atBreak,
     sections: breaks.length + 1
@@ -206,7 +233,7 @@ function splitNow(root, options) {
 
   const original = readMarkdown(chapter.file, project.root);
   const headerLines = original.rawMarkdown.slice(0, original.rawMarkdown.length - original.body.length).split("\n").length - 1;
-  const point = splitPoint(original.body, marker, chapter.id, headerLines);
+  const point = splitPoint(splitText(original.body), marker, chapter.id, headerLines);
   const number = chapter.number + 1;
   const newId = canonicalChapterId(number);
   const newFile = path.join(project.root, "chapters", `${newId}.md`);
@@ -260,9 +287,8 @@ function splitNow(root, options) {
     // paragraph.
     const current = scanProject(project.root);
     const markdown = readMarkdown(chapter.file, project.root);
-    const split = splitAt(proseParagraphs(markdown.body), point.index, marker, chapter.id);
-    const firstBody = withLineEndings(`${markdown.body.slice(0, split.cut).trimEnd()}\n`, markdown.rawMarkdown);
-    const secondProse = `${markdown.body.slice(split.start).trimEnd()}\n`;
+    const split = splitAt(splitText(markdown.body), point.index, marker, chapter.id);
+    const firstBody = withLineEndings(split.first, markdown.rawMarkdown);
     const { hook, ...kept } = markdown.data;
     const copied = Object.fromEntries(SPLIT_COPIED_FIELDS.filter((key) => Object.hasOwn(markdown.data, key)).map((key) => [key, markdown.data[key]]));
     const departed = asArray(copied.characters).filter((id) => dead.has(id));
@@ -271,7 +297,7 @@ function splitNow(root, options) {
       copied.mentions = [...new Set([...asArray(copied.mentions), ...departed])];
     }
     // An unnumbered chapter (a prologue) is headed by its title alone.
-    const secondBody = `# ${markdown.data.numbered === false ? title : chapterHeading(number, title)}\n\n## Chapter Text\n\n${secondProse}`;
+    const secondBody = `# ${markdown.data.numbered === false ? title : chapterHeading(number, title)}\n\n${CHAPTER_TEXT}${split.second}`;
     const secondData = {
       title,
       number,

@@ -96,6 +96,15 @@ describe("story collect (#885)", () => {
     expect(validateLinks(collection).errors).toEqual([]);
   });
 
+  test("keeps the footnotes of a story's chapters apart", () => {
+    const { salt, collection } = shelf();
+    chapter(salt, 1, "Morning", "Ruth raked.[^1]\n\n[^1]: With a rake.");
+    chapter(salt, 2, "Evening", "The pans were dry.[^1]\n\n[^1]: Two of them.");
+    expect(run(collection).code).toBe(0);
+    expect(readChapter(collection, 2)).toEndWith("Ruth raked.[^1]\n\n[^1]: With a rake.\n\n* * *\n\nThe pans were dry.[^2]\n\n[^2]: Two of them.\n");
+    expect(run(collection).out).toContain("no story changed");
+  });
+
   test("reports which stories changed since the last run", () => {
     const { salt, collection } = shelf();
     run(collection);
