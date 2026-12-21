@@ -900,12 +900,23 @@ describe("the checker's prose checks", () => {
       (count) => `## Chapter Text\n${" 'a “b «c \"d ".repeat(count * 6)}`,
       (count) => `1. ${"no word ".repeat(50)}romance\n`.repeat(count),
     ];
+    // The negation guard in a banned_regex of these two costs JavaScriptCore
+    // about ten times more per repeat above about 150 repeats of the
+    // quote-mark draft, and the same per repeat from there on. The short
+    // pieces fall below that step, so these compare two drafts above it.
+    const stepped = new Set(["reconcile-diff", "sensitivity-brief"]);
     const fixturesDir = path.join(repoRoot, "evals", "fixtures");
-    for (const name of fs.readdirSync(fixturesDir)) {
+    const names = fs.readdirSync(fixturesDir);
+    expect([...stepped].filter((name) => !names.includes(name))).toEqual([]);
+    for (const name of names) {
       const { checks, inputText } = loadFixture(path.join(fixturesDir, name));
+      const run = (draft) => checkDraft(checks, inputText, draft);
       drafts.forEach((makeDraft) => {
-        // Two fixtures have patterns that step to the slower mode here.
-        expectLinearTime((draft) => checkDraft(checks, inputText, draft), makeDraft, { length: reps, slack: 100 });
+        if (stepped.has(name)) {
+          expectLinearGrowth(run, makeDraft, reps * 4);
+        } else {
+          expectLinearTime(run, makeDraft, { length: reps });
+        }
       });
     }
   }, 60000);
