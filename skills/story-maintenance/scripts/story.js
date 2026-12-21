@@ -38954,7 +38954,7 @@ ${errors.map((error) => `- ${error.message}`).join(`
     return { story, number, content, previous };
   });
   for (const entry of planned.filter((candidate) => candidate.previous === undefined)) {
-    const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && candidate.markdown.data["collected-hash"] === entry.content.hash);
+    const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && entry.content.hashes.includes(candidate.markdown.data["collected-hash"]));
     if (renamed) {
       claimed.add(renamed);
       entry.previous = renamed;
@@ -39078,7 +39078,8 @@ function storyContent(story, ownAuthors, cwd) {
   const title = String(story.data.title ?? "").replace(/\s+/g, " ").trim() || path42.basename(story.root);
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
-  return { title, authors, prose, hash: contentHash(JSON.stringify([title, authors, prose])) };
+  const hashOf = (text) => contentHash(JSON.stringify([title, authors, text]));
+  return { title, authors, prose, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
 }
 function byNumber(left, right) {
   return left.number - right.number || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
