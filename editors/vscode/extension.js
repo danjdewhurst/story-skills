@@ -7,6 +7,9 @@ const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 
 let client;
+// Starts and stops run one at a time: a client cannot be stopped while it
+// is still starting.
+let queue = Promise.resolve();
 
 function createClient() {
   const settings = vscode.workspace.getConfiguration("story.server");
@@ -28,20 +31,27 @@ function createClient() {
   });
 }
 
+function restart() {
+  queue = queue.then(async () => {
+    // A client that failed to start, or whose server is gone, rejects a
+    // stop. There is nothing left to stop then, so the new one still starts.
+    await client?.stop().catch(() => {});
+    client = createClient();
+    // The client shows the error itself.
+    await client.start().catch(() => {});
+  });
+  return queue;
+}
+
 async function activate(context) {
-  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async (event) => {
-    if (event.affectsConfiguration("story.server")) {
-      await client?.stop();
-      client = createClient();
-      await client.start();
-    }
-  }));
-  client = createClient();
-  await client.start();
+  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => (
+    event.affectsConfiguration("story.server") ? restart() : undefined
+  )));
+  await restart();
 }
 
 function deactivate() {
-  return client?.stop();
+  return client?.stop().catch(() => {});
 }
 
 module.exports = { activate, deactivate };
