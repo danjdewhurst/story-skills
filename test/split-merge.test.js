@@ -217,6 +217,14 @@ describe("story split", () => {
     expect(read(root, "chapters", "chapter-03.md")).toEndWith("## Chapter Text\n\n <!-- right\nwrapped -->\n\n```\nA letter.\n```\n\nThe end.\n");
   });
 
+  test("a comment that ends on the first line of the second half goes with it", () => {
+    const root = book();
+    setProse(root, "chapter-02", "Mara walked. <!-- note to self\n\nends here --> The boat came.\n");
+    splitChapter(root, { id: "chapter-02", at: "The boat" });
+    expect(prose(root, "chapter-02")).toBe("Mara walked.");
+    expect(read(root, "chapters", "chapter-03.md")).toEndWith("## Chapter Text\n\n<!-- note to self\n\nends here --> The boat came.\n");
+  });
+
   test("splits at a scene-break line with text right above and below it, as builds read one", () => {
     const root = book();
     setProse(root, "chapter-02", "Mara walked to the quay.\n*  *  *\nThe boat was late.\n    ---\nIt came.\n```\n---\n```\n");

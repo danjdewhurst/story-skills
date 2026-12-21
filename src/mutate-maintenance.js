@@ -406,7 +406,7 @@ export function computeWordCounts(root, options = {}) {
   // the reindex after them rewrites (a planned run writes nothing), so a
   // read-only file stops the command before any chapter changes.
   if (options.write) {
-    assertWritable(project.root, project.chapters.filter(needsCount).map((chapter) => chapter.file));
+    assertWritable(project.root, project.chapters.filter(needsCount).map((chapter) => chapter.file), [], { logged: false });
     planChanges(project.root, () => reindexProject(project.root));
   }
 

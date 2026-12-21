@@ -2,7 +2,7 @@
 import path from "node:path";
 import { replaceFrontmatter, stringifyFrontmatter } from "./frontmatter.js";
 import { projectPath, writeFile } from "./files.js";
-import { chapterHeading, maskMarkup } from "./markdown.js";
+import { chapterHeading, commentRanges, maskMarkup } from "./markdown.js";
 import { divideFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { refusedError, usageError } from "./exit-codes.js";
@@ -162,7 +162,9 @@ function splitAt(body, index, marker, chapterId) {
     }
   };
   assertProse(before, after);
-  let cut = after[0].start;
+  // A paragraph whose first line ends a comment starts with that comment.
+  const opening = after[0].start;
+  let cut = commentRanges(body).find((range) => range.start < opening && range.end > opening)?.start ?? opening;
   let start = cut;
   if (atBreak) {
     // The break without the spaces around it, which may be a comment.
@@ -171,7 +173,10 @@ function splitAt(body, index, marker, chapterId) {
     cut = lineStart + line.length - line.trimStart().length;
     start = lineStart + line.trimEnd().length;
   }
-  const [first, second] = divideFootnotes(body.slice(0, cut), body.slice(start).replace(/^(?:[ \t]*\n)+/, ""));
+  const { halves: [first, second], lost } = divideFootnotes(body.slice(0, cut), body.slice(start).replace(/^(?:[ \t]*\n)+/, ""));
+  if (lost !== null) {
+    throw refusedError(`Cannot split ${chapterId}: footnote [^${lost}] cannot go with its marker, because a comment or HTML block at the note or at the end of the text is not closed before it. Close it, or move the note beside its marker, first; nothing was changed`);
+  }
   // A half may have held nothing but the other's footnotes.
   assertProse(proseParagraphs(first), proseParagraphs(`${CHAPTER_TEXT}${second}`));
   return {

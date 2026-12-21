@@ -105,6 +105,18 @@ describe("story collect (#885)", () => {
     expect(run(collection).out).toContain("no story changed");
   });
 
+  test.skipIf(process.platform === "win32")("refuses a chapter file name the undo log cannot record before writing anything", () => {
+    const { collection, lowTide } = shelf();
+    expect(run(collection).code).toBe(0);
+    fs.renameSync(path.join(collection, "chapters", "chapter-02.md"), path.join(collection, "chapters", "chapter\\02.md"));
+    chapter(lowTide, 1, "Low Tide", "The tide came in.");
+    const before = treeSnapshot(collection);
+    const result = run(collection);
+    expect(result.code).toBe(4);
+    expect(result.err).toContain("the undo log cannot record this file name");
+    expect(treeSnapshot(collection)).toEqual(before);
+  });
+
   test("reports which stories changed since the last run", () => {
     const { salt, collection } = shelf();
     run(collection);

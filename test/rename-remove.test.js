@@ -1505,9 +1505,9 @@ describe("sweep fixes", () => {
 });
 
 describe("inline links a rename follows", () => {
-  function links(kind, name, id, forms) {
+  function links(forms) {
     const root = newProject();
-    createEntity(root, { kind, name });
+    createEntity(root, { kind: "character", name: "Kael" });
     const file = path.join(root, "plot", "timeline.md");
     fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n${forms.join("\n\n")}\n`, "utf8");
     expect(validateLinks(root).errors).toEqual([]);
@@ -1515,29 +1515,39 @@ describe("inline links a rename follows", () => {
   }
 
   test("every link story links checks, whatever its text holds", () => {
-    const { root, text } = links("character", "Kael", "kael", [
+    const { root, text } = links([
       "[Kael\nVoss](../characters/kael.md)", "[a [b] c](../characters/kael.md)", "[esc\\]](../characters/kael.md#top)",
       "[next line](\n../characters/kael.md\n\"A title\")", "[spaced]( ../characters/kael.md )", "[kael](../characters/kael.md)",
-      "[kael kael](<../characters/kael.md>)", "[![kael](../characters/kael.md)](../characters/kael.md)"
+      "[kael kael](<../characters/kael.md>)", "[![kael](../characters/kael.md)](../characters/kael.md)",
+      "[encoded](../characters/k%61el%2Emd#top)", "[ref][one]", "[one]: <../characters/kael.md> \"T\""
     ]);
     renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
     expect(validateLinks(root).errors).toEqual([]);
-    expect(text()).not.toContain("kael.md");
+    expect(text()).not.toMatch(/kael\.md|%61|%2E/);
     expect(text()).toContain("[zed](../characters/zed.md)");
     expect(text()).toContain("[kael kael](<../characters/zed.md>)");
+    expect(text()).toContain("[one]: <../characters/zed.md> \"T\"");
     expect(text()).toContain("[next line](\n../characters/zed.md\n\"A title\")");
   });
 
-  test("a link after an unclosed one, and other links left alone", () => {
-    const { root, text } = links("character", "Kael", "kael", []);
+  test("a percent-encoded name story links finds but does not accept", () => {
+    const { root, text } = links([]);
     const file = path.join(root, "plot", "timeline.md");
-    fs.appendFileSync(file, "\n[open](here [k](../characters/kael.md) [web](https://example.com/kael.md) [none]() [end](\n");
+    fs.appendFileSync(file, "\n[slash](..%2fcharacters%2Fkael.md) [name](../characters/%6Bael.md)\n\n[one]: ../characters/%6Bael.md\n");
     renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
-    expect(text()).toEndWith("\n[open](here [k](../characters/zed.md) [web](https://example.com/kael.md) [none]() [end](\n");
+    expect(text()).toEndWith("\n[slash](..%2fcharacters%2Fzed.md) [name](../characters/zed.md)\n\n[one]: ../characters/zed.md\n");
+  });
+
+  test("a link after an unclosed one, and other links left alone", () => {
+    const { root, text } = links([]);
+    const file = path.join(root, "plot", "timeline.md");
+    fs.appendFileSync(file, "\n[open](here [k](../characters/kael.md [kael](../characters/kael.md)) [web](https://example.com/kael.md) [none]() [end](\n");
+    renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
+    expect(text()).toEndWith("\n[open](here [k](../characters/zed.md [zed](../characters/zed.md)) [web](https://example.com/kael.md) [none]() [end](\n");
   });
 
   test("unclosed links stay linear", () => {
-    const { root } = links("character", "Kael", "kael", []);
+    const { root } = links([]);
     const context = entityReferenceContext(root, "character", "kael");
     const file = path.join(root, "plot", "timeline.md");
     for (const end of ["", ")"]) {
@@ -1551,7 +1561,7 @@ describe("inline links a rename follows", () => {
   }, 60000);
 
   test.skipIf(process.platform === "win32")("refuses a file name the undo log cannot record before writing anything", () => {
-    const { root } = links("character", "Kael", "kael", []);
+    const { root } = links([]);
     fs.mkdirSync(path.join(root, "notes"));
     fs.writeFileSync(path.join(root, "notes", "a\\b.md"), "[Kael](../characters/kael.md)\n");
     const before = snapshot(root);
