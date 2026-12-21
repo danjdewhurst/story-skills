@@ -14,11 +14,11 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.
   - The later chapter takes the `unnumbered-<NN>` label, so contents links reach their chapter.
+- Builds recheck permissions when they read matter text.
 - The `feedback-triage` skill now collects every open reader note from GitHub.
   - `gh issue list` stops at 30 issues by default, so later notes were left out with no warning.
 - The VS Code extension starts the server after you correct a `story.server` setting that stopped it from starting, without a window reload.
   - This includes a command that starts but never answers. A `story.server.args` that is not a list of strings now gives an error that names the setting.
-- Builds recheck permissions when they read matter text.
 - Split and merge check write access for saved filters before any move.
 - Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
