@@ -14,6 +14,16 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.
   - The later chapter takes the `unnumbered-<NN>` label, so contents links reach their chapter.
+- `story split` keeps comments and fenced blocks that follow the scene break it splits at.
+  - They were in neither chapter afterwards, with no warning. They now open the new chapter.
+- `story split` keeps each footnote in the chapter that has its marker.
+  - A note both chapters use is in both. Before, notes at the end of the chapter all went to the new one.
+- `story merge` and `story collect` keep each chapter's footnotes apart when two chapters use the same label.
+  - The later chapter's label is renamed, in its markers and definitions. Before, both markers printed the first chapter's note, and the second note was left out of builds.
+  - The next `story collect` rewrites a collected story that this changes.
+- Rename, move, split and merge follow every inline link that `story links` checks.
+  - Links whose text wraps or holds brackets or an image were missed, which left them broken or pointing at another chapter.
+- `story rename` and the other restructuring commands now refuse a file name the undo log cannot record, such as one with a backslash, before they change anything.
 - Builds recheck permissions when they read matter text.
 - Split and merge check write access for saved filters before any move.
 

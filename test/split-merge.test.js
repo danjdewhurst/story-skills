@@ -209,6 +209,14 @@ describe("story split", () => {
     expect(() => splitChapter(root, { id: "chapter-02", at: "hidden line" })).toThrow("matches no line");
   });
 
+  test("keeps comments and code fences around the scene break it splits at", () => {
+    const root = book();
+    setProse(root, "chapter-02", "Mara walked.\n\n<!-- before -->\n\n<!-- left --> * * * <!-- right\nwrapped -->\n\n```\nA letter.\n```\n\nThe end.\n");
+    splitChapter(root, { id: "chapter-02", at: "1" });
+    expect(read(root, "chapters", "chapter-02.md")).toEndWith("Mara walked.\n\n<!-- before -->\n\n<!-- left -->\n");
+    expect(read(root, "chapters", "chapter-03.md")).toEndWith("## Chapter Text\n\n <!-- right\nwrapped -->\n\n```\nA letter.\n```\n\nThe end.\n");
+  });
+
   test("splits at a scene-break line with text right above and below it, as builds read one", () => {
     const root = book();
     setProse(root, "chapter-02", "Mara walked to the quay.\n*  *  *\nThe boat was late.\n    ---\nIt came.\n```\n---\n```\n");

@@ -685,7 +685,7 @@ stories:
   - ../salt
 ```
 
-Each story becomes one chapter, as [`import`](#import) makes one from the story's chapter file. Its `title` is the story's `story.md` title, and its prose is the text under `## Chapter Text` in each of the story's chapters, in order, joined by a `* * *` scene break when the story has several. Comments stay in the prose and out of the word count. Its `author` is the story's `author` or `authors`, left out when they are the collection's own, so a collection by one writer credits them once. A new chapter has the frontmatter `import` gives one, with `status: draft`. The word count is written, and the registries are rebuilt.
+Each story becomes one chapter, as [`import`](#import) makes one from the story's chapter file. Its `title` is the story's `story.md` title, and its prose is the text under `## Chapter Text` in each of the story's chapters, in order, joined by a `* * *` scene break when the story has several. Where two of them use the same footnote label, the later chapter's is renamed, as [`merge`](#merge) does, so each marker keeps its own note. Comments stay in the prose and out of the word count. Its `author` is the story's `author` or `authors`, left out when they are the collection's own, so a collection by one writer credits them once. A new chapter has the frontmatter `import` gives one, with `status: draft`. The word count is written, and the registries are rebuilt.
 
 collect marks each chapter it writes with two fields: `collected-from`, the `stories` entry, and `collected-hash`, a hash of the title, author, and prose it wrote. It rewrites or removes only chapters with `collected-from`:
 
@@ -3151,7 +3151,9 @@ Splits a chapter in two. The text before `--at` stays in the chapter; the rest b
 - **A heading** splits just before that heading line: `--at "The Ferry"` matches `### The Ferry`.
 - **Any other text** splits at the start of the paragraph holding the one line that contains it: `--at "Ticket was in order"`. A line that is exactly the text wins over lines that only contain it, and text that matches several lines is refused with their line numbers, so quote more of it.
 
-A scene break or marker inside an HTML comment or a code fence never counts, and a scene break just before the split point is dropped too.
+A scene break or marker inside an HTML comment or a code fence never counts, and a scene break just before the split point is dropped too. Nothing else is: a comment or fenced block between the break and the text after it opens the new chapter.
+
+A [footnote](manuscripts.md#footnotes) goes with its marker: its definition moves to the chapter whose text has the marker, and a note both use is in both. A note no marker uses stays where it is.
 
 The new chapter is titled `<title> (continued)` unless `--title` names it. It gets the chapter's `pov`, `locations`, `characters`, `mentions`, `status`, `mode`, `date`, `time`, `strand`, `numbered`, and `author`, and its `hook`, which moves to the new chapter because that is where the old chapter now ends, so [`pacing`](#pacing) reports the first chapter as having no hook until you give it one. A character whose `died-in` is the split chapter goes in the new chapter's `mentions` rather than its `characters`, since a later chapter cannot cast them. `arcs-advanced` and every other field stay on the first chapter, as do the outline and any notes; the new chapter starts with a `# Chapter N: Title` heading (the title alone when it is `numbered: false`) and a `## Chapter Text` section. Both chapters get fresh word counts (and character counts in a book counted in characters). When `continuity/state.md` `current-chapter` was the split chapter, it moves to the new one.
 
@@ -3209,6 +3211,7 @@ Merges a chapter into the one before it. The two must be neighbours in chapter o
 The merged chapter keeps the first chapter's heading, title, and frontmatter, and gains:
 
 - the second chapter's prose after its own, with a scene break between them: the first break either chapter already uses, else `* * *`
+- the second chapter's footnotes. Where both chapters use a label, the second chapter's is renamed, in its markers and definitions alike, so each marker keeps its own note: a number becomes the next number neither chapter uses, and any other label gets a `-2`. A chapter that only defines a note, for a marker the other leaves without one, keeps the label, so the merge joins the two
 - the second chapter's notes, section by section: its `## Outline` beats after the first chapter's, its text under any other `##` heading the first chapter has (`## Episode Notes`, say) after that section's, and a section only it has at the end of the notes. Text above the second chapter's heading, such as an HTML comment, and comments after its notes join them too: of the second chapter's text, only its `# heading`, outline divider, and `## Chapter Text` heading are dropped. Its heading is its first `#` heading when no `##` heading comes before it, else its first `# Chapter N`, so a `# Ideas` heading under its `## Outline` stays. A comment that opens on the last line of either chapter's notes stays on that line
 - every item of the second chapter's list fields (`characters`, `locations`, `mentions`, `arcs-advanced`, and any other list) that the first lacks
 - any field only the second chapter sets, the sum of `target-words` (and `target-characters`), the earlier `status` of the two, and the second chapter's `hook`, since the merged chapter ends where the second did
@@ -3239,7 +3242,7 @@ warning: chapter-03 set time "22:05", episode-question "Who took the suitcase ou
 | A moved scene would overwrite a file | `scenes/chapter-02-scene-03.md already exists; nothing was changed` |
 | A file in the way, a misnamed scene file, or a read-only file | as for [split](#split) |
 
-As with `split`, a merge stopped part way is put back from its undo log by running it again, which then merges, or by `story doctor --fix`; preview it with `--dry-run`. Like `move`, `split` and `merge` never edit prose: a "Chapter 3" in the text stays as it was.
+As with `split`, a merge stopped part way is put back from its undo log by running it again, which then merges, or by `story doctor --fix`; preview it with `--dry-run`. Like `move`, `split` and `merge` never edit the words of the prose: a "Chapter 3" in the text stays as it was.
 
 #### Split and merge in a branching book
 

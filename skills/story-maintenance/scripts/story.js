@@ -482,6 +482,9 @@ function withUndoLog(root, command, run) {
     }
   }
 }
+function refusedByUndoLog(target) {
+  return undoLog !== null && isPathInside(undoLog.root, target) && !isUndoablePath(projectPath(undoLog.root, target));
+}
 function logUndo(target, after) {
   const log = undoLog;
   if (log === null || !isPathInside(log.root, target)) {
@@ -12366,16 +12369,35 @@ function footnoteUses(markdownBody) {
 `);
   if (!body.includes("[^"))
     return { definitions: [], markers: [] };
+  const { definitions, markers } = locateFootnotes(body);
+  return {
+    definitions: definitions.map(({ label, start }) => ({ label, line: start })),
+    markers: markers.map(({ label, line }) => ({ label, line }))
+  };
+}
+function locateFootnotes(body, start) {
   const masked = maskMarkup(body);
-  const start = proseStart(body, masked);
-  if (start && !body.includes("[^", start))
+  return { masked, ...footnotePlaces(body, masked, start ?? proseStart(body, masked)) };
+}
+function footnotePlaces(body, masked, start) {
+  if (!body.includes("[^", start))
     return { definitions: [], markers: [] };
   const first = masked.slice(0, start).split(`
 `).length - 1;
   const prose = body.slice(start);
   const maskedProse = masked.slice(start);
   const blocks = footnoteBlocks(prose, maskedProse);
-  const definitions = blocks.map((block) => ({ label: block.label, line: first + block.start }));
+  const lineStarts = [start];
+  for (const line of maskedProse.split(`
+`)) {
+    lineStarts.push(lineStarts.at(-1) + line.length + 1);
+  }
+  const definitions = blocks.map((block) => ({
+    label: block.label,
+    start: first + block.start,
+    end: first + block.end,
+    labelStart: body.indexOf("[^", lineStarts[block.start]) + 2
+  }));
   const lines = maskedProse.split(`
 `);
   for (const block of blocks) {
@@ -12404,7 +12426,7 @@ function footnoteUses(markdownBody) {
       line += searched[position] === `
 ` ? 1 : 0;
     }
-    markers.push({ label: marker.label, line });
+    markers.push({ label: marker.label, line, labelStart: start + marker.start + 2 });
   }
   return { definitions, markers };
 }
@@ -29912,6 +29934,9 @@ function assertWritable(root, changed, created = []) {
     if (fs13.existsSync(file)) {
       check(file, projectPath(root, file));
     }
+    if (refusedByUndoLog(file)) {
+      problems.set(projectPath(root, file), "its name holds a character the undo log cannot record, such as a backslash");
+    }
     folder(file);
   }
   for (const file of created) {
@@ -30867,15 +30892,35 @@ function resolveLinkTarget(root, file, target) {
   }
   return decoded.startsWith("/") ? path29.resolve(root, `.${decoded}`) : path29.resolve(path29.dirname(file), decoded);
 }
-function renameLinkTargets(root, file, body, context, newId) {
-  const retarget = (target) => target.replace(new RegExp(`(^|/|<)${escapeRegExp(context.id)}\\.md(?=$|[#?>\\s])`), `$1${newId}.md`);
-  return body.replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (match, text, target) => {
-    if (resolveLinkTarget(root, file, target) !== context.entityFile) {
-      return match;
+function renameInlineTargets(body, retarget, oldId, newId) {
+  let result = "";
+  let position = 0;
+  let close = -1;
+  for (let open = body.indexOf("](");open !== -1; ) {
+    const start = open + 2;
+    if (close < start) {
+      close = body.indexOf(")", start);
+      if (close === -1) {
+        break;
+      }
     }
-    const nextText = text === context.id ? newId : text;
-    return `[${nextText}](${retarget(target)})`;
-  }).replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
+    const next = body.indexOf("](", start);
+    const end = next === -1 ? close : Math.min(close, next);
+    const target = body.slice(start, end);
+    const renamed = retarget(target);
+    if (renamed !== target) {
+      const textStart = open - oldId.length;
+      const named = textStart > position && body[textStart - 1] === "[" && body.startsWith(oldId, textStart);
+      result += `${named ? `${body.slice(position, textStart)}${newId}` : body.slice(position, open)}](${renamed}`;
+      position = end;
+    }
+    open = next;
+  }
+  return result + body.slice(position);
+}
+function renameLinkTargets(root, file, body, context, newId) {
+  const retarget = (target) => target.replace(new RegExp(`(^\\s*|/|<)${escapeRegExp(context.id)}\\.md(?=$|[#?>\\s])`), `$1${newId}.md`);
+  return renameInlineTargets(body, (target) => resolveLinkTarget(root, file, target) === context.entityFile ? retarget(target) : target, context.id, newId).replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
     if (resolveLinkTarget(root, file, target) !== context.entityFile) {
       return match;
     }
@@ -32795,6 +32840,156 @@ var init_mutate_restructure = __esm(() => {
   init_mutate_move();
 });
 
+// src/footnotes.js
+function separateFootnotes(texts, start) {
+  const located = texts.map((text) => text.includes("[^") ? locateFootnotes(text, start) : { definitions: [], markers: [] });
+  const taken = new Set(located.flatMap(({ definitions, markers }) => [...definitions, ...markers].map((entry) => footnoteLabel(entry.label))));
+  let number = [...taken].reduce((highest, label) => NUMERIC_LABEL.test(label) ? Math.max(highest, Number(label)) : highest, 0);
+  const freeLabel = (label) => {
+    if (NUMERIC_LABEL.test(label)) {
+      number += 1;
+      return String(number);
+    }
+    let suffix = 2;
+    while (taken.has(footnoteLabel(`${label}-${suffix}`))) {
+      suffix += 1;
+    }
+    taken.add(footnoteLabel(`${label}-${suffix}`));
+    return `${label}-${suffix}`;
+  };
+  const joined = new Map;
+  return texts.map((text, index) => {
+    const { definitions, markers } = located[index];
+    const own = new Map;
+    for (const [entries, role] of [[definitions, "defined"], [markers, "used"]]) {
+      for (const entry of entries) {
+        const key = footnoteLabel(entry.label);
+        own.set(key, { label: entry.label, defined: false, used: false, ...own.get(key), [role]: true });
+      }
+    }
+    const renamed = new Map;
+    for (const [key, roles] of own) {
+      const before = joined.get(key);
+      if (before !== undefined && clashes(before, roles)) {
+        renamed.set(key, freeLabel(roles.label));
+      } else {
+        joined.set(key, { defined: roles.defined || before?.defined === true, used: roles.used || before?.used === true });
+      }
+    }
+    let result = "";
+    let position = 0;
+    for (const { label, labelStart } of [...definitions, ...markers].sort((left, right) => left.labelStart - right.labelStart)) {
+      const next = renamed.get(footnoteLabel(label));
+      if (next !== undefined) {
+        result += text.slice(position, labelStart) + next;
+        position = labelStart + label.length;
+      }
+    }
+    return result + text.slice(position);
+  });
+}
+function clashes(left, right) {
+  if (!left.defined && !right.defined) {
+    return false;
+  }
+  const restores = (note, marker) => note.defined && !note.used && !marker.defined;
+  return !restores(left, right) && !restores(right, left);
+}
+function divideFootnotes(first, second) {
+  if (!first.includes("[^") || !second.includes("[^")) {
+    return [first, second];
+  }
+  const halves = [half(first), half(second, 0)];
+  const moved = new Set;
+  for (const [home, { definitions }] of halves.entries()) {
+    for (const definition of definitions) {
+      const key = footnoteLabel(definition.label);
+      if (moved.has(key)) {
+        continue;
+      }
+      moved.add(key);
+      const from = halves[home];
+      const to = halves[1 - home];
+      const text = from.lines.slice(definition.start, definition.end).join(`
+`);
+      if (!to.used.has(key) || maskMarkup(text) !== from.masked.slice(definition.start, definition.end).join(`
+`)) {
+        continue;
+      }
+      const other = to.firstDefinitions.get(key);
+      if (other === undefined) {
+        to.added.push(text);
+      } else {
+        to.above.set(other.start, text);
+      }
+      if (!from.used.has(key)) {
+        for (let line = definition.start;line < definition.end; line += 1) {
+          from.removed.add(line);
+        }
+      }
+    }
+  }
+  return halves.map(halfText);
+}
+function half(text, start) {
+  const { definitions, markers, masked } = locateFootnotes(text, start);
+  return {
+    lines: text.split(`
+`),
+    masked: masked.split(`
+`),
+    definitions,
+    firstDefinitions: new Map([...definitions].reverse().map((entry) => [footnoteLabel(entry.label), entry])),
+    used: new Set(markers.map((marker) => footnoteLabel(marker.label))),
+    removed: new Set,
+    above: new Map,
+    added: []
+  };
+}
+function halfText({ lines, definitions, removed, above, added }) {
+  const starts = new Set(definitions.map((definition) => definition.start));
+  const noteLines = new Set(definitions.flatMap(({ start, end }) => Array.from({ length: end - start }, (_, index) => start + index)));
+  const kept = [];
+  let gap = false;
+  let endsInNote = false;
+  for (const [index, line] of lines.entries()) {
+    if (removed.has(index)) {
+      gap = true;
+      continue;
+    }
+    if (gap) {
+      gap = false;
+      const afterBlank = kept.length === 0 || kept.at(-1).trim() === "";
+      if (afterBlank && line.trim() === "") {
+        continue;
+      }
+      if (!afterBlank && line.trim() !== "" && !starts.has(index)) {
+        kept.push("");
+      }
+    }
+    if (above.has(index)) {
+      kept.push(above.get(index));
+    }
+    kept.push(line);
+    if (line.trim() !== "") {
+      endsInNote = noteLines.has(index);
+    }
+  }
+  const text = kept.join(`
+`);
+  return added.length === 0 ? text : `${text.trimEnd()}${endsInNote ? `
+` : `
+
+`}${added.join(`
+`)}
+`;
+}
+var NUMERIC_LABEL;
+var init_footnotes = __esm(() => {
+  init_markdown();
+  NUMERIC_LABEL = /^\d{1,9}$/;
+});
+
 // src/mutate-split.js
 import path36 from "node:path";
 function refuseSplitAdoption(project, chapter, run) {
@@ -32823,6 +33018,10 @@ function refuseSplitAdoption(project, chapter, run) {
   const keep = last === undefined ? `${chapter.id} if ${belongs} in the text that moves (then point ${them} at ${target} after the split)` : `${last.id} if ${belongs} there (the split then carries ${them} to ${target})`;
   throw refusedError(`${listedItems(named)} ${named.length === 1 ? "names" : "name"} ${target}, which has no file yet, and ${change}, so ${it} would point at that chapter. Point ${them} at the chapter ${means} first: ${keep}, or ${canonicalChapterId(number + 1)} for the chapter after it; nothing was changed`);
 }
+function splitText(body) {
+  return body.replace(/\r\n/g, `
+`);
+}
 function splitPoint(body, marker, chapterId, headerLines) {
   const paragraphs = proseParagraphs3(body);
   const breaks = paragraphs.filter((paragraph) => paragraph.sceneBreak);
@@ -32848,23 +33047,39 @@ function splitPoint(body, marker, chapterId, headerLines) {
     }
     index = paragraphs.indexOf(matches[0].paragraph);
   }
-  return splitAt(paragraphs, index, marker, chapterId);
+  return splitAt(body, index, marker, chapterId);
 }
-function splitAt(paragraphs, index, marker, chapterId) {
+function splitAt(body, index, marker, chapterId) {
+  const paragraphs = proseParagraphs3(body);
   const breaks = paragraphs.filter((paragraph) => paragraph.sceneBreak);
   const before = paragraphs.slice(0, index);
   const after = paragraphs.slice(index);
   const atBreak = before.length > 0 && before.at(-1).sceneBreak;
-  if (!before.some((paragraph) => !paragraph.sceneBreak)) {
-    throw usageError(`--at "${marker}" is at the start of the chapter text of ${chapterId}, so nothing would stay in it: split at a later point`);
+  const assertProse = (first, second) => {
+    if (!first.some((paragraph) => !paragraph.sceneBreak)) {
+      throw usageError(`--at "${marker}" is at the start of the chapter text of ${chapterId}, so nothing would stay in it: split at a later point`);
+    }
+    if (!second.some((paragraph) => !paragraph.sceneBreak)) {
+      throw usageError(`--at "${marker}" is at the end of the chapter text of ${chapterId}, so the new chapter would be empty: split at an earlier point`);
+    }
+  };
+  assertProse(before, after);
+  let cut = after[0].start;
+  let start = cut;
+  if (atBreak) {
+    const { start: lineStart, end } = before.at(-1);
+    const line = maskMarkup(body).slice(lineStart, end);
+    cut = lineStart + line.length - line.trimStart().length;
+    start = lineStart + line.trimEnd().length;
   }
-  if (!after.some((paragraph) => !paragraph.sceneBreak)) {
-    throw usageError(`--at "${marker}" is at the end of the chapter text of ${chapterId}, so the new chapter would be empty: split at an earlier point`);
-  }
+  const [first, second] = divideFootnotes(body.slice(0, cut), body.slice(start).replace(/^(?:[ \t]*\n)+/, ""));
+  assertProse(proseParagraphs3(first), proseParagraphs3(`${CHAPTER_TEXT}${second}`));
   return {
     index,
-    cut: atBreak ? before.at(-1).start : after[0].start,
-    start: after[0].start,
+    first: `${first.trimEnd()}
+`,
+    second: `${second.trimEnd()}
+`,
     breaksBefore: before.filter((paragraph) => paragraph.sceneBreak).length,
     atBreak,
     sections: breaks.length + 1
@@ -32902,7 +33117,7 @@ function splitNow(root, options) {
   const original = readMarkdown(chapter.file, project.root);
   const headerLines = original.rawMarkdown.slice(0, original.rawMarkdown.length - original.body.length).split(`
 `).length - 1;
-  const point = splitPoint(original.body, marker, chapter.id, headerLines);
+  const point = splitPoint(splitText(original.body), marker, chapter.id, headerLines);
   const number = chapter.number + 1;
   const newId = canonicalChapterId(number);
   const newFile = path36.join(project.root, "chapters", `${newId}.md`);
@@ -32940,11 +33155,8 @@ function splitNow(root, options) {
     shiftChapters(project.root, run, 1, warnings, "split");
     const current = scanProject(project.root);
     const markdown = readMarkdown(chapter.file, project.root);
-    const split = splitAt(proseParagraphs3(markdown.body), point.index, marker, chapter.id);
-    const firstBody = withLineEndings(`${markdown.body.slice(0, split.cut).trimEnd()}
-`, markdown.rawMarkdown);
-    const secondProse = `${markdown.body.slice(split.start).trimEnd()}
-`;
+    const split = splitAt(splitText(markdown.body), point.index, marker, chapter.id);
+    const firstBody = withLineEndings(split.first, markdown.rawMarkdown);
     const { hook, ...kept } = markdown.data;
     const copied = Object.fromEntries(SPLIT_COPIED_FIELDS.filter((key) => Object.hasOwn(markdown.data, key)).map((key) => [key, markdown.data[key]]));
     const departed = asArray(copied.characters).filter((id) => dead.has(id));
@@ -32954,9 +33166,7 @@ function splitNow(root, options) {
     }
     const secondBody = `# ${markdown.data.numbered === false ? title : chapterHeading(number, title)}
 
-## Chapter Text
-
-${secondProse}`;
+${CHAPTER_TEXT}${split.second}`;
     const secondData = {
       title,
       number,
@@ -32988,11 +33198,14 @@ ${secondProse}`;
     warnings
   };
 }
-var SPLIT_COPIED_FIELDS;
+var CHAPTER_TEXT = `## Chapter Text
+
+`, SPLIT_COPIED_FIELDS;
 var init_mutate_split = __esm(() => {
   init_frontmatter();
   init_files();
   init_markdown();
+  init_footnotes();
   init_findings();
   init_exit_codes();
   init_scan();
@@ -33314,7 +33527,9 @@ function sceneBreakLine(body) {
 }
 function mergedChapter(first, second, project, firstId, secondId) {
   const { unit } = project;
-  const body = withLineEndings(mergedChapterBody(first.body, second.body, first.data.number, second.data.number), first.rawMarkdown);
+  const [firstBody, secondBody] = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
+`)));
+  const body = withLineEndings(mergedChapterBody(firstBody, secondBody, first.data.number, second.data.number), first.rawMarkdown);
   const { data, conflicts, droppedHook } = mergedChapterData(first.data, second.data);
   const label = `chapters/${firstId}.md`;
   const warnings = [];
@@ -33342,6 +33557,7 @@ var init_mutate_merge = __esm(() => {
   init_frontmatter();
   init_files();
   init_markdown();
+  init_footnotes();
   init_findings();
   init_forms();
   init_exit_codes();
@@ -38825,7 +39041,8 @@ function storyContent(story, ownAuthors, cwd) {
   if (chapters.length === 0) {
     throw projectError(`Cannot collect: ${label} has no chapters yet; write the story, or take it out of story.md stories`);
   }
-  const prose = chapters.map((chapter) => chapterProseText(readMarkdown(chapter.file, project.root).body)).filter((text) => text !== "").join(CHAPTER_JOIN);
+  const texts = chapters.map((chapter) => chapterProseText(readMarkdown(chapter.file, project.root).body)).filter((text) => text !== "");
+  const prose = separateFootnotes(texts, 0).join(CHAPTER_JOIN);
   const title = String(story.data.title ?? "").replace(/\s+/g, " ").trim() || path42.basename(story.root);
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
@@ -38928,6 +39145,7 @@ var init_collect = __esm(() => {
   init_mutate_writes();
   init_undo();
   init_lock();
+  init_footnotes();
   init_mutate_references();
   init_preview();
   init_snapshots();

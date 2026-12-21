@@ -4,6 +4,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { UNDO_LOG } from "../src/files.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
+import { entityReferenceContext, renameLinkTargets } from "../src/mutate-references.js";
 import {
   checkProjectContinuity,
   createEntity,
@@ -1500,5 +1501,61 @@ describe("sweep fixes", () => {
     createEntity(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-02", status: "resolved" });
     removeEntity(root, { kind: "chapter", id: "chapter-02" });
     expect(scanProject(root).questions[0].status).toBe("open");
+  });
+});
+
+describe("inline links a rename follows", () => {
+  function links(kind, name, id, forms) {
+    const root = newProject();
+    createEntity(root, { kind, name });
+    const file = path.join(root, "plot", "timeline.md");
+    fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n${forms.join("\n\n")}\n`, "utf8");
+    expect(validateLinks(root).errors).toEqual([]);
+    return { root, text: () => read(root, "plot", "timeline.md") };
+  }
+
+  test("every link story links checks, whatever its text holds", () => {
+    const { root, text } = links("character", "Kael", "kael", [
+      "[Kael\nVoss](../characters/kael.md)", "[a [b] c](../characters/kael.md)", "[esc\\]](../characters/kael.md#top)",
+      "[next line](\n../characters/kael.md\n\"A title\")", "[spaced]( ../characters/kael.md )", "[kael](../characters/kael.md)",
+      "[kael kael](<../characters/kael.md>)", "[![kael](../characters/kael.md)](../characters/kael.md)"
+    ]);
+    renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
+    expect(validateLinks(root).errors).toEqual([]);
+    expect(text()).not.toContain("kael.md");
+    expect(text()).toContain("[zed](../characters/zed.md)");
+    expect(text()).toContain("[kael kael](<../characters/zed.md>)");
+    expect(text()).toContain("[next line](\n../characters/zed.md\n\"A title\")");
+  });
+
+  test("a link after an unclosed one, and other links left alone", () => {
+    const { root, text } = links("character", "Kael", "kael", []);
+    const file = path.join(root, "plot", "timeline.md");
+    fs.appendFileSync(file, "\n[open](here [k](../characters/kael.md) [web](https://example.com/kael.md) [none]() [end](\n");
+    renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
+    expect(text()).toEndWith("\n[open](here [k](../characters/zed.md) [web](https://example.com/kael.md) [none]() [end](\n");
+  });
+
+  test("unclosed links stay linear", () => {
+    const { root } = links("character", "Kael", "kael", []);
+    const context = entityReferenceContext(root, "character", "kael");
+    const file = path.join(root, "plot", "timeline.md");
+    for (const end of ["", ")"]) {
+      expectLinearGrowthFresh((size) => {
+        const body = `${"[a](".repeat(size)}${end}`;
+        const elapsed = startTimer();
+        renameLinkTargets(root, file, body, context, "zed");
+        return elapsed();
+      }, 40000);
+    }
+  }, 60000);
+
+  test.skipIf(process.platform === "win32")("refuses a file name the undo log cannot record before writing anything", () => {
+    const { root } = links("character", "Kael", "kael", []);
+    fs.mkdirSync(path.join(root, "notes"));
+    fs.writeFileSync(path.join(root, "notes", "a\\b.md"), "[Kael](../characters/kael.md)\n");
+    const before = snapshot(root);
+    expect(() => renameEntity(root, { kind: "character", id: "kael", name: "Zed" })).toThrow("nothing was changed");
+    expect(snapshot(root)).toEqual(before);
   });
 });

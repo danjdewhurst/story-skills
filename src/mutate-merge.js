@@ -8,6 +8,7 @@ import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, removeFile } from "./files.js";
 import { maskMarkup, proseStart } from "./markdown.js";
+import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { isVerseChapter } from "./forms.js";
 import { refusedError, usageError } from "./exit-codes.js";
@@ -357,7 +358,8 @@ function joinNotes(first, second) {
 // beats after the first one's, a section only it has at the end), then the
 // first chapter's prose, a scene break, and the second chapter's prose. The
 // scene break is the first one either chapter already uses, else `* * *`.
-// Of the second chapter's text, only its heading, outline divider, and
+// Its callers rename the second chapter's footnote labels where the first
+// uses them too. Of the second chapter's text, only its heading, outline divider, and
 // `## Chapter Text` heading are dropped.
 function mergedChapterBody(firstBody, secondBody, firstNumber, secondNumber) {
   const firstMasked = maskMarkup(firstBody);
@@ -424,7 +426,8 @@ function sceneBreakLine(body) {
 // warnings for fields the second set differently.
 function mergedChapter(first, second, project, firstId, secondId) {
   const { unit } = project;
-  const body = withLineEndings(mergedChapterBody(first.body, second.body, first.data.number, second.data.number), first.rawMarkdown);
+  const [firstBody, secondBody] = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, "\n")));
+  const body = withLineEndings(mergedChapterBody(firstBody, secondBody, first.data.number, second.data.number), first.rawMarkdown);
   const { data, conflicts, droppedHook } = mergedChapterData(first.data, second.data);
   const label = `chapters/${firstId}.md`;
   const warnings = [];

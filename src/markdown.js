@@ -931,14 +931,40 @@ export function withoutFootnotes(text) {
 export function footnoteUses(markdownBody) {
   const body = String(markdownBody).replace(/\r\n?/g, "\n");
   if (!body.includes("[^")) return { definitions: [], markers: [] };
+  const { definitions, markers } = locateFootnotes(body);
+  return {
+    definitions: definitions.map(({ label, start }) => ({ label, line: start })),
+    markers: markers.map(({ label, line }) => ({ label, line }))
+  };
+}
+
+// The footnotes footnoteUses reads, with their places in `body` (LF line
+// ends): { masked, definitions, markers }, where `masked` is the body with
+// comments and fences blanked, a definition is { label, start, end,
+// labelStart }, its lines counted from 0 up to `end`, a marker is { label,
+// line, labelStart }, and `labelStart` is the offset of the label's first
+// character. `start` is where the prose starts, when the caller knows.
+export function locateFootnotes(body, start) {
   const masked = maskMarkup(body);
-  const start = proseStart(body, masked);
-  if (start && !body.includes("[^", start)) return { definitions: [], markers: [] };
+  return { masked, ...footnotePlaces(body, masked, start ?? proseStart(body, masked)) };
+}
+
+function footnotePlaces(body, masked, start) {
+  if (!body.includes("[^", start)) return { definitions: [], markers: [] };
   const first = masked.slice(0, start).split("\n").length - 1;
   const prose = body.slice(start);
   const maskedProse = masked.slice(start);
   const blocks = footnoteBlocks(prose, maskedProse);
-  const definitions = blocks.map((block) => ({ label: block.label, line: first + block.start }));
+  const lineStarts = [start];
+  for (const line of maskedProse.split("\n")) {
+    lineStarts.push(lineStarts.at(-1) + line.length + 1);
+  }
+  const definitions = blocks.map((block) => ({
+    label: block.label,
+    start: first + block.start,
+    end: first + block.end,
+    labelStart: body.indexOf("[^", lineStarts[block.start]) + 2
+  }));
   // Definition lines blank, and link destinations too, keeping offsets. A
   // `[^1]` that opens or closes a link's text (`[^1](url)`) is the link's,
   // as the builds read it.
@@ -970,7 +996,7 @@ export function footnoteUses(markdownBody) {
     for (; position < marker.start; position += 1) {
       line += searched[position] === "\n" ? 1 : 0;
     }
-    markers.push({ label: marker.label, line });
+    markers.push({ label: marker.label, line, labelStart: start + marker.start + 2 });
   }
   return { definitions, markers };
 }
