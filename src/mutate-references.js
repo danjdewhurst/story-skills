@@ -382,15 +382,15 @@ export function resolveLinkTarget(root, file, target) {
 // resolveLinkTarget reads it.
 function targetFileName(target, id) {
   const destination = /^\s*(?:<[^>]*|\S*)/.exec(target)[0];
-  const path = /^[^#?]*/.exec(destination)[0];
-  const start = /^(?:.*(?:\/|%2F)|\s*<?)/is.exec(path)[0].length;
-  let name = path.slice(start);
+  const filePart = /^[^#?]*/.exec(destination)[0];
+  const start = /^(?:.*(?:\/|%2F)|\s*<?)/is.exec(filePart)[0].length;
+  let name = filePart.slice(start);
   try {
     name = decodeURIComponent(name);
   } catch {
     // Not percent-encoded, only a name with a % in it.
   }
-  return name === `${id}.md` ? [start, path.length] : null;
+  return name === `${id}.md` ? [start, filePart.length] : null;
 }
 
 // `body` with each link to the entity's file pointing at `newId`, and the

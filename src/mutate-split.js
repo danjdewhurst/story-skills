@@ -2,7 +2,7 @@
 import path from "node:path";
 import { replaceFrontmatter, stringifyFrontmatter } from "./frontmatter.js";
 import { projectPath, writeFile } from "./files.js";
-import { chapterHeading, commentRanges, maskMarkup } from "./markdown.js";
+import { chapterHeading, commentRanges, maskMarkup, splitFootnotes } from "./markdown.js";
 import { divideFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { refusedError, usageError } from "./exit-codes.js";
@@ -177,8 +177,8 @@ function splitAt(body, index, marker, chapterId) {
   if (lost !== null) {
     throw refusedError(`Cannot split ${chapterId}: footnote [^${lost}] cannot go with its marker, because a comment or HTML block at the note or at the end of the text is not closed before it. Close it, or move the note beside its marker, first; nothing was changed`);
   }
-  // A half may have held nothing but the other's footnotes.
-  assertProse(proseParagraphs(first), proseParagraphs(`${CHAPTER_TEXT}${second}`));
+  // A half may have held nothing but footnotes.
+  assertProse(...[first, `${CHAPTER_TEXT}${second}`].map((text) => proseParagraphs(splitFootnotes(text).text)));
   return {
     index,
     first: `${first.trimEnd()}\n`,

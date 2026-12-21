@@ -128,6 +128,13 @@ describe("split and merge with footnotes", () => {
     }
   });
 
+  test("split refuses a half that would hold only a note no marker uses", () => {
+    const root = book("One.[^1]\n\n* * *\n\n[^1]: Note.\n[^2]: Stray.\n");
+    expect(() => splitChapter(root, { id: "chapter-01", at: "1" })).toThrow("so the new chapter would be empty");
+    const early = book("[^9]: Stray.\n\nThe tide turned.\n");
+    expect(() => splitChapter(early, { id: "chapter-01", at: "The tide" })).toThrow("so nothing would stay in it");
+  });
+
   test("split refuses a half that would hold only the other's notes", () => {
     const root = book("First.[^1]\n\n* * *\n\n[^1]: One.\n");
     const before = body(root, "chapter-01");
