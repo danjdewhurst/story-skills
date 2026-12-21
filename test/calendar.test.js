@@ -137,9 +137,11 @@ describe("custom calendar dates (#407)", () => {
     const plain = parseCalendar([{ month: "Ikinci", days: 30 }, { month: "Yaz", days: 30 }, { era: "AE" }]).calendar;
     const days = parseCalendarDate("3 Ikinci 301 AE", plain).days;
     expect(days).toBeGreaterThan(0);
-    for (const text of ["3 İkinci İlkbahar 301 AE", "3 i̇kinci i̇lkbahar, 301 AE", "İİİ Gün, 3 İkinci İlkbahar 301 AE"]) {
+    for (const text of ["3 İkinci İlkbahar 301 AE", "3 i̇kinci i̇lkbahar, 301 AE", "İİİ Gün, 3 İkinci İlkbahar 301 AE", "İİİ Gün 3 İkinci İlkbahar 301 AE"]) {
       expect(parseCalendarDate(text, calendar)).toMatchObject({ days });
     }
+    // The day follows the weekday, so that is where a digit went.
+    expect(parseCalendarDate("İİİ Gün 13 İkinci İlkbahar 301 AE", calendar).days).toBe(days + 10);
     expect(parseCalendarDate("3 İkinci İlkbahar 5 AE", calendar).days).toBe(parseCalendarDate("3 Ikinci 5 AE", plain).days);
   });
 
