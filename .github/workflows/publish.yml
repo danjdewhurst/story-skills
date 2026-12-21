@@ -352,6 +352,11 @@ jobs:
     needs: [verify, release-assets]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # One tap update at a time across tags, so each clones what the last one
+    # pushed and compares its version with that.
+    concurrency:
+      group: homebrew-tap
+      cancel-in-progress: false
     permissions:
       contents: read
     env:
