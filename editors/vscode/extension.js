@@ -4,10 +4,10 @@
 // changes. Everything else is the server's: see docs/editors.md.
 const os = require("os");
 const vscode = require("vscode");
-const { LanguageClient } = require("vscode-languageclient/node");
+const { LanguageClient, State } = require("vscode-languageclient/node");
 
 let client;
-// Clients are replaced one at a time, so two servers never run at once.
+// Clients are replaced one at a time, each once the one before has stopped.
 let queue = Promise.resolve();
 let waiting = false;
 let deactivated = false;
@@ -42,10 +42,6 @@ function createClient() {
 function restart() {
   if (!waiting) {
     waiting = true;
-    // Outside the queue, so a server that never answers does not hold it up:
-    // disposing a client that is still starting ends its server after about
-    // two seconds, which settles the start.
-    client?.dispose().catch(() => {});
     queue = queue.then(replaceClient).catch((error) => {
       // The next change still gets its turn.
       vscode.window.showErrorMessage(`Story Skills could not start its server: ${error.message}`);
@@ -56,15 +52,29 @@ function restart() {
 
 async function replaceClient() {
   waiting = false;
-  // A client that failed to start rejects a stop, and there is nothing left
-  // to stop then. Disposed rather than stopped, so it does not restart a
-  // server that crashed.
-  await client?.dispose().catch(() => {});
+  await stopClient();
   client = undefined;
   if (!deactivated) {
     client = createClient();
-    // The client shows the error itself.
-    await client.start().catch(() => {});
+    // Not waited for, since a server may never answer. The client shows the
+    // error itself.
+    client.start().catch(() => {});
+  }
+}
+
+// Disposed rather than stopped, so the client does not restart a server that
+// crashed. Disposing a client that is still starting rejects, but ends its
+// server about two seconds later, so it is disposed again until it was not
+// starting. One that failed to start rejects too, with nothing left to stop.
+async function stopClient() {
+  const stopping = client;
+  for (let starting = true; stopping && starting;) {
+    // Read first: a start that finishes meanwhile needs one more dispose.
+    starting = stopping.state === State.Starting;
+    await stopping.dispose().catch(() => {});
+    if (starting) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
 }
 
@@ -80,7 +90,7 @@ async function activate(context) {
 
 function deactivate() {
   deactivated = true;
-  return client?.dispose().catch(() => {});
+  return stopClient();
 }
 
 module.exports = { activate, deactivate };

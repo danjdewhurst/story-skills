@@ -7,8 +7,8 @@ const source = fs.readFileSync(path.join(import.meta.dir, "..", "editors", "vsco
 // The extension with stand-ins for VS Code and its language client. As in
 // vscode-languageclient 9, a client starts once, and rejects a stop unless
 // it is running, stopped, or was never started. `settings.command` "missing"
-// fails to start, and "hung" never answers, so its start settles only once a
-// dispose has ended the server.
+// fails to start, and "hung" never answers, so its start settles only some
+// time after a dispose has ended the server.
 function load() {
   const settings = { command: "missing" };
   const clients = [];
@@ -41,7 +41,7 @@ function load() {
     // is rejected.
     async dispose() {
       this.disposed = true;
-      this.kill?.();
+      setTimeout(() => this.kill?.(), 5);
       if (this.state === "startFailed" || this.state === "starting") {
         throw new Error(`Client is not running and can't be stopped. It's current state is: ${this.state}`);
       }
@@ -61,7 +61,7 @@ function load() {
       }
     }
   };
-  const modules = { "vscode-languageclient/node": { LanguageClient }, vscode, os: { homedir: () => "/home/writer" } };
+  const modules = { "vscode-languageclient/node": { LanguageClient, State: { Starting: "starting" } }, vscode, os: { homedir: () => "/home/writer" } };
   const module = { exports: {} };
   new Function("require", "module", source)((name) => modules[name], module);
   const change = (value, section = "story.server") => {
@@ -73,50 +73,66 @@ function load() {
 
 const states = (extension) => extension.clients.map((client) => [client.command, client.state]);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+// Resolves once the newest client has started or failed to.
+const started = async (extension) => {
+  while (extension.clients.at(-1).state === "starting") {
+    await tick();
+  }
+};
 
 test("a corrected command starts the server after a failed start", async () => {
   const extension = load();
   await extension.activate({ subscriptions: [] });
+  await started(extension);
   expect(states(extension)).toEqual([["missing", "startFailed"]]);
   await extension.change({ command: "story" });
+  await started(extension);
   expect(states(extension)).toEqual([["missing", "startFailed"], ["story", "running"]]);
   expect(extension.clients[0].disposed).toBe(true);
 });
 
-test("changes made while a server starts wait for it, and only the last one runs", async () => {
+test("changes made while a server is replaced are one restart, for the last setting", async () => {
   const extension = load();
-  const started = extension.activate({ subscriptions: [] });
-  await tick();
-  expect(states(extension)).toEqual([["missing", "starting"]]);
-  await Promise.all([started, extension.change({ command: "npx" }), extension.change({ command: "story" })]);
+  await extension.activate({ subscriptions: [] });
+  await started(extension);
+  await Promise.all([extension.change({ command: "npx" }), extension.change({ command: "story" })]);
+  await started(extension);
   expect(states(extension)).toEqual([["missing", "startFailed"], ["story", "running"]]);
 });
 
-test("a server that never answers does not hold up the corrected one", async () => {
+test("a server still starting is stopped before the next one starts", async () => {
   const extension = load();
   await extension.activate({ subscriptions: [] });
-  const hung = extension.change({ command: "hung" });
-  await tick();
-  expect(states(extension)).toEqual([["missing", "startFailed"], ["hung", "starting"]]);
-  await Promise.all([hung, extension.change({ command: "story" })]);
-  expect(states(extension)).toEqual([["missing", "startFailed"], ["hung", "startFailed"], ["story", "running"]]);
+  for (const [command, end] of [["npx", "stopped"], ["hung", "startFailed"]]) {
+    await extension.change({ command });
+    const old = extension.clients.at(-1);
+    expect([old.command, old.state]).toEqual([command, "starting"]);
+    const changed = extension.change({ command: "story" });
+    await tick();
+    expect(extension.clients.at(-1)).toBe(old);
+    await changed;
+    expect(old.state).toBe(end);
+    await started(extension);
+    expect(states(extension).at(-1)).toEqual(["story", "running"]);
+  }
 });
 
 test("a setting of the wrong type is reported, and the corrected one starts", async () => {
   const extension = load();
   await extension.activate({ subscriptions: [] });
   await extension.change({ command: "story", args: "lsp" });
-  expect(extension.shown).toHaveLength(1);
-  expect(extension.shown[0]).toBe('Story Skills could not start its server: story.server.args must be a list of strings, such as ["lsp"].');
+  expect(extension.shown).toEqual(['Story Skills could not start its server: story.server.args must be a list of strings, such as ["lsp"].']);
   await extension.change({ args: ["lsp"] });
+  await started(extension);
   expect(states(extension)).toEqual([["missing", "startFailed"], ["story", "running"]]);
 });
 
-test("other settings start nothing, and nothing starts after deactivate", async () => {
+test("other settings start nothing, and nothing runs after deactivate", async () => {
   const extension = load();
   await extension.activate({ subscriptions: [] });
   await extension.change({ command: "story" }, "editor");
   expect(extension.clients).toHaveLength(1);
+  // Still starting when the extension is deactivated.
   await extension.change({});
   const queued = extension.change({ command: "npx" });
   await extension.deactivate();
