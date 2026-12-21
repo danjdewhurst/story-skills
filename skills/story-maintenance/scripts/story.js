@@ -3003,11 +3003,23 @@ function repeated(names, what, problems) {
 }
 function leadingName(text, names) {
   const lower = text.toLowerCase();
+  const offset = (length) => {
+    let index = 0;
+    let lowered = 0;
+    for (const letter of text) {
+      if (lowered >= length) {
+        break;
+      }
+      lowered += letter.toLowerCase().length;
+      index += letter.length;
+    }
+    return index;
+  };
   const sorted = [...names].sort((left, right) => right.length - left.length);
   for (const name of sorted) {
     const key = name.toLowerCase();
     if (lower.startsWith(key) && (lower.length === key.length || lower[key.length] === " " || lower[key.length] === ",")) {
-      return { name, rest: text.slice(key.length).replace(/^,?\s*/, "") };
+      return { name, rest: text.slice(offset(key.length)).replace(/^,?\s*/, "") };
     }
   }
   return null;
@@ -36539,7 +36551,8 @@ function chapterKey(chapter, keys) {
     return `ch${String(chapter.displayNumber).padStart(2, "0")}`;
   }
   let key = kebabCase(chapter.title, { transliterate: false });
-  if (key === "" || keys.has(key) || /^(?:ch\d+$|front-|back-|matter-|unnumbered-)/.test(key)) {
+  const partOf = (id, parent) => id.startsWith(`${parent}-`) && /^(?:p|fn|fnref)\d+(?:-\d+)?$/.test(id.slice(parent.length + 1));
+  if (key === "" || keys.has(key) || /^(?:ch\d+(?:$|-(?:p|fn|fnref)\d)|front-|back-|matter-|unnumbered-)/.test(key) || [...keys].some((other) => partOf(key, other) || partOf(other, key))) {
     key = `unnumbered-${String(chapter.number).padStart(2, "0")}`;
   }
   keys.add(key);

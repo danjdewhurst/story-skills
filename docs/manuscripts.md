@@ -1027,7 +1027,7 @@ How the labels are made:
 | Part | Section id | Paragraph labels |
 |------|------------|------------------|
 | Chapter | `ch` and the printed chapter number, padded to two digits: `ch01`, `ch12` | `ch01-p1`, `ch01-p2`, and so on |
-| Unnumbered chapter (`numbered: false`) | Its title in kebab case, such as `prologue`; `unnumbered-<NN>` with the file's number when that is blank or taken | `prologue-p1`, and so on |
+| Unnumbered chapter (`numbered: false`) | Its title in kebab case, such as `prologue`; `unnumbered-<NN>` with the file's number when that is blank, taken, or reads as a label in another chapter, such as `prologue-p1` | `prologue-p1`, and so on |
 | Front matter page | `matter-front-<id>` | `front-<id>-p1`, such as `front-epigraph-p1` |
 | Back matter page | `matter-back-<id>` | `back-<id>-p1`, such as `back-acknowledgments-p1` |
 | Generated copyright page | `matter-front-copyright` | `front-copyright-p1` |
