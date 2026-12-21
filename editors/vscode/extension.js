@@ -10,6 +10,9 @@ let client;
 // Starts and stops run one at a time: a client cannot be stopped while it
 // is still starting.
 let queue = Promise.resolve();
+let waiting = false;
+let deactivated = false;
+let channel;
 
 function createClient() {
   const settings = vscode.workspace.getConfiguration("story.server");
@@ -27,31 +30,52 @@ function createClient() {
   const quote = (part) => (windows && /\s/.test(part) ? `"${part}"` : part);
   const server = { command: quote(command), args: args.map(quote), options: { cwd: os.homedir(), shell: windows } };
   return new LanguageClient("story", "Story Skills", { run: server, debug: server }, {
-    documentSelector: [{ scheme: "file", language: "markdown" }]
+    documentSelector: [{ scheme: "file", language: "markdown" }],
+    outputChannel: channel
   });
 }
 
+// Replaces the client with one for the current settings. Changes that arrive
+// before a waiting restart begins are part of it.
 function restart() {
-  queue = queue.then(async () => {
-    // A client that failed to start, or whose server is gone, rejects a
-    // stop. There is nothing left to stop then, so the new one still starts.
-    await client?.stop().catch(() => {});
-    client = createClient();
-    // The client shows the error itself.
-    await client.start().catch(() => {});
-  });
+  if (!waiting) {
+    waiting = true;
+    queue = queue.then(replaceClient).catch((error) => {
+      // Such as story.server.args set to something other than a list. The
+      // next change still gets its turn.
+      vscode.window.showErrorMessage(`Story Skills could not start its server: ${error.message}`);
+    });
+  }
   return queue;
 }
 
+async function replaceClient() {
+  waiting = false;
+  // A client that failed to start rejects a stop, and there is nothing left
+  // to stop then. A disposed client never starts itself again either, as one
+  // whose server crashed would.
+  await client?.dispose().catch(() => {});
+  client = undefined;
+  if (!deactivated) {
+    client = createClient();
+    // The client shows the error itself.
+    await client.start().catch(() => {});
+  }
+}
+
 async function activate(context) {
-  context.subscriptions.push(vscode.workspace.onDidChangeConfiguration((event) => (
+  // One channel for every client: a client that failed to start would leave
+  // its own behind.
+  channel = vscode.window.createOutputChannel("Story Skills");
+  context.subscriptions.push(channel, vscode.workspace.onDidChangeConfiguration((event) => (
     event.affectsConfiguration("story.server") ? restart() : undefined
   )));
   await restart();
 }
 
 function deactivate() {
-  return client?.stop().catch(() => {});
+  deactivated = true;
+  return client?.dispose().catch(() => {});
 }
 
 module.exports = { activate, deactivate };
