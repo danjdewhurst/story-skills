@@ -318,6 +318,8 @@ describe("unnumbered titles beside each other's labels", () => {
     [["Ch02 P1", "Two"], ["unnumbered-01", "two"]],
     [["Prologue", "Prologue Part 1"], ["prologue", "prologue-part-1"]],
     [["Prologue", "Prologue P1 2"], ["prologue", "prologue-p1-2"]],
+    [["Prologue", "Prologue Fn1 2"], ["prologue", "prologue-fn1-2"]],
+    [["Ch01 Fnref1 2", "Two"], ["unnumbered-01", "two"]],
     [["Ch1 P2P Networking", "Two"], ["ch1-p2p-networking", "two"]],
     [["Platform P1", "Platform 9"], ["platform-p1", "platform-9"]]
   ])("%p", (titles, keys) => {
