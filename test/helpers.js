@@ -583,12 +583,14 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
 // input of the same length that it passes over at once, again with no
 // wall-clock limit beyond HANG_LIMIT_MS. A scan that is linear but does up to
 // a thousand steps at each character of `input` takes hundreds of times as
-// long on it.
+// long on it. The bound is 16 times: the control is passed over at once, so a
+// linear scan of `input` takes about four times as long, and up to 13 times
+// on a loaded Windows runner.
 export function expectComparableTime(run, input, control) {
   const controlTime = fastestTime(() => run(control));
-  const wallLimit = 8 * controlTime.wall + 100;
+  const wallLimit = 16 * controlTime.wall + 100;
   const inputTime = fastestTime(() => run(input), wallLimit);
-  expect(inputTime.work).toBeLessThan(4 * controlTime.work + 25);
+  expect(inputTime.work).toBeLessThan(16 * controlTime.work + 25);
   expect(inputTime.wall).toBeLessThan(wallLimit);
   expect(inputTime.wall).toBeLessThan(HANG_LIMIT_MS);
 }
