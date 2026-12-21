@@ -20,7 +20,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A note both chapters use is in both. Before, notes at the end of the chapter all went to the new one.
 - `story merge` and `story collect` keep each chapter's footnotes apart when two chapters use the same label.
   - The later chapter's label is renamed, in its markers and definitions. Before, both markers printed the first chapter's note, and the second note was left out of builds.
-  - A later marker with no note is renamed too, so it cannot take an earlier chapter's note.
+  - A later marker with no note is renamed too when it would take a note an earlier chapter uses.
   - The next `story collect` rewrites a collected story that this changes.
 - Rename, move, split and merge follow every inline link that `story links` checks.
   - Links whose text wraps or holds brackets or an image, or whose file name is percent-encoded, were missed, which left them broken or pointing at another chapter.

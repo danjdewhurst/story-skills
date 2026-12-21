@@ -221,7 +221,7 @@ describe("story split", () => {
     const root = book();
     setProse(root, "chapter-02", "Mara walked. <!-- note to self\n\nends here --> The boat came.\n");
     splitChapter(root, { id: "chapter-02", at: "The boat" });
-    expect(prose(root, "chapter-02")).toBe("Mara walked.");
+    expect(read(root, "chapters", "chapter-02.md")).toEndWith("## Chapter Text\n\nMara walked.\n");
     expect(read(root, "chapters", "chapter-03.md")).toEndWith("## Chapter Text\n\n<!-- note to self\n\nends here --> The boat came.\n");
   });
 
