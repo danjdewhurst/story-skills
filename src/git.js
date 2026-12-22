@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { projectError, usageError } from "./exit-codes.js";
 
 // Reading an earlier version of a project from git. Only plumbing commands
@@ -20,9 +21,15 @@ const GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.all
 // repository it runs for, and with it git would take the folder for the top
 // of the working tree, so it is left out where git finds that repository
 // itself. A repository the user names on purpose, in GIT_DIR alone or with
-// GIT_WORK_TREE, is kept.
+// GIT_WORK_TREE, is kept. Git reads a relative one from the folder it runs
+// in, so both are made absolute.
 function gitEnvironment(folder) {
   const safe = { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE"]) {
+    if (safe[name]) {
+      safe[name] = path.resolve(safe[name]);
+    }
+  }
   const { GIT_DIR, GIT_PREFIX, ...found } = safe;
   if (GIT_DIR === undefined || safe.GIT_WORK_TREE !== undefined) {
     return safe;

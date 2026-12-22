@@ -593,7 +593,7 @@ describe("story check --since", () => {
   test("a style sample that is not markdown is found at the ref", () => {
     const root = committed("the-unraveled-thread");
     const repo = path.dirname(root);
-    fs.writeFileSync(path.join(root, "style-sheet.md"), "---\ntype: style-sheet\nsamples:\n  - ../essay.txt\n  - ../essays\n  - ../vendor/book/note.txt\n---\n");
+    fs.writeFileSync(path.join(root, "style-sheet.md"), "---\ntype: style-sheet\nsamples:\n  - \" ../essay.txt \"\n  - ../essays\n  - ../vendor/book/note.txt\n---\n");
     fs.writeFileSync(path.join(repo, "essay.txt"), "An essay.\n");
     fs.mkdirSync(path.join(repo, "essays"));
     fs.writeFileSync(path.join(repo, "essays", "one.txt"), "One.\n");
@@ -643,10 +643,10 @@ describe("story check --since", () => {
     expect(invoke(root, ["check"]).err).toContain("knowledge-state[0]");
     edit(root, state, entry("jonas-reed"), `${entry("jonas-reed")}    note: changed\n`);
     expect(errors()).toEqual([]);
-    // The order of the keys does not matter.
-    edit(root, state, `${entry("jonas-reed")}    note: changed\n`, "  - learned-in: chapter-01\n    character: jonas-reed\n");
+    // The order of the keys does not matter, nor one no check knows.
+    edit(root, state, `${entry("jonas-reed")}    note: changed\n`, "  - learned-in: chapter-01\n    accent: soft\n    character: jonas-reed\n");
     expect(errors()).toEqual([]);
-    edit(root, state, "  - learned-in: chapter-01\n    character: jonas-reed\n", entry("nessa-thorn"));
+    edit(root, state, "  - learned-in: chapter-01\n    accent: soft\n    character: jonas-reed\n", entry("nessa-thorn"));
     expect(errors().length).toBeGreaterThan(0);
   });
 
@@ -740,6 +740,32 @@ describe("story check --since", () => {
     expect(since(root).err).toContain(", 0 cleared");
     fs.rmSync(path.join(repo, "the-fall-of-the-citadel"), { recursive: true });
     expect(findings(since(root).err).join("\n")).toContain(".links/citadel is not a story project");
+  });
+
+  posix("a chain of symlinks too long to follow is broken at the ref too", () => {
+    const root = committed("the-last-ember", "the-fall-of-the-citadel");
+    const repo = path.dirname(root);
+    for (let index = 0; index < 60; index += 1) {
+      fs.symlinkSync(index === 59 ? "the-fall-of-the-citadel" : `a${index + 1}`, path.join(repo, `a${index}`));
+    }
+    const story = path.join(root, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replaceAll("../the-fall-of-the-citadel", "../a0"));
+    commit(repo);
+    expect(invoke(root, ["check"]).err).toContain("../a0 is not a story project");
+    expect(since(root)).toMatchObject({ code: 0, err: expect.stringContaining(", 0 cleared") });
+  });
+
+  test("a relative GIT_DIR and GIT_WORK_TREE are read from the folder the command runs in", () => {
+    const root = committed("the-unraveled-thread");
+    const repo = path.dirname(root);
+    process.env.GIT_DIR = path.relative(process.cwd(), path.join(repo, ".git"));
+    process.env.GIT_WORK_TREE = path.relative(process.cwd(), repo);
+    try {
+      expect(since(root).code).toBe(0);
+    } finally {
+      delete process.env.GIT_DIR;
+      delete process.env.GIT_WORK_TREE;
+    }
   });
 
   test("a repository that GIT_DIR names on purpose is used", () => {
