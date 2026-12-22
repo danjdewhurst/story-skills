@@ -232,7 +232,10 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
   };
   const projectReal = realPath(projectRoot);
   // Each book copied, by real path, and the path its copy mirrors.
+  // The project has two entries when its path goes through a symlink, so the
+  // limit counts only what is added to these.
   const copies = new Map([[projectReal, projectRoot], [projectRoot, projectRoot]]);
+  const own = copies.size;
   alias(home(projectReal), projectRoot);
   const queued = new Set([projectReal]);
   const queue = [projectRoot];
@@ -263,7 +266,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
           if (!fs.existsSync(path.join(target, "story.md"))) {
             continue;
           }
-        } else if (copies.size > MAX_SERIES_BOOKS || !fs.existsSync(path.join(real, "story.md")) || fs.existsSync(target)
+        } else if (copies.size - own >= MAX_SERIES_BOOKS || !fs.existsSync(path.join(real, "story.md")) || fs.existsSync(target)
           // A file of the version where the book's folder would go.
           || (version !== null && !isFolder(nearestExistingAncestor(target, lookUp).ancestor))) {
           continue;

@@ -30428,6 +30428,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
   };
   const projectReal = realPath3(projectRoot);
   const copies = new Map([[projectReal, projectRoot], [projectRoot, projectRoot]]);
+  const own = copies.size;
   alias(home(projectReal), projectRoot);
   const queued = new Set([projectReal]);
   const queue = [projectRoot];
@@ -30452,7 +30453,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
           if (!fs14.existsSync(path28.join(target, "story.md"))) {
             continue;
           }
-        } else if (copies.size > MAX_SERIES_BOOKS || !fs14.existsSync(path28.join(real, "story.md")) || fs14.existsSync(target) || version !== null && !isFolder(nearestExistingAncestor(target, lookUp).ancestor)) {
+        } else if (copies.size - own >= MAX_SERIES_BOOKS || !fs14.existsSync(path28.join(real, "story.md")) || fs14.existsSync(target) || version !== null && !isFolder(nearestExistingAncestor(target, lookUp).ancestor)) {
           continue;
         } else {
           fs14.mkdirSync(path28.dirname(target), { recursive: true });

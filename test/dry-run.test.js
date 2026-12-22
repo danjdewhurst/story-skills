@@ -501,8 +501,14 @@ describe("--dry-run", () => {
     for (let index = 0; index < MAX_SERIES_BOOKS + 3; index += 1) {
       writeMarkdown(path.join(parent, `book-${index}`, "story.md"), `title: Book ${index}\nprecedes: ../book-${index + 1}`);
     }
-    const { result } = previewChanges(path.join(parent, "book-0"), (copy) => fs.readdirSync(path.dirname(copy)).length);
-    expect(result).toBe(MAX_SERIES_BOOKS + 1);
+    // The limit is the same when the path to the project goes through a
+    // symlink, as a temp folder on macOS does.
+    const linked = path.join(makeTempDir(), "linked");
+    fs.symlinkSync(fs.realpathSync(parent), linked, "junction");
+    for (const folder of [fs.realpathSync(parent), linked]) {
+      const { result } = previewChanges(path.join(folder, "book-0"), (copy) => fs.readdirSync(path.dirname(copy)).length);
+      expect(result).toBe(MAX_SERIES_BOOKS + 1);
+    }
   });
 
   test("wordcount --dry-run needs --write, and story.md cannot default it", () => {
