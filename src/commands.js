@@ -12,11 +12,13 @@ import { applySeverity, findingOverrides, readCliConfig } from "./config.js";
 import { FINDING_CODES, isCustomCode, outputText, warn } from "./findings.js";
 import { collectStories, formatCollect } from "./collect.js";
 import { importManuscript } from "./import.js";
+import { codeSpan } from "./markdown.js";
 import { serveLanguageServer } from "./language-server.js";
 import { assertExistingAncestorInsideRoot, assertSafeProjectDirectory, lstatIfExists, planChanges, recordChanges } from "./files.js";
 import { diagnostic, diagnosticsFrom, resultData, wantsJson, writeJsonResult } from "./json.js";
 import { previewChanges, previewNewProject } from "./preview.js";
 import { markDeath, projectImpact } from "./impact.js";
+import { projectCheckSince, sinceNote } from "./since.js";
 import { workflowPinActions } from "./workflows.js";
 import { isTruthy, optionValues } from "./options.js";
 import { STDIN_ARG, readStdin, stdinText } from "./stdin.js";
@@ -326,24 +328,33 @@ export const COMMANDS = [
   {
     ...COMMAND_HELP["check"],
     project: "positional",
-    options: ["strict", "format", "json"],
+    options: ["strict", "since", "format", "json"],
     run({ parsed, io, cwd, root, overrides }) {
       const format = checkFormat(parsed.options.format);
       const projectRoot = root();
-      const result = projectCheck(projectRoot, { overrides, strict: isTruthy(parsed.options.strict) });
+      const settings = { overrides, strict: isTruthy(parsed.options.strict) };
+      const result = parsed.options.since === undefined
+        ? projectCheck(projectRoot, settings)
+        : projectCheckSince(projectRoot, parsed.options.since, settings);
+      const { since } = result;
       if (wantsJson(parsed)) {
         return writeJsonResult(io, {
           command: "check",
           ok: result.ok,
-          data: { ...checkCounts(result), strict: result.strict, checks: checkSummaries(result.checks) },
+          data: { ...checkCounts(result), strict: result.strict, checks: checkSummaries(result.checks), ...(since ? { since } : {}) },
           diagnostics: Object.entries(result.findings).flatMap(([name, check]) => diagnosticsFrom(check, name))
         });
       }
       const env = io.env ?? process.env;
       if (format === "github") {
-        reportGithub(io, projectRoot, result, { env, cwd });
+        reportGithub(io, projectRoot, result, { env, cwd, ...(since ? { heading: `New story findings since ${codeSpan(outputText(since.ref))}` } : {}) });
       } else if (format === "gitlab") {
         reportGitlab(io, projectRoot, result, { env, cwd });
+      }
+      if (since) {
+        // Gaps in coverage are not findings, so they cannot be new.
+        const { coverage, ...found } = result;
+        return reportResult(io, found, "Checks passed", "Checks failed", { note: sinceNote(since) });
       }
       return reportResult(io, result, "Checks passed", "Checks failed", { gapsOnly: true });
     }
@@ -1812,9 +1823,9 @@ function checkSummaries(checks) {
   return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, { ok: check.ok, ...checkCounts(check) }]));
 }
 
-function reportResult(io, result, successMessage, failureMessage, { gapsOnly = false } = {}) {
+function reportResult(io, result, successMessage, failureMessage, { gapsOnly = false, note = "" } = {}) {
   const dismissed = result.dismissed ?? [];
-  io.stderr.write(`${result.ok ? successMessage : failureMessage}: ${result.errors.length} errors, ${result.warnings.length} warnings, ${dismissed.length} dismissed\n`);
+  io.stderr.write(`${result.ok ? successMessage : failureMessage}: ${result.errors.length} errors, ${result.warnings.length} warnings, ${dismissed.length} dismissed\n${note}`);
 
   if (result.coverage) {
     const { chapters, characters, deaths, knowledge } = result.coverage;

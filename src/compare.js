@@ -117,7 +117,7 @@ export function proseParagraphs(prose) {
 // Pairs old chapters with current ones. The closest content matches go first,
 // same id winning a tie; a pair under different ids needs MOVED_SHARE of the
 // larger chapter's paragraphs to match. Chapters left over pair by id.
-function pairChapters(previous, current) {
+export function pairChapters(previous, current) {
   const candidates = [];
   for (const old of previous) {
     for (const now of current) {

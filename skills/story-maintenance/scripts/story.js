@@ -1002,6 +1002,7 @@ var init_options = __esm(() => {
     { name: "actionable", help: ["Include next actions in report"] },
     { name: "fix", help: ["Apply doctor's safe repairs (migrate, reindex,", "wordcount --write), then report what remains"] },
     { name: "strict", help: ["Fail check, or impact on the warnings a change", "adds, on warnings as well as errors"] },
+    { name: "since", value: "<git-ref>", help: ["Report and fail only on the check findings the", "project did not have at this git branch, tag, or", "commit"] },
     { name: "stdio", help: ["Talk to the editor over stdin and stdout for lsp", "(the default, accepted for editors that pass it)"] },
     { name: "json", help: ["Print one JSON result object (apiVersion,", "command, ok, data, diagnostics, writes) instead", "of text"] },
     { name: "dry-run", help: ["List the files add, rename, remove, move, split,", "merge, reindex, migrate, wordcount --write,", "doctor --fix, snapshot, passes, progress --log,", "translation --record, diagram or synopsis --out,", "export, build, init, or import would create,", "update, or delete, and change nothing; apply", "lists the edits it would make"] },
@@ -1152,7 +1153,8 @@ var init_help = __esm(() => {
       summary: [
         "Run validate, links, and continuity over one scan",
         "and report each finding once. --strict fails on",
-        "warnings too. --format github adds GitHub Actions",
+        "warnings too. --since <git-ref> reports only new",
+        "findings. --format github adds GitHub Actions",
         "annotations and a step summary. --format gitlab",
         "prints a GitLab Code Quality report"
       ]
@@ -25199,7 +25201,7 @@ var init_config = __esm(() => {
   SEVERITY_LEVELS = ["error", "warning", "off"];
   TARGETED_COMMANDS = new Set(["knowledge", "add", "rename", "move", "remove", "split", "merge", "impact"]);
   TARGETED_FLAGS = { passes: ["start", "done", "chapter", "expect-hash"], progress: ["date"], next: ["date"], submissions: ["date"], translation: ["chapter"], build: ["chapter", "from", "to"] };
-  ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format"] };
+  ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format", "since"] };
   LINKED_FLAGS = {
     build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
     compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
@@ -29446,10 +29448,13 @@ ${finding.message}`;
   }]));
 }
 function projectCheck(root, options = {}) {
-  const project = scanProject(root);
+  return checkProject(scanProject(root), options);
+}
+function checkProject(project, options = {}) {
   const { validation, links, continuity } = projectChecks(project, options.overrides);
   const checks = { validate: validation, links, continuity };
-  const unique = uniqueCheckFindings(checks);
+  const reported = uniqueCheckFindings(checks);
+  const unique = options.select ? options.select(reported) : reported;
   const findings = options.strict ? Object.fromEntries(Object.entries(unique).map(([name, check]) => [name, { ...check, errors: [...check.errors, ...check.warnings], warnings: [] }])) : unique;
   const all = Object.values(findings);
   const errors = all.flatMap((check) => check.errors);
@@ -30298,6 +30303,16 @@ function previewChanges(root, run) {
     }
   });
 }
+function withProjectVersion(root, writeVersion, read) {
+  const projectRoot = path28.resolve(root);
+  return inScratch(projectRoot, read, (copyRoot, mirror, atRoot, scratch) => {
+    fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
+    writeVersion(projectRoot, copyRoot);
+    if (!atRoot) {
+      copyLinkedBooks(projectRoot, mirror, scratch, writeVersion);
+    }
+  }).result;
+}
 function previewNewProject(root, run) {
   const target = path28.resolve(root);
   if (target === path28.parse(target).root) {
@@ -30357,7 +30372,7 @@ function inScratch(target, run, prepare) {
     removeScratch(scratch);
   }
 }
-function copyLinkedBooks(projectRoot, mirror, scratch) {
+function copyLinkedBooks(projectRoot, mirror, scratch, writeVersion = () => false) {
   const parent = path28.dirname(projectRoot);
   const realParent = realPath3(parent);
   const home = (real) => isPathInside(realParent, real) ? path28.join(parent, path28.relative(realParent, real)) : real;
@@ -30395,7 +30410,9 @@ function copyLinkedBooks(projectRoot, mirror, scratch) {
           continue;
         }
         fs14.mkdirSync(path28.dirname(target), { recursive: true });
-        copyProject(real, target, { realSource: real, copyRoot: target });
+        if (!writeVersion(real, target)) {
+          copyProject(real, target, { realSource: real, copyRoot: target });
+        }
         copies.set(real, home(real));
       }
       alias(link, copies.get(real));
@@ -34768,6 +34785,117 @@ var init_diagram = __esm(() => {
   LABEL_ESCAPES = { "#": "#35;", '"': "#quot;", "|": "#124;", "%": "#37;", "`": "#96;", ":": "#58;", "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 });
 
+// src/git.js
+import { execFileSync } from "node:child_process";
+function gitEnvironment() {
+  return { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+}
+function catBlobs(root, hashes, ref, flag) {
+  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch"], { input: `${hashes.join(`
+`)}
+`, env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
+  const contents = [];
+  let cursor = 0;
+  for (let index = 0;index < hashes.length; index += 1) {
+    const headerEnd = output.indexOf(10, cursor);
+    const [, type, size] = output.toString("utf8", cursor, headerEnd).split(" ");
+    if (type !== "blob" || !/^\d+$/.test(size ?? "")) {
+      throw missingBlob(ref, flag);
+    }
+    contents.push(output.subarray(headerEnd + 1, headerEnd + 1 + Number(size)));
+    cursor = headerEnd + 1 + Number(size) + 1;
+  }
+  return contents;
+}
+function entriesAtRef(git, ref, folder) {
+  return git(["ls-tree", "-r", "-z", ref, "--", folder]).split("\x00").filter((record) => record !== "").map((record) => {
+    const tab = record.indexOf("\t");
+    const [mode, type, hash] = record.slice(0, tab).split(" ");
+    return { mode, type, hash, name: record.slice(tab + 1) };
+  });
+}
+function markdownAtRef(git, ref, folder) {
+  return entriesAtRef(git, ref, folder).filter((entry) => isRegularFile(entry) && entry.name.endsWith(".md"));
+}
+function filesAtRef(git, ref) {
+  const entries = entriesAtRef(git, ref, ".");
+  return {
+    files: entries.filter(isRegularFile),
+    symlinks: entries.filter((entry) => entry.type === "blob" && entry.mode === "120000")
+  };
+}
+function blobSizes(root, hashes, ref, flag) {
+  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch-check"], { input: hashes.map((hash) => `${hash}
+`).join(""), encoding: "utf8", env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+  return output.split(`
+`).slice(0, hashes.length).map((line) => {
+    const [, type, size] = line.split(" ");
+    if (type !== "blob") {
+      throw missingBlob(ref, flag);
+    }
+    return Number(size);
+  });
+}
+function missingBlob(ref, flag) {
+  return projectError(`${flag} cannot read the files at git ref ${ref}: this clone does not hold them, and story never fetches. Run git fetch, or clone without --filter, and try again`);
+}
+function gitFailure(error, flag) {
+  if (error && error.code === "ENOENT") {
+    return `${flag} needs git, which was not found on PATH`;
+  }
+  const stderr = String(error?.stderr ?? "").trim();
+  if (stderr === "" || /not a git repository/i.test(stderr)) {
+    return `${flag} needs the project inside a git repository`;
+  }
+  return `${flag} could not run git: ${stderr.split(/\r?\n/)[0]}`;
+}
+function gitAtRef(root, ref, flag = "compare --ref") {
+  if (UNSAFE_GIT_REF.test(ref)) {
+    throw usageError(`Unsupported git ref: ${ref}`);
+  }
+  const git = (args) => execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, ...args], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+  let prefix;
+  let bare;
+  try {
+    prefix = git(["rev-parse", "--show-prefix"]).trim();
+    bare = git(["rev-parse", "--is-bare-repository"]).trim() === "true";
+  } catch (error) {
+    throw projectError(gitFailure(error, flag));
+  }
+  if (bare) {
+    throw projectError(`${flag} needs the project inside a git working tree, not a bare repository`);
+  }
+  try {
+    git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  } catch {
+    throw usageError(`Unknown git ref: ${ref}`);
+  }
+  if (prefix !== "") {
+    try {
+      git(["rev-parse", "--verify", "--quiet", `${ref}:${prefix.replace(/\/$/, "")}`]);
+    } catch {
+      throw projectError(`${prefix} does not exist at git ref ${ref}`);
+    }
+  }
+  return { git, prefix };
+}
+function repositoryOf(folder) {
+  try {
+    return execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+}
+function hasStoryAtRef(git, ref) {
+  return git(["ls-tree", "--name-only", ref, "--", "story.md"]).trim() !== "";
+}
+var GIT_SAFE_ARGS, isRegularFile = (entry) => entry.type === "blob" && entry.mode.startsWith("100"), UNSAFE_GIT_REF;
+var init_git = __esm(() => {
+  init_exit_codes();
+  GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+  UNSAFE_GIT_REF = /^-|[\u0000-\u001f\u007f:]/u;
+});
+
 // src/chapter-numbers.js
 function printedChapterNumbers(project) {
   const printed = new Map;
@@ -37058,7 +37186,6 @@ var init_build = __esm(() => {
 });
 
 // src/story.js
-import { execFileSync } from "node:child_process";
 import fs26 from "node:fs";
 import os4 from "node:os";
 import path40 from "node:path";
@@ -37275,43 +37402,6 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
     fs26.rmSync(dir, { recursive: true, force: true });
   }
 }
-function gitEnvironment() {
-  return { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
-}
-function catBlobs(root, hashes, ref, flag) {
-  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch"], { input: `${hashes.join(`
-`)}
-`, env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
-  const contents = [];
-  let cursor = 0;
-  for (let index = 0;index < hashes.length; index += 1) {
-    const headerEnd = output.indexOf(10, cursor);
-    const [, type, size] = output.toString("utf8", cursor, headerEnd).split(" ");
-    if (type !== "blob" || !/^\d+$/.test(size ?? "")) {
-      throw projectError(`${flag} cannot read the files at git ref ${ref}: this clone does not hold them, and story never fetches. Run git fetch, or clone without --filter, and try again`);
-    }
-    contents.push(output.subarray(headerEnd + 1, headerEnd + 1 + Number(size)));
-    cursor = headerEnd + 1 + Number(size) + 1;
-  }
-  return contents;
-}
-function markdownAtRef(git, ref, folder) {
-  return git(["ls-tree", "-r", "-z", ref, "--", folder]).split("\x00").filter((record) => record !== "").map((record) => {
-    const tab = record.indexOf("\t");
-    const [mode, type, hash] = record.slice(0, tab).split(" ");
-    return { mode, type, hash, name: record.slice(tab + 1) };
-  }).filter((entry) => entry.type === "blob" && entry.mode.startsWith("100") && entry.name.endsWith(".md"));
-}
-function gitFailure(error, flag) {
-  if (error && error.code === "ENOENT") {
-    return `${flag} needs git, which was not found on PATH`;
-  }
-  const stderr = String(error?.stderr ?? "").trim();
-  if (stderr === "" || /not a git repository/i.test(stderr)) {
-    return `${flag} needs the project inside a git repository`;
-  }
-  return `${flag} could not run git: ${stderr.split(/\r?\n/)[0]}`;
-}
 function comparableChapter(id, markdown) {
   const prose = chapterProse(markdown.body);
   return {
@@ -37321,39 +37411,9 @@ function comparableChapter(id, markdown) {
     paragraphs: proseParagraphs(prose)
   };
 }
-function gitAtRef(root, ref, flag = "compare --ref") {
-  if (UNSAFE_GIT_REF.test(ref)) {
-    throw usageError(`Unsupported git ref: ${ref}`);
-  }
-  const git = (args) => execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, ...args], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
-  let prefix;
-  let bare;
-  try {
-    prefix = git(["rev-parse", "--show-prefix"]).trim();
-    bare = git(["rev-parse", "--is-bare-repository"]).trim() === "true";
-  } catch (error) {
-    throw projectError(gitFailure(error, flag));
-  }
-  if (bare) {
-    throw projectError(`${flag} needs the project inside a git working tree, not a bare repository`);
-  }
-  try {
-    git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-  } catch {
-    throw usageError(`Unknown git ref: ${ref}`);
-  }
-  if (prefix !== "") {
-    try {
-      git(["rev-parse", "--verify", "--quiet", `${ref}:${prefix.replace(/\/$/, "")}`]);
-    } catch {
-      throw projectError(`${prefix} does not exist at git ref ${ref}`);
-    }
-  }
-  return { git, prefix };
-}
 function chaptersAtGitRef(root, ref, warnings) {
   const { git } = gitAtRef(root, ref);
-  if (git(["ls-tree", "--name-only", ref, "--", "story.md"]).trim() === "") {
+  if (!hasStoryAtRef(git, ref)) {
     warnings.push(warn("story-missing-at-ref", `story.md does not exist at git ref ${ref}: the project may not have existed then`, "story.md"));
   }
   const chapters = markdownAtRef(git, ref, "chapters/").filter((entry) => path40.posix.dirname(entry.name) === "chapters").map((entry) => ({ ...entry, name: path40.posix.basename(entry.name) })).filter((entry) => CHAPTER_FILENAME_PATTERN.test(entry.name)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
@@ -37891,7 +37951,7 @@ function prosePassageReport(root, passage, thresholds, options = {}) {
     skipped: proseSkipped(rules, profile)
   };
 }
-var GIT_SAFE_ARGS, UNSAFE_GIT_REF, REFERENCE_TEXT_FILE, PASSAGE_LABEL = "stdin";
+var REFERENCE_TEXT_FILE, PASSAGE_LABEL = "stdin";
 var init_story = __esm(() => {
   init_continuity();
   init_chronology();
@@ -37915,6 +37975,7 @@ var init_story = __esm(() => {
   init_passes();
   init_pacing();
   init_compare();
+  init_git();
   init_similarity();
   init_snapshots();
   init_release_schedule();
@@ -37933,8 +37994,6 @@ var init_story = __esm(() => {
   init_mutate();
   init_report();
   init_build();
-  GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
-  UNSAFE_GIT_REF = /^-|[\u0000-\u001f\u007f:]/u;
   REFERENCE_TEXT_FILE = /\.(?:md|markdown|txt)$/i;
 });
 
@@ -40042,9 +40101,247 @@ var init_impact = __esm(() => {
   CHAPTER_IDS = /(?<![\p{L}\p{N}-])chapter-\d+(?:-scene-\d+)?(?![\p{L}\p{N}-])/gu;
 });
 
-// src/workflows.js
+// src/since.js
 import fs30 from "node:fs";
 import path44 from "node:path";
+function projectCheckSince(root, ref, { overrides, strict = false }) {
+  const wanted = String(ref).trim();
+  if (wanted === "") {
+    throw usageError(`${FLAG} needs a git branch, tag, or commit`, "since");
+  }
+  const project = scanProject(root);
+  const now = comparableChapters(project);
+  const then = withFlags("since", () => withProjectVersion(project.root, versionWriter(project.root, wanted), (oldRoot) => {
+    const old = scanProject(oldRoot);
+    const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
+    const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identified);
+    return {
+      errors: listed("errors"),
+      warnings: listed("warnings"),
+      dismissed: listed("dismissed", (entry) => entry.finding),
+      moved: [...movedChapters(comparableChapters(old), now)]
+    };
+  }));
+  let since;
+  const result = checkProject(project, {
+    overrides,
+    strict,
+    select(current) {
+      const compared = newFindings(current, { ...then, moved: new Map(then.moved) });
+      since = { ref: wanted, earlier: compared.earlier, cleared: compared.cleared };
+      return compared.findings;
+    }
+  });
+  return { ...result, since };
+}
+function sinceNote({ ref, earlier, cleared }) {
+  const total = ({ errors, warnings }) => errors + warnings;
+  return `New since git ref ${outputText(ref)}: ${plural(total(earlier), "earlier finding")} not shown, ${total(cleared)} cleared
+`;
+}
+function settingsAt(root) {
+  const config = readCliConfig(root);
+  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
+}
+function versionWriter(projectRoot, ref) {
+  let repository;
+  return (book, target) => {
+    if (book === projectRoot) {
+      const { git } = gitAtRef(book, ref, FLAG);
+      if (!hasStoryAtRef(git, ref)) {
+        throw projectError(`No story project (story.md) at git ref ${ref}, so there are no earlier findings to compare with. Run story check without --since`);
+      }
+      repository = repositoryOf(book);
+      writeFilesAtRef(book, git, ref, target);
+      return true;
+    }
+    if (repository === null || repositoryOf(book) !== repository) {
+      return false;
+    }
+    let git;
+    let written = false;
+    try {
+      ({ git } = gitAtRef(book, ref, FLAG));
+      written = hasStoryAtRef(git, ref);
+    } catch {}
+    if (written) {
+      writeFilesAtRef(book, git, ref, target);
+    }
+    return written;
+  };
+}
+function writeFilesAtRef(book, git, ref, target) {
+  fs30.mkdirSync(target, { recursive: true });
+  const { files, symlinks } = filesAtRef(git, ref);
+  const place = (entry) => placeOf(target, entry.name);
+  const kept = files.filter((entry) => place(entry) !== null);
+  const sizes = blobSizes(book, kept.map((entry) => entry.hash), ref, FLAG);
+  let batch = [];
+  let bytes = 0;
+  const flush = () => {
+    const contents = batch.length === 0 ? [] : catBlobs(book, batch.map(({ entry }) => entry.hash), ref, FLAG);
+    batch.forEach(({ entry, size }, index) => {
+      const markdown = entry.name.endsWith(".md");
+      fs30.writeFileSync(place(entry), markdown ? contents[index] : contents[index].subarray(0, IMAGE_SIGNATURE_BYTES));
+      fs30.truncateSync(place(entry), size);
+    });
+    batch = [];
+    bytes = 0;
+  };
+  kept.forEach((entry, index) => {
+    const size = sizes[index];
+    fs30.mkdirSync(path44.dirname(place(entry)), { recursive: true });
+    const read = entry.name.endsWith(".md") ? size <= MAX_READ_BYTES : IMAGE_EXTENSIONS.test(entry.name) && size <= BATCH_BYTES;
+    if (!read) {
+      fs30.writeFileSync(place(entry), "");
+      fs30.truncateSync(place(entry), size);
+      return;
+    }
+    if (bytes + size > BATCH_BYTES) {
+      flush();
+    }
+    batch.push({ entry, size });
+    bytes += size;
+  });
+  flush();
+  const links = symlinks.filter((entry) => place(entry) !== null);
+  for (const entry of links) {
+    fs30.mkdirSync(path44.dirname(place(entry)), { recursive: true });
+  }
+  const texts = links.length === 0 ? [] : catBlobs(book, links.map((entry) => entry.hash), ref, FLAG);
+  links.forEach((entry, index) => {
+    try {
+      fs30.symlinkSync(texts[index].toString("utf8"), place(entry));
+    } catch {}
+  });
+}
+function placeOf(target, name) {
+  const parts = name.split("/");
+  if (parts.slice(0, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part))) {
+    return null;
+  }
+  const file = path44.join(target, ...parts);
+  const portable = path44.sep === "/" || !/[\\:]/.test(name);
+  return portable && isPathInside(target, file) ? file : null;
+}
+function comparableChapters(project) {
+  return project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
+}
+function movedChapters(previous, current) {
+  const planned = (chapter) => chapter.paragraphs.length === 0;
+  const titles = (chapters) => {
+    const byTitle = new Map;
+    for (const chapter of chapters.filter(planned)) {
+      byTitle.set(chapter.title, byTitle.has(chapter.title) ? null : chapter);
+    }
+    return byTitle;
+  };
+  const currentTitles = titles(current);
+  const sameTitle = [...titles(previous)].map(([title, old]) => [old, currentTitles.get(title)]).filter(([old, now]) => old && now);
+  const usedOld = new Set(sameTitle.map(([old]) => old));
+  const usedNow = new Set(sameTitle.map(([, now]) => now));
+  const pairs = [
+    ...sameTitle,
+    ...pairChapters(previous.filter((old) => !usedOld.has(old)), current.filter((now) => !usedNow.has(now)))
+  ];
+  const moved = new Map(previous.map((old) => [old.id, null]));
+  for (const [old, now] of pairs) {
+    if (old.id === now.id) {
+      moved.delete(old.id);
+    } else {
+      moved.set(old.id, now.id);
+    }
+  }
+  return moved;
+}
+function withCurrentIds(text, moved) {
+  return text.replace(CHAPTER_ID, (id) => {
+    const now = moved.get(id);
+    return now === undefined ? id : now ?? `(gone) ${id}`;
+  });
+}
+function identified(finding) {
+  return { code: finding.code, file: finding.file ?? "", texts: IDENTITIES.map((identity) => identity(finding)) };
+}
+function unmatched(current, earlier, moved) {
+  let left = current;
+  let pool = earlier;
+  for (let index = 0;index < IDENTITIES.length; index += 1) {
+    const keyOf = ({ code, file, texts }, ids) => texts[index] === null ? null : [code, withCurrentIds(file, ids), withCurrentIds(texts[index], ids)].join(`
+`);
+    const waiting = new Map;
+    for (const entry of pool) {
+      const key = keyOf(entry, moved);
+      if (waiting.has(key)) {
+        waiting.get(key).push(entry);
+      } else {
+        waiting.set(key, [entry]);
+      }
+    }
+    const matched = new Set;
+    left = left.filter((entry) => {
+      const key = keyOf(entry, NOT_MOVED);
+      const match = key === null ? undefined : waiting.get(key)?.pop();
+      return match === undefined || !matched.add(match);
+    });
+    pool = pool.filter((entry) => !matched.has(entry));
+  }
+  return { current: left, earlier: pool };
+}
+function newFindings(current, then) {
+  const checks = Object.values(current);
+  const entries = (findings) => findings.map((finding) => ({ ...identified(finding), finding }));
+  const errors = checks.flatMap((check) => check.errors);
+  const warnings = checks.flatMap((check) => check.warnings);
+  const reported = unmatched(entries([...errors, ...warnings]), [...then.errors, ...then.warnings], then.moved);
+  const dismissed = unmatched(entries(checks.flatMap((check) => check.dismissed.map((entry) => entry.finding))), [...reported.earlier, ...then.dismissed], then.moved);
+  const fresh = new Set([...reported.current, ...dismissed.current].map((entry) => entry.finding));
+  const gone = new Set(reported.earlier);
+  const isNew = (finding) => fresh.has(finding);
+  return {
+    findings: Object.fromEntries(Object.entries(current).map(([name, check]) => [name, {
+      ...check,
+      errors: check.errors.filter(isNew),
+      warnings: check.warnings.filter(isNew),
+      dismissed: check.dismissed.filter((entry) => isNew(entry.finding))
+    }])),
+    earlier: {
+      errors: errors.filter((finding) => !isNew(finding)).length,
+      warnings: warnings.filter((finding) => !isNew(finding)).length
+    },
+    cleared: {
+      errors: then.errors.filter((entry) => gone.has(entry)).length,
+      warnings: then.warnings.filter((entry) => gone.has(entry)).length
+    }
+  };
+}
+var FLAG = "check --since", BATCH_BYTES, CHAPTER_ID, NUMBERS, IDENTITIES, NOT_MOVED;
+var init_since = __esm(() => {
+  init_compare();
+  init_config();
+  init_exit_codes();
+  init_files();
+  init_finding_locations();
+  init_findings();
+  init_git();
+  init_preview();
+  init_report();
+  init_scan();
+  init_story();
+  BATCH_BYTES = 32 * 1024 * 1024;
+  CHAPTER_ID = /(?<![\p{L}\p{N}-])chapter-\d+(?![\p{L}\p{N}])/gu;
+  NUMBERS = /(?<![\p{L}\p{N}-])\d+(?![\p{L}\p{N}-])/gu;
+  IDENTITIES = [
+    (finding) => withoutReferenceHint(finding),
+    (finding) => withoutLineNumbers(finding),
+    (finding) => finding.file === null ? null : withoutLineNumbers(finding).replace(NUMBERS, "#")
+  ];
+  NOT_MOVED = new Map;
+});
+
+// src/workflows.js
+import fs31 from "node:fs";
+import path45 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function workflowPinActions(projectRoot, cwd = projectRoot) {
   const current = parseVersion(VERSION);
@@ -40117,7 +40414,7 @@ function packageHint(holder, version) {
   if (holder.endsWith("/.bun/install/global")) {
     return `update it with bun add -g story-skills@${version}`;
   }
-  if (fs30.existsSync(path44.join(holder, "package.json"))) {
+  if (fs31.existsSync(path45.join(holder, "package.json"))) {
     return `update the story-skills dependency in ${holder}/package.json to ${version}`;
   }
   if (/\/(lib|npm|nodejs)$/i.test(holder)) {
@@ -40130,18 +40427,18 @@ function docsHint(version) {
 }
 function realPath4(file) {
   try {
-    return fs30.realpathSync(file);
+    return fs31.realpathSync(file);
   } catch {
     return file;
   }
 }
 function gitHead(root) {
   try {
-    let gitDir = path44.join(root, ".git");
-    if (fs30.statSync(gitDir).isFile()) {
-      gitDir = path44.resolve(root, /^gitdir:\s*(.+?)\s*$/m.exec(readTextFile(gitDir))[1]);
+    let gitDir = path45.join(root, ".git");
+    if (fs31.statSync(gitDir).isFile()) {
+      gitDir = path45.resolve(root, /^gitdir:\s*(.+?)\s*$/m.exec(readTextFile(gitDir))[1]);
     }
-    return readTextFile(path44.join(gitDir, "HEAD")).startsWith("ref:") ? "branch" : "detached";
+    return readTextFile(path45.join(gitDir, "HEAD")).startsWith("ref:") ? "branch" : "detached";
   } catch {
     return null;
   }
@@ -40155,7 +40452,7 @@ function workflowPins(projectRoot) {
     } catch {
       continue;
     }
-    const entries = envLines(text, path44.basename(file) === GITLAB_CI);
+    const entries = envLines(text, path45.basename(file) === GITLAB_CI);
     const packages = entries.filter((entry) => entry.name === "STORY_PACKAGE" && entry.value !== "");
     for (const entry of entries) {
       if (entry.name !== "STORY_PACKAGE") {
@@ -40214,27 +40511,27 @@ function workflowFiles(projectRoot) {
   }
   const files = [];
   for (const dir of dirs) {
-    const gitlab = path44.join(dir, GITLAB_CI);
-    if (fs30.existsSync(gitlab)) {
+    const gitlab = path45.join(dir, GITLAB_CI);
+    if (fs31.existsSync(gitlab)) {
       files.push(gitlab);
     }
-    const workflows = path44.join(dir, ".github", "workflows");
+    const workflows = path45.join(dir, ".github", "workflows");
     let names;
     try {
-      names = fs30.readdirSync(workflows);
+      names = fs31.readdirSync(workflows);
     } catch {
       continue;
     }
     for (const name of names.filter((entry) => /\.ya?ml$/.test(entry)).sort()) {
-      files.push(path44.join(workflows, name));
+      files.push(path45.join(workflows, name));
     }
   }
   return files;
 }
 function findGitRoot(start) {
-  let dir = path44.resolve(start);
-  while (!fs30.existsSync(path44.join(dir, ".git"))) {
-    const parent = path44.dirname(dir);
+  let dir = path45.resolve(start);
+  while (!fs31.existsSync(path45.join(dir, ".git"))) {
+    const parent = path45.dirname(dir);
     if (parent === dir) {
       return null;
     }
@@ -40301,8 +40598,8 @@ var init_workflows = __esm(() => {
 
 // src/notes.js
 import { createHash } from "node:crypto";
-import fs31 from "node:fs";
-import path45 from "node:path";
+import fs32 from "node:fs";
+import path46 from "node:path";
 function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   if (typeof file !== "string" || file.trim() === "") {
     throw usageError("Usage: story notes <file.docx> [--path <project>]");
@@ -40312,7 +40609,7 @@ function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts }, shown);
 }
 function readReturnedFile(file, { cwd, command, root }) {
-  const filePath = path45.resolve(cwd, file);
+  const filePath = path46.resolve(cwd, file);
   if (!/\.docx$/i.test(filePath)) {
     throw usageError(`Cannot read ${printable(file)}: story ${command} reads a Word document, a file whose name ends in .docx`);
   }
@@ -40320,7 +40617,7 @@ function readReturnedFile(file, { cwd, command, root }) {
   assertProjectParses(project, command);
   let stats;
   try {
-    stats = fs31.statSync(filePath);
+    stats = fs32.statSync(filePath);
   } catch {
     throw usageError(`Word file not found: ${printable(file)}`);
   }
@@ -40339,8 +40636,8 @@ function readReturnedFile(file, { cwd, command, root }) {
   } catch (error) {
     throw error instanceof ArchiveError ? usageError(`Cannot read ${printable(file)}: ${error.message}`) : error;
   }
-  const relative = path45.relative(cwd, filePath);
-  const shown = printable(relative === "" || relative.startsWith("..") || path45.isAbsolute(relative) ? filePath : portablePath(relative));
+  const relative = path46.relative(cwd, filePath);
+  const shown = printable(relative === "" || relative.startsWith("..") || path46.isAbsolute(relative) ? filePath : portablePath(relative));
   return { review, shown, project, hash };
 }
 function readReview(bytes, applying = false) {
@@ -41086,8 +41383,8 @@ var init_notes = __esm(() => {
 });
 
 // src/apply.js
-import fs32 from "node:fs";
-import path46 from "node:path";
+import fs33 from "node:fs";
+import path47 from "node:path";
 function applyDocument(root, file, options = {}) {
   const words = ["apply", file, ...flagWords("tracked", options.tracked), ...flagWords("ref", options.ref), ...flagWords("snapshot", options.snapshot)];
   const command = undoCommand(words);
@@ -41150,7 +41447,7 @@ function snapshotBeforeApply(root, cwd) {
   try {
     id = nextSnapshotId(root, "before-apply-");
     const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-    const where = path46.relative(cwd, root).split(path46.sep).join("/");
+    const where = path47.relative(cwd, root).split(path47.sep).join("/");
     return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${where === "" ? "" : ` --path ${shellWord(where)}`}` };
   } catch (error) {
     error.hint = joinHint(error.hint, `story apply stopped before writing any chapter: it could not save the project as snapshot ${id} first`);
@@ -41183,7 +41480,7 @@ function planApply(root, file, { cwd = process.cwd(), tracked, ref, snapshot } =
   let base = null;
   if (hasRef || hasSnapshot) {
     base = withBaseProject(project, { ref, snapshot }, (baseRoot, label) => {
-      if (!fs32.existsSync(path46.join(baseRoot, "story.md"))) {
+      if (!fs33.existsSync(path47.join(baseRoot, "story.md"))) {
         throw projectError(`No story project (story.md) in ${label}`);
       }
       const baseProject = scanProject(baseRoot);
@@ -43235,8 +43532,8 @@ var init_apply = __esm(() => {
 });
 
 // src/commands.js
-import fs33 from "node:fs";
-import path47 from "node:path";
+import fs34 from "node:fs";
+import path48 from "node:path";
 function impactChange(name) {
   const list = `${IMPACT_CHANGES.slice(0, -1).join(", ")}, or ${IMPACT_CHANGES.at(-1)}`;
   if (name === "") {
@@ -43307,7 +43604,7 @@ ${[...own.errors.map((finding) => `  error: ${findingLine(finding)}
 function nameWords2(parsed, from, cwd, command) {
   const words = parsed.positionals.slice(from);
   for (const word of words) {
-    if (word === "." || word === ".." || /[\\/]/.test(word) && fs33.existsSync(path47.join(path47.resolve(cwd, word), "story.md"))) {
+    if (word === "." || word === ".." || /[\\/]/.test(word) && fs34.existsSync(path48.join(path48.resolve(cwd, word), "story.md"))) {
       throw usageError(`"${word}" looks like a project path: story ${command} takes the project as --path ${word}`);
     }
   }
@@ -43334,9 +43631,9 @@ function pipedText(io, command) {
 }
 function passageRoot(parsed, cwd, required) {
   if (parsed.options.path !== undefined) {
-    return path47.resolve(cwd, parsed.options.path);
+    return path48.resolve(cwd, parsed.options.path);
   }
-  return required || fs33.existsSync(path47.join(cwd, "story.md")) ? path47.resolve(cwd) : null;
+  return required || fs34.existsSync(path48.join(cwd, "story.md")) ? path48.resolve(cwd) : null;
 }
 function runRestore(context, name) {
   const { parsed } = context;
@@ -43356,14 +43653,14 @@ function runRestore(context, name) {
       return;
     }
     const plan = planRestore(projectRoot, restore, { only });
-    const folder = path47.join(projectRoot, SNAPSHOTS_DIR);
-    for (const entry of fs33.readdirSync(folder)) {
-      fs33.mkdirSync(path47.join(target, SNAPSHOTS_DIR, entry), { recursive: true });
+    const folder = path48.join(projectRoot, SNAPSHOTS_DIR);
+    for (const entry of fs34.readdirSync(folder)) {
+      fs34.mkdirSync(path48.join(target, SNAPSHOTS_DIR, entry), { recursive: true });
     }
     if (only === undefined) {
-      const copy = path47.join(target, SNAPSHOTS_DIR, plan.id);
-      assertExistingAncestorInsideRoot(path47.dirname(copy), target);
-      fs33.cpSync(path47.join(folder, plan.id), copy, { recursive: true });
+      const copy = path48.join(target, SNAPSHOTS_DIR, plan.id);
+      assertExistingAncestorInsideRoot(path48.dirname(copy), target);
+      fs34.cpSync(path48.join(folder, plan.id), copy, { recursive: true });
     }
     return plan;
   };
@@ -43411,7 +43708,7 @@ function previewImport(options) {
   const { cwd } = options;
   const source = String(options.source ?? "").trim();
   const target = newProjectRoot({ title: options.title, cwd, dir: options.dir });
-  const run = (dir) => importManuscript({ ...options, source: source === "" || source === STDIN_ARG ? source : path47.resolve(cwd, source), dir, preview: { root: target } });
+  const run = (dir) => importManuscript({ ...options, source: source === "" || source === STDIN_ARG ? source : path48.resolve(cwd, source), dir, preview: { root: target } });
   return target === null ? planChanges(cwd, () => run(options.dir)) : previewNewProject(target, run);
 }
 function reportImportNotes(io, result) {
@@ -43515,7 +43812,7 @@ function writeFilesJson(io, command, base, { ok = true, data, diagnostics, dryRu
   return writeJsonResult(io, { command, ok, data: { ...data, dryRun, changes }, diagnostics, writes: dryRun ? [] : writtenFiles(base, changes) });
 }
 function writtenFiles(projectRoot, changes) {
-  return changes.filter((change) => change.action === "create" || change.action === "update").map((change) => path47.resolve(projectRoot, change.path));
+  return changes.filter((change) => change.action === "create" || change.action === "update").map((change) => path48.resolve(projectRoot, change.path));
 }
 function formatPreview(command, changes) {
   const lines = changes.map((change) => `${change.action.padEnd(7)} ${change.path}
@@ -43526,7 +43823,7 @@ function formatPreview(command, changes) {
 }
 function writeResultData(projectRoot, result) {
   const { warnings, changed, root, ...data } = result;
-  return typeof data.file === "string" ? { ...data, file: path47.relative(projectRoot, data.file).split(path47.sep).join("/") } : data;
+  return typeof data.file === "string" ? { ...data, file: path48.relative(projectRoot, data.file).split(path48.sep).join("/") } : data;
 }
 function entityOptions(parsed) {
   const { json, "dry-run": dryRun, ...options } = parsed.options;
@@ -43663,10 +43960,10 @@ function reportProjectJson(io, command, report, { ok = true, writes = [], diagno
 function checkSummaries(checks) {
   return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, { ok: check.ok, ...checkCounts(check) }]));
 }
-function reportResult(io, result, successMessage, failureMessage, { gapsOnly = false } = {}) {
+function reportResult(io, result, successMessage, failureMessage, { gapsOnly = false, note = "" } = {}) {
   const dismissed = result.dismissed ?? [];
   io.stderr.write(`${result.ok ? successMessage : failureMessage}: ${result.errors.length} errors, ${result.warnings.length} warnings, ${dismissed.length} dismissed
-`);
+${note}`);
   if (result.coverage) {
     const { chapters, characters, deaths, knowledge } = result.coverage;
     const missing = chapters.filter((chapter) => chapter.cast.length === 0);
@@ -43721,11 +44018,13 @@ var init_commands = __esm(() => {
   init_findings();
   init_collect();
   init_import();
+  init_markdown();
   init_language_server();
   init_files();
   init_json();
   init_preview();
   init_impact();
+  init_since();
   init_workflows();
   init_options();
   init_stdin();
@@ -43833,7 +44132,7 @@ var init_commands = __esm(() => {
           return 0;
         }
         for (const linkedBook of result.linkedBooks) {
-          io.stdout.write(`Updated series links in ${path47.join(linkedBook, "story.md")}
+          io.stdout.write(`Updated series links in ${path48.join(linkedBook, "story.md")}
 `);
         }
         return 0;
@@ -43964,24 +44263,30 @@ var init_commands = __esm(() => {
     {
       ...COMMAND_HELP["check"],
       project: "positional",
-      options: ["strict", "format", "json"],
+      options: ["strict", "since", "format", "json"],
       run({ parsed, io, cwd, root, overrides }) {
         const format = checkFormat(parsed.options.format);
         const projectRoot = root();
-        const result = projectCheck(projectRoot, { overrides, strict: isTruthy(parsed.options.strict) });
+        const settings = { overrides, strict: isTruthy(parsed.options.strict) };
+        const result = parsed.options.since === undefined ? projectCheck(projectRoot, settings) : projectCheckSince(projectRoot, parsed.options.since, settings);
+        const { since } = result;
         if (wantsJson(parsed)) {
           return writeJsonResult(io, {
             command: "check",
             ok: result.ok,
-            data: { ...checkCounts(result), strict: result.strict, checks: checkSummaries(result.checks) },
+            data: { ...checkCounts(result), strict: result.strict, checks: checkSummaries(result.checks), ...since ? { since } : {} },
             diagnostics: Object.entries(result.findings).flatMap(([name, check]) => diagnosticsFrom(check, name))
           });
         }
         const env = io.env ?? process.env;
         if (format === "github") {
-          reportGithub(io, projectRoot, result, { env, cwd });
+          reportGithub(io, projectRoot, result, { env, cwd, ...since ? { heading: `New story findings since ${codeSpan(outputText(since.ref))}` } : {} });
         } else if (format === "gitlab") {
           reportGitlab(io, projectRoot, result, { env, cwd });
+        }
+        if (since) {
+          const { coverage, ...found } = result;
+          return reportResult(io, found, "Checks passed", "Checks failed", { note: sinceNote(since) });
         }
         return reportResult(io, result, "Checks passed", "Checks failed", { gapsOnly: true });
       }
@@ -44457,9 +44762,9 @@ var init_commands = __esm(() => {
         const force = isTruthy(parsed.options.force);
         const id = parsed.options.id;
         const projectRoot = root();
-        const existing = path47.join(projectRoot, SNAPSHOTS_DIR, snapshotId(name, id));
+        const existing = path48.join(projectRoot, SNAPSHOTS_DIR, snapshotId(name, id));
         const seed = (target) => {
-          const folder = path47.dirname(existing);
+          const folder = path48.dirname(existing);
           if (target === projectRoot || lstatIfExists(folder) === null) {
             return;
           }
@@ -44470,9 +44775,9 @@ var init_commands = __esm(() => {
           assertSafeProjectDirectory(existing, projectRoot);
           if (force)
             assertSnapshotSpelling(existing);
-          const copy = path47.join(target, path47.relative(projectRoot, existing));
-          assertExistingAncestorInsideRoot(path47.dirname(copy), target);
-          fs33.cpSync(existing, copy, { recursive: true });
+          const copy = path48.join(target, path48.relative(projectRoot, existing));
+          assertExistingAncestorInsideRoot(path48.dirname(copy), target);
+          fs34.cpSync(existing, copy, { recursive: true });
         };
         return runWrite(context, "snapshot", (target) => {
           seed(target);
@@ -44811,7 +45116,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
 });
 
 // src/cli.js
-import path48 from "node:path";
+import path49 from "node:path";
 function formatCommandHelp(command) {
   const options = [...command.options ?? [], ...command.project === "none" ? [] : ["path"]];
   return [
@@ -44918,7 +45223,7 @@ function writesProject(command, options) {
   return typeof command.writes === "function" ? command.writes(options) : command.writes === true;
 }
 function configRoot(cwd, parsed, root) {
-  return parsed.positionals[1] === "-" ? path48.resolve(cwd, lastOptionValue(parsed.options.path) ?? ".") : root();
+  return parsed.positionals[1] === "-" ? path49.resolve(cwd, lastOptionValue(parsed.options.path) ?? ".") : root();
 }
 function projectConfig(command, root) {
   const config = readCliConfig(root);
@@ -44969,8 +45274,8 @@ function describeError(error, cwd) {
   if (!reason || typeof error.path !== "string") {
     return `${error.message}${hint}`;
   }
-  const relativePath = path48.relative(cwd, error.path);
-  const shown = relativePath !== "" && !relativePath.startsWith("..") && !path48.isAbsolute(relativePath) ? portablePath(relativePath) : error.path;
+  const relativePath = path49.relative(cwd, error.path);
+  const shown = relativePath !== "" && !relativePath.startsWith("..") && !path49.isAbsolute(relativePath) ? portablePath(relativePath) : error.path;
   return `Cannot ${FILE_ERROR_ACTIONS[error.syscall] ?? "use"} ${shown}: ${reason}${hint}`;
 }
 function commandUsageError(command, parsed) {
@@ -45021,18 +45326,18 @@ function lastOptionValue(value) {
 function resolveRoot(cwd, parsed, name) {
   const flagPath = lastOptionValue(parsed.options.path);
   if (COMMANDS_BY_NAME.get(name)?.project !== "positional") {
-    return path48.resolve(cwd, flagPath ?? ".");
+    return path49.resolve(cwd, flagPath ?? ".");
   }
   const positionalPath = parsed.positionals[1];
   if (positionalPath !== undefined && flagPath !== undefined) {
-    const resolvedPositional = path48.resolve(cwd, positionalPath);
-    const resolvedFlag = path48.resolve(cwd, flagPath);
+    const resolvedPositional = path49.resolve(cwd, positionalPath);
+    const resolvedFlag = path49.resolve(cwd, flagPath);
     if (resolvedPositional !== resolvedFlag) {
       throw usageError(`Conflicting project paths: ${positionalPath} and --path ${flagPath}. Use either a positional path or --path, not both.`);
     }
     return resolvedFlag;
   }
-  return path48.resolve(cwd, flagPath ?? positionalPath ?? ".");
+  return path49.resolve(cwd, flagPath ?? positionalPath ?? ".");
 }
 var COMMANDS_BY_NAME, KIND_COLUMN = 14, HELP_WIDTH = 80, CONFIG_REPAIR_COMMANDS, FILE_ERROR_ACTIONS;
 var init_cli = __esm(() => {

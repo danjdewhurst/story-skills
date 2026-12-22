@@ -941,7 +941,7 @@ The linking rules are in [Core concepts](concepts.md#links-and-backlinks) and th
 ### check
 
 ```text
-story check [path] [--strict] [--format text|github|gitlab] [--json]
+story check [path] [--strict] [--since <git-ref>] [--format text|github|gitlab] [--json]
 ```
 
 Runs [`validate`](#validate), [`links`](#links), and [`continuity`](#continuity) over one scan of the project and exits once, with the same [exit codes](#output-streams-and-exit-codes): `1` when any of them reports an error. Each check alone misses problems the others catch: `validate` passes a chapter with `pov: nobody-here`, which only `links` reports.
@@ -951,6 +951,7 @@ Each finding is reported once. A file that fails to parse, which every check rep
 | Option | Effect |
 |---|---|
 | `--strict` | Fail on warnings too: every warning is reported as an error and the run exits 1. Dismissed findings stay dismissed. |
+| `--since <git-ref>` | Report, and fail on, only the findings the project did not have at this branch, tag, or commit. `cli-defaults` cannot set it. See [Only what is new](#only-what-is-new). |
 | `--format github` | Also print each error and warning to stdout as a GitHub Actions workflow command (`::error file=…,line=…::…`), so GitHub shows it on its file and line, and, when `GITHUB_STEP_SUMMARY` is set, add a table of the findings to the run's summary page. The text report and the exit code do not change. `--format text`, the default, prints only the text report. `cli-defaults` cannot set it. See [Annotations in GitHub Actions](automation.md#annotations-in-github-actions). |
 | `--format gitlab` | Print a [GitLab Code Quality report](automation.md#gitlab-code-quality) on stdout. The JSON array lists each error and warning with its file, line, rule and fingerprint. The text report and exit code stay the same. `--json` takes precedence. |
 
@@ -979,6 +980,31 @@ Checks passed: 0 errors, 0 warnings, 0 dismissed
 ```
 
 With `--json`, each diagnostic's `check` names the check that raised it, and `data` holds the counts of those diagnostics, `strict`, and `checks`: each check's own `ok` and counts, as `story validate`, `links`, or `continuity` would report them alone (so `--strict` and the duplicates left out above do not change them).
+
+#### Only what is new
+
+A long manuscript can have findings you mean to fix later. `--since` hides those, so you see what your latest work added:
+
+```shell
+story check --since main
+```
+
+```text
+Checks passed: 0 errors, 0 warnings, 0 dismissed
+New since git ref main: 7 earlier findings not shown, 0 cleared
+```
+
+It checks the files you have now, uncommitted changes included, and the project as it was at the ref, in a temporary folder. The repository and your files are only read. `cleared` counts the findings the project had then and no longer has.
+
+- Each version is checked with its own `severity` and exemptions. A finding dismissed then and reported now is new. A warning that `severity` has since made an error is not.
+- A finding stays the same one when its line moves, when a count in it grows (`3 chapters ago`), or when its chapter is renumbered. Chapters are matched by their prose, as [`compare`](#compare) matches them, and planned chapters by their title.
+- After you rename a character, a place, or another entity, the findings that name it are reported as new.
+- A linked book in the same repository is read at the ref too. One in another repository is read as it is now.
+- A file git does not track was not there at the ref, so its findings are new.
+
+The ref must be in your clone, since `story` never fetches, and it must hold the project's `story.md`. An unknown ref exits 2, and a ref without the project exits 3. To check a branch against the point where it left `main`, give the commit `git merge-base main HEAD` prints.
+
+With `--json`, `data.since` holds the `ref` and the `earlier` and `cleared` counts, each with `errors` and `warnings`. `data.checks` still counts the whole project. The text report leaves out the coverage line.
 
 ### list
 
@@ -4227,6 +4253,7 @@ Every option the CLI accepts, in the order `story --help` lists them. "Repeatabl
 | `--actionable` | | `report` | Boolean |
 | `--fix` | | `doctor` | Boolean; applies the safe repairs (`migrate`, `reindex`, `wordcount --write`), then reports what remains |
 | `--strict` | | `check`, `impact` | Boolean; fails on warnings as well as errors (for `impact`, on the warnings the change adds or gives) |
+| `--since` | `<git-ref>` | `check` | Branch, tag, or commit; reports only the findings the project did not have then |
 | `--stdio` | | `lsp` | Boolean; accepted for editors that pass it, as the server always uses stdin and stdout |
 | `--json` | | Every command except `lsp` | Boolean; prints one JSON result object instead of the text output (see [JSON output](#json-output)) |
 | `--dry-run` | | `init`, `import`, `collect`, `migrate`, `reindex`, `wordcount`, `progress`, `doctor`, `diagram`, `passes`, `translation`, `snapshot`, `add`, `rename`, `move`, `split`, `merge`, `remove`, `apply`, `export`, `build`, `synopsis` | Boolean; lists what the command would change and changes nothing. `wordcount`, `progress`, `doctor`, `diagram`, `passes`, `translation`, and `synopsis` take it only with the flag that makes them write, and `snapshot` not with `--list` (see [Previewing changes](#previewing-changes-with---dry-run)) |

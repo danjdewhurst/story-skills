@@ -37,6 +37,23 @@ export function previewChanges(root, run) {
   });
 }
 
+// Runs `read(copyRoot)` on another version of the project at `root` and
+// returns its result, with every path into the copy pointing back at the
+// project. `writeVersion(folder, target)` makes `target` hold the version of
+// the book at `folder` and returns true, or makes nothing and returns false.
+// It must write the project itself; a linked book it does not write is
+// copied as it is now.
+export function withProjectVersion(root, writeVersion, read) {
+  const projectRoot = path.resolve(root);
+  return inScratch(projectRoot, read, (copyRoot, mirror, atRoot, scratch) => {
+    fs.mkdirSync(path.dirname(copyRoot), { recursive: true });
+    writeVersion(projectRoot, copyRoot);
+    if (!atRoot) {
+      copyLinkedBooks(projectRoot, mirror, scratch, writeVersion);
+    }
+  }).result;
+}
+
 // previewChanges for a command that makes a project, story import: `root`
 // is the folder the project would be made in, which may not exist yet, or
 // may be a project or other folder that --force fills. Whatever is there is
@@ -129,8 +146,9 @@ function inScratch(target, run, prepare) {
 // symlink to that copy, so checks that compare real paths (is it the same
 // book, is it a sibling) answer as they do in the project. The copies are
 // scratch files, so no write reaches a linked book, and copying stops at
-// the series book limit, as `story series` does.
-function copyLinkedBooks(projectRoot, mirror, scratch) {
+// the series book limit, as `story series` does. `writeVersion`, when given,
+// may write a book's copy itself (see withProjectVersion).
+function copyLinkedBooks(projectRoot, mirror, scratch, writeVersion = () => false) {
   const parent = path.dirname(projectRoot);
   const realParent = realPath(parent);
   // A real path in the parent folder is named through the parent as the
@@ -180,7 +198,9 @@ function copyLinkedBooks(projectRoot, mirror, scratch) {
           continue;
         }
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        copyProject(real, target, { realSource: real, copyRoot: target });
+        if (!writeVersion(real, target)) {
+          copyProject(real, target, { realSource: real, copyRoot: target });
+        }
         copies.set(real, home(real));
       }
       alias(link, copies.get(real));
@@ -442,7 +462,7 @@ const LINE_FEED = Buffer.from("\n");
 
 // A file named as an image the prose or the cover may place (see
 // proseImage), whose first bytes a check reads.
-const IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
+export const IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
 
 // The lowercase real path of the cover the story.md at `root` names, as
 // coverImage resolves it, or null when there is none to read.

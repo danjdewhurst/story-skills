@@ -65,7 +65,8 @@ export const COMMAND_HELP = {
     summary: [
       "Run validate, links, and continuity over one scan",
       "and report each finding once. --strict fails on",
-      "warnings too. --format github adds GitHub Actions",
+      "warnings too. --since <git-ref> reports only new",
+      "findings. --format github adds GitHub Actions",
       "annotations and a step summary. --format gitlab",
       "prints a GitLab Code Quality report"
     ]

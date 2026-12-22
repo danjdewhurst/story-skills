@@ -218,7 +218,25 @@
         "warnings": { "$ref": "#/$defs/count" },
         "dismissed": { "$ref": "#/$defs/count" },
         "strict": { "type": "boolean" },
-        "checks": { "$ref": "#/$defs/checks" }
+        "checks": { "$ref": "#/$defs/checks" },
+        "since": {
+          "type": "object",
+          "description": "With --since only: the diagnostics are the findings the project did not have at that git ref. earlier counts the findings it already had, which are left out, and cleared the ones it no longer has.",
+          "required": ["ref", "earlier", "cleared"],
+          "properties": {
+            "ref": { "type": "string" },
+            "earlier": { "$ref": "#/$defs/since-counts" },
+            "cleared": { "$ref": "#/$defs/since-counts" }
+          }
+        }
+      }
+    },
+    "since-counts": {
+      "type": "object",
+      "required": ["errors", "warnings"],
+      "properties": {
+        "errors": { "$ref": "#/$defs/count" },
+        "warnings": { "$ref": "#/$defs/count" }
       }
     },
     "data-series": {
