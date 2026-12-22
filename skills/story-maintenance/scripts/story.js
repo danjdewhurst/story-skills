@@ -34856,18 +34856,19 @@ var init_diagram = __esm(() => {
 
 // src/git.js
 import { execFileSync } from "node:child_process";
+import fs25 from "node:fs";
 function gitEnvironment(folder) {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_PREFIX, ...rest } = process.env;
-  const safe = { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
-  const found = { ...rest, ...safe };
-  if (GIT_DIR !== undefined) {
-    try {
-      execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--git-dir"], { env: found, stdio: "ignore" });
-    } catch {
-      return { ...process.env, ...safe };
-    }
+  const safe = { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+  const { GIT_DIR, GIT_PREFIX, ...found } = safe;
+  if (GIT_DIR === undefined || safe.GIT_WORK_TREE !== undefined) {
+    return safe;
   }
-  return found;
+  try {
+    const directory = execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: found, stdio: ["ignore", "pipe", "ignore"] }).replace(/\r?\n$/, "");
+    return fs25.realpathSync(directory) === fs25.realpathSync(GIT_DIR) ? found : safe;
+  } catch {
+    return safe;
+  }
 }
 function catBlobs(root, hashes, ref, flag) {
   const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch"], { input: `${hashes.join(`
@@ -36135,7 +36136,7 @@ var init_ink = __esm(() => {
 });
 
 // src/build.js
-import fs25 from "node:fs";
+import fs26 from "node:fs";
 import path39 from "node:path";
 function exportManuscript(root, options = {}) {
   return exportManuscriptOf(scanProject(root), options);
@@ -36425,7 +36426,7 @@ function outputDirectory(project, out, kind) {
   if (stats !== null && !stats.isDirectory()) {
     throw usageError(`--out ${rawOut} is not a folder: give a folder for --format ${kind.format}`);
   }
-  if (stats !== null && fs25.readdirSync(directory).length > 0 && !kind.isOwn(directory)) {
+  if (stats !== null && fs26.readdirSync(directory).length > 0 && !kind.isOwn(directory)) {
     throw refusedError(`Refusing to write ${kind.noun} into ${projectPath(project.root, directory)}: it holds other files. Use a new or empty folder, such as ${kind.folder}`);
   }
   return { directory, writeOptions: enforceRoot ? { root: project.root, flags: "out" } : { flags: "out" } };
@@ -36441,7 +36442,7 @@ function isCodexPage(file) {
   }
 }
 function removeStaleCodexPages(directory, written) {
-  const stalePages = (folder) => fs25.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".html")).map((entry) => path39.join(folder, entry.name)).filter((file) => !written.has(file) && isCodexPage(file));
+  const stalePages = (folder) => fs26.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".html")).map((entry) => path39.join(folder, entry.name)).filter((file) => !written.has(file) && isCodexPage(file));
   for (const folder of [directory, ...CODEX_KINDS.map((kind) => path39.join(directory, kind.dir))]) {
     if (lstatIfExists(folder)?.isDirectory() !== true) {
       continue;
@@ -36449,7 +36450,7 @@ function removeStaleCodexPages(directory, written) {
     const stale = stalePages(folder);
     stale.forEach((file) => removeFile(file));
     const keptByWrite = isPlanning() && [...written].some((file) => path39.dirname(file) === folder);
-    if (folder !== directory && !keptByWrite && fs25.readdirSync(folder).length === (isPlanning() ? stale.length : 0)) {
+    if (folder !== directory && !keptByWrite && fs26.readdirSync(folder).length === (isPlanning() ? stale.length : 0)) {
       removeDirectory(folder);
     }
   }
@@ -36533,7 +36534,7 @@ function writePostManifest(output, files) {
 `, output.writeOptions);
 }
 function isPostFolder(directory) {
-  return postManifest(directory) !== null || fs25.readdirSync(directory).every((name) => name.startsWith("."));
+  return postManifest(directory) !== null || fs26.readdirSync(directory).every((name) => name.startsWith("."));
 }
 function projectBuildStyle(project) {
   const errors = [];
@@ -37030,7 +37031,7 @@ function assertNotProjectSource(project, outFile) {
   if (isInsideGitDirectory(outFile, project.root)) {
     throw refusedError(`Refusing to write generated output to ${projectPath(project.root, outFile)}: it is inside a .git folder. Choose a path outside .git`);
   }
-  const realRoot = fs25.realpathSync.native(project.root);
+  const realRoot = fs26.realpathSync.native(project.root);
   const realTarget = realPathThroughAncestors(outFile);
   assertNotReferencedPath(project, outFile, realTarget, referenced);
   assertNotSourcePath(project, outFile, realRoot, realTarget);
@@ -37052,8 +37053,8 @@ function assertNotSourcePath(project, outFile, root, target) {
   }
 }
 function realPathThroughAncestors(target) {
-  const { ancestor, missing } = nearestExistingAncestor(target, fs25.existsSync);
-  return path39.join(fs25.realpathSync.native(ancestor), ...missing);
+  const { ancestor, missing } = nearestExistingAncestor(target, fs26.existsSync);
+  return path39.join(fs26.realpathSync.native(ancestor), ...missing);
 }
 function referencedFiles(project) {
   const files = [];
@@ -37275,7 +37276,7 @@ var init_build = __esm(() => {
 });
 
 // src/story.js
-import fs26 from "node:fs";
+import fs27 from "node:fs";
 import os4 from "node:os";
 import path40 from "node:path";
 function checkProjectContinuity(root, { proseReview = false } = {}) {
@@ -37384,7 +37385,7 @@ function draftingContext(root, targetId, options = {}) {
 function seriesReport(root, scan = scanProject) {
   const projectRoot = path40.resolve(root);
   requireStoryFile(projectRoot);
-  return buildSeries(fs26.realpathSync(projectRoot), scan);
+  return buildSeries(fs27.realpathSync(projectRoot), scan);
 }
 function translationReport(root, options = {}) {
   const projectRoot = path40.resolve(root);
@@ -37456,7 +37457,7 @@ function mapProjectLabels(project, anchors, options) {
   return { ok: true, errors: [], warnings: [], label, anchors: mapLabels(previous, current, labels) };
 }
 function labelsIn(root, label) {
-  if (!fs26.existsSync(path40.join(root, "story.md"))) {
+  if (!fs27.existsSync(path40.join(root, "story.md"))) {
     throw projectError(`No story project (story.md) in ${label}`);
   }
   const project = scanProject(root);
@@ -37476,7 +37477,7 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
   const { git, commit } = gitAtRef(root, ref, flag);
   const blobs = markdownAtRef(git, commit, ".");
   const contents = catBlobs(root, blobs.map((entry) => entry.hash), ref, flag);
-  const dir = fs26.mkdtempSync(path40.join(os4.tmpdir(), "story-compare-"));
+  const dir = fs27.mkdtempSync(path40.join(os4.tmpdir(), "story-compare-"));
   try {
     blobs.forEach((entry, index) => {
       const target = path40.join(dir, ...entry.name.split("/"));
@@ -37484,11 +37485,11 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
         return;
       }
       makeDirectories(path40.dirname(target));
-      fs26.writeFileSync(target, contents[index]);
+      fs27.writeFileSync(target, contents[index]);
     });
     return read(dir);
   } finally {
-    fs26.rmSync(dir, { recursive: true, force: true });
+    fs27.rmSync(dir, { recursive: true, force: true });
   }
 }
 function comparableChapter(id, markdown) {
@@ -37570,7 +37571,7 @@ function againstReferences(project, against, target, cwd) {
     label = `git ref ${against}`;
     try {
       references = withProjectAtGitRef(project.root, against, (oldRoot) => {
-        if (!fs26.existsSync(path40.join(oldRoot, "story.md"))) {
+        if (!fs27.existsSync(path40.join(oldRoot, "story.md"))) {
           throw projectError(`No story project (story.md) at git ref ${against}`);
         }
         const old = scanProject(oldRoot);
@@ -37615,7 +37616,7 @@ function labelledChapters(project, fileName) {
   }));
 }
 function referenceDocuments(target, display, self) {
-  if (!fs26.statSync(target).isDirectory()) {
+  if (!fs27.statSync(target).isDirectory()) {
     return [textDocument(target, display(target))];
   }
   const documents = [];
@@ -37631,13 +37632,13 @@ function referenceDocuments(target, display, self) {
   return documents;
 }
 function referenceEntries(dir, self, depth = 0, collected = []) {
-  if (fs26.existsSync(path40.join(dir, "story.md"))) {
+  if (fs27.existsSync(path40.join(dir, "story.md"))) {
     if (canonicalPath(dir) !== self) {
       collected.push({ project: true, path: dir });
     }
     return collected;
   }
-  const entries = fs26.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const entries = fs27.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   for (const entry of entries) {
     if (entry.name.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(entry.name) || entry.name === "_index.md") {
       continue;
@@ -38088,7 +38089,7 @@ var init_story = __esm(() => {
 
 // src/import.js
 import { Buffer as Buffer12 } from "node:buffer";
-import fs27 from "node:fs";
+import fs28 from "node:fs";
 import path41 from "node:path";
 function importRules(pack) {
   if (!RULES3.has(pack)) {
@@ -38147,7 +38148,7 @@ function archiveReader(name) {
   return ARCHIVE_READERS.get(/\.([a-z]+)$/i.exec(name)?.[1].toLowerCase()) ?? null;
 }
 function rejectSymlinkedSource(filePath) {
-  if (fs27.lstatSync(filePath).isSymbolicLink()) {
+  if (fs28.lstatSync(filePath).isSymbolicLink()) {
     throw usageError("Refusing to import symlinked source: " + filePath);
   }
 }
@@ -38155,7 +38156,7 @@ function importFileLimit(filePath) {
   return archiveReader(filePath) === null ? MAX_IMPORT_FILE_BYTES : MAX_IMPORT_ARCHIVE_BYTES;
 }
 function assertImportFileSize(filePath) {
-  const size = fs27.statSync(filePath).size;
+  const size = fs28.statSync(filePath).size;
   const limit = importFileLimit(filePath);
   if (size > limit) {
     throw usageError("Refusing to import oversized file " + filePath + ": " + size + " bytes exceeds the " + limit + " byte limit");
@@ -38169,10 +38170,10 @@ function importManuscript(options) {
   const cwd = options.cwd ?? process.cwd();
   const fromStdin = rawSource === STDIN_ARG;
   const source = fromStdin ? null : path41.resolve(cwd, rawSource);
-  if (!fromStdin && !fs27.existsSync(source)) {
+  if (!fromStdin && !fs28.existsSync(source)) {
     throw usageError(`Import source not found: ${source}`);
   }
-  if (!fromStdin && fs27.statSync(source).isDirectory() && fs27.existsSync(path41.join(source, "story.md"))) {
+  if (!fromStdin && fs28.statSync(source).isDirectory() && fs28.existsSync(path41.join(source, "story.md"))) {
     throw usageError(`${rawSource} is already a story project (it has story.md); import reads manuscript files, so point it at the draft instead`);
   }
   if (options.language !== undefined && !isLanguageTag(options.language)) {
@@ -38296,7 +38297,7 @@ function replacedChapters(root) {
     const problem = stats.isSymbolicLink() ? "is a symlink" : "is not a folder";
     throw refusedError(`Cannot import: chapters ${problem}, so --force cannot save its chapters in a snapshot before replacing them. Replace it with a folder of chapter files, then import again. Nothing was changed`);
   }
-  const entries = fs27.readdirSync(folder, { withFileTypes: true }).filter((entry) => /^chapter-\d+\.md$/i.test(entry.name));
+  const entries = fs28.readdirSync(folder, { withFileTypes: true }).filter((entry) => /^chapter-\d+\.md$/i.test(entry.name));
   for (const entry of entries) {
     const problem = entry.isSymbolicLink() ? "is a symlink" : entry.isDirectory() ? "is a folder" : !entry.isFile() ? "is not a regular file" : !entry.name.endsWith(".md") ? "does not end in lower-case .md" : null;
     if (problem !== null) {
@@ -38447,17 +38448,17 @@ function readImportSource(source, rules) {
 }
 function readSourceDocuments(source, rules) {
   rejectSymlinkedSource(source);
-  if (fs27.statSync(source).isFile()) {
+  if (fs28.statSync(source).isFile()) {
     assertImportFileSize(source);
     return [readSourceDocument(path41.basename(source), source, rules)];
   }
   const names = [];
-  for (const entry of fs27.readdirSync(source, { withFileTypes: true })) {
+  for (const entry of fs28.readdirSync(source, { withFileTypes: true })) {
     const fullPath = path41.join(source, entry.name);
-    if (fs27.lstatSync(fullPath).isSymbolicLink()) {
+    if (fs28.lstatSync(fullPath).isSymbolicLink()) {
       let targetIsDocument = false;
       try {
-        targetIsDocument = fs27.statSync(fullPath).isFile();
+        targetIsDocument = fs28.statSync(fullPath).isFile();
       } catch {
         targetIsDocument = false;
       }
@@ -38978,7 +38979,7 @@ var init_import = __esm(() => {
 });
 
 // src/collect.js
-import fs28 from "node:fs";
+import fs29 from "node:fs";
 import path42 from "node:path";
 function collectionStories(root, data) {
   const errors = [];
@@ -39028,7 +39029,7 @@ function collectionStories(root, data) {
     const storyFile = path42.join(target, "story.md");
     let story = null;
     try {
-      if (fs28.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true && fs28.lstatSync(storyFile, { throwIfNoEntry: false })?.isFile() === true) {
+      if (fs29.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true && fs29.lstatSync(storyFile, { throwIfNoEntry: false })?.isFile() === true) {
         story = parseFrontmatter(readTextFile(storyFile), storyFile).data;
       }
     } catch (error) {
@@ -39382,7 +39383,7 @@ var init_lsp_transport = __esm(() => {
 });
 
 // src/language-server.js
-import fs29 from "node:fs";
+import fs30 from "node:fs";
 import path43 from "node:path";
 import { fileURLToPath, pathToFileURL as pathToFileURL2 } from "node:url";
 function serveLanguageServer({ input, output, exit }) {
@@ -39462,7 +39463,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     published.set(root, new Set(found.keys()));
   }
   function unsavedFiles(root) {
-    return [...documents.keys()].filter((file) => file.endsWith(".md") && !fs29.existsSync(file) && projectRootOf(file) === root);
+    return [...documents.keys()].filter((file) => file.endsWith(".md") && !fs30.existsSync(file) && projectRootOf(file) === root);
   }
   function writeUnsaved(root, copyRoot) {
     for (const file of unsavedFiles(root)) {
@@ -39760,7 +39761,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       checkDocumentProject(file, checkNow);
     },
     "workspace/didChangeWatchedFiles"({ changes }) {
-      for (const root of [...published.keys()].filter((root) => !fs29.existsSync(path43.join(root, "story.md")))) {
+      for (const root of [...published.keys()].filter((root) => !fs30.existsSync(path43.join(root, "story.md")))) {
         clearProject(root);
       }
       const roots = new Set(changes.map((change) => uriPath(change.uri)).filter((file) => file !== null).map(projectRootOf));
@@ -39842,7 +39843,7 @@ function uriPath(uri) {
 }
 function projectRootOf(file) {
   for (let folder = path43.dirname(file);; folder = path43.dirname(folder)) {
-    if (fs29.existsSync(path43.join(folder, "story.md"))) {
+    if (fs30.existsSync(path43.join(folder, "story.md"))) {
       return folder;
     }
     if (path43.dirname(folder) === folder) {
@@ -39862,7 +39863,7 @@ function projectsIn(folder) {
 function findProjects(folder, depth, found) {
   let entries;
   try {
-    entries = fs29.readdirSync(folder, { withFileTypes: true });
+    entries = fs30.readdirSync(folder, { withFileTypes: true });
   } catch {
     return;
   }
@@ -39872,7 +39873,7 @@ function findProjects(folder, depth, found) {
     }
     if (entry.isDirectory() && !entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name)) {
       const child = path43.join(folder, entry.name);
-      if (fs29.existsSync(path43.join(child, "story.md"))) {
+      if (fs30.existsSync(path43.join(child, "story.md"))) {
         found.push(child);
       } else if (depth < PROJECT_SEARCH_DEPTH) {
         findProjects(child, depth + 1, found);
@@ -40192,7 +40193,7 @@ var init_impact = __esm(() => {
 
 // src/since.js
 import { Buffer as Buffer14 } from "node:buffer";
-import fs30 from "node:fs";
+import fs31 from "node:fs";
 import path44 from "node:path";
 function projectCheckSince(root, ref, { overrides, strict = false }) {
   const wanted = String(ref).trim();
@@ -40249,18 +40250,18 @@ function versionAt(projectRoot, ref) {
   }
   const folders = prefix.split("/").filter((part) => part !== "");
   const topOf = (folder) => path44.resolve(folder, ...folders.map(() => ".."));
-  const realRoot = fs30.realpathSync(projectRoot);
+  const realRoot = fs31.realpathSync(projectRoot);
   const realTop = topOf(realRoot);
-  const typed = fs30.realpathSync(topOf(projectRoot)) === realTop && path44.join(topOf(projectRoot), ...folders) === projectRoot;
+  const typed = fs31.realpathSync(topOf(projectRoot)) === realTop && path44.join(topOf(projectRoot), ...folders) === projectRoot;
   const base = typed ? projectRoot : realRoot;
   const top = typed ? topOf(projectRoot) : realTop;
   const repository = repositoryOf(projectRoot);
   const inProject = (parts) => folders.every((folder, index) => parts[index] === folder);
-  const skipped = (parts) => inProject(parts) && parts.slice(folders.length, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
+  const skipped = (parts) => parts.slice(folders.length, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
   const portable = (name) => path44.sep === "/" || !/[\\:]/.test(name);
-  const listed = (entries) => entries.map((entry) => ({ ...entry, parts: entry.name.split("/") })).filter(({ name, parts }) => portable(name) && (!skipped(parts) || IMAGE_EXTENSIONS.test(name))).map((entry) => ({ ...entry, file: path44.join(top, ...entry.parts) }));
+  const listed = (entries) => entries.filter(({ name }) => portable(name)).map((entry) => ({ ...entry, parts: entry.name.split("/") })).map((entry) => ({ ...entry, file: path44.join(top, ...entry.parts) }));
   const tree = filesAtRef(git, commit, ref, FLAG);
-  const files = listed(tree.files).filter((entry) => entry.name.endsWith(".md") || inProject(entry.parts));
+  const files = listed(tree.files).filter(({ name, parts }) => inProject(parts) ? !skipped(parts) || IMAGE_EXTENSIONS.test(name) : name.endsWith(".md"));
   const symlinks = listed(tree.symlinks);
   const read = (entries) => catBlobs(projectRoot, entries.map((entry) => entry.hash), ref, FLAG);
   const sizesOf = (entries) => entries.length === 0 ? [] : blobSizes(projectRoot, entries.map((entry) => entry.hash), ref, FLAG);
@@ -40277,11 +40278,35 @@ function versionAt(projectRoot, ref) {
   const symlinkSizes = sizesOf(symlinks);
   const small = symlinks.filter((entry, index) => symlinkSizes[index] <= MAX_SYMLINK_BYTES);
   const texts = small.length === 0 ? [] : read(small);
-  const links = small.map(({ file }, index) => ({ link: file, target: path44.resolve(path44.dirname(file), texts[index].toString("utf8")) }));
   const home = (file) => {
     const name = nameOf(file);
     return name === null ? null : path44.join(top, name);
   };
+  const symlinkTexts = new Map(small.map(({ file }, index) => [file, texts[index].toString("utf8")]));
+  const follow = (from, text) => {
+    const split = (value) => value.split(path44.sep === "/" ? "/" : /[\\/]/);
+    const start = (folder, value) => path44.isAbsolute(value) ? path44.parse(value).root : folder;
+    const partsOf = (value) => split(path44.isAbsolute(value) ? value.slice(path44.parse(value).root.length) : value);
+    let at = start(from, text);
+    const waiting = partsOf(text);
+    let hops = 0;
+    while (waiting.length > 0) {
+      const next = path44.join(at, waiting.shift());
+      const link = symlinkTexts.get(home(next) ?? next);
+      if (link !== undefined && next !== at) {
+        hops += 1;
+        if (hops > MAX_SYMLINK_HOPS) {
+          return path44.resolve(from, text);
+        }
+        at = start(path44.dirname(next), link);
+        waiting.unshift(...partsOf(link));
+      } else {
+        at = next;
+      }
+    }
+    return at;
+  };
+  const links = [...symlinkTexts].map(([link, text]) => ({ link, target: follow(path44.dirname(link), text) }));
   return {
     base,
     version: {
@@ -40289,11 +40314,11 @@ function versionAt(projectRoot, ref) {
       writeSymlinks(copyOf, isInside) {
         const placed = links.map(({ link, target }) => ({ copy: copyOf(link), target: copyOf(target) })).filter(({ copy }) => isInside(path44.dirname(copy)));
         for (const { copy } of placed) {
-          whereAllowed(() => fs30.mkdirSync(path44.dirname(copy), { recursive: true }));
+          whereAllowed(() => fs31.mkdirSync(path44.dirname(copy), { recursive: true }));
         }
         for (const { copy, target } of placed) {
           if (isInside(path44.dirname(copy))) {
-            whereAllowed(() => fs30.symlinkSync(target, copy, isFolder(target) ? "dir" : "file"));
+            whereAllowed(() => fs31.symlinkSync(target, copy, isFolder(target) ? "dir" : "file"));
           }
         }
       },
@@ -40302,24 +40327,14 @@ function versionAt(projectRoot, ref) {
         const entry = tree.files.find((candidate) => candidate.name === name || candidate.name.startsWith(`${name}/`));
         if (entry !== undefined && lookUp(copy) === null) {
           whereAllowed(() => {
-            fs30.mkdirSync(entry.name === name ? path44.dirname(copy) : copy, { recursive: true });
+            fs31.mkdirSync(entry.name === name ? path44.dirname(copy) : copy, { recursive: true });
             if (entry.name === name) {
-              fs30.writeFileSync(copy, "");
+              fs31.writeFileSync(copy, "");
             }
           });
         }
       },
-      follow(file) {
-        let at = home(file) ?? file;
-        for (let hops = 0;hops < MAX_SYMLINK_HOPS; hops += 1) {
-          const through = links.find(({ link }) => isPathInside(link, at));
-          if (through === undefined) {
-            return at === home(file) ? file : at;
-          }
-          at = path44.join(through.target, path44.relative(through.link, at));
-        }
-        return file;
-      },
+      follow: (file) => follow(path44.dirname(file), file),
       holds: (file) => nameOf(file) !== null && inRepository(file),
       home
     }
@@ -40337,7 +40352,7 @@ function writeFiles(files, { read, sizesOf }) {
     const contents = batch.length === 0 ? [] : read(batch.map(({ entry }) => entry));
     batch.forEach(({ entry, size }, index) => {
       if (entry.name.endsWith(".md")) {
-        whereAllowed(() => fs30.writeFileSync(entry.copy, contents[index]));
+        whereAllowed(() => fs31.writeFileSync(entry.copy, contents[index]));
       } else {
         writeSized(entry.copy, imageHead(entry, contents[index]), size);
       }
@@ -40347,7 +40362,7 @@ function writeFiles(files, { read, sizesOf }) {
   };
   files.forEach((entry, index) => {
     const size = sizes[index];
-    whereAllowed(() => fs30.mkdirSync(path44.dirname(entry.copy), { recursive: true }));
+    whereAllowed(() => fs31.mkdirSync(path44.dirname(entry.copy), { recursive: true }));
     if (size > (entry.name.endsWith(".md") ? MAX_READ_BYTES : IMAGE_EXTENSIONS.test(entry.name) ? MAX_COVER_BYTES : -1)) {
       writeSized(entry.copy, "", size);
       return;
@@ -40362,8 +40377,8 @@ function writeFiles(files, { read, sizesOf }) {
 }
 function writeSized(file, head, size) {
   whereAllowed(() => {
-    fs30.writeFileSync(file, head);
-    fs30.truncateSync(file, Math.min(size, MAX_COVER_BYTES + 1));
+    fs31.writeFileSync(file, head);
+    fs31.truncateSync(file, Math.min(size, MAX_COVER_BYTES + 1));
   });
 }
 function imageHead(entry, content) {
@@ -40457,8 +40472,9 @@ function identifier(root) {
     const list = dataOf(file)[field];
     return Array.isArray(list) && list[index] !== undefined ? nameOf(field, list[index], place) : place;
   });
-  const byContent = (field, entry) => `${field} ${JSON.stringify(entry)}`;
-  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(Object.values(Object(entry))[0] ?? entry)}`;
+  const sorted = (entry) => Object.entries(Object(entry)).sort(([left], [right]) => left < right ? -1 : 1);
+  const byContent = (field, entry) => `${field} ${JSON.stringify([entry === Object(entry) ? sorted(entry) : entry])}`;
+  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(sorted(entry)[0]?.[1] ?? entry)}`;
   const loosened = (finding) => {
     const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
     return text.replace(...COUNTS[finding.code] ?? ["", ""]).replace(TALLIES[finding.code] ?? "", "");
@@ -40583,7 +40599,7 @@ var init_since = __esm(() => {
 });
 
 // src/workflows.js
-import fs31 from "node:fs";
+import fs32 from "node:fs";
 import path45 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function workflowPinActions(projectRoot, cwd = projectRoot) {
@@ -40657,7 +40673,7 @@ function packageHint(holder, version) {
   if (holder.endsWith("/.bun/install/global")) {
     return `update it with bun add -g story-skills@${version}`;
   }
-  if (fs31.existsSync(path45.join(holder, "package.json"))) {
+  if (fs32.existsSync(path45.join(holder, "package.json"))) {
     return `update the story-skills dependency in ${holder}/package.json to ${version}`;
   }
   if (/\/(lib|npm|nodejs)$/i.test(holder)) {
@@ -40670,7 +40686,7 @@ function docsHint(version) {
 }
 function realPath4(file) {
   try {
-    return fs31.realpathSync(file);
+    return fs32.realpathSync(file);
   } catch {
     return file;
   }
@@ -40678,7 +40694,7 @@ function realPath4(file) {
 function gitHead(root) {
   try {
     let gitDir = path45.join(root, ".git");
-    if (fs31.statSync(gitDir).isFile()) {
+    if (fs32.statSync(gitDir).isFile()) {
       gitDir = path45.resolve(root, /^gitdir:\s*(.+?)\s*$/m.exec(readTextFile(gitDir))[1]);
     }
     return readTextFile(path45.join(gitDir, "HEAD")).startsWith("ref:") ? "branch" : "detached";
@@ -40755,13 +40771,13 @@ function workflowFiles(projectRoot) {
   const files = [];
   for (const dir of dirs) {
     const gitlab = path45.join(dir, GITLAB_CI);
-    if (fs31.existsSync(gitlab)) {
+    if (fs32.existsSync(gitlab)) {
       files.push(gitlab);
     }
     const workflows = path45.join(dir, ".github", "workflows");
     let names;
     try {
-      names = fs31.readdirSync(workflows);
+      names = fs32.readdirSync(workflows);
     } catch {
       continue;
     }
@@ -40773,7 +40789,7 @@ function workflowFiles(projectRoot) {
 }
 function findGitRoot(start) {
   let dir = path45.resolve(start);
-  while (!fs31.existsSync(path45.join(dir, ".git"))) {
+  while (!fs32.existsSync(path45.join(dir, ".git"))) {
     const parent = path45.dirname(dir);
     if (parent === dir) {
       return null;
@@ -40841,7 +40857,7 @@ var init_workflows = __esm(() => {
 
 // src/notes.js
 import { createHash } from "node:crypto";
-import fs32 from "node:fs";
+import fs33 from "node:fs";
 import path46 from "node:path";
 function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   if (typeof file !== "string" || file.trim() === "") {
@@ -40860,7 +40876,7 @@ function readReturnedFile(file, { cwd, command, root }) {
   assertProjectParses(project, command);
   let stats;
   try {
-    stats = fs32.statSync(filePath);
+    stats = fs33.statSync(filePath);
   } catch {
     throw usageError(`Word file not found: ${printable(file)}`);
   }
@@ -41626,7 +41642,7 @@ var init_notes = __esm(() => {
 });
 
 // src/apply.js
-import fs33 from "node:fs";
+import fs34 from "node:fs";
 import path47 from "node:path";
 function applyDocument(root, file, options = {}) {
   const words = ["apply", file, ...flagWords("tracked", options.tracked), ...flagWords("ref", options.ref), ...flagWords("snapshot", options.snapshot)];
@@ -41723,7 +41739,7 @@ function planApply(root, file, { cwd = process.cwd(), tracked, ref, snapshot } =
   let base = null;
   if (hasRef || hasSnapshot) {
     base = withBaseProject(project, { ref, snapshot }, (baseRoot, label) => {
-      if (!fs33.existsSync(path47.join(baseRoot, "story.md"))) {
+      if (!fs34.existsSync(path47.join(baseRoot, "story.md"))) {
         throw projectError(`No story project (story.md) in ${label}`);
       }
       const baseProject = scanProject(baseRoot);
@@ -43775,7 +43791,7 @@ var init_apply = __esm(() => {
 });
 
 // src/commands.js
-import fs34 from "node:fs";
+import fs35 from "node:fs";
 import path48 from "node:path";
 function impactChange(name) {
   const list = `${IMPACT_CHANGES.slice(0, -1).join(", ")}, or ${IMPACT_CHANGES.at(-1)}`;
@@ -43847,7 +43863,7 @@ ${[...own.errors.map((finding) => `  error: ${findingLine(finding)}
 function nameWords2(parsed, from, cwd, command) {
   const words = parsed.positionals.slice(from);
   for (const word of words) {
-    if (word === "." || word === ".." || /[\\/]/.test(word) && fs34.existsSync(path48.join(path48.resolve(cwd, word), "story.md"))) {
+    if (word === "." || word === ".." || /[\\/]/.test(word) && fs35.existsSync(path48.join(path48.resolve(cwd, word), "story.md"))) {
       throw usageError(`"${word}" looks like a project path: story ${command} takes the project as --path ${word}`);
     }
   }
@@ -43876,7 +43892,7 @@ function passageRoot(parsed, cwd, required) {
   if (parsed.options.path !== undefined) {
     return path48.resolve(cwd, parsed.options.path);
   }
-  return required || fs34.existsSync(path48.join(cwd, "story.md")) ? path48.resolve(cwd) : null;
+  return required || fs35.existsSync(path48.join(cwd, "story.md")) ? path48.resolve(cwd) : null;
 }
 function runRestore(context, name) {
   const { parsed } = context;
@@ -43897,13 +43913,13 @@ function runRestore(context, name) {
     }
     const plan = planRestore(projectRoot, restore, { only });
     const folder = path48.join(projectRoot, SNAPSHOTS_DIR);
-    for (const entry of fs34.readdirSync(folder)) {
-      fs34.mkdirSync(path48.join(target, SNAPSHOTS_DIR, entry), { recursive: true });
+    for (const entry of fs35.readdirSync(folder)) {
+      fs35.mkdirSync(path48.join(target, SNAPSHOTS_DIR, entry), { recursive: true });
     }
     if (only === undefined) {
       const copy = path48.join(target, SNAPSHOTS_DIR, plan.id);
       assertExistingAncestorInsideRoot(path48.dirname(copy), target);
-      fs34.cpSync(path48.join(folder, plan.id), copy, { recursive: true });
+      fs35.cpSync(path48.join(folder, plan.id), copy, { recursive: true });
     }
     return plan;
   };
@@ -45020,7 +45036,7 @@ var init_commands = __esm(() => {
             assertSnapshotSpelling(existing);
           const copy = path48.join(target, path48.relative(projectRoot, existing));
           assertExistingAncestorInsideRoot(path48.dirname(copy), target);
-          fs34.cpSync(existing, copy, { recursive: true });
+          fs35.cpSync(existing, copy, { recursive: true });
         };
         return runWrite(context, "snapshot", (target) => {
           seed(target);

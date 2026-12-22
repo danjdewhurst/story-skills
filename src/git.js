@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import { projectError, usageError } from "./exit-codes.js";
 
 // Reading an earlier version of a project from git. Only plumbing commands
@@ -15,21 +16,23 @@ import { projectError, usageError } from "./exit-codes.js";
 // driver from repository config runs.
 const GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
-// Git finds the repository from `folder` where it can. A hook sets GIT_DIR,
-// and with it git would take the project folder for the top of the working
-// tree. A project whose repository only GIT_DIR names still uses it.
+// The environment git runs in for `folder`. A hook sets GIT_DIR to the
+// repository it runs for, and with it git would take the folder for the top
+// of the working tree, so it is left out where git finds that repository
+// itself. A repository the user names on purpose, in GIT_DIR alone or with
+// GIT_WORK_TREE, is kept.
 function gitEnvironment(folder) {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_PREFIX, ...rest } = process.env;
-  const safe = { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
-  const found = { ...rest, ...safe };
-  if (GIT_DIR !== undefined) {
-    try {
-      execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--git-dir"], { env: found, stdio: "ignore" });
-    } catch {
-      return { ...process.env, ...safe };
-    }
+  const safe = { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+  const { GIT_DIR, GIT_PREFIX, ...found } = safe;
+  if (GIT_DIR === undefined || safe.GIT_WORK_TREE !== undefined) {
+    return safe;
   }
-  return found;
+  try {
+    const directory = execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: found, stdio: ["ignore", "pipe", "ignore"] }).replace(/\r?\n$/, "");
+    return fs.realpathSync(directory) === fs.realpathSync(GIT_DIR) ? found : safe;
+  } catch {
+    return safe;
+  }
 }
 
 // Blob contents for these hashes, read with one git cat-file process. An

@@ -115,18 +115,19 @@ function versionAt(projectRoot, ref) {
 
   const inProject = (parts) => folders.every((folder, index) => parts[index] === folder);
   // Whether a folder of the project on the path is one a scan skips.
-  const skipped = (parts) => inProject(parts)
-    && parts.slice(folders.length, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
+  const skipped = (parts) => parts.slice(folders.length, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
   // A Windows path cannot hold these characters in a name.
   const portable = (name) => path.sep === "/" || !/[\\:]/.test(name);
   const listed = (entries) => entries
+    .filter(({ name }) => portable(name))
     .map((entry) => ({ ...entry, parts: entry.name.split("/") }))
-    .filter(({ name, parts }) => portable(name) && (!skipped(parts) || IMAGE_EXTENSIONS.test(name)))
     .map((entry) => ({ ...entry, file: path.join(top, ...entry.parts) }));
 
   const tree = filesAtRef(git, commit, ref, FLAG);
   // Outside the project only markdown is read (but see writeName).
-  const files = listed(tree.files).filter((entry) => entry.name.endsWith(".md") || inProject(entry.parts));
+  const files = listed(tree.files)
+    .filter(({ name, parts }) => (inProject(parts) ? !skipped(parts) || IMAGE_EXTENSIONS.test(name) : name.endsWith(".md")));
+  // One in a skipped folder may still lead to a linked book.
   const symlinks = listed(tree.symlinks);
   const read = (entries) => catBlobs(projectRoot, entries.map((entry) => entry.hash), ref, FLAG);
   const sizesOf = (entries) => (entries.length === 0 ? [] : blobSizes(projectRoot, entries.map((entry) => entry.hash), ref, FLAG));
@@ -146,12 +147,38 @@ function versionAt(projectRoot, ref) {
   const symlinkSizes = sizesOf(symlinks);
   const small = symlinks.filter((entry, index) => symlinkSizes[index] <= MAX_SYMLINK_BYTES);
   const texts = small.length === 0 ? [] : read(small);
-  // Each symlink and the path it leads to, resolved among the real folders.
-  const links = small.map(({ file }, index) => ({ link: file, target: path.resolve(path.dirname(file), texts[index].toString("utf8")) }));
   const home = (file) => {
     const name = nameOf(file);
     return name === null ? null : path.join(top, name);
   };
+
+  const symlinkTexts = new Map(small.map(({ file }, index) => [file, texts[index].toString("utf8")]));
+  // Where `text` leads from the folder `from`, one part at a time as the
+  // system reads it, through the symlinks the version has.
+  const follow = (from, text) => {
+    const split = (value) => value.split(path.sep === "/" ? "/" : /[\\/]/);
+    const start = (folder, value) => (path.isAbsolute(value) ? path.parse(value).root : folder);
+    const partsOf = (value) => split(path.isAbsolute(value) ? value.slice(path.parse(value).root.length) : value);
+    let at = start(from, text);
+    const waiting = partsOf(text);
+    let hops = 0;
+    while (waiting.length > 0) {
+      const next = path.join(at, waiting.shift());
+      const link = symlinkTexts.get(home(next) ?? next);
+      if (link !== undefined && next !== at) {
+        hops += 1;
+        if (hops > MAX_SYMLINK_HOPS) {
+          return path.resolve(from, text);
+        }
+        at = start(path.dirname(next), link);
+        waiting.unshift(...partsOf(link));
+      } else {
+        at = next;
+      }
+    }
+    return at;
+  };
+  const links = [...symlinkTexts].map(([link, text]) => ({ link, target: follow(path.dirname(link), text) }));
 
   return {
     base,
@@ -183,17 +210,7 @@ function versionAt(projectRoot, ref) {
           });
         }
       },
-      follow(file) {
-        let at = home(file) ?? file;
-        for (let hops = 0; hops < MAX_SYMLINK_HOPS; hops += 1) {
-          const through = links.find(({ link }) => isPathInside(link, at));
-          if (through === undefined) {
-            return at === home(file) ? file : at;
-          }
-          at = path.join(through.target, path.relative(through.link, at));
-        }
-        return file;
-      },
+      follow: (file) => follow(path.dirname(file), file),
       holds: (file) => nameOf(file) !== null && inRepository(file),
       home
     }
@@ -393,7 +410,7 @@ const LIST_ENTRY = /(?<![\p{L}\p{N}_-])([a-z][a-z-]*)\[(\d+)\]/gu;
 // exact to the least. A line number moves with the text above it, a count
 // changes as the book grows, and an entry of a list, such as
 // knowledge-state[2], is known by what it holds, and then by its index and
-// its first value, such as the character.
+// the value of its first key by name, such as the character.
 // Findings pair one to one, so a second copy of an earlier finding is new.
 // `root` is the project the findings are about.
 function identifier(root) {
@@ -414,8 +431,10 @@ function identifier(root) {
     const list = dataOf(file)[field];
     return Array.isArray(list) && list[index] !== undefined ? nameOf(field, list[index], place) : place;
   }));
-  const byContent = (field, entry) => `${field} ${JSON.stringify(entry)}`;
-  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(Object.values(Object(entry))[0] ?? entry)}`;
+  // The order a file writes an entry's keys in says nothing about it.
+  const sorted = (entry) => Object.entries(Object(entry)).sort(([left], [right]) => (left < right ? -1 : 1));
+  const byContent = (field, entry) => `${field} ${JSON.stringify([entry === Object(entry) ? sorted(entry) : entry])}`;
+  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(sorted(entry)[0]?.[1] ?? entry)}`;
   const loosened = (finding) => {
     const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
     return text.replace(...(COUNTS[finding.code] ?? ["", ""])).replace(TALLIES[finding.code] ?? "", "");
