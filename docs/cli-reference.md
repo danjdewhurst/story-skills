@@ -1000,6 +1000,7 @@ It checks the files you have now, uncommitted changes included, and the project 
 - A finding stays the same one when its line moves, when a count in it grows with the book (`3 chapters ago`), or when its chapter is renumbered. Chapters are matched by their prose, as [`compare`](#compare) matches them, and planned chapters and moved scenes by their title. A file with more `[TODO` markers than it had is new again.
 - After you rename a character, a place, or another entity, the findings that name it are reported as new.
 - Everything the project links to in the same repository is read at the ref too: other books, a collection's stories, style samples, and linked markdown files. So deleting a linked book is a new finding. What is in another repository, or in none, is read as it is now.
+- A markdown link written as an absolute path is also read as it is now, even to a file in the same repository. So `--since` does not report that you deleted the file; `story check` without it does.
 - A file git does not track was not there at the ref, so its findings are new.
 - An image in Git LFS counts as sound at the ref, since git holds only a pointer to it.
 
