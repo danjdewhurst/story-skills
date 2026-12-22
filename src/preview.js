@@ -42,6 +42,8 @@ export function previewChanges(root, run) {
 // project. `version` says what that version holds:
 // - writeFiles(copyOf) writes its files, the project's own among them, each
 //   where copyOf(path) puts it.
+// - writeName(path, copy) makes `copy` an empty stand-in for a file or
+//   folder that writeFiles leaves out, if the version has it.
 // - writeSymlinks(copyOf, isInside) makes its symlinks. They come last, so
 //   no copy is written through one.
 // - holds(path) is true for a path the version answers for. What it did not
@@ -49,23 +51,25 @@ export function previewChanges(root, run) {
 //   in another repository, is read as it is now.
 // - home(path) is that path as `root` names it, or null (see
 //   copyLinkedBooks).
+// - follow(path) is where the version's own symlinks lead it.
 export function withProjectVersion(root, version, read) {
   const projectRoot = path.resolve(root);
   return inScratch(projectRoot, read, (copyRoot, mirror, atRoot, scratch) => {
     const copyOf = (file) => (isPathInside(projectRoot, file) ? path.join(copyRoot, path.relative(projectRoot, file)) : mirror(file));
     fs.mkdirSync(copyRoot, { recursive: true });
     version.writeFiles(copyOf);
+    const listed = existingStyleData(copyRoot)?.samples;
+    const samples = (Array.isArray(listed) ? listed : [])
+      .filter((sample) => typeof sample === "string" && !path.isAbsolute(sample) && !PATH_CONTROL_CHARACTERS.test(sample));
     if (!atRoot) {
+      for (const sample of samples) {
+        const file = path.resolve(projectRoot, sample);
+        version.writeName(file, copyOf(file));
+      }
       copyLinkedBooks(projectRoot, mirror, scratch, version);
     }
-    version.writeSymlinks(copyOf, (file) => isPathInside(scratch, realPath(file)));
-    const samples = existingStyleData(copyRoot)?.samples;
-    return {
-      isCurrent: (file) => !version.holds(file),
-      targets: (Array.isArray(samples) ? samples : [])
-        .filter((sample) => typeof sample === "string" && !path.isAbsolute(sample))
-        .map((sample) => path.resolve(copyRoot, sample))
-    };
+    version.writeSymlinks(copyOf, (file) => isPathInside(scratch, realPath(nearestExistingAncestor(file, lookUp).ancestor)));
+    return { isCurrent: (file) => !version.holds(file), targets: samples.map((sample) => path.resolve(copyRoot, sample)) };
   }).result;
 }
 
@@ -144,9 +148,10 @@ function inScratch(target, run, prepare) {
     if (!atRoot) {
       // The real path a scratch path mirrors; null for another drive's, and
       // for one the copy must not take from the disk.
-      const realOf = (file) => {
-        const real = isPathInside(from, file) ? to + file.slice(from.length) : null;
-        return real !== null && isCurrent(real) ? real : null;
+      // A folder on the way to `target` is taken when the target is.
+      const realOf = (file, target) => {
+        const real = (copy) => (isPathInside(from, copy) ? to + copy.slice(from.length) : null);
+        return real(target) !== null && isCurrent(real(target)) ? real(file) : null;
       };
       copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets);
     }
@@ -179,6 +184,12 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
   // copy shares the parent folder of the project's copy.
   const home = (real) => version?.home(real) ?? (isPathInside(realParent, real) ? path.join(parent, path.relative(realParent, real)) : real);
   const holds = (file) => version !== null && version.holds(file);
+  // The book a link leads to: its real path, or its home when the version
+  // holds it, since the disk may no longer have it.
+  const locate = (link) => {
+    const followed = version === null ? link : version.follow(link);
+    return holds(followed) ? home(followed) : realPath(followed);
+  };
   const alias = (link, book) => {
     const copy = mirror(link);
     // A version writes its own symlinks (see withProjectVersion).
@@ -201,23 +212,25 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
         continue;
       }
       const link = path.resolve(projectRoot, entry.trim());
-      const real = realPath(link);
+      const real = locate(link);
       const story = path.join(real, "story.md");
       const target = mirror(home(real));
       // Only a folder beside the collection can be one of its stories.
-      if (path.dirname(real) !== realParent || holds(real) || lstatIfExists(story)?.isFile() !== true) {
+      if (path.dirname(real) !== realParent || holds(real) || lookUp(story)?.isFile() !== true) {
         continue;
       }
-      if (lstatIfExists(target) === null) {
-        fs.mkdirSync(target, { recursive: true });
-        copyRegularFile(story, path.join(target, "story.md"));
-      }
-      alias(link, home(real));
+      whereAllowed(() => {
+        if (lstatIfExists(target) === null) {
+          fs.mkdirSync(target, { recursive: true });
+          copyRegularFile(story, path.join(target, "story.md"));
+        }
+        alias(link, home(real));
+      });
     }
   };
   const projectReal = realPath(projectRoot);
   // Each book copied, by real path, and the path its copy mirrors.
-  const copies = new Map([[projectReal, projectRoot]]);
+  const copies = new Map([[projectReal, projectRoot], [projectRoot, projectRoot]]);
   alias(home(projectReal), projectRoot);
   const queued = new Set([projectReal]);
   const queue = [projectRoot];
@@ -238,17 +251,19 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
     const links = ["follows", "precedes"].flatMap((field) => seriesLinks(book, data ?? {}, field))
       .concat(source === undefined ? [] : [source.real]);
     for (const link of links) {
-      const real = realPath(link);
+      const real = locate(link);
       if (!copies.has(real)) {
         const target = mirror(home(real));
         // fs.existsSync(target): a folder the copies already sit in, such as
         // the parent folder.
         if (holds(real)) {
           // Already written, or not in this version.
-          if (lstatIfExists(path.join(target, "story.md")) === null) {
+          if (!fs.existsSync(path.join(target, "story.md"))) {
             continue;
           }
-        } else if (copies.size > MAX_SERIES_BOOKS || !fs.existsSync(path.join(real, "story.md")) || fs.existsSync(target)) {
+        } else if (copies.size > MAX_SERIES_BOOKS || !fs.existsSync(path.join(real, "story.md")) || fs.existsSync(target)
+          // A file of the version where the book's folder would go.
+          || (version !== null && !isFolder(nearestExistingAncestor(target, lookUp).ancestor))) {
           continue;
         } else {
           fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -257,6 +272,9 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
         copies.set(real, home(real));
       }
       alias(link, copies.get(real));
+      if (version !== null) {
+        alias(version.follow(link), copies.get(real));
+      }
       // The copy of a project reached through a symlink sits at the path
       // given, not the real one, so its translation-of resolves from there.
       if (link === source?.real && copies.has(real)) {
@@ -352,7 +370,7 @@ function stageLinkTarget(file, context, hops) {
     const next = path.join(current, part);
     let stats = lstatIfExists(next);
     if (!stats) {
-      if (isPathInside(copyRoot, next) || !makeStandIn(next, context, index === parts.length - 1)) {
+      if (isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
         return null;
       }
       stats = fs.lstatSync(next);
@@ -375,8 +393,8 @@ function stageLinkTarget(file, context, hops) {
 // Makes `copy` stand in for the real path it mirrors, and returns whether
 // that path exists. A folder that is a project in fact gets an empty
 // story.md, so a scan of a linked book still skips it as another project.
-function makeStandIn(copy, { mirror, realOf }, last) {
-  const real = realOf(copy);
+function makeStandIn(copy, target, { mirror, realOf }, last) {
+  const real = realOf(copy, target);
   const stats = real === null ? null : lstatIfExists(real);
   if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || (last && stats.isFile()))) {
     return false;
@@ -400,7 +418,7 @@ function makeStandIn(copy, { mirror, realOf }, last) {
 }
 
 // Whether `target` leads to a folder; false for a dangling or looping link.
-function isFolder(target) {
+export function isFolder(target) {
   try {
     return fs.statSync(target).isDirectory();
   } catch {
@@ -609,6 +627,31 @@ function toProjectError(error, from, to) {
     }
   }
   return error;
+}
+
+// lstatIfExists, with nothing at a path that cannot be looked up, such as one
+// below a file.
+export function lookUp(file) {
+  try {
+    return lstatIfExists(file);
+  } catch {
+    return null;
+  }
+}
+
+// Makes a file this system can hold. One it cannot, such as a name Windows
+// refuses, a second name that differs only in case, or a symlink this user
+// may not make, is left out: at most a finding about it looks new.
+const NOT_POSSIBLE = new Set(["EEXIST", "EINVAL", "EISDIR", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EPERM", "ERR_INVALID_ARG_VALUE"]);
+
+export function whereAllowed(make) {
+  try {
+    make();
+  } catch (error) {
+    if (!NOT_POSSIBLE.has(error.code)) {
+      throw error;
+    }
+  }
 }
 
 function realPath(target) {

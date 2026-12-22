@@ -999,7 +999,7 @@ It checks the files you have now, uncommitted changes included, and the project 
 - Each version is checked with its own `severity` and exemptions. A finding dismissed then and reported now is new. A warning that `severity` has since made an error is not.
 - A finding stays the same one when its line moves, when a count in it grows with the book (`3 chapters ago`), or when its chapter is renumbered. Chapters are matched by their prose, as [`compare`](#compare) matches them, and planned chapters and moved scenes by their title. A file with more `[TODO` markers than it had is new again.
 - After you rename a character, a place, or another entity, the findings that name it are reported as new.
-- Everything the project links to in the same repository is read at the ref too: other books, a collection's stories, style samples, and linked files. So deleting a linked book is a new finding. What is in another repository, or in none, is read as it is now.
+- Everything the project links to in the same repository is read at the ref too: other books, a collection's stories, style samples, and linked markdown files. So deleting a linked book is a new finding. What is in another repository, or in none, is read as it is now.
 - A file git does not track was not there at the ref, so its findings are new.
 - An image in Git LFS counts as sound at the ref, since git holds only a pointer to it.
 

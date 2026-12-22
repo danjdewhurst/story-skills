@@ -13,7 +13,7 @@ import { withoutLineNumbers } from "./finding-locations.js";
 import { outputText, withoutReferenceHint } from "./findings.js";
 import { blobSizes, catBlobs, filesAtRef, gitAtRef, hasStoryAtRef, repositoryOf } from "./git.js";
 import { plural } from "./plural.js";
-import { IMAGE_EXTENSIONS, withProjectVersion } from "./preview.js";
+import { IMAGE_EXTENSIONS, isFolder, lookUp, whereAllowed, withProjectVersion } from "./preview.js";
 import { checkProject } from "./report.js";
 import { IMAGE_SIGNATURE_BYTES, SKIPPED_SCAN_DIRECTORIES, readMarkdown, scanProject } from "./scan.js";
 import { MAX_COVER_BYTES } from "./scan-cover.js";
@@ -88,14 +88,15 @@ const MAX_VERSION_BYTES = 256 * 1024 * 1024;
 // Blob contents are read in batches of about this many bytes.
 const BATCH_BYTES = 32 * 1024 * 1024;
 const MAX_SYMLINK_BYTES = 4096;
+const MAX_SYMLINK_HOPS = 40;
 
 // The version of the project's whole repository at `ref`, for
 // withProjectVersion, and the project folder to give it as `base`. The whole
 // repository, since a check also reads what the project links to: other
 // books, a collection's stories, style samples and link targets. What was
-// not there at the ref is missing in the version too. Folders a scan skips
-// are left out, but for the images in the project's own, which a chapter or
-// the cover may name. Those outside the project are read as they are now.
+// not there at the ref is missing in the version too. The project's
+// folders that a scan skips are left out, but for the images in them, which
+// a chapter or the cover may name.
 function versionAt(projectRoot, ref) {
   const { git, prefix, commit } = gitAtRef(projectRoot, ref, FLAG);
   if (!hasStoryAtRef(git, commit)) {
@@ -107,27 +108,24 @@ function versionAt(projectRoot, ref) {
   const realTop = topOf(realRoot);
   // A project reached through a symlink into the repository is not below the
   // top folder as typed, so its real path is used.
-  const typed = fs.realpathSync(topOf(projectRoot)) === realTop;
+  const typed = fs.realpathSync(topOf(projectRoot)) === realTop && path.join(topOf(projectRoot), ...folders) === projectRoot;
   const base = typed ? projectRoot : realRoot;
   const top = typed ? topOf(projectRoot) : realTop;
   const repository = repositoryOf(projectRoot);
 
-  // Whether a folder on the path is one a scan skips. The folders that hold
-  // the project itself do not count.
-  const skipped = (parts) => {
-    const shared = parts.findIndex((part, index) => part !== folders[index]);
-    return (shared === -1 ? [] : parts.slice(shared, -1)).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
-  };
   const inProject = (parts) => folders.every((folder, index) => parts[index] === folder);
+  // Whether a folder of the project on the path is one a scan skips.
+  const skipped = (parts) => inProject(parts)
+    && parts.slice(folders.length, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
   // A Windows path cannot hold these characters in a name.
   const portable = (name) => path.sep === "/" || !/[\\:]/.test(name);
   const listed = (entries) => entries
     .map((entry) => ({ ...entry, parts: entry.name.split("/") }))
-    .filter(({ name, parts }) => portable(name) && (!skipped(parts) || (inProject(parts) && IMAGE_EXTENSIONS.test(name))))
+    .filter(({ name, parts }) => portable(name) && (!skipped(parts) || IMAGE_EXTENSIONS.test(name)))
     .map((entry) => ({ ...entry, file: path.join(top, ...entry.parts) }));
 
   const tree = filesAtRef(git, commit, ref, FLAG);
-  // Outside the project only markdown is read.
+  // Outside the project only markdown is read (but see writeName).
   const files = listed(tree.files).filter((entry) => entry.name.endsWith(".md") || inProject(entry.parts));
   const symlinks = listed(tree.symlinks);
   const read = (entries) => catBlobs(projectRoot, entries.map((entry) => entry.hash), ref, FLAG);
@@ -137,7 +135,7 @@ function versionAt(projectRoot, ref) {
   const nameOf = (file) => [top, realTop].filter((folder) => isPathInside(folder, file)).map((folder) => path.relative(folder, file))[0] ?? null;
   const repositories = new Map();
   const inRepository = (file) => {
-    const { ancestor } = nearestExistingAncestor(file);
+    const { ancestor } = nearestExistingAncestor(file, lookUp);
     const folder = lstatIfExists(ancestor).isDirectory() ? ancestor : path.dirname(ancestor);
     if (!repositories.has(folder)) {
       repositories.set(folder, repositoryOf(folder));
@@ -145,36 +143,59 @@ function versionAt(projectRoot, ref) {
     return repositories.get(folder) === repository;
   };
 
+  const symlinkSizes = sizesOf(symlinks);
+  const small = symlinks.filter((entry, index) => symlinkSizes[index] <= MAX_SYMLINK_BYTES);
+  const texts = small.length === 0 ? [] : read(small);
+  // Each symlink and the path it leads to, resolved among the real folders.
+  const links = small.map(({ file }, index) => ({ link: file, target: path.resolve(path.dirname(file), texts[index].toString("utf8")) }));
+  const home = (file) => {
+    const name = nameOf(file);
+    return name === null ? null : path.join(top, name);
+  };
+
   return {
     base,
     version: {
       writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf }),
       writeSymlinks(copyOf, isInside) {
-        const sizes = sizesOf(symlinks);
-        const small = symlinks.filter((entry, index) => sizes[index] <= MAX_SYMLINK_BYTES);
-        const texts = small.length === 0 ? [] : read(small);
-        const links = small.map((entry, index) => ({ link: entry.file, text: texts[index].toString("utf8") }));
-        for (const { link } of links) {
-          whereAllowed(() => fs.mkdirSync(path.dirname(copyOf(link)), { recursive: true }));
+        // Every folder first, and then no folder or symlink through one that
+        // leads out of the scratch folder, as a linked book's may.
+        const placed = links.map(({ link, target }) => ({ copy: copyOf(link), target: copyOf(target) }))
+          .filter(({ copy }) => isInside(path.dirname(copy)));
+        for (const { copy } of placed) {
+          whereAllowed(() => fs.mkdirSync(path.dirname(copy), { recursive: true }));
         }
-        for (const { link, text } of links) {
-          // Resolved among the real folders, then moved into the copy, so no
-          // symlink leads out of the scratch folder.
-          const copy = copyOf(link);
-          const target = copyOf(path.resolve(path.dirname(link), text));
+        for (const { copy, target } of placed) {
           if (isInside(path.dirname(copy))) {
-            whereAllowed(() => fs.symlinkSync(target, copy, fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? "dir" : "file"));
+            whereAllowed(() => fs.symlinkSync(target, copy, isFolder(target) ? "dir" : "file"));
           }
         }
       },
-      holds(file) {
-        const name = nameOf(file);
-        return name !== null && !skipped([...name.split(path.sep), ""]) && inRepository(file);
+      writeName(file, copy) {
+        const name = nameOf(file)?.split(path.sep).join("/");
+        const entry = tree.files.find((candidate) => candidate.name === name || candidate.name.startsWith(`${name}/`));
+        if (entry !== undefined && lookUp(copy) === null) {
+          whereAllowed(() => {
+            fs.mkdirSync(entry.name === name ? path.dirname(copy) : copy, { recursive: true });
+            if (entry.name === name) {
+              fs.writeFileSync(copy, "");
+            }
+          });
+        }
       },
-      home(file) {
-        const name = nameOf(file);
-        return name === null ? null : path.join(top, name);
-      }
+      follow(file) {
+        let at = home(file) ?? file;
+        for (let hops = 0; hops < MAX_SYMLINK_HOPS; hops += 1) {
+          const through = links.find(({ link }) => isPathInside(link, at));
+          if (through === undefined) {
+            return at === home(file) ? file : at;
+          }
+          at = path.join(through.target, path.relative(through.link, at));
+        }
+        return file;
+      },
+      holds: (file) => nameOf(file) !== null && inRepository(file),
+      home
     }
   };
 }
@@ -245,23 +266,13 @@ function imageHead(entry, content) {
   if (!isPointer(content.subarray(0, LFS_POINTER.length))) {
     return content.subarray(0, IMAGE_SIGNATURE_BYTES);
   }
-  const current = lstatIfExists(entry.file)?.isFile() ? readFilePrefix(entry.file, LFS_POINTER.length) : "";
-  return isPointer(current) ? content.subarray(0, IMAGE_SIGNATURE_BYTES) : SIGNATURES[path.extname(entry.name).toLowerCase()];
-}
-
-// Makes a file this system can hold. One it cannot, such as a name Windows
-// refuses, a second name that differs only in case, or a symlink this user
-// may not make, is left out: at most a finding about it looks new.
-const NOT_POSSIBLE = new Set(["EEXIST", "EINVAL", "EISDIR", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EPERM", "ERR_INVALID_ARG_VALUE"]);
-
-export function whereAllowed(make) {
+  let current = "";
   try {
-    make();
-  } catch (error) {
-    if (!NOT_POSSIBLE.has(error.code)) {
-      throw error;
-    }
+    current = lookUp(entry.file)?.isFile() ? readFilePrefix(entry.file, LFS_POINTER.length) : "";
+  } catch {
+    // The check of the project now reports a file it cannot read.
   }
+  return isPointer(current) ? content.subarray(0, IMAGE_SIGNATURE_BYTES) : SIGNATURES[path.extname(entry.name).toLowerCase()];
 }
 
 function comparableChapters(project) {
@@ -307,6 +318,12 @@ function movedChapters(previous, current) {
 // scene of the same title.
 function movedIds(old, project) {
   const moved = movedChapters(comparableChapters(old), comparableChapters(project));
+  // A chapter whose file no longer parses is still there.
+  for (const [id, now] of moved) {
+    if (now === null && project.fileErrors.some((error) => error.file === `chapters/${id}.md`)) {
+      moved.delete(id);
+    }
+  }
   const titles = (scenes) => {
     const byTitle = new Map();
     for (const { id, title } of scenes) {
@@ -338,7 +355,12 @@ function withCurrentIds(text, moved) {
 // them. Any other number may be what the finding is about, such as a
 // footnote label or a file name.
 const chapterOf = (number) => `chapter-${number.padStart(2, "0")}`;
+const NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf(number)];
 const COUNTS = {
+  "clock-backward": NAMED_CHAPTERS,
+  "malformed-date": NAMED_CHAPTERS,
+  "malformed-time": NAMED_CHAPTERS,
+  "travel-too-fast": NAMED_CHAPTERS,
   "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf(from)} to ${chapterOf(to)}`],
   "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
   "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"],
@@ -355,12 +377,23 @@ const TALLIES = {
   "ambiguous-scene-break": / has (a|\d+) --- scene break.*$/
 };
 
+// How many lines a finding names that stands for every use in the file, such
+// as one of a missing image. withoutLineNumbers says which do.
+function listedLines(finding) {
+  if (withoutLineNumbers(finding) === withoutReferenceHint(finding)) {
+    return 0;
+  }
+  const [, list, more = "0"] = /\(lines? ([\d, ]*\d)(?:, and (\d+) more)?\)(?!.*\(lines? \d)/.exec(finding.message) ?? [];
+  return list === undefined ? 0 : list.split(",").length + Number(more);
+}
+
 const LIST_ENTRY = /(?<![\p{L}\p{N}_-])([a-z][a-z-]*)\[(\d+)\]/gu;
 
 // What makes two findings the same one: each text in turn, from the most
 // exact to the least. A line number moves with the text above it, a count
 // changes as the book grows, and an entry of a list, such as
-// knowledge-state[2], is known by what it holds and then by its index.
+// knowledge-state[2], is known by what it holds, and then by its index and
+// its first value, such as the character.
 // Findings pair one to one, so a second copy of an earlier finding is new.
 // `root` is the project the findings are about.
 function identifier(root) {
@@ -377,10 +410,12 @@ function identifier(root) {
     }
     return files.get(file);
   };
-  const withEntries = (text, file) => (file === null ? text : text.replace(LIST_ENTRY, (place, field, index) => {
+  const withEntries = (text, file, nameOf) => (file === null ? text : text.replace(LIST_ENTRY, (place, field, index) => {
     const list = dataOf(file)[field];
-    return Array.isArray(list) && list[index] !== undefined ? `${field} ${JSON.stringify(list[index])}` : place;
+    return Array.isArray(list) && list[index] !== undefined ? nameOf(field, list[index], place) : place;
   }));
+  const byContent = (field, entry) => `${field} ${JSON.stringify(entry)}`;
+  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(Object.values(Object(entry))[0] ?? entry)}`;
   const loosened = (finding) => {
     const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
     return text.replace(...(COUNTS[finding.code] ?? ["", ""])).replace(TALLIES[finding.code] ?? "", "");
@@ -388,14 +423,15 @@ function identifier(root) {
   return (finding) => {
     const file = finding.file ?? null;
     const tally = TALLIES[finding.code]?.exec(finding.message)?.[1];
+    const loose = loosened(finding);
     return {
       code: finding.code,
       file: file ?? "",
-      tally: tally === undefined ? 0 : Number(tally) || 1,
+      tally: tally === undefined ? listedLines(finding) : Number(tally) || 1,
       texts: [
-        withEntries(withoutReferenceHint(finding), file),
-        withEntries(loosened(finding), file),
-        loosened(finding)
+        withEntries(withoutReferenceHint(finding), file, byContent),
+        withEntries(loose, file, byContent),
+        withEntries(loose, file, byIndex)
       ]
     };
   };

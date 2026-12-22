@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { whereAllowed } from "../src/since.js";
+import { lookUp, whereAllowed } from "../src/preview.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { git, makeTempDir, memoryIo, treeSnapshot } from "./helpers.js";
 
@@ -258,10 +258,10 @@ describe("story check --since", () => {
 
   test("a style sample is looked for in the version at the ref", () => {
     const root = committed("the-unraveled-thread");
+    const outside = path.join(makeTempDir(), "outside");
     const sheet = path.join(root, "style-sheet.md");
     const text = fs.existsSync(sheet) ? fs.readFileSync(sheet, "utf8") : "---\n---\n";
-    fs.writeFileSync(sheet, text.replace("---\n", "---\nsamples:\n  - ../essay.md\n  - ../../outside/essay.md\n"));
-    const outside = path.join(path.dirname(root), "..", "outside");
+    fs.writeFileSync(sheet, text.replace("---\n", `---\nsamples:\n  - ../essay.md\n  - ${path.relative(root, outside).split(path.sep).join("/")}/essay.md\n`));
     fs.writeFileSync(path.join(root, "..", "essay.md"), "An essay.\n");
     commit(path.dirname(root));
     const count = (err) => err.split("\n").filter((line) => line.includes("names no file or folder")).length;
@@ -536,7 +536,7 @@ describe("story check --since", () => {
     // folder that holds a repository, which is copied as it is.
     fs.symlinkSync(outside, path.join(root, "ext"));
     fs.symlinkSync("../".repeat(30), path.join(root, "up"));
-    fs.symlinkSync("x".repeat(3000), path.join(root, "dangling"));
+    fs.symlinkSync("x".repeat(1000), path.join(root, "dangling"));
     edit(root, "story.md", "---\n", "---\nfollows: ./ext/book\n");
     commit(root);
     fs.rmSync(path.join(root, "ext"));
@@ -565,5 +565,176 @@ describe("story check --since", () => {
     };
     expect(() => whereAllowed(failing("ENAMETOOLONG"))).not.toThrow();
     expect(() => whereAllowed(failing("ENOSPC"))).toThrow("ENOSPC");
+  });
+
+  const posix = test.skipIf(process.platform === "win32");
+  const since = (root) => invoke(root, ["check", "--since", "HEAD"]);
+
+  posix("a project named through a symlink in its own repository is compared too", () => {
+    const root = committed("the-unraveled-thread");
+    const alias = path.join(path.dirname(root), "current");
+    fs.symlinkSync("the-unraveled-thread", alias);
+    commit(path.dirname(root));
+    expect(since(alias)).toMatchObject({ code: 0, err: expect.stringContaining("7 earlier findings not shown, 0 cleared") });
+  });
+
+  test("a link that leads below a file is an ordinary finding at the ref", () => {
+    const root = committed("the-last-ember", "the-fall-of-the-citadel");
+    const story = path.join(root, "story.md");
+    const sound = fs.readFileSync(story, "utf8");
+    fs.writeFileSync(story, sound.replaceAll("../the-fall-of-the-citadel", "../the-fall-of-the-citadel/story.md"));
+    expect(fs.readFileSync(story, "utf8")).not.toBe(sound);
+    commit(path.dirname(root));
+    expect(since(root).err).toContain(", 0 cleared");
+    fs.writeFileSync(story, sound);
+    expect(since(root).code).toBe(0);
+  });
+
+  test("a style sample that is not markdown is found at the ref", () => {
+    const root = committed("the-unraveled-thread");
+    const repo = path.dirname(root);
+    fs.writeFileSync(path.join(root, "style-sheet.md"), "---\ntype: style-sheet\nsamples:\n  - ../essay.txt\n  - ../essays\n  - ../vendor/book/note.txt\n---\n");
+    fs.writeFileSync(path.join(repo, "essay.txt"), "An essay.\n");
+    fs.mkdirSync(path.join(repo, "essays"));
+    fs.writeFileSync(path.join(repo, "essays", "one.txt"), "One.\n");
+    commit(repo);
+    // Another repository inside this one is read as it is now.
+    const book = path.join(repo, "vendor", "book");
+    fs.mkdirSync(book, { recursive: true });
+    fs.writeFileSync(path.join(book, "note.txt"), "A note.\n");
+    git(book, "init", "-q");
+    commit(book);
+    expect(since(root).err).toContain("7 earlier findings not shown, 0 cleared");
+    fs.rmSync(path.join(repo, "essay.txt"));
+    fs.rmSync(path.join(repo, "essays"), { recursive: true });
+    expect(findings(since(root).err)).toEqual([expect.stringContaining("../essay.txt names no file"), expect.stringContaining("../essays names no file")]);
+  });
+
+  test("a finding that names its chapter by number follows it when it moves", () => {
+    const root = committed("the-unraveled-thread");
+    const chapter = path.join(root, "chapters/chapter-04.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace(/^(date|time):.*\n/gm, "").replace("---\n", "---\ndate: not a date\ntime: not a time\n"));
+    commit(root);
+    expect(invoke(root, ["check"]).err).toContain("Chapter 4 has malformed");
+    ok(root, ["move", "chapter", "chapter-04", "--number", "5"]);
+    expect(invoke(root, ["check"]).err).toContain("Chapter 5 has malformed");
+    expect(since(root).err).not.toContain("has malformed");
+  });
+
+  test("a chapter that no longer parses keeps the other findings that name it", () => {
+    const root = committed("the-unraveled-thread");
+    edit(root, "chapters/chapter-04.md", "---\n", "---\nbroken line\n");
+    const { err } = since(root);
+    expect(err).toContain("error: chapters/chapter-04.md: Unsupported frontmatter line");
+    edit(root, "chapters/chapter-04.md", "broken line\n", "");
+    edit(root, "chapters/chapter-02.md", "---\n", "---\nbroken line\n");
+    const second = findings(since(root).err);
+    expect(second.filter((line) => line.includes("who-burned-the-mill.md resolves in"))).toEqual([]);
+    expect(second.filter((line) => line.includes("the-broken-compass.md pays off"))).toEqual([]);
+  });
+
+  test("a different entry at the same place in a list is new", () => {
+    const root = committed("the-unraveled-thread");
+    const state = "continuity/state.md";
+    const entry = (character) => `  - character: ${character}\n    learned-in: chapter-01\n`;
+    edit(root, state, "knowledge-state:\n", `knowledge-state:\n${entry("jonas-reed")}`);
+    commit(root);
+    const errors = () => findings(since(root).err).filter((line) => line.includes("knowledge-state[0]"));
+    expect(invoke(root, ["check"]).err).toContain("knowledge-state[0]");
+    edit(root, state, entry("jonas-reed"), `${entry("jonas-reed")}    note: changed\n`);
+    expect(errors()).toEqual([]);
+    edit(root, state, `${entry("jonas-reed")}    note: changed\n`, entry("nessa-thorn"));
+    expect(errors().length).toBeGreaterThan(0);
+  });
+
+  test("one more use of a missing footnote is new", () => {
+    const root = committed("the-unraveled-thread");
+    const chapter = path.join(root, "chapters/chapter-01.md");
+    const note = "\nA note.[^3]\n";
+    fs.appendFileSync(chapter, note);
+    ok(root, ["wordcount", "--write"]);
+    commit(root);
+    expect(findings(since(root).err)).toEqual([]);
+    fs.appendFileSync(chapter, note);
+    ok(root, ["wordcount", "--write"]);
+    expect(findings(since(root).err)).toEqual([expect.stringContaining("[^3]")]);
+  });
+
+  posix("a book reached through a symlink at the ref is read there", () => {
+    const outside = makeTempDir();
+    fs.cpSync(path.join(examples, "the-fall-of-the-citadel"), path.join(outside, "the-fall-of-the-citadel"), { recursive: true });
+    const root = committed("the-last-ember");
+    const link = path.join(path.dirname(root), "the-fall-of-the-citadel");
+    fs.symlinkSync(path.join(outside, "the-fall-of-the-citadel"), link);
+    fs.symlinkSync("loop", path.join(path.dirname(root), "loop"));
+    fs.symlinkSync("loop", path.join(path.dirname(root), "to-loop"));
+    commit(path.dirname(root));
+    const before = findings(invoke(root, ["check"]).err);
+    expect(since(root).err).toMatch(new RegExp(`: ${before.length} earlier findings? not shown, 0 cleared`));
+    fs.rmSync(link);
+    const missing = findings(since(root).err);
+    expect(missing.join("\n")).toContain("../the-fall-of-the-citadel is not a story project");
+    // A link that loops leads nowhere.
+    edit(root, "story.md", "../the-fall-of-the-citadel", "../to-loop");
+    commit(path.dirname(root));
+    expect(since(root).err).toContain(", 0 cleared");
+  });
+
+  test("a linked file in a hidden folder beside the project is looked for at the ref", () => {
+    const root = committed("the-unraveled-thread");
+    const notes = path.join(path.dirname(root), ".notes");
+    fs.mkdirSync(notes);
+    fs.writeFileSync(path.join(notes, "facts.md"), "Facts.\n");
+    fs.appendFileSync(path.join(root, "plot", "timeline.md"), "\n[Facts](../../.notes/facts.md)\n");
+    commit(path.dirname(root));
+    expect(findings(since(root).err)).toEqual([]);
+    fs.rmSync(notes, { recursive: true });
+    expect(findings(since(root).err)).toEqual([expect.stringContaining("facts.md")]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid() === 0)("an image that cannot be read now is reported", () => {
+    const root = committed("the-unraveled-thread");
+    const image = path.join(root, "map.png");
+    fs.writeFileSync(image, "version https://git-lfs.github.com/spec/v1\n");
+    fs.appendFileSync(path.join(root, "chapters/chapter-01.md"), "\n![Map](../map.png)\n");
+    ok(root, ["wordcount", "--write"]);
+    commit(root);
+    fs.chmodSync(image, 0);
+    expect(findings(since(root).err)).toEqual([expect.stringContaining("map.png")]);
+  });
+
+  posix("no folder is made through a symlink of a linked book", () => {
+    const root = committed("the-unraveled-thread");
+    const outside = makeTempDir();
+    const book = path.join(root, "ext", "book");
+    fs.mkdirSync(path.join(book, "ext", "new"), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(book, "ext", "new", "link"));
+    edit(root, "story.md", "---\n", "---\nfollows: ./ext/book\n");
+    commit(root);
+    fs.rmSync(book, { recursive: true });
+    fs.cpSync(path.join(examples, "the-last-ember"), book, { recursive: true });
+    fs.symlinkSync(outside, path.join(book, "ext"));
+    git(book, "init", "-q");
+    commit(book);
+    expect(since(root).err).toContain("New since git ref HEAD:");
+    expect(fs.readdirSync(outside)).toEqual([]);
+  });
+
+  test("a repository that only GIT_DIR names is used", () => {
+    const root = committed("the-unraveled-thread");
+    const repo = path.dirname(root);
+    const separate = path.join(makeTempDir(), "separate.git");
+    fs.renameSync(path.join(repo, ".git"), separate);
+    Object.assign(process.env, { GIT_DIR: separate, GIT_WORK_TREE: repo });
+    try {
+      expect(since(root).code).toBe(0);
+    } finally {
+      delete process.env.GIT_DIR;
+      delete process.env.GIT_WORK_TREE;
+    }
+  });
+
+  test("nothing is at a path that cannot be looked up", () => {
+    expect(lookUp(path.join(examples, "x".repeat(5000)))).toBeNull();
   });
 });

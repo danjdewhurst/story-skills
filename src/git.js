@@ -15,18 +15,28 @@ import { projectError, usageError } from "./exit-codes.js";
 // driver from repository config runs.
 const GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
-// Git finds the repository from the project folder. A hook sets GIT_DIR, and
-// with it git would take the project folder for the top of the working tree.
-function gitEnvironment() {
-  const { GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_PREFIX, ...inherited } = process.env;
-  return { ...inherited, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+// Git finds the repository from `folder` where it can. A hook sets GIT_DIR,
+// and with it git would take the project folder for the top of the working
+// tree. A project whose repository only GIT_DIR names still uses it.
+function gitEnvironment(folder) {
+  const { GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_PREFIX, ...rest } = process.env;
+  const safe = { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+  const found = { ...rest, ...safe };
+  if (GIT_DIR !== undefined) {
+    try {
+      execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--git-dir"], { env: found, stdio: "ignore" });
+    } catch {
+      return { ...process.env, ...safe };
+    }
+  }
+  return found;
 }
 
 // Blob contents for these hashes, read with one git cat-file process. An
 // object this clone does not hold, as in a partial clone, is never fetched,
 // so it stops the command.
 export function catBlobs(root, hashes, ref, flag) {
-  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch"], { input: `${hashes.join("\n")}\n`, env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
+  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch"], { input: `${hashes.join("\n")}\n`, env: gitEnvironment(root), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
   const contents = [];
   let cursor = 0;
   for (let index = 0; index < hashes.length; index += 1) {
@@ -83,7 +93,7 @@ export function filesAtRef(git, commit, ref, flag) {
 // The size in bytes of each blob, read without its contents. An object this
 // clone does not hold stops the command, as in catBlobs.
 export function blobSizes(root, hashes, ref, flag) {
-  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch-check"], { input: hashes.map((hash) => `${hash}\n`).join(""), encoding: "utf8", env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch-check"], { input: hashes.map((hash) => `${hash}\n`).join(""), encoding: "utf8", env: gitEnvironment(root), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
   return output.split("\n").slice(0, hashes.length).map((line) => {
     const [, type, size] = line.split(" ");
     if (type !== "blob") {
@@ -121,7 +131,8 @@ export function gitAtRef(root, ref, flag = "compare --ref") {
   if (UNSAFE_GIT_REF.test(ref)) {
     throw usageError(`Unsupported git ref: ${ref}`);
   }
-  const git = (args) => execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, ...args], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+  const env = gitEnvironment(root);
+  const git = (args) => execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, ...args], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
   let prefix;
   let bare;
   try {
@@ -165,7 +176,7 @@ export function gitAtRef(root, ref, flag = "compare --ref") {
 // finds none.
 export function repositoryOf(folder) {
   try {
-    return execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvironment(folder), stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch {
     return null;
   }
