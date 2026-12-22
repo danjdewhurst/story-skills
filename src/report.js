@@ -67,10 +67,17 @@ export function uniqueCheckFindings(checks) {
 // uniqueCheckFindings) and, with `strict`, every warning made an error.
 // errors, warnings, and dismissed are those findings in check order.
 export function projectCheck(root, options = {}) {
-  const project = scanProject(root);
+  return checkProject(scanProject(root), options);
+}
+
+// projectCheck over a project already scanned. `select`, when given, takes
+// the findings, each reported once and before `strict` applies, and returns
+// the ones to report.
+export function checkProject(project, options = {}) {
   const { validation, links, continuity } = projectChecks(project, options.overrides);
   const checks = { validate: validation, links, continuity };
-  const unique = uniqueCheckFindings(checks);
+  const reported = uniqueCheckFindings(checks);
+  const unique = options.select ? options.select(reported) : reported;
   const findings = options.strict
     ? Object.fromEntries(Object.entries(unique).map(([name, check]) => [name, { ...check, errors: [...check.errors, ...check.warnings], warnings: [] }]))
     : unique;

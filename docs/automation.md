@@ -250,6 +250,24 @@ To fail on every warning from `validate`, `links`, and `continuity`, run `story 
 story check . --strict
 ```
 
+### Failing only on new findings
+
+If the book already has errors you cannot fix yet, [`--since`](cli-reference.md#only-what-is-new) lets the job fail only on the ones a pull request adds. On GitHub, a `pull_request` run checks out a merge commit, and its first parent is the branch the request would merge into. In the [Story checks workflow](#story-checks-workflow), add `fetch-depth: 2` to the checkout step's `with`, so both commits are there, and replace the check step with these two:
+
+```yaml
+      - name: Check what this pull request adds
+        if: github.event_name == 'pull_request'
+        run: story check "$STORY_DIR" --since HEAD^1 --format github
+
+      - name: Check the whole book
+        if: github.event_name != 'pull_request'
+        run: story check "$STORY_DIR" --format github
+```
+
+The second step still fails on `main` until the older errors are fixed. Leave it out if you want only the pull request check. `--since` needs a `STORY_VERSION` after 0.29.0.
+
+On GitLab, set `GIT_DEPTH: 0` for the job and run `story check --since "$CI_MERGE_REQUEST_DIFF_BASE_SHA"` in merge request pipelines. Leave `--since` out of a job that makes a Code Quality report: GitLab compares that report with the target branch itself, so it needs every finding.
+
 ### Rules of your own
 
 A rule that a saved query only lists, such as "every draft chapter has a `hook`", can fail the job instead. Add it to `story.md` as a [project check](project-format.md#project-checks), and `story check` reports each file it matches under the code `custom-<id>`:

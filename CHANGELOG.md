@@ -8,6 +8,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+### Added
+
+- `story check --since <git-ref>` reports and fails on only the findings your changes added, so a long manuscript's older findings stay out of the way.
+  - It checks the project as it was at a branch, tag, or commit beside your current files, and says how many earlier findings it left out and how many you cleared.
+  - Moved lines, growing counts and renumbered chapters do not make an earlier finding look new.
+  - It works with `--strict`, `--json` (`data.since`), and the GitHub and GitLab formats. [CI setup](docs/automation.md#failing-only-on-new-findings)
+
 ### Fixed
 
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.

@@ -1,0 +1,158 @@
+import { execFileSync } from "node:child_process";
+import { projectError, usageError } from "./exit-codes.js";
+
+// Reading an earlier version of a project from git. Only plumbing commands
+// run, nothing is fetched, and nothing is written to the repository or its
+// working tree.
+
+// A project folder may hold repository files that another person wrote, so
+// git must not treat the folder as a bare repository, fetch a missing object
+// from a remote that repository config names (which can start a program), or
+// run a hook or file monitor. GIT_ALLOW_PROTOCOL names no real transport, so
+// no fetch can start on any git version, whatever protocol.<name>.allow the
+// repository config sets; GIT_NO_LAZY_FETCH (git 2.45 and later) also stops
+// the attempt. Only plumbing commands read the files, so no textconv or diff
+// driver from repository config runs.
+const GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+
+function gitEnvironment() {
+  return { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+}
+
+// Blob contents for these hashes, read with one git cat-file process. An
+// object this clone does not hold, as in a partial clone, is never fetched,
+// so it stops the command.
+export function catBlobs(root, hashes, ref, flag) {
+  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch"], { input: `${hashes.join("\n")}\n`, env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
+  const contents = [];
+  let cursor = 0;
+  for (let index = 0; index < hashes.length; index += 1) {
+    const headerEnd = output.indexOf(10, cursor);
+    const [, type, size] = output.toString("utf8", cursor, headerEnd).split(" ");
+    if (type !== "blob" || !/^\d+$/.test(size ?? "")) {
+      throw missingBlob(ref, flag);
+    }
+    contents.push(output.subarray(headerEnd + 1, headerEnd + 1 + Number(size)));
+    cursor = headerEnd + 1 + Number(size) + 1;
+  }
+  return contents;
+}
+
+// Every file under `folder` at `ref`, relative to the project folder:
+// "<mode> <type> <hash>\t<path>" records, read with -z so names are
+// unquoted.
+function entriesAtRef(git, ref, folder) {
+  return git(["ls-tree", "-r", "-z", ref, "--", folder])
+    .split("\0")
+    .filter((record) => record !== "")
+    .map((record) => {
+      const tab = record.indexOf("\t");
+      const [mode, type, hash] = record.slice(0, tab).split(" ");
+      return { mode, type, hash, name: record.slice(tab + 1) };
+    });
+}
+
+const isRegularFile = (entry) => entry.type === "blob" && entry.mode.startsWith("100");
+
+// The regular markdown files under `folder` at `ref`. Symlinks and
+// submodules are left out.
+export function markdownAtRef(git, ref, folder) {
+  return entriesAtRef(git, ref, folder).filter((entry) => isRegularFile(entry) && entry.name.endsWith(".md"));
+}
+
+// The files under the project folder at `ref`, as { files, symlinks }.
+// Submodules are left out.
+export function filesAtRef(git, ref) {
+  const entries = entriesAtRef(git, ref, ".");
+  return {
+    files: entries.filter(isRegularFile),
+    symlinks: entries.filter((entry) => entry.type === "blob" && entry.mode === "120000")
+  };
+}
+
+// The size in bytes of each blob, read without its contents. An object this
+// clone does not hold stops the command, as in catBlobs.
+export function blobSizes(root, hashes, ref, flag) {
+  const output = execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, "cat-file", "--batch-check"], { input: hashes.map((hash) => `${hash}\n`).join(""), encoding: "utf8", env: gitEnvironment(), stdio: ["pipe", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+  return output.split("\n").slice(0, hashes.length).map((line) => {
+    const [, type, size] = line.split(" ");
+    if (type !== "blob") {
+      throw missingBlob(ref, flag);
+    }
+    return Number(size);
+  });
+}
+
+function missingBlob(ref, flag) {
+  return projectError(`${flag} cannot read the files at git ref ${ref}: this clone does not hold them, and story never fetches. Run git fetch, or clone without --filter, and try again`);
+}
+
+function gitFailure(error, flag) {
+  if (error && error.code === "ENOENT") {
+    return `${flag} needs git, which was not found on PATH`;
+  }
+  const stderr = String(error?.stderr ?? "").trim();
+  if (stderr === "" || /not a git repository/i.test(stderr)) {
+    return `${flag} needs the project inside a git repository`;
+  }
+  return `${flag} could not run git: ${stderr.split(/\r?\n/)[0]}`;
+}
+
+// Git decides which ref names are valid (branch names may hold accents, +,
+// or #); a ref only must not start with "-", so it cannot be read as an
+// option, and must not hold control characters or a colon, which would name
+// a path instead.
+const UNSAFE_GIT_REF = /^-|[\u0000-\u001f\u007f:]/u;
+
+// Checks that `ref` names a commit holding the project folder, and returns a
+// git runner for the project folder plus the folder's path in the repository.
+export function gitAtRef(root, ref, flag = "compare --ref") {
+  if (UNSAFE_GIT_REF.test(ref)) {
+    throw usageError(`Unsupported git ref: ${ref}`);
+  }
+  const git = (args) => execFileSync("git", [...GIT_SAFE_ARGS, "-C", root, ...args], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
+  let prefix;
+  let bare;
+  try {
+    prefix = git(["rev-parse", "--show-prefix"]).trim();
+    bare = git(["rev-parse", "--is-bare-repository"]).trim() === "true";
+  } catch (error) {
+    throw projectError(gitFailure(error, flag));
+  }
+  // Git before 2.38 does not know safe.bareRepository, so it would use a
+  // project folder laid out as a bare repository, with its config.
+  if (bare) {
+    throw projectError(`${flag} needs the project inside a git working tree, not a bare repository`);
+  }
+  try {
+    git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  } catch {
+    throw usageError(`Unknown git ref: ${ref}`);
+  }
+  // A project folder that was renamed or did not exist yet has no tree at
+  // the ref; comparing against nothing would report every chapter as added.
+  if (prefix !== "") {
+    try {
+      git(["rev-parse", "--verify", "--quiet", `${ref}:${prefix.replace(/\/$/, "")}`]);
+    } catch {
+      throw projectError(`${prefix} does not exist at git ref ${ref}`);
+    }
+  }
+  return { git, prefix };
+}
+
+// The top folder of the repository that holds `folder`, or null when git
+// finds none.
+export function repositoryOf(folder) {
+  try {
+    return execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--show-toplevel"], { encoding: "utf8", env: gitEnvironment(), stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
+// Whether the folder a git runner works in (see gitAtRef) held a story.md
+// at `ref`.
+export function hasStoryAtRef(git, ref) {
+  return git(["ls-tree", "--name-only", ref, "--", "story.md"]).trim() !== "";
+}

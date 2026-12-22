@@ -50,8 +50,9 @@ const TARGETED_FLAGS = { passes: ["start", "done", "chapter", "expect-hash"], pr
 // blind market, not every submission, a default translation --record
 // would record every source change as translated before the check saw it,
 // and a default check --format would let a project's own story.md choose
-// what a CI job prints and adds to the run's summary page.
-const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format"] };
+// what a CI job prints and adds to the run's summary page, as a default
+// check --since would let it choose which findings the job leaves out.
+const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format", "since"] };
 
 // Flags that only make sense together. When the command line gives any of a
 // group, the defaults for the whole group are dropped: `story build --format
