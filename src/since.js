@@ -2,12 +2,13 @@
 // ref. The project as it was then is written to a scratch folder and checked
 // there, with the story.md settings and exemptions it had. The repository
 // and its working tree are only read.
+import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { pairChapters } from "./compare.js";
 import { findingOverrides, readCliConfig } from "./config.js";
 import { projectError, usageError, withFlags } from "./exit-codes.js";
-import { MAX_READ_BYTES, isPathInside } from "./files.js";
+import { MAX_READ_BYTES, isPathInside, lstatIfExists, nearestExistingAncestor, readFilePrefix } from "./files.js";
 import { withoutLineNumbers } from "./finding-locations.js";
 import { outputText, withoutReferenceHint } from "./findings.js";
 import { blobSizes, catBlobs, filesAtRef, gitAtRef, hasStoryAtRef, repositoryOf } from "./git.js";
@@ -15,6 +16,7 @@ import { plural } from "./plural.js";
 import { IMAGE_EXTENSIONS, withProjectVersion } from "./preview.js";
 import { checkProject } from "./report.js";
 import { IMAGE_SIGNATURE_BYTES, SKIPPED_SCAN_DIRECTORIES, readMarkdown, scanProject } from "./scan.js";
+import { MAX_COVER_BYTES } from "./scan-cover.js";
 import { comparableChapter } from "./story.js";
 
 const FLAG = "check --since";
@@ -29,31 +31,42 @@ export function projectCheckSince(root, ref, { overrides, strict = false }) {
     throw usageError(`${FLAG} needs a git branch, tag, or commit`, "since");
   }
   const project = scanProject(root);
-  const now = comparableChapters(project);
-  const then = withFlags("since", () => withProjectVersion(project.root, versionWriter(project.root, wanted), (oldRoot) => {
-    const old = scanProject(oldRoot);
-    const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
-    // Plain values, since withProjectVersion maps the paths in them: the
-    // identities are read here, while a finding still has its source line.
-    const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identified);
-    return {
-      errors: listed("errors"),
-      warnings: listed("warnings"),
-      dismissed: listed("dismissed", (entry) => entry.finding),
-      moved: [...movedChapters(comparableChapters(old), now)]
-    };
-  }));
+  const then = withFlags("since", () => {
+    const { base, version } = versionAt(project.root, wanted);
+    return withProjectVersion(base, version, (oldRoot) => findingsAt(oldRoot, wanted, project));
+  });
   let since;
   const result = checkProject(project, {
     overrides,
     strict,
     select(current) {
-      const compared = newFindings(current, { ...then, moved: new Map(then.moved) });
+      const compared = newFindings(current, { ...then, moved: new Map(then.moved) }, project.root);
       since = { ref: wanted, earlier: compared.earlier, cleared: compared.cleared };
       return compared.findings;
     }
   });
   return { ...result, since };
+}
+
+// What the check of the old version found. Plain values, since
+// withProjectVersion maps the paths in them: the identities are read here,
+// while a finding still has its source line and its file is there.
+function findingsAt(oldRoot, ref, project) {
+  try {
+    const old = scanProject(oldRoot);
+    const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
+    const identify = identifier(oldRoot);
+    const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identify);
+    return {
+      errors: listed("errors"),
+      warnings: listed("warnings"),
+      dismissed: listed("dismissed", (entry) => entry.finding),
+      moved: [...movedIds(old, project)]
+    };
+  } catch (error) {
+    error.message = `At git ref ${ref}: ${error.message}`;
+    throw error;
+  }
 }
 
 // The line the text report adds under its counts.
@@ -69,105 +82,186 @@ function settingsAt(root) {
   return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
 }
 
-// Writes a book as it was at `ref`. A linked book has a version there only
-// when it is in the project's own repository: the same ref names something
-// else in another one.
-function versionWriter(projectRoot, ref) {
-  let repository;
-  return (book, target) => {
-    if (book === projectRoot) {
-      const { git } = gitAtRef(book, ref, FLAG);
-      if (!hasStoryAtRef(git, ref)) {
-        throw projectError(`No story project (story.md) at git ref ${ref}, so there are no earlier findings to compare with. Run story check without --since`);
+// Limits on the version written to the scratch folder.
+const MAX_VERSION_FILES = 20000;
+const MAX_VERSION_BYTES = 256 * 1024 * 1024;
+// Blob contents are read in batches of about this many bytes.
+const BATCH_BYTES = 32 * 1024 * 1024;
+const MAX_SYMLINK_BYTES = 4096;
+
+// The version of the project's whole repository at `ref`, for
+// withProjectVersion, and the project folder to give it as `base`. The whole
+// repository, since a check also reads what the project links to: other
+// books, a collection's stories, style samples and link targets. What was
+// not there at the ref is missing in the version too. Folders a scan skips
+// are left out, but for the images in the project's own, which a chapter or
+// the cover may name. Those outside the project are read as they are now.
+function versionAt(projectRoot, ref) {
+  const { git, prefix, commit } = gitAtRef(projectRoot, ref, FLAG);
+  if (!hasStoryAtRef(git, commit)) {
+    throw projectError(`No story project (story.md) at git ref ${ref}, so there are no earlier findings to compare with. Run story check without --since`);
+  }
+  const folders = prefix.split("/").filter((part) => part !== "");
+  const topOf = (folder) => path.resolve(folder, ...folders.map(() => ".."));
+  const realRoot = fs.realpathSync(projectRoot);
+  const realTop = topOf(realRoot);
+  // A project reached through a symlink into the repository is not below the
+  // top folder as typed, so its real path is used.
+  const typed = fs.realpathSync(topOf(projectRoot)) === realTop;
+  const base = typed ? projectRoot : realRoot;
+  const top = typed ? topOf(projectRoot) : realTop;
+  const repository = repositoryOf(projectRoot);
+
+  // Whether a folder on the path is one a scan skips. The folders that hold
+  // the project itself do not count.
+  const skipped = (parts) => {
+    const shared = parts.findIndex((part, index) => part !== folders[index]);
+    return (shared === -1 ? [] : parts.slice(shared, -1)).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part));
+  };
+  const inProject = (parts) => folders.every((folder, index) => parts[index] === folder);
+  // A Windows path cannot hold these characters in a name.
+  const portable = (name) => path.sep === "/" || !/[\\:]/.test(name);
+  const listed = (entries) => entries
+    .map((entry) => ({ ...entry, parts: entry.name.split("/") }))
+    .filter(({ name, parts }) => portable(name) && (!skipped(parts) || (inProject(parts) && IMAGE_EXTENSIONS.test(name))))
+    .map((entry) => ({ ...entry, file: path.join(top, ...entry.parts) }));
+
+  const tree = filesAtRef(git, commit, ref, FLAG);
+  // Outside the project only markdown is read.
+  const files = listed(tree.files).filter((entry) => entry.name.endsWith(".md") || inProject(entry.parts));
+  const symlinks = listed(tree.symlinks);
+  const read = (entries) => catBlobs(projectRoot, entries.map((entry) => entry.hash), ref, FLAG);
+  const sizesOf = (entries) => (entries.length === 0 ? [] : blobSizes(projectRoot, entries.map((entry) => entry.hash), ref, FLAG));
+
+  // The path relative to the top folder, or null outside the repository.
+  const nameOf = (file) => [top, realTop].filter((folder) => isPathInside(folder, file)).map((folder) => path.relative(folder, file))[0] ?? null;
+  const repositories = new Map();
+  const inRepository = (file) => {
+    const { ancestor } = nearestExistingAncestor(file);
+    const folder = lstatIfExists(ancestor).isDirectory() ? ancestor : path.dirname(ancestor);
+    if (!repositories.has(folder)) {
+      repositories.set(folder, repositoryOf(folder));
+    }
+    return repositories.get(folder) === repository;
+  };
+
+  return {
+    base,
+    version: {
+      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf }),
+      writeSymlinks(copyOf, isInside) {
+        const sizes = sizesOf(symlinks);
+        const small = symlinks.filter((entry, index) => sizes[index] <= MAX_SYMLINK_BYTES);
+        const texts = small.length === 0 ? [] : read(small);
+        const links = small.map((entry, index) => ({ link: entry.file, text: texts[index].toString("utf8") }));
+        for (const { link } of links) {
+          whereAllowed(() => fs.mkdirSync(path.dirname(copyOf(link)), { recursive: true }));
+        }
+        for (const { link, text } of links) {
+          // Resolved among the real folders, then moved into the copy, so no
+          // symlink leads out of the scratch folder.
+          const copy = copyOf(link);
+          const target = copyOf(path.resolve(path.dirname(link), text));
+          if (isInside(path.dirname(copy))) {
+            whereAllowed(() => fs.symlinkSync(target, copy, fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() ? "dir" : "file"));
+          }
+        }
+      },
+      holds(file) {
+        const name = nameOf(file);
+        return name !== null && !skipped([...name.split(path.sep), ""]) && inRepository(file);
+      },
+      home(file) {
+        const name = nameOf(file);
+        return name === null ? null : path.join(top, name);
       }
-      repository = repositoryOf(book);
-      writeFilesAtRef(book, git, ref, target);
-      return true;
     }
-    if (repository === null || repositoryOf(book) !== repository) {
-      return false;
-    }
-    let git;
-    let written = false;
-    try {
-      ({ git } = gitAtRef(book, ref, FLAG));
-      written = hasStoryAtRef(git, ref);
-    } catch {
-      // The book's folder did not exist then.
-    }
-    if (written) {
-      writeFilesAtRef(book, git, ref, target);
-    }
-    return written;
   };
 }
 
-// Blob contents are read in batches of at most this many bytes.
-const BATCH_BYTES = 32 * 1024 * 1024;
-
-// Writes what a check reads of the files at `ref`: markdown whole, the first
-// bytes of an image, and only the size of any other file or of one over the
-// read limit. Folders a scan skips are left out.
-function writeFilesAtRef(book, git, ref, target) {
-  fs.mkdirSync(target, { recursive: true });
-  const { files, symlinks } = filesAtRef(git, ref);
-  const place = (entry) => placeOf(target, entry.name);
-  const kept = files.filter((entry) => place(entry) !== null);
-  const sizes = blobSizes(book, kept.map((entry) => entry.hash), ref, FLAG);
+// Writes what a check reads of each file to its `copy`: markdown whole, the
+// first bytes of an image, and only the size of any other file or of one
+// over the read limit.
+function writeFiles(files, { read, sizesOf }) {
+  const sizes = sizesOf(files);
+  const bytes = files.reduce((total, entry, index) => total + (entry.name.endsWith(".md") && sizes[index] <= MAX_READ_BYTES ? sizes[index] : 0), 0);
+  if (files.length > MAX_VERSION_FILES || bytes > MAX_VERSION_BYTES) {
+    throw projectError(`${FLAG} reads the markdown of the whole repository, and this one is over the limit of ${MAX_VERSION_FILES} files or ${MAX_VERSION_BYTES / 1024 / 1024} MB. Run story check without --since`);
+  }
   let batch = [];
-  let bytes = 0;
+  let waiting = 0;
   const flush = () => {
-    const contents = batch.length === 0 ? [] : catBlobs(book, batch.map(({ entry }) => entry.hash), ref, FLAG);
+    const contents = batch.length === 0 ? [] : read(batch.map(({ entry }) => entry));
     batch.forEach(({ entry, size }, index) => {
-      const markdown = entry.name.endsWith(".md");
-      fs.writeFileSync(place(entry), markdown ? contents[index] : contents[index].subarray(0, IMAGE_SIGNATURE_BYTES));
-      fs.truncateSync(place(entry), size);
+      if (entry.name.endsWith(".md")) {
+        whereAllowed(() => fs.writeFileSync(entry.copy, contents[index]));
+      } else {
+        writeSized(entry.copy, imageHead(entry, contents[index]), size);
+      }
     });
     batch = [];
-    bytes = 0;
+    waiting = 0;
   };
-  kept.forEach((entry, index) => {
+  files.forEach((entry, index) => {
     const size = sizes[index];
-    fs.mkdirSync(path.dirname(place(entry)), { recursive: true });
-    const read = entry.name.endsWith(".md") ? size <= MAX_READ_BYTES : IMAGE_EXTENSIONS.test(entry.name) && size <= BATCH_BYTES;
-    if (!read) {
-      fs.writeFileSync(place(entry), "");
-      fs.truncateSync(place(entry), size);
+    whereAllowed(() => fs.mkdirSync(path.dirname(entry.copy), { recursive: true }));
+    if (size > (entry.name.endsWith(".md") ? MAX_READ_BYTES : IMAGE_EXTENSIONS.test(entry.name) ? MAX_COVER_BYTES : -1)) {
+      writeSized(entry.copy, "", size);
       return;
     }
-    if (bytes + size > BATCH_BYTES) {
+    if (waiting + size > BATCH_BYTES) {
       flush();
     }
     batch.push({ entry, size });
-    bytes += size;
+    waiting += size;
   });
   flush();
-  // Last, so no file is written through one.
-  const links = symlinks.filter((entry) => place(entry) !== null);
-  for (const entry of links) {
-    fs.mkdirSync(path.dirname(place(entry)), { recursive: true });
-  }
-  const texts = links.length === 0 ? [] : catBlobs(book, links.map((entry) => entry.hash), ref, FLAG);
-  links.forEach((entry, index) => {
-    try {
-      fs.symlinkSync(texts[index].toString("utf8"), place(entry));
-    } catch {
-      // Windows may not let this user make a symlink. A check ignores the
-      // file a symlink names, so at most its warning looks new.
-    }
+}
+
+// A file of `size` bytes that starts with `head`. No check needs a size past
+// the largest limit, so a huge file does not take its space where the file
+// system has no sparse files.
+function writeSized(file, head, size) {
+  whereAllowed(() => {
+    fs.writeFileSync(file, head);
+    fs.truncateSync(file, Math.min(size, MAX_COVER_BYTES + 1));
   });
 }
 
-// Where a file named by git goes under `target`, or null for one in a folder
-// a scan skips or, on Windows, one whose name could lead out of `target`.
-function placeOf(target, name) {
-  const parts = name.split("/");
-  if (parts.slice(0, -1).some((part) => part.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(part))) {
-    return null;
+const LFS_POINTER = "version https://git-lfs.github.com/spec/";
+const SIGNATURES = {
+  ".gif": Buffer.from("GIF89a"),
+  ".jpeg": Buffer.from([0xff, 0xd8, 0xff]),
+  ".jpg": Buffer.from([0xff, 0xd8, 0xff]),
+  ".png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  ".webp": Buffer.from("RIFF\0\0\0\0WEBP")
+};
+
+// The first bytes a check reads of an image. Git holds only a pointer for an
+// image in Git LFS. It stands for a sound image, unless the working tree
+// holds pointers too, as a checkout without LFS does.
+function imageHead(entry, content) {
+  const isPointer = (bytes) => Buffer.from(bytes).toString("latin1").startsWith(LFS_POINTER);
+  if (!isPointer(content.subarray(0, LFS_POINTER.length))) {
+    return content.subarray(0, IMAGE_SIGNATURE_BYTES);
   }
-  const file = path.join(target, ...parts);
-  const portable = path.sep === "/" || !/[\\:]/.test(name);
-  return portable && isPathInside(target, file) ? file : null;
+  const current = lstatIfExists(entry.file)?.isFile() ? readFilePrefix(entry.file, LFS_POINTER.length) : "";
+  return isPointer(current) ? content.subarray(0, IMAGE_SIGNATURE_BYTES) : SIGNATURES[path.extname(entry.name).toLowerCase()];
+}
+
+// Makes a file this system can hold. One it cannot, such as a name Windows
+// refuses, a second name that differs only in case, or a symlink this user
+// may not make, is left out: at most a finding about it looks new.
+const NOT_POSSIBLE = new Set(["EEXIST", "EINVAL", "EISDIR", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EPERM", "ERR_INVALID_ARG_VALUE"]);
+
+export function whereAllowed(make) {
+  try {
+    make();
+  } catch (error) {
+    if (!NOT_POSSIBLE.has(error.code)) {
+      throw error;
+    }
+  }
 }
 
 function comparableChapters(project) {
@@ -208,43 +302,113 @@ function movedChapters(previous, current) {
   return moved;
 }
 
-const CHAPTER_ID = /(?<![\p{L}\p{N}-])chapter-\d+(?![\p{L}\p{N}])/gu;
+// The ids that changed, as movedChapters gives them, with the scenes whose
+// new id does not follow from their chapter's. A scene pairs with the only
+// scene of the same title.
+function movedIds(old, project) {
+  const moved = movedChapters(comparableChapters(old), comparableChapters(project));
+  const titles = (scenes) => {
+    const byTitle = new Map();
+    for (const { id, title } of scenes) {
+      byTitle.set(String(title), byTitle.has(String(title)) ? null : id);
+    }
+    return byTitle;
+  };
+  const current = titles(project.scenes);
+  const scenes = [...titles(old.scenes)]
+    .map(([title, id]) => [id, current.get(title)])
+    .filter(([id, now]) => id && now && withCurrentIds(id, moved) !== now);
+  return new Map([...moved, ...scenes]);
+}
 
-// Text from the old version with the chapter ids, and the scene ids that
-// start with them, that those chapters have now.
+const CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
+
+// Text from the old version with the ids its chapters and scenes have now.
 function withCurrentIds(text, moved) {
-  return text.replace(CHAPTER_ID, (id) => {
-    const now = moved.get(id);
-    return now === undefined ? id : now ?? `(gone) ${id}`;
+  return text.replace(CHAPTER_OR_SCENE_ID, (id, chapter, scene = "") => {
+    if (scene !== "" && moved.has(id)) {
+      return moved.get(id);
+    }
+    const now = moved.get(chapter);
+    return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;
   });
 }
 
-const NUMBERS = /(?<![\p{L}\p{N}-])\d+(?![\p{L}\p{N}-])/gu;
+// Counts that change as the book grows, by the codes whose messages hold
+// them. Any other number may be what the finding is about, such as a
+// footnote label or a file name.
+const chapterOf = (number) => `chapter-${number.padStart(2, "0")}`;
+const COUNTS = {
+  "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf(from)} to ${chapterOf(to)}`],
+  "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
+  "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"],
+  "stale-word-count": [/ (?:has no (\S+) \(contains|declares \d+ (\S+?)s? but contains) \d+\)?$/, (match, field, noun) => ` count is stale: ${field ?? noun}`]
+};
+const CHAPTERS_AGO = /, \d+ chapters ago, and has no /;
+const OVERSIZED = /: \d+ bytes exceeds the /;
 
-// What makes two findings the same one, from the most exact to the least.
-// A line number moves with the text above it. A count in a message, such as
-// "planted in chapter-01, 3 chapters ago" or the index of a list entry,
-// changes as the book grows, so within a file it does not make a finding
-// new either. Findings pair one to one, so a second copy of an earlier
-// finding is new.
-const IDENTITIES = [
-  (finding) => withoutReferenceHint(finding),
-  (finding) => withoutLineNumbers(finding),
-  (finding) => (finding.file === null ? null : withoutLineNumbers(finding).replace(NUMBERS, "#"))
-];
+// One finding stands for every marker or break in the file, so it is the
+// same one only while there are no more of them.
+const TALLIES = {
+  "todo-markers": / has (\d+) \[TODO marker.*$/,
+  "matter-todo-markers": / has (\d+) \[TODO marker.*$/,
+  "ambiguous-scene-break": / has (a|\d+) --- scene break.*$/
+};
 
-function identified(finding) {
-  return { code: finding.code, file: finding.file ?? "", texts: IDENTITIES.map((identity) => identity(finding)) };
+const LIST_ENTRY = /(?<![\p{L}\p{N}_-])([a-z][a-z-]*)\[(\d+)\]/gu;
+
+// What makes two findings the same one: each text in turn, from the most
+// exact to the least. A line number moves with the text above it, a count
+// changes as the book grows, and an entry of a list, such as
+// knowledge-state[2], is known by what it holds and then by its index.
+// Findings pair one to one, so a second copy of an earlier finding is new.
+// `root` is the project the findings are about.
+function identifier(root) {
+  const files = new Map();
+  const dataOf = (file) => {
+    if (!files.has(file)) {
+      let data = {};
+      try {
+        ({ data } = readMarkdown(path.resolve(root, file), root));
+      } catch {
+        // An entry of a file that cannot be read keeps its index.
+      }
+      files.set(file, data);
+    }
+    return files.get(file);
+  };
+  const withEntries = (text, file) => (file === null ? text : text.replace(LIST_ENTRY, (place, field, index) => {
+    const list = dataOf(file)[field];
+    return Array.isArray(list) && list[index] !== undefined ? `${field} ${JSON.stringify(list[index])}` : place;
+  }));
+  const loosened = (finding) => {
+    const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
+    return text.replace(...(COUNTS[finding.code] ?? ["", ""])).replace(TALLIES[finding.code] ?? "", "");
+  };
+  return (finding) => {
+    const file = finding.file ?? null;
+    const tally = TALLIES[finding.code]?.exec(finding.message)?.[1];
+    return {
+      code: finding.code,
+      file: file ?? "",
+      tally: tally === undefined ? 0 : Number(tally) || 1,
+      texts: [
+        withEntries(withoutReferenceHint(finding), file),
+        withEntries(loosened(finding), file),
+        loosened(finding)
+      ]
+    };
+  };
 }
 
-// Pairs findings with those of the old version, both as identified() gives
+// Pairs findings with those of the old version, both as identifier() gives
 // them, and returns what is left of each. An earlier one is looked for under
 // the chapter ids its chapters have now.
 function unmatched(current, earlier, moved) {
   let left = current;
   let pool = earlier;
-  for (let index = 0; index < IDENTITIES.length; index += 1) {
-    const keyOf = ({ code, file, texts }, ids) => (texts[index] === null ? null : [code, withCurrentIds(file, ids), withCurrentIds(texts[index], ids)].join("\n"));
+  for (let index = 0; index < 3; index += 1) {
+    const keyOf = ({ code, file, texts }, ids) => [code, withCurrentIds(file, ids), withCurrentIds(texts[index], ids)].join("\n");
     const waiting = new Map();
     for (const entry of pool) {
       const key = keyOf(entry, moved);
@@ -256,9 +420,13 @@ function unmatched(current, earlier, moved) {
     }
     const matched = new Set();
     left = left.filter((entry) => {
-      const key = keyOf(entry, NOT_MOVED);
-      const match = key === null ? undefined : waiting.get(key)?.pop();
-      return match === undefined || !matched.add(match);
+      const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
+      const at = candidates.findLastIndex((old) => old.tally >= entry.tally);
+      if (at === -1) {
+        return true;
+      }
+      matched.add(...candidates.splice(at, 1));
+      return false;
     });
     pool = pool.filter((entry) => !matched.has(entry));
   }
@@ -271,15 +439,16 @@ const NOT_MOVED = new Map();
 // level does not matter: a warning that story.md now makes an error was
 // there before. A finding that was dismissed then and is reported now is
 // new, and a dismissed one is listed only when it is new.
-function newFindings(current, then) {
+function newFindings(current, then, root) {
+  const identify = identifier(root);
   const checks = Object.values(current);
-  const entries = (findings) => findings.map((finding) => ({ ...identified(finding), finding }));
+  const entries = (findings) => findings.map((finding) => ({ ...identify(finding), finding }));
   const errors = checks.flatMap((check) => check.errors);
   const warnings = checks.flatMap((check) => check.warnings);
   const reported = unmatched(entries([...errors, ...warnings]), [...then.errors, ...then.warnings], then.moved);
   const dismissed = unmatched(entries(checks.flatMap((check) => check.dismissed.map((entry) => entry.finding))), [...reported.earlier, ...then.dismissed], then.moved);
   const fresh = new Set([...reported.current, ...dismissed.current].map((entry) => entry.finding));
-  const gone = new Set(reported.earlier);
+  const gone = new Set(dismissed.earlier);
   const isNew = (finding) => fresh.has(finding);
   return {
     findings: Object.fromEntries(Object.entries(current).map(([name, check]) => [name, {
