@@ -60,7 +60,9 @@ export function withProjectVersion(root, version, read) {
     version.writeFiles(copyOf);
     const listed = existingStyleData(copyRoot)?.samples;
     const samples = (Array.isArray(listed) ? listed : [])
-      .filter((sample) => typeof sample === "string" && !path.isAbsolute(sample) && !PATH_CONTROL_CHARACTERS.test(sample));
+      .filter((sample) => typeof sample === "string")
+      .map((sample) => sample.trim())
+      .filter((sample) => !path.isAbsolute(sample) && !PATH_CONTROL_CHARACTERS.test(sample));
     if (!atRoot) {
       for (const sample of samples) {
         const file = path.resolve(projectRoot, sample);

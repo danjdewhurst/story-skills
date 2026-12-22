@@ -154,7 +154,8 @@ function versionAt(projectRoot, ref) {
 
   const symlinkTexts = new Map(small.map(({ file }, index) => [file, texts[index].toString("utf8")]));
   // Where `text` leads from the folder `from`, one part at a time as the
-  // system reads it, through the symlinks the version has.
+  // system reads it, through the symlinks the version has, or null through
+  // more than it follows.
   const follow = (from, text) => {
     const split = (value) => value.split(path.sep === "/" ? "/" : /[\\/]/);
     const start = (folder, value) => (path.isAbsolute(value) ? path.parse(value).root : folder);
@@ -168,7 +169,7 @@ function versionAt(projectRoot, ref) {
       if (link !== undefined && next !== at) {
         hops += 1;
         if (hops > MAX_SYMLINK_HOPS) {
-          return path.resolve(from, text);
+          return null;
         }
         at = start(path.dirname(next), link);
         waiting.unshift(...partsOf(link));
@@ -178,7 +179,7 @@ function versionAt(projectRoot, ref) {
     }
     return at;
   };
-  const links = [...symlinkTexts].map(([link, text]) => ({ link, target: follow(path.dirname(link), text) }));
+  const links = [...symlinkTexts].map(([link, text]) => ({ link, target: follow(path.dirname(link), text) ?? link }));
 
   return {
     base,
@@ -210,7 +211,7 @@ function versionAt(projectRoot, ref) {
           });
         }
       },
-      follow: (file) => follow(path.dirname(file), file),
+      follow: (file) => follow(path.dirname(file), file) ?? file,
       holds: (file) => nameOf(file) !== null && inRepository(file),
       home
     }
@@ -410,7 +411,8 @@ const LIST_ENTRY = /(?<![\p{L}\p{N}_-])([a-z][a-z-]*)\[(\d+)\]/gu;
 // exact to the least. A line number moves with the text above it, a count
 // changes as the book grows, and an entry of a list, such as
 // knowledge-state[2], is known by what it holds, and then by its index and
-// the value of its first key by name, such as the character.
+// the character or artifact it is about, or else the value of its first
+// key by name.
 // Findings pair one to one, so a second copy of an earlier finding is new.
 // `root` is the project the findings are about.
 function identifier(root) {
@@ -434,7 +436,7 @@ function identifier(root) {
   // The order a file writes an entry's keys in says nothing about it.
   const sorted = (entry) => Object.entries(Object(entry)).sort(([left], [right]) => (left < right ? -1 : 1));
   const byContent = (field, entry) => `${field} ${JSON.stringify([entry === Object(entry) ? sorted(entry) : entry])}`;
-  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(sorted(entry)[0]?.[1] ?? entry)}`;
+  const byIndex = (field, entry, place) => `${place} ${JSON.stringify(entry?.character ?? entry?.artifact ?? sorted(entry)[0]?.[1] ?? entry)}`;
   const loosened = (finding) => {
     const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
     return text.replace(...(COUNTS[finding.code] ?? ["", ""])).replace(TALLIES[finding.code] ?? "", "");
