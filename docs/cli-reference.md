@@ -997,12 +997,13 @@ New since git ref main: 7 earlier findings not shown, 0 cleared
 It checks the files you have now, uncommitted changes included, and the project as it was at the ref, in a temporary folder. The repository and your files are only read. `cleared` counts the findings the project had then and no longer has.
 
 - Each version is checked with its own `severity` and exemptions. A finding dismissed then and reported now is new. A warning that `severity` has since made an error is not.
-- A finding stays the same one when its line moves, when a count in it grows (`3 chapters ago`), or when its chapter is renumbered. Chapters are matched by their prose, as [`compare`](#compare) matches them, and planned chapters by their title.
+- A finding stays the same one when its line moves, when a count in it grows with the book (`3 chapters ago`), or when its chapter is renumbered. Chapters are matched by their prose, as [`compare`](#compare) matches them, and planned chapters and moved scenes by their title. A file with more `[TODO` markers than it had is new again.
 - After you rename a character, a place, or another entity, the findings that name it are reported as new.
-- A linked book in the same repository is read at the ref too. One in another repository is read as it is now.
+- Everything the project links to in the same repository is read at the ref too: other books, a collection's stories, style samples, and linked files. So deleting a linked book is a new finding. What is in another repository, or in none, is read as it is now.
 - A file git does not track was not there at the ref, so its findings are new.
+- An image in Git LFS counts as sound at the ref, since git holds only a pointer to it.
 
-The ref must be in your clone, since `story` never fetches, and it must hold the project's `story.md`. An unknown ref exits 2, and a ref without the project exits 3. To check a branch against the point where it left `main`, give the commit `git merge-base main HEAD` prints.
+The ref must be in your clone, since `story` never fetches, and it must hold the project's `story.md`. An unknown ref exits 2, and a ref without the project exits 3. So does a repository with more than 20,000 files to read, or 256 MB of markdown. To check a branch against the point where it left `main`, give the commit `git merge-base main HEAD` prints.
 
 With `--json`, `data.since` holds the `ref` and the `earlier` and `cleared` counts, each with `errors` and `warnings`. `data.checks` still counts the whole project. The text report leaves out the coverage line.
 

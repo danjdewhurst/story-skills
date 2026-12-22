@@ -26,7 +26,7 @@ const COVER_MEDIA_TYPES = {
 
 // Retail cover images run larger than any text file; 50 MiB matches the
 // largest cover upload the main retailers take.
-const MAX_COVER_BYTES = 50 * 1024 * 1024;
+export const MAX_COVER_BYTES = 50 * 1024 * 1024;
 
 // For binary files such as the cover; text files go through readTextFile.
 function assertFileSizeWithinLimit(filePath, limit = MAX_SCAN_FILE_BYTES) {

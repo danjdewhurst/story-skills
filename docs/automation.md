@@ -266,7 +266,7 @@ If the book already has errors you cannot fix yet, [`--since`](cli-reference.md#
 
 The second step still fails on `main` until the older errors are fixed. Leave it out if you want only the pull request check. `--since` needs a `STORY_VERSION` after 0.29.0.
 
-On GitLab, set `GIT_DEPTH: 0` for the job and run `story check --since "$CI_MERGE_REQUEST_DIFF_BASE_SHA"` in merge request pipelines. Leave `--since` out of a job that makes a Code Quality report: GitLab compares that report with the target branch itself, so it needs every finding.
+On GitLab, set `GIT_DEPTH: 0` for the job and run `story check --path="$STORY_DIR" --since "$CI_MERGE_REQUEST_DIFF_BASE_SHA"` in merge request pipelines. Leave `--since` out of a job that makes a Code Quality report: GitLab compares that report with the target branch itself, so it needs every finding.
 
 ### Rules of your own
 

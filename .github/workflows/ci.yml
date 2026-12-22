@@ -410,6 +410,7 @@ jobs:
         run: |
           node bin/story.js --version
           node bin/story.js validate examples/the-last-ember
+          node bin/story.js check examples/the-last-ember --since HEAD
 
       - name: Run the bundled fallback
         run: |

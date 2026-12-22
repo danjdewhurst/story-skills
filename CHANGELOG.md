@@ -12,11 +12,14 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - `story check --since <git-ref>` reports and fails on only the findings your changes added, so a long manuscript's older findings stay out of the way.
   - It checks the project as it was at a branch, tag, or commit beside your current files, and says how many earlier findings it left out and how many you cleared.
-  - Moved lines, growing counts and renumbered chapters do not make an earlier finding look new.
+  - Moved lines, growing counts, renumbered chapters and moved scenes do not make an earlier finding look new.
+  - Linked books and other linked files in the same repository are read at the ref too, so deleting a linked book is reported.
   - It works with `--strict`, `--json` (`data.since`), and the GitHub and GitLab formats. [CI setup](docs/automation.md#failing-only-on-new-findings)
 
 ### Fixed
 
+- Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
+  - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found.
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.

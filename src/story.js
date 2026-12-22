@@ -412,9 +412,9 @@ export function withBaseProject(project, { ref, snapshot }, read, command) {
 // temporary directory that is removed afterwards. Nothing is written to the
 // repository or its working tree.
 function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
-  const { git } = gitAtRef(root, ref, flag);
+  const { git, commit } = gitAtRef(root, ref, flag);
   // Only markdown, which is all a manuscript is built from.
-  const blobs = markdownAtRef(git, ref, ".");
+  const blobs = markdownAtRef(git, commit, ".");
   const contents = catBlobs(root, blobs.map((entry) => entry.hash), ref, flag);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "story-compare-"));
   try {
@@ -446,14 +446,14 @@ export function comparableChapter(id, markdown) {
 }
 
 function chaptersAtGitRef(root, ref, warnings) {
-  const { git } = gitAtRef(root, ref);
-  if (!hasStoryAtRef(git, ref)) {
+  const { git, commit } = gitAtRef(root, ref);
+  if (!hasStoryAtRef(git, commit)) {
     warnings.push(warn("story-missing-at-ref", `story.md does not exist at git ref ${ref}: the project may not have existed then`, "story.md"));
   }
   // Each chapter is read as a blob through cat-file: git show would print a
   // submodule entry's commit, and run a textconv that repository config
   // names to do it.
-  const chapters = markdownAtRef(git, ref, "chapters/")
+  const chapters = markdownAtRef(git, commit, "chapters/")
     .filter((entry) => path.posix.dirname(entry.name) === "chapters")
     .map((entry) => ({ ...entry, name: path.posix.basename(entry.name) }))
     .filter((entry) => CHAPTER_FILENAME_PATTERN.test(entry.name))

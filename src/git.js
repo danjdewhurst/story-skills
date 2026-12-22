@@ -15,8 +15,11 @@ import { projectError, usageError } from "./exit-codes.js";
 // driver from repository config runs.
 const GIT_SAFE_ARGS = ["-c", "safe.bareRepository=explicit", "-c", "protocol.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
 
+// Git finds the repository from the project folder. A hook sets GIT_DIR, and
+// with it git would take the project folder for the top of the working tree.
 function gitEnvironment() {
-  return { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
+  const { GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_PREFIX, ...inherited } = process.env;
+  return { ...inherited, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
 }
 
 // Blob contents for these hashes, read with one git cat-file process. An
@@ -38,11 +41,11 @@ export function catBlobs(root, hashes, ref, flag) {
   return contents;
 }
 
-// Every file under `folder` at `ref`, relative to the project folder:
+// The files `git ls-tree` lists with these arguments:
 // "<mode> <type> <hash>\t<path>" records, read with -z so names are
 // unquoted.
-function entriesAtRef(git, ref, folder) {
-  return git(["ls-tree", "-r", "-z", ref, "--", folder])
+function treeEntries(git, args) {
+  return git(["ls-tree", "-r", "-z", ...args])
     .split("\0")
     .filter((record) => record !== "")
     .map((record) => {
@@ -54,16 +57,23 @@ function entriesAtRef(git, ref, folder) {
 
 const isRegularFile = (entry) => entry.type === "blob" && entry.mode.startsWith("100");
 
-// The regular markdown files under `folder` at `ref`. Symlinks and
+// The regular markdown files under `folder` at `ref`, relative to the
+// project folder. Symlinks and
 // submodules are left out.
 export function markdownAtRef(git, ref, folder) {
-  return entriesAtRef(git, ref, folder).filter((entry) => isRegularFile(entry) && entry.name.endsWith(".md"));
+  return treeEntries(git, [ref, "--", folder]).filter((entry) => isRegularFile(entry) && entry.name.endsWith(".md"));
 }
 
-// The files under the project folder at `ref`, as { files, symlinks }.
-// Submodules are left out.
-export function filesAtRef(git, ref) {
-  const entries = entriesAtRef(git, ref, ".");
+// Every file of the whole repository at `commit`, which `ref` names, relative
+// to its top folder, as { files, symlinks }. Submodules are left out.
+export function filesAtRef(git, commit, ref, flag) {
+  let entries;
+  try {
+    entries = treeEntries(git, ["--full-tree", commit]);
+  } catch (error) {
+    // Too many files to list, or a clone without the folders at the ref.
+    throw error.code === "ENOBUFS" ? projectError(`${flag} cannot list this repository: it holds too many files`) : missingBlob(ref, flag);
+  }
   return {
     files: entries.filter(isRegularFile),
     symlinks: entries.filter((entry) => entry.type === "blob" && entry.mode === "120000")
@@ -105,7 +115,8 @@ function gitFailure(error, flag) {
 const UNSAFE_GIT_REF = /^-|[\u0000-\u001f\u007f:]/u;
 
 // Checks that `ref` names a commit holding the project folder, and returns a
-// git runner for the project folder plus the folder's path in the repository.
+// git runner for the project folder, the folder's path in the repository, and
+// the commit's hash. Read files by the hash: a branch can move meanwhile.
 export function gitAtRef(root, ref, flag = "compare --ref") {
   if (UNSAFE_GIT_REF.test(ref)) {
     throw usageError(`Unsupported git ref: ${ref}`);
@@ -114,7 +125,7 @@ export function gitAtRef(root, ref, flag = "compare --ref") {
   let prefix;
   let bare;
   try {
-    prefix = git(["rev-parse", "--show-prefix"]).trim();
+    prefix = git(["rev-parse", "--show-prefix"]).replace(/\r?\n$/, "");
     bare = git(["rev-parse", "--is-bare-repository"]).trim() === "true";
   } catch (error) {
     throw projectError(gitFailure(error, flag));
@@ -124,21 +135,30 @@ export function gitAtRef(root, ref, flag = "compare --ref") {
   if (bare) {
     throw projectError(`${flag} needs the project inside a git working tree, not a bare repository`);
   }
+  let commit = "";
   try {
-    git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+    commit = git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).trim();
   } catch {
+    // Reported below.
+  }
+  // `^main` leaves commits out rather than naming one, and prints "^<hash>".
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) {
     throw usageError(`Unknown git ref: ${ref}`);
   }
   // A project folder that was renamed or did not exist yet has no tree at
   // the ref; comparing against nothing would report every chapter as added.
   if (prefix !== "") {
+    let type = "";
     try {
-      git(["rev-parse", "--verify", "--quiet", `${ref}:${prefix.replace(/\/$/, "")}`]);
+      type = git(["cat-file", "-t", `${commit}:${prefix.replace(/\/$/, "")}`]).trim();
     } catch {
+      // Reported below.
+    }
+    if (type !== "tree") {
       throw projectError(`${prefix} does not exist at git ref ${ref}`);
     }
   }
-  return { git, prefix };
+  return { git, prefix, commit };
 }
 
 // The top folder of the repository that holds `folder`, or null when git
