@@ -643,7 +643,10 @@ describe("story check --since", () => {
     expect(invoke(root, ["check"]).err).toContain("knowledge-state[0]");
     edit(root, state, entry("jonas-reed"), `${entry("jonas-reed")}    note: changed\n`);
     expect(errors()).toEqual([]);
-    edit(root, state, `${entry("jonas-reed")}    note: changed\n`, entry("nessa-thorn"));
+    // The order of the keys does not matter.
+    edit(root, state, `${entry("jonas-reed")}    note: changed\n`, "  - learned-in: chapter-01\n    character: jonas-reed\n");
+    expect(errors()).toEqual([]);
+    edit(root, state, "  - learned-in: chapter-01\n    character: jonas-reed\n", entry("nessa-thorn"));
     expect(errors().length).toBeGreaterThan(0);
   });
 
@@ -718,6 +721,53 @@ describe("story check --since", () => {
     commit(book);
     expect(since(root).err).toContain("New since git ref HEAD:");
     expect(fs.readdirSync(outside)).toEqual([]);
+  });
+
+  posix("a linked book is reached through the symlinks the ref had, in their order", () => {
+    const root = committed("the-last-ember", "the-fall-of-the-citadel");
+    const repo = path.dirname(root);
+    // .links/deep leads to ../far/away, so deep/../../back is repo/back.
+    fs.mkdirSync(path.join(root, ".links"));
+    fs.mkdirSync(path.join(repo, "far", "away"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "far", "away", "note.md"), "A note.\n");
+    fs.symlinkSync("the-fall-of-the-citadel", path.join(repo, "back"));
+    fs.symlinkSync("../../far/away", path.join(root, ".links", "deep"));
+    fs.symlinkSync("deep/../../back", path.join(root, ".links", "citadel"));
+    const story = path.join(root, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replaceAll("../the-fall-of-the-citadel", "./.links/citadel"));
+    commit(repo);
+    expect(invoke(root, ["check"]).err).not.toContain("is not a story project");
+    expect(since(root).err).toContain(", 0 cleared");
+    fs.rmSync(path.join(repo, "the-fall-of-the-citadel"), { recursive: true });
+    expect(findings(since(root).err).join("\n")).toContain(".links/citadel is not a story project");
+  });
+
+  test("a repository that GIT_DIR names on purpose is used", () => {
+    const root = committed("the-unraveled-thread");
+    const other = committed("the-unraveled-thread");
+    git(path.dirname(other), "branch", "elsewhere");
+    process.env.GIT_DIR = path.join(path.dirname(other), ".git");
+    process.env.GIT_WORK_TREE = path.dirname(root);
+    try {
+      expect(invoke(root, ["check", "--since", "elsewhere"]).code).toBe(0);
+      expect(invoke(root, ["compare", "--ref", "elsewhere"]).code).toBe(0);
+    } finally {
+      delete process.env.GIT_DIR;
+      delete process.env.GIT_WORK_TREE;
+    }
+    expect(invoke(root, ["check", "--since", "elsewhere"]).code).toBe(2);
+    // GIT_DIR alone takes the project folder for the top of the tree.
+    git(other, "init", "-q");
+    commit(other);
+    git(other, "branch", "alone");
+    process.env.GIT_DIR = path.join(other, ".git");
+    try {
+      expect(invoke(root, ["check", "--since", "alone"]).code).toBe(0);
+      process.env.GIT_DIR = path.join(other, "missing");
+      expect(invoke(root, ["check", "--since", "alone"]).code).toBe(3);
+    } finally {
+      delete process.env.GIT_DIR;
+    }
   });
 
   test("a repository that only GIT_DIR names is used", () => {
