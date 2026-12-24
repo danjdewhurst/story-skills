@@ -99,6 +99,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text.
   - The results match the published schema again. `story validate` still asks you to quote the title.
 - `story series --json` now includes `seriesTitle` (as `null`) when `story.md` cannot be parsed, as the result schema requires.
+- The CLI reference now describes list values, fenced code and web addresses as the commands read them.
+  - `voice-words` and `voice-avoid` can be written as `[a, b]`.
+  - `story prose` counts the code between fences, and only leaves out the fence lines.
+  - `story similarity` counts a bare URL or email address as one word.
 
 ### Changed
 
