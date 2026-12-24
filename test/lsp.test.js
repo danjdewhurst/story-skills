@@ -298,6 +298,19 @@ describe("finding locations", () => {
     expect(atId("scene chapter-10-scene-01")).toEqual(range(7, column, 7, column + 19));
   });
 
+  test("a finding about a character in a cast or relationship points at their entry", () => {
+    const lines = [
+      "---", "title: Bob", "status: draft", "state-changes:", "  - character: bob", "pov: cy", "characters:", "  - sam", "  - bob",
+      "mentions: [cy]", "relationships:", "  - character: ada", "    type: ally", "---"
+    ];
+    const find = findingLocator(() => lines.join("\n"));
+    const atMessage = (code, message) => find("a.md", { file: "a.md", code, message: `a.md ${message}` });
+    expect(atMessage("cut-character-in-cast", "lists bob, who has status: cut; drop them from pov and characters")).toEqual(range(8, 4, 8, 7));
+    expect(atMessage("deceased-in-cast", "lists cy, who died before the story (deceased with no died-in); move appearances to mentions")).toEqual(range(5, 5, 5, 7));
+    expect(atMessage("posthumous-appearance", "lists sam, who died in chapter-02; move posthumous appearances to mentions")).toEqual(range(7, 4, 7, 7));
+    expect(atMessage("cut-character-relationship", "has a relationship with ada, but ada has status: cut; drop the relationship on both sides")).toEqual(range(11, 15, 11, 18));
+  });
+
   test("a reference destination on the next line cannot take a bare id's underline", () => {
     const lines = ["---", "type: timeline", "---", "[first]:", "  ../../book/chapters/chapter-09.md", "", "第一幕はchapter-09で始まる"];
     const locate = findingLocator(() => lines.join("\r\n"));

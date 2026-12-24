@@ -21871,7 +21871,7 @@ function findingRange(document, finding) {
     document.lists = new Map;
   }
   const { frontmatter, lists } = document;
-  const reference = missingReference(document, finding.code, message);
+  const reference = namedReference2(document, finding.code, message);
   if (reference) {
     return reference;
   }
@@ -21902,9 +21902,15 @@ function findingRange(document, finding) {
   }
   return lineRange(lines, 0);
 }
-function missingReference(document, code, message) {
+function namedReference2(document, code, message) {
   let target;
-  if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
+  const listed = LISTED_CHARACTER.exec(message);
+  const related = RELATED_CHARACTER.exec(message);
+  if (listed) {
+    target = `cast ${listed[1]}`;
+  } else if (related) {
+    target = `character ${related[1]}`;
+  } else if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
     target = message.slice(MISSING_REFERENCE.length);
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
@@ -21930,10 +21936,12 @@ function referenceRanges({ lines, frontmatter }) {
     if (!Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
       continue;
     }
-    const kind = FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or ");
-    const target = `${kind} ${value}`;
-    if (!found.has(target)) {
-      found.set(target, range(line, start, line, end));
+    const kinds = [FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or "), ...CAST_FIELDS.has(key) ? ["cast"] : []];
+    for (const kind of kinds) {
+      const target = `${kind} ${value}`;
+      if (!found.has(target)) {
+        found.set(target, range(line, start, line, end));
+      }
     }
   }
   return found;
@@ -22024,7 +22032,7 @@ function listItems(lines, frontmatter, key) {
   }
   return items;
 }
-var NUMBERED_FINDINGS, LINE_NUMBERS, MESSAGE_TOKEN, TRAILING_PUNCTUATION = "./\\-", MAX_MESSAGE_LENGTH = 2000, FIELD_PATH, SPECIFIC, NUMBER, LIST_ITEM2, RELATIONSHIP_ID, MISSING_REFERENCE = "references missing ", FIELD_LABELS, COMMAND_HINT;
+var NUMBERED_FINDINGS, LINE_NUMBERS, MESSAGE_TOKEN, TRAILING_PUNCTUATION = "./\\-", MAX_MESSAGE_LENGTH = 2000, FIELD_PATH, SPECIFIC, NUMBER, LIST_ITEM2, RELATIONSHIP_ID, MISSING_REFERENCE = "references missing ", LISTED_CHARACTER, RELATED_CHARACTER, CAST_FIELDS, FIELD_LABELS, COMMAND_HINT;
 var init_finding_locations = __esm(() => {
   init_findings();
   init_frontmatter();
@@ -22047,6 +22055,9 @@ var init_finding_locations = __esm(() => {
   NUMBER = /^\d+$/;
   LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
   RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
+  LISTED_CHARACTER = /^lists (.+?), who /;
+  RELATED_CHARACTER = /^has a relationship with (.+?), but /;
+  CAST_FIELDS = new Set(["pov", "characters"]);
   FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
   COMMAND_HINT = /\bstory [a-z-]+(?: --[a-z-]+)*/g;
 });
