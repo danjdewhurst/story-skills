@@ -212,6 +212,10 @@ describe("lsp list items, links, and edits", () => {
     expect(linkTargetAt(document, 3, 6)).toBeNull();
     expect(linkTargetAt(document, 5, 2)).toBeNull();
     expect(linkTargetAt(document, 5, 14)).toBe("b.md");
+    // Nor when the frontmatter is not closed yet.
+    const typing = { lines: ["---", "title: The end](", "note: See [a](a.md)", "pov: sera (later)"] };
+    expect(linkTargetAt(typing, 2, 16)).toBe("a.md");
+    expect(linkTargetAt(typing, 3, 6)).toBeNull();
   });
 
   test("minimalEdit changes only what differs, splitting no pair or line end", () => {
@@ -835,7 +839,7 @@ describe("language server navigation", () => {
 
   test("finds and renames a link whose text holds brackets or a line break, as story rename does", () => {
     const root = storyProject();
-    const client = startServer();
+    const client = startServer({ capabilities: FULL_EDITS });
     const file = "chapters/chapter-01.md";
     const links = [
       "[the [old] lord](../characters/edran-vale.md)", "[the \\] lord](../characters/edran-vale.md)",
@@ -852,6 +856,9 @@ describe("language server navigation", () => {
       expect(client.result("textDocument/prepareRename", { textDocument, position })?.placeholder).toBe("edran-vale");
       expect(client.result("textDocument/definition", { textDocument, position })).toEqual([{ uri: uri(root, "characters/edran-vale.md"), range: range(0, 0) }]);
     }
+    const { documentChanges } = client.result("textDocument/rename", { textDocument, position: starts[0], newName: "Edran Moss" });
+    const chapterEdit = documentChanges.find((change) => change.textDocument?.uri === textDocument.uri);
+    expect(applyEdit(text, chapterEdit.edits[0])).toContain(links.replaceAll("edran-vale", "edran-moss"));
     expect(runCli(["rename", "character", "edran-vale", "Edran Moss"], memoryIo(root))).toBe(0);
     expect(fs.readFileSync(path.join(root, file), "utf8")).toContain(links.replaceAll("edran-vale", "edran-moss"));
   });

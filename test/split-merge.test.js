@@ -764,6 +764,28 @@ describe("story merge", () => {
     expect(prose(root, "chapter-02")).toBe("Third words.");
   });
 
+  test("refuses hidden text in a chapter saved while its scenes move", () => {
+    const root = createStoryProject({ cwd: makeTempDir(), title: "Saved Comment" }).root;
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "\n# Chapter 1: One\n\n## Chapter Text\n\nFirst words.\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Two\nnumber: 2\nstatus: draft", "\n# Chapter 2: Two\n\n## Chapter Text\n\nSecond words. <!-- done -->\n");
+    writeMarkdown(path.join(root, "scenes", "chapter-02-scene-01.md"), "title: Dock\nchapter: chapter-02\nscene: 1\nstatus: draft", "\n# Dock\n");
+    const first = path.join(root, "chapters", "chapter-01.md");
+    const saved = read(root, "chapters", "chapter-01.md").replace("First words.", "First words. <!-- check\n\nMore.");
+    const second = read(root, "chapters", "chapter-02.md");
+    const spy = whileWriting(path.join(root, "scenes", "chapter-01-scene-01.md"), () => fs.writeFileSync(first, saved));
+    let result;
+    try {
+      result = invoke(root, ["merge", "chapter-01", "chapter-02"]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result.code).toBe(4);
+    expect(result.err).toContain("Cannot merge: chapters/chapter-01.md opens an HTML comment (<!--) that never closes");
+    expect(result.err).toContain("neither chapter was changed");
+    expect(fs.readFileSync(first, "utf8")).toBe(saved);
+    expect(read(root, "chapters", "chapter-02.md")).toBe(second);
+  });
+
   test("a chapter with no notes or prose merges cleanly", () => {
     const root = createStoryProject({ cwd: makeTempDir(), title: "Bare Book" }).root;
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "\n# Chapter 1: One\n\nFirst words.\n");

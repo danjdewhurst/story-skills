@@ -69,13 +69,20 @@ const LINKED_FLAGS = {
 const SAMPLE_FLAGS = ["chapter", "from", "to", "max-words"];
 
 // Whether the command line asks for another file than the build a default
-// `out` was set for: a build in another format, or a sample.
-function buildsAnotherFile(commandName, defaults, given) {
+// `out` was set for: a build in another format, or a sample. A --format that
+// names the usual format again is the usual build, unless it drops a default
+// of its group (see LINKED_FLAGS), such as a stamp.
+function buildsAnotherFile(commandName, defaults, given, options) {
   if (commandName !== "build") {
     return false;
   }
-  return LINKED_FLAGS.build[0].some(given)
-    || (String(defaults.format).trim().toLowerCase() !== "post" && SAMPLE_FLAGS.some(given));
+  const format = (value) => String(value ?? "markdown").trim().toLowerCase();
+  const usual = format(defaults.format);
+  const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
+  const sameFormat = given("format") && format(options.format) === usual
+    && !others.some((flag) => given(flag) || defaults[flag] !== undefined);
+  return (!sameFormat && LINKED_FLAGS.build[0].some(given))
+    || (usual !== "post" && SAMPLE_FLAGS.some(given));
 }
 
 const EMPTY_CONFIG = Object.freeze({ defaults: {}, severity: {}, exemptions: [], errors: [] });
@@ -311,7 +318,7 @@ export function applyDefaults(config, commandName, options) {
   const given = (name) => optionFamily(name).some((member) => commandLine[member] !== undefined);
   const defaults = config.defaults[commandName] ?? {};
   for (const [key, value] of Object.entries(defaults)) {
-    if (key === "out" && buildsAnotherFile(commandName, defaults, given)) {
+    if (key === "out" && buildsAnotherFile(commandName, defaults, given, commandLine)) {
       continue;
     }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];

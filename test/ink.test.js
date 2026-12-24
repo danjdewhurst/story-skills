@@ -174,6 +174,8 @@ describe("ink build", () => {
     expect(ink("> One line\n> and another.", true)).toContain("=== a ===\n> One line\n> and another.\n\n-> END\n");
     // A code fence is no quote: its lines keep their marks.
     expect(ink("```\n> lamp out\n> 02:10\n```")).toContain("=== a ===\n``` > lamp out > 02:10 ```\n");
+    // Nor does one right below a quote go on with it.
+    expect(ink("> She read.\n```\nlamp out\n```\n\nAfter.")).toContain("=== a ===\n> She read.\n\n``` lamp out ```\n\nAfter.\n");
   });
 
   test("joins a paragraph of many lines in linear time", () => {
