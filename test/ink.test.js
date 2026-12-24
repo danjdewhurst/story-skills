@@ -167,6 +167,15 @@ describe("ink build", () => {
     expect(text).toContain("=== a ===\nHe left.\n\n\\* * *\n\nShe came back. 一行目の文。二行目の文。\n\n-> END\n");
   });
 
+  test("a wrapped block quote prints its paragraphs with one > each, and a scene break inside it", () => {
+    const ink = (body, verse = false) => inkSource({ title: "T", author: "", ifid: IFID, branching: false, passages: [{ name: "a", body, links: [], verse }] });
+    const body = "She read:\n> The letter ran\n> over two lines.\n>\n>> It had a *second*\nparagraph.\n> * * *\n> ## Signed\n> your {father}\\\n> at sea.\n\nAfter.";
+    expect(ink(body)).toContain("=== a ===\nShe read:\n\n> The letter ran over two lines.\n\n> It had a *second* paragraph.\n\n\\* * *\n\n> \\#\\# Signed your \\{father\\}\n> at sea.\n\nAfter.\n\n-> END\n");
+    expect(ink("> One line\n> and another.", true)).toContain("=== a ===\n> One line\n> and another.\n\n-> END\n");
+    // A code fence is no quote: its lines keep their marks.
+    expect(ink("```\n> lamp out\n> 02:10\n```")).toContain("=== a ===\n``` > lamp out > 02:10 ```\n");
+  });
+
   test("joins a paragraph of many lines in linear time", () => {
     const source = (body) => inkSource({ title: "T", author: "", ifid: IFID, branching: false, passages: [{ name: "a", body, links: [] }] });
     expectLinearTime(source, (n) => "一行目の文。\n".repeat(n), { length: 200000 });

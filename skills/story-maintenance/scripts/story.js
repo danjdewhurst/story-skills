@@ -36210,10 +36210,34 @@ function inkLine(line) {
   const text = inkInline(line.trim());
   return /^[*+\-=]|^(?:INCLUDE|VAR|CONST|LIST|EXTERNAL|TODO)\b/.test(text) ? `\\${text}` : text;
 }
+function inkParagraphs(body) {
+  const lines = body.split(/\r?\n/);
+  const code = fencedLineIndexes(lines);
+  const paragraphs = [];
+  let open = null;
+  for (const [index, written] of lines.entries()) {
+    const marker = code.has(index) ? null : /^(?:[ \t]*>[ \t]?)+/.exec(written);
+    const line = marker ? written.slice(marker[0].length) : written;
+    if (/^[ \t]*$/.test(line)) {
+      open = null;
+      continue;
+    }
+    if (!code.has(index) && breaksParagraph(line)) {
+      paragraphs.push({ quote: false, lines: [line] });
+      open = null;
+      continue;
+    }
+    if (open === null || marker && !open.quote) {
+      open = { quote: marker !== null, lines: [] };
+      paragraphs.push(open);
+    }
+    open.lines.push(line);
+  }
+  return paragraphs;
+}
 function inkProse(body, verse = false) {
   const out = [];
-  for (const paragraph of separateSceneBreaks(body).split(/\r?\n[ \t]*(?:\r?\n[ \t]*)*\r?\n/)) {
-    const lines = paragraph.split(/\r?\n/);
+  for (const { quote, lines } of inkParagraphs(body)) {
     let pieces = [];
     let previous = null;
     lines.forEach((line, index) => {
@@ -36226,7 +36250,7 @@ function inkProse(body, verse = false) {
       pieces.push(text);
       previous = { line, text };
       if (broken || last) {
-        out.push(inkLine(pieces.join("")));
+        out.push(quote ? `> ${inkInline(pieces.join(""))}` : inkLine(pieces.join("")));
         pieces = [];
         previous = null;
       }

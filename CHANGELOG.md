@@ -61,6 +61,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
 - A heading inside a block quote (`> ## NOTICE`) no longer prints its `#` marks in builds.
+- The ink build prints a block quote as its own paragraphs, instead of one line with stray `>` marks.
+  - A quote wrapped over several lines is joined, each paragraph of it opens with one `>`, and a scene break inside a quote is kept.
 
 ### Changed
 
