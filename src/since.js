@@ -382,6 +382,7 @@ const COUNTS = {
   "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf(from)} to ${chapterOf(to)}`],
   "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
   "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"],
+  "form-length-range": [/^Manuscript length \d+/, "Manuscript length"],
   "stale-word-count": [/ (?:has no (\S+) \(contains|declares \d+ (\S+?)s? but contains) \d+\)?$/, (match, field, noun) => ` count is stale: ${field ?? noun}`]
 };
 const CHAPTERS_AGO = /, \d+ chapters ago, and has no /;
