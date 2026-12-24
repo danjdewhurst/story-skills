@@ -73,6 +73,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story build --format codex --spoilers` now prints the story synopsis on the index page, as the docs say.
   - It is the `## Synopsis` section of `story.md`, without HTML comments or the starter text that `init` and `import` write.
   - A codex built without `--spoilers` still leaves the synopsis out.
+- `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word.
+  - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
+  - A paragraph of nothing but ornaments becomes a scene break, so two scenes no longer run together.
+  - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code.
 
 ### Changed
 

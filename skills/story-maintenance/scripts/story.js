@@ -25654,6 +25654,55 @@ var init_rich_text = __esm(() => {
   HARD_BREAK = LINE_BREAK4;
 });
 
+// src/symbol-fonts.js
+function fontCharacters(runs) {
+  return new Map(runs.flatMap(([first, text]) => [...text].map((character, index) => [first + index, character])));
+}
+function symbolCharacter(font, char) {
+  const code = /^[0-9a-f]{1,4}$/i.test(char) ? Number.parseInt(char, 16) : 0;
+  const place = code >= 61440 && code <= 61695 ? code - 61440 : code;
+  if (place > 255) {
+    const character = String.fromCharCode(place);
+    return /[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u.test(character) ? character : null;
+  }
+  return FONTS.get(font.toLowerCase())?.get(place) ?? null;
+}
+var FONTS;
+var init_symbol_fonts = __esm(() => {
+  FONTS = new Map([
+    ["symbol", fontCharacters([
+      [32, " !∀#∃%&∋()∗+,−./0123456789:;<=>?"],
+      [64, "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_"],
+      [97, "αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"],
+      [160, "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…"],
+      [191, "↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊⟨®©™∑"],
+      [241, "⟩∫"]
+    ])],
+    ["wingdings", fontCharacters([
+      [32, " "],
+      [34, "✂"],
+      [65, "✌"],
+      [67, "\uD83D\uDC4D\uD83D\uDC4E☜☞☝☟"],
+      [74, "☺\uD83D\uDE10☹\uD83D\uDCA3☠"],
+      [82, "☼"],
+      [84, "❄"],
+      [86, "✞"],
+      [88, "✠✡☪☯ॐ☸♈♉♊♋♌♍♎♏♐♑♒♓"],
+      [108, "●"],
+      [110, "■□"],
+      [113, "❑❒"],
+      [117, "◆❖"],
+      [128, "⓪①②③④⑤⑥⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿"],
+      [150, "\uD83D\uDE62\uD83D\uDE60\uD83D\uDE61\uD83D\uDE63\uD83D\uDE5E\uD83D\uDE5C\uD83D\uDE5D\uD83D\uDE5F·•"],
+      [167, "▪"],
+      [170, "✦★✶✴✹✵"],
+      [223, "←→↑↓↖↗↙↘"],
+      [232, "➔"],
+      [251, "✘✔☒☑"]
+    ])]
+  ]);
+});
+
 // src/docx.js
 function docxMarkdown(bytes, { chapterLine = () => null } = {}) {
   const entries = zipEntries(bytes, WORD);
@@ -25752,8 +25801,13 @@ function readStyles(xml) {
 function outlineLevel(outline) {
   return outline === 9 ? 0 : Math.min(outline + 1, 6);
 }
+function symbolNote(names) {
+  const more = names.size - NAMED_SYMBOLS;
+  return `it has symbols with no plain character the import knows, which it leaves out: ${[...names].slice(0, NAMED_SYMBOLS).join(", ")}${more > 0 ? `, and ${more} more` : ""}`;
+}
 function documentMarkdown(xml, styles, chapterLine) {
   const notes = new Set;
+  const unknownSymbols = new Set;
   const blocks = [];
   let skipping = null;
   let depth = 0;
@@ -25795,6 +25849,7 @@ function documentMarkdown(xml, styles, chapterLine) {
         fields.at(-1).instruction += token.text;
       } else if (inText && run !== null && !run.hidden && !hidden()) {
         run.text += proseText(token.text);
+        run.typed ||= token.text.trim() !== "";
       }
       continue;
     }
@@ -25892,7 +25947,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     }
     if (name === "w:r") {
       if (type === "start") {
-        run = { text: "", italic: null, bold: null, style: null, hidden: false };
+        run = { text: "", italic: null, bold: null, style: null, hidden: false, typed: false, ornament: false };
       } else if (run !== null) {
         paragraph.runs.push(run);
         run = null;
@@ -25927,6 +25982,18 @@ function documentMarkdown(xml, styles, chapterLine) {
         run.text += kind === "page" || kind === "column" ? PARAGRAPH_BREAK : LINE_BREAK4;
       } else if (name === "w:noBreakHyphen") {
         run.text += "‑";
+        run.typed = true;
+      } else if (name === "w:sym") {
+        const font = attributes["w:font"] ?? "";
+        const code = attributes["w:char"] ?? "";
+        const character = symbolCharacter(font, code);
+        if (character === null) {
+          unknownSymbols.add(printable(`${font.slice(0, 40) || "no font"} ${code.slice(0, 8) || "no code"}`));
+        }
+        run.text += character ?? "";
+        const typed = /[\p{L}\p{N}]/u.test(character ?? "");
+        run.typed ||= typed;
+        run.ornament ||= !typed && character?.trim() !== "";
       }
     }
   }
@@ -25941,12 +26008,18 @@ function documentMarkdown(xml, styles, chapterLine) {
   return {
     text: text === "" ? "" : `${text}
 `,
-    notes: [...notes].map((code) => ({ code, message: NOTE_MESSAGES[code] }))
+    notes: [
+      ...[...notes].map((code) => ({ code, message: NOTE_MESSAGES[code] })),
+      ...unknownSymbols.size === 0 ? [] : [{ code: "symbols", message: symbolNote(unknownSymbols) }]
+    ]
   };
 }
 function wordParagraphBlocks(paragraph, styles, chapterLine) {
   const style = styles.paragraph(paragraph.style);
   const level = Number.isInteger(paragraph.outline) && paragraph.outline >= 0 && paragraph.outline <= 9 ? outlineLevel(paragraph.outline) : style.level;
+  if (level === 0 && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
+    return ["***"];
+  }
   const runs = paragraph.runs.map((run) => ({
     text: run.text,
     italic: level === 0 && (run.italic ?? styles.character(run.style).italic ?? style.italic) === true,
@@ -25954,10 +26027,11 @@ function wordParagraphBlocks(paragraph, styles, chapterLine) {
   }));
   return paragraphBlocks(runs, level, style.quote, chapterLine);
 }
-var MAX_STYLE_DEPTH = 64, DOCUMENT_PART = "word/document.xml", STYLES_PART = "word/styles.xml", EMPTY_STYLE, SKIPPED, NOTE_MESSAGES, GENERATED_FIELD;
+var MAX_STYLE_DEPTH = 64, DOCUMENT_PART = "word/document.xml", STYLES_PART = "word/styles.xml", EMPTY_STYLE, SKIPPED, NOTE_MESSAGES, NAMED_SYMBOLS = 10, GENERATED_FIELD;
 var init_docx = __esm(() => {
   init_archive();
   init_rich_text();
+  init_symbol_fonts();
   init_archive();
   init_rich_text();
   EMPTY_STYLE = { level: 0, quote: false, italic: null, bold: null, hidden: null };

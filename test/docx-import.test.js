@@ -36,6 +36,10 @@ function run(text, properties = "") {
   return `<w:r>${properties ? `<w:rPr>${properties}</w:rPr>` : ""}<w:t xml:space="preserve">${text}</w:t></w:r>`;
 }
 
+function symbol(font, char) {
+  return `<w:sym w:font="${font}" w:char="${char}"/>`;
+}
+
 function docxFile(file, body, { styles = STYLES, entries = [] } = {}) {
   writeZip(file, [
     { name: "[Content_Types].xml", content: "<Types/>" },
@@ -271,6 +275,38 @@ describe("docxMarkdown on hand-made zips", () => {
   test("refuses a part that is not valid UTF-8", () => {
     const xml = Buffer.concat([Buffer.from(`<w:document ${W}><w:body><w:p><w:r><w:t>caf`), Buffer.from([0xe9]), Buffer.from("</w:t></w:r></w:p></w:body></w:document>")]);
     expect(() => docxMarkdown(rawZip([{ name: "word/document.xml", content: xml }]))).toThrow("word/document.xml is not valid UTF-8 text");
+  });
+
+  test("reads symbols from the Symbol and Wingdings fonts as plain characters", () => {
+    const text = (...symbols) => docxMarkdown(docxBytes(paragraph(`${run("It was 20")}<w:r>${symbols.map(([font, char]) => symbol(font, char)).join("")}</w:r>${run("C.")}`)));
+    expect(text(["Symbol", "F0B0"])).toEqual({ text: "It was 20°C.\n", notes: [] });
+    // Word writes F0xx; the bare code in the font is allowed too.
+    expect(text(["symbol", "61"], ["Symbol", "F05A"], ["Symbol", "F07E"], ["Symbol", "F0A0"], ["Symbol", "F0BC"], ["Symbol", "F0BF"], ["Symbol", "F0E5"], ["Symbol", "F0F2"], ["Symbol", "F020"]).text).toBe("It was 20αΖ∼€…↵∑∫ C.\n");
+    expect(text(["Wingdings", "F04A"], ["Wingdings", "F069"], ["Wingdings", "F080"], ["Wingdings", "F08A"], ["Wingdings", "F095"], ["Wingdings", "F09D"], ["Wingdings", "F0AB"], ["Wingdings", "F0E0"], ["Wingdings", "F0E8"], ["Wingdings", "f0fc"]).text).toBe("It was 20☺♓⓪⑩❿🙟★→➔✔C.\n");
+    // A code past the symbol fonts is Unicode in any font.
+    expect(text(["Calibri", "2014"])).toEqual({ text: "It was 20—C.\n", notes: [] });
+  });
+
+  test("a paragraph of only ornaments is a scene break, with or without a character for them", () => {
+    const only = (runs, properties) => docxMarkdown(docxBytes([paragraph(run("She shut the gate.")), paragraph(runs, properties), paragraph(run("Morning."))].join(""))).text;
+    const broken = "She shut the gate.\n\n***\n\nMorning.\n";
+    expect(only(`<w:r>${symbol("Wingdings", "F09B")}</w:r>`, '<w:jc w:val="center"/>')).toBe(broken);
+    expect(only(`<w:r>${symbol("Wingdings", "F0AB")}<w:tab/>${symbol("Wingdings 2", "F0F5")}</w:r>${run(" ")}<w:r>${symbol("Webdings", "F021")}</w:r>`)).toBe(broken);
+    // Text beside an ornament, a letter or number, and a blank are none.
+    expect(only(`<w:r>${symbol("Wingdings", "F0AB")}<w:t> Star</w:t></w:r>`)).toBe("She shut the gate.\n\n★ Star\n\nMorning.\n");
+    expect(only(`<w:r>${symbol("Symbol", "F061")}</w:r>`)).toBe("She shut the gate.\n\nα\n\nMorning.\n");
+    expect(only(`<w:r>${symbol("Symbol", "F020")}${symbol("Calibri", "2003")}</w:r>`)).toBe("She shut the gate.\n\nMorning.\n");
+    expect(only(`<w:r><w:noBreakHyphen/>${symbol("Wingdings", "F0AB")}</w:r>`)).toBe("She shut the gate.\n\n‑★\n\nMorning.\n");
+    expect(only(`<w:r><w:rPr><w:vanish/></w:rPr>${symbol("Wingdings", "F0AB")}</w:r>`)).toBe("She shut the gate.\n\nMorning.\n");
+  });
+
+  test("names each symbol it has no character for in one note", () => {
+    const { text, notes } = docxMarkdown(docxBytes(paragraph(`${run("Call")}<w:r>${symbol("Webdings", "F0C9")}${symbol("Webdings", "F0C9")}${symbol("Symbol", "F0BD")}<w:sym/>${symbol("Calibri", "zz")}${symbol("Calibri", "D800")}</w:r>${run(" now.")}`)));
+    expect(text).toBe("Call now.\n");
+    expect(notes).toEqual([{ code: "symbols", message: "it has symbols with no plain character the import knows, which it leaves out: Webdings F0C9, Symbol F0BD, no font no code, Calibri zz, Calibri D800" }]);
+    const many = Array.from({ length: 12 }, (_, index) => symbol(`${"Dingbats".repeat(9)}`, `F0${(index + 33).toString(16)}`)).join("");
+    const [note] = docxMarkdown(docxBytes(paragraph(`${run("Many")}<w:r>${many}</w:r>`))).notes;
+    expect(note.message).toEndWith(`, ${"Dingbats".repeat(5)} F02a, and 2 more`);
   });
 
   test("notes a deleted paragraph mark as a tracked change", () => {
