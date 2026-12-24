@@ -13552,7 +13552,7 @@ var init_markdown = __esm(() => {
     String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
     String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
   ].join("|"), "gim");
-  BARE_ADDRESS = /(?:(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)|(?<![a-z0-9])https?:\/\/)[^\s<>]*|(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]*@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/giu;
+  BARE_ADDRESS = /(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/|(?<=[+.-])[a-z][a-z0-9+.-]{0,30}:\/\/|(?<![a-z0-9])www\.)[^\s<>]*|(?:(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]*|(?<=[._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]{0,63})@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/giu;
   REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
   BLOCK_LINE = /^[ \t>]*(?:#{1,6}(?:[ \t]|\r?$)|([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$)/;
   INLINE_ELEMENTS = new Set("a abbr b bdi bdo big cite code data del dfn em font i ins kbd mark q rp rt ruby s samp small span strike strong sub sup time tt u var wbr".split(" "));
@@ -24464,19 +24464,22 @@ function formatProseReport(report) {
 }
 function proseParagraphs2(prose) {
   const text = withoutFootnotes(scanComments(String(prose), " ").text);
-  const code = fencedLineIndexes(text.split(/\r?\n/));
+  const lines = text.split(/\r?\n/);
+  const code = fencedLineIndexes(lines);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line));
   let quoted = false;
   return withoutFenceMarkers(text).split(/\r?\n/).flatMap((written, index) => {
-    const line = code.has(index) ? written : written.replace(/^(?:[ \t]*>[ \t]?)+/, "");
+    const line = code.has(index) ? written : quotedCode.get(index) ?? written.replace(/^(?:[ \t]*>[ \t]?)+/, "");
     const opens = line !== written && !quoted;
     quoted = line.trim() !== "" && (quoted || opens);
     if (code.has(index)) {
       return [line];
     }
     if (breaksParagraph(line)) {
+      quoted = false;
       return ["", line, ""];
     }
-    const kept = /^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line) ? [] : [line];
+    const kept = !quotedCode.has(index) && /^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line) ? [] : [line];
     return opens ? ["", ...kept] : kept;
   }).join(`
 `).split(/\n\s*\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
@@ -36098,7 +36101,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       }
       continue;
     }
-    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
+    const heading = /^(#{1,6})[ \t]+([^]*)$/.exec(line);
     if (heading) {
       flush();
       if (!titleSkipped && heading[1].length === 1) {
@@ -36117,7 +36120,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       continue;
     }
     flushTable();
-    const item = /^\s*(?:([-*+])|(\d+)[.)])[ \t]+(.*)$/.exec(line);
+    const item = /^\s*(?:([-*+])|(\d+)[.)])[ \t]+([^]*)$/.exec(line);
     if (item) {
       flushParagraph();
       const tag = item[1] ? "ul" : "ol";
@@ -41873,9 +41876,11 @@ function shunnNoteNumbers(originals, noteHeading) {
   const numbers = [];
   let listed = new Set;
   let below = new Set;
+  let next = "";
   for (let index = originals.length - 1;index >= 0; index -= 1) {
     const { text, heading } = originals[index];
-    const opensNotes = text === noteHeading && (!heading || /^\d+\. /.test(originals[index + 1]?.text));
+    const opensNotes = text === noteHeading && /^\d+\. /.test(next);
+    next = text === "" ? next : text;
     if (heading || opensNotes) {
       listed = opensNotes ? below : new Set;
       below = new Set;
@@ -43959,14 +43964,18 @@ function chapterSource(project, chapter, builtBody) {
     const strippedText = stripped.slice(first.start, last.start + last.text.length);
     const code = first.code;
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
+    const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
+    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size;
+    const prose = split ? blockLines.map((line) => line.quotedCode === undefined ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`).join(`
+`) : strippedText.replace(/\r\n?/g, `
+`);
     const items = wordParagraphs(code ? `${fence}
 ${strippedText}
-${fence}` : strippedText.replace(/\r\n?/g, `
-`), verse, defined);
+${fence}` : prose, verse, defined);
     const start = proseOffset + offsets[first.start];
     const end = proseOffset + offsets[last.start + last.text.length - 1] + 1;
     const text = raw.slice(start, end);
-    const why = code ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : UNCARRIED_MARKUP.test(text) ? "markup" : null;
+    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : UNCARRIED_MARKUP.test(text) ? "markup" : null;
     for (let item = 0;item < items.length; item += 1) {
       itemBlock.push(blocks.length);
     }
