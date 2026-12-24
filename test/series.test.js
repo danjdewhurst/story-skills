@@ -22,6 +22,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
+import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { makeTempDir, memoryIo, writeMarkdown, messages, CHMOD_IGNORED, SYMLINKS_SUPPORTED } from "./helpers.js";
 
 function invoke(cwd, argv) {
@@ -345,6 +346,17 @@ describe("series validation and reporting", () => {
     expect(cli.code).toBe(1);
     expect(cli.out).toContain("# Series: saga");
     expect(cli.err).toContain("Series check failed: 5 errors, 3 warnings");
+  });
+
+  test("series --json keeps to the result schema when story.md cannot be parsed", () => {
+    const root = book(makeTempDir(), "Broken");
+    const story = path.join(root, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nthemes: \"open\n"));
+    const result = invoke(root, ["series", "--json"]);
+    const envelope = JSON.parse(result.out);
+    expect(result.code).toBe(1);
+    expect(envelope.data).toMatchObject({ series: null, seriesTitle: null, books: [] });
+    expect(validateAgainstSchema(envelope, JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8")))).toEqual([]);
   });
 
   test("flags facts a later book learns that an earlier book already knows", () => {
