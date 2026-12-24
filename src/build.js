@@ -538,7 +538,8 @@ function buildPosts(project, out, selection) {
     // A pasted fragment cannot carry an image file, and a data: URI is not
     // one a serial site keeps, so images are left out, as the Shunn builds
     // leave them out, for the writer to upload through the site's editor.
-    for (const destination of new Set(proseImages(book.body).map((image) => image.destination))) {
+    // An image in the author's note is left out too.
+    for (const destination of new Set([book.body, episode.authorNote].flatMap((text) => proseImages(text)).map((image) => image.destination))) {
       leftOut.push(warn("image-left-out", `${label} image ${destination} is left out of the post: upload it through the serial site's own editor`, label));
     }
     if (wordCount(book.body) === 0) {
