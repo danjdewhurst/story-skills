@@ -12,7 +12,7 @@ import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
 import { fillLabel, languagePack } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
 import { characterReference } from "./entities.js";
-import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
+import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
 import { creditLines, publishingMeta } from "./publishing.js";
 import { typesetting, writtenTag } from "./typesetting.js";
 
@@ -1493,11 +1493,12 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   const source = splitFences(markdown.replace(/\r\n?/g, "\n").replace(/[\uE002\uE003]/g, "\uFFFD")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep))
     .split("\n")
     .map((line) => ({ line, code: part.fenced })));
-  for (const { line: sourceLine, code } of source) {
+  const quotedCode = quotedFenceLines(source.map(({ line, code }) => (code ? "" : line)));
+  for (const [index, { line: sourceLine, code }] of source.entries()) {
     // Code has no headings and no quotes: a line of it that starts with
     // `#` or `>` prints as written.
-    const heading = !code && isHeadingLine(sourceLine);
-    const rawLine = code ? sourceLine : flattenHeadings(sourceLine);
+    const heading = !code && !quotedCode.has(index) && isHeadingLine(sourceLine);
+    const rawLine = code || quotedCode.has(index) ? sourceLine : flattenHeadings(sourceLine);
     // Blockquote markers (nested ones too) come off; the paragraph is
     // marked as quoted instead.
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);

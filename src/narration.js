@@ -1,6 +1,6 @@
 import { fillLabel, joinNames } from "./languages/index.js";
 import { compareText } from "./languages/locale.js";
-import { characterCount, collapseSourceSpace, flattenHeadings, isSceneBreakLine, plainLinks, separateSceneBreaks, splitFences, trimSourceSpace, withoutFootnotes, wordCount } from "./markdown.js";
+import { characterCount, collapseSourceSpace, flattenHeadings, isSceneBreakLine, plainLinks, quotedFenceLines, separateSceneBreaks, splitFences, trimSourceSpace, withoutFootnotes, wordCount } from "./markdown.js";
 
 // Audiobook narration script: a pronunciation guide from the bible, opening
 // and closing credits, and each section with its estimated finished runtime.
@@ -141,12 +141,18 @@ export function pronunciationGuide(project) {
   return guide.sort((left, right) => compare(left.name, right.name) || left.kind.localeCompare(right.kind, "en"));
 }
 
+function spokenHeadings(text) {
+  const lines = text.split("\n");
+  const code = quotedFenceLines(lines);
+  return lines.map((line, index) => (code.has(index) ? line : flattenHeadings(line))).join("\n");
+}
+
 function narrationBody(body) {
   // In-prose headings read as paragraphs, so each chapter stays one
   // section, and links read as their text, as in every other build. A
   // footnote is not read: its marker and its note go.
   const text = splitFences(plainLinks(withoutFootnotes(String(body).replace(/\r\n?/g, "\n"))))
-    .map((part) => (part.fenced ? part.text : flattenHeadings(part.text)))
+    .map((part) => (part.fenced ? part.text : spokenHeadings(part.text)))
     .join("")
     .replace(/\\\n/g, "\n")
     // A line of nothing but whitespace, typed spaces included, is blank, as

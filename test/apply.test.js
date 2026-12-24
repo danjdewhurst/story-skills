@@ -544,6 +544,16 @@ describe("story apply: what it reports and does not write", () => {
     }
   });
 
+  test("a chapter with a # line in a quoted code fence still takes edits, and keeps it", () => {
+    const book = sentEdited(proseOf(BOAT, "> ```\n> # Station log\n> 03:10 lamp out\n> ```", DOOR));
+    const original = chapter(book, 1);
+    expect(book.paragraphs.map(textIn)).toContain("# Station log 03:10 lamp out");
+    const target = paragraphWith(book, "The tower door stands open.");
+    const result = story(book.dir, "apply", returned(book, (xml) => xml.replace(target, withText(target, "The tower door is shut."))), "--path", "book");
+    expect({ code: result.code, codes: codes(result.stderr) }).toEqual({ code: 0, codes: [] });
+    expect(chapter(book, 1)).toBe(original.replace(DOOR, "The tower door is shut."));
+  });
+
   test("a changed heading, an unplaced section, and a missing chapter are reported", () => {
     const book = sentBook();
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));
