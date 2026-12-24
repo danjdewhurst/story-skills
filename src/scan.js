@@ -357,7 +357,7 @@ export function scanProject(root, { chapterHash } = {}) {
     chapters: readEntityFiles(projectRoot, "chapters", (id, file, data, markdown) => ({
       id,
       file,
-      title: data.title ?? titleCaseSlug(id),
+      title: String(data.title ?? titleCaseSlug(id)),
       // validate reports a number that is not a positive integer; views use
       // the file name's number instead of printing NaN, and builds refuse.
       ...(chapterHash ? { reviewHash: chapterHash(markdown) } : {}),
@@ -407,7 +407,7 @@ export function scanProject(root, { chapterHash } = {}) {
     scenes: readEntityFiles(projectRoot, "scenes", (id, file, data) => ({
       id,
       file,
-      title: data.title ?? titleCaseSlug(id),
+      title: String(data.title ?? titleCaseSlug(id)),
       // Coerce before the localeCompare sort below: a hand-written
       // `chapter: 3` parses as a number and must surface as a link error,
       // not a crash. Fall back to the chapter encoded in the filename.
@@ -433,7 +433,7 @@ export function scanProject(root, { chapterHash } = {}) {
     questions: readEntityFiles(projectRoot, "continuity/questions", (id, file, data) => ({
       id,
       file,
-      title: data.title ?? titleCaseSlug(id),
+      title: String(data.title ?? titleCaseSlug(id)),
       status: data.status ?? "",
       introduced: String(data.introduced ?? ""),
       resolved: String(data.resolved ?? ""),
@@ -442,7 +442,7 @@ export function scanProject(root, { chapterHash } = {}) {
     promises: readEntityFiles(projectRoot, "continuity/promises", (id, file, data) => ({
       id,
       file,
-      title: data.title ?? titleCaseSlug(id),
+      title: String(data.title ?? titleCaseSlug(id)),
       status: data.status ?? "",
       planted: String(data.planted ?? ""),
       payoff: String(data.payoff ?? ""),
@@ -452,7 +452,7 @@ export function scanProject(root, { chapterHash } = {}) {
     clues: readEntityFiles(projectRoot, "continuity/clues", (id, file, data) => ({
       id,
       file,
-      title: data.title ?? titleCaseSlug(id),
+      title: String(data.title ?? titleCaseSlug(id)),
       status: data.status ?? "",
       planted: String(data.planted ?? ""),
       payoff: String(data.payoff ?? ""),
@@ -472,7 +472,7 @@ export function scanProject(root, { chapterHash } = {}) {
     research: readEntityFiles(projectRoot, RESEARCH_DIR, (id, file, data) => ({
       id,
       file,
-      title: data.title ?? titleCaseSlug(id),
+      title: String(data.title ?? titleCaseSlug(id)),
       status: data.status ?? "",
       sources: asArray(data.sources),
       usedIn: asArray(data["used-in"]),
