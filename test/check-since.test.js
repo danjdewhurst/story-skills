@@ -145,6 +145,26 @@ describe("story check --since", () => {
     expect(invoke(root, ["check", "--since", "HEAD"]).err).not.toContain("the-sealed-letter");
   });
 
+  test("a finished length that was already outside the form's range is not new", () => {
+    const root = committed("the-unraveled-thread");
+    const file = path.join(root, "story.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8")
+      .replace(/^(?:status|form|target-words): .*\n/gm, "")
+      .replace("---\n", "---\nstatus: complete\nform: novel\ntarget-words: 50000\n"));
+    commit(root);
+    fs.appendFileSync(path.join(root, "chapters/chapter-01.md"), "\nShe walked on.\n");
+    ok(root, ["wordcount", "--write"]);
+    expect(invoke(root, ["check"]).err).toMatch(/Manuscript length \d+ is outside the usual novel range/);
+    expect(invoke(root, ["check", "--since", "HEAD", "--strict"]).err).toContain("Checks passed: 0 errors, 0 warnings, 0 dismissed\n");
+    // The target is the author's own number, so another one is a new finding.
+    edit(root, "story.md", "target-words: 50000", "target-words: 900");
+    commit(root);
+    edit(root, "story.md", "target-words: 900", "target-words: 800");
+    expect(findings(invoke(root, ["check", "--since", "HEAD"]).err)).toEqual([
+      "warning: story.md target-words 800 is outside the usual novel range of 40000-200000 words [form-length-range]"
+    ]);
+  });
+
   test("a parse error whose line moved is not new, and a second one is", () => {
     const root = committed("the-unraveled-thread");
     edit(root, "characters/nessa-thorn.md", "---\n", "---\nsessions[0] broken\n");
