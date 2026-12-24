@@ -339,6 +339,14 @@ describe("story notes on the edits editors make", () => {
     // Nor does a line of prose with the word that heads the list open it.
     fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("She slept.[^2]", "She slept.[^2]\n\nNotes\n\nHe paused."));
     expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
+    // Not even with a numbered line under it.
+    const plain = fs.readFileSync(chapter, "utf8");
+    fs.writeFileSync(chapter, plain.replace("He paused.", "7\\. A list item."));
+    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
+    // A first note with no text still opens the list.
+    fs.writeFileSync(chapter, plain.replace("[^1]: The first note.", "[^1]:"));
+    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
+    fs.writeFileSync(chapter, plain);
     // A page at the back can have the title of the list, which it is not.
     expect(story(root, "add", "matter", "Notes", "--placement", "back").code).toBe(0);
     expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);

@@ -263,6 +263,15 @@ describe("story rename --prose", () => {
     ].join("\n"));
   });
 
+  test("leaves code in a block quote as written", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Log", force: false });
+    character(root, "ines-holt", "name: Ines Holt");
+    const log = "> ```\n> # Ines\n>\n> > Ines\n> ```";
+    const file = chapter(root, 1, `Ines wrote:\n\n${log}\n\n> Ines signed it.`);
+    expect(invoke(root, ["rename", "character", "ines-holt", "Ruth Holt", "--prose"]).code).toBe(0);
+    expect(prose(file)).toBe(`Ruth wrote:\n\n${log}\n\n> Ruth signed it.\n`);
+  });
+
   test("leaves an address in any script as written", () => {
     const { root } = createStoryProject({ cwd: makeTempDir(), title: "Links", force: false });
     character(root, "ines-holt", "name: Ines Holt");

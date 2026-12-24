@@ -480,8 +480,9 @@ export function quotedFenceLines(lines) {
       quote.push(marker[0]);
     } else if (quote.length > 0) {
       const first = index - quote.length;
-      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)))) {
-        const depth = quote[start].split(">").length - 1;
+      const depths = quote.map((markers) => markers.split(">").length - 1);
+      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
+        const depth = depths[start];
         for (let line = first + start; line <= first + end; line += 1) {
           fenced.set(line, withoutQuoteMarkers(lines[line], depth));
         }
@@ -1987,7 +1988,9 @@ export function fencedLineIndexes(lines) {
 }
 
 // [opening line, closing line] index pairs of the closed backtick fences.
-function closedFences(lines) {
+// `depths` gives how many block quotes each line is in, when any: a fence
+// line in a deeper quote than the one that opened the fence is code in it.
+function closedFences(lines, depths = []) {
   const fences = [];
   let open = null;
   for (const [index, line] of lines.entries()) {
@@ -1998,7 +2001,7 @@ function closedFences(lines) {
     }
     if (open === null) {
       open = { index, fence: marker[1] };
-    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1]) {
+    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1] && !(depths[index] > depths[open.index])) {
       fences.push([open.index, index]);
       open = null;
     }

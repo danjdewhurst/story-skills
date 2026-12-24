@@ -493,7 +493,7 @@ function documentParagraphs(xml, styles, comments) {
         if (paragraphs.length >= MAX_NOTES_PARAGRAPHS) {
           throw new DocxError(`it has more than ${MAX_NOTES_PARAGRAPHS} paragraphs, far more than a book has`);
         }
-        paragraph = { segments: [], mark: "kept", changes: [], comments: pending, style: null, outline: null, hidden: false, table: tables > 0, pageBreak: false };
+        paragraph = { segments: [], mark: "kept", changes: [], comments: pending, style: null, outline: null, hidden: false, table: tables > 0, pageBreak: false, centered: false };
         pending = [];
       }
       if (type !== "start" && paragraph !== null) {
@@ -520,6 +520,8 @@ function documentParagraphs(xml, styles, comments) {
         paragraph.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && name === "w:outlineLvl") {
         paragraph.outline = Number.parseInt(attributes["w:val"], 10);
+      } else if (type !== "end" && name === "w:jc") {
+        paragraph.centered = attributes["w:val"] === "center";
       }
       continue;
     }
@@ -633,8 +635,8 @@ export function displayText(text) {
 // sets: that build has no Word footnotes, so it raises each number in the
 // prose and lists the notes at the end of the chapter, under `noteHeading`,
 // as `1. Its text`. Any other raised digits are the text's own. A part's
-// title or a line of the prose can be the same word, so only one with a
-// numbered line under it opens the list.
+// title or a line of the prose can be the same word, so only a centered one
+// with a numbered line under it opens the list. A note can have no text.
 function shunnNoteNumbers(originals, noteHeading) {
   const numbers = [];
   let listed = new Set();
@@ -642,15 +644,15 @@ function shunnNoteNumbers(originals, noteHeading) {
   // The text of the next paragraph that has any.
   let next = "";
   for (let index = originals.length - 1; index >= 0; index -= 1) {
-    const { text, heading } = originals[index];
-    const opensNotes = text === noteHeading && /^\d+\. /.test(next);
+    const { text, heading, centered } = originals[index];
+    const opensNotes = centered && text === noteHeading && /^\d+\.(?: |$)/.test(next);
     next = text === "" ? next : text;
     if (heading || opensNotes) {
       listed = opensNotes ? below : new Set();
       below = new Set();
     }
     numbers[index] = listed;
-    below.add(/^(\d+)\. /.exec(text)?.[1]);
+    below.add(/^(\d+)\.(?: |$)/.exec(text)?.[1]);
   }
   return numbers;
 }
@@ -676,7 +678,7 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
     const heading = styled ? paragraphs[members[0]].level > 0 : text !== "" && titles.has(text);
-    return { members, text, heading };
+    return { members, text, heading, centered: paragraphs[members[0]].centered };
   });
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
   // Each paragraph's heading, and the part that heading's title names, so

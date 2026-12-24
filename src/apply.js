@@ -2249,10 +2249,11 @@ function chapterSource(project, chapter, builtBody) {
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
     // A blank line in a quoted fence splits it, and half a fence is none: a
     // # or > that opens a line of it is escaped, to read as the code it is.
+    // A line that is a scene break is one in the whole chapter too.
     const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
     const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size;
     const prose = split
-      ? blockLines.map((line) => (line.quotedCode === undefined ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`)).join("\n")
+      ? blockLines.map((line) => (line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`)).join("\n")
       : strippedText.replace(/\r\n?/g, "\n");
     const items = wordParagraphs(code ? `${fence}\n${strippedText}\n${fence}` : prose, verse, defined);
     const start = proseOffset + offsets[first.start];
