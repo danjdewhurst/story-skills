@@ -312,103 +312,58 @@ describe("story notes on the edits editors make", () => {
     expect(json.data.notes[0].after).toBe("Chapter 2: The Rocks");
   });
 
-  test("a footnoted paragraph of a build is unchanged, and other raised digits are text", () => {
+  test("a footnoted paragraph of a Shunn manuscript is matched as the build prints it, numbers and all", () => {
     const dir = makeTempDir();
     expect(story(dir, "init", "Notes", "--dir", "book").code).toBe(0);
     const root = path.join(dir, "book");
-    const chapter = path.join(root, "chapters", "chapter-01.md");
-    writeMarkdown(chapter, "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThey read Homer.[^1] And Ovid.[^2]\n\nThe room was ten m across.\n\nShe slept.[^2]\n\n[^1]: The first note.\n[^2]: The second.\n");
-    const raise = (xml) => xml.replace(/ten m2? across\./, "ten m</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>RAISED</w:t></w:r><w:r><w:t xml:space=\"preserve\"> across.");
-    const placed = (args, raised, edit = (xml) => xml) => {
+    const write = (paragraphs) => writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${paragraphs.join("\n\n")}\n\n[^1]: The first note.\n[^2]: The second.\n[^3]: The third.\n[^4]: The fourth.\n`);
+    // Where a comment on each paragraph of `sent` that `starts` as given is
+    // placed, once the editor has raised `raised` and the book reads `now`.
+    const placed = (sent, { starts = sent.map((text) => text.slice(0, 6)), raised = null, now = sent, args = ["--shunn"] } = {}) => {
+      write(sent);
       const book = builtBook(dir, root, args);
-      const wanted = ["They read Homer.", "The room was", "She slept."].map((text) => book.paragraphs.find((paragraph) => paragraph.includes(text)));
-      const file = returned(book, (xml) => edit(raise(wanted.reduce((result, paragraph, index) => result.replace(paragraph, commentOn(paragraph, String(index))), xml)).replace("RAISED", raised)), {
-        comments: wanted.map((paragraph, index) => comment(String(index), "Here")).join("")
-      });
-      return notesJson(dir, file).json.data.notes.filter((note) => note.type === "comment").map(({ label, match, quote }) => [label, match, quote]);
-    };
-    // The number is still shown as the document has it.
-    expect(placed(["--shunn"], "7")).toEqual([
-      ["ch01-p1", "unchanged", "They read Homer.1 And Ovid.2"],
-      ["ch01-p2", "edited", "The room was ten m7 across."],
-      ["ch01-p3", "unchanged", "She slept.2"]
-    ]);
-    // The editor may have moved the heading of the list to the left.
-    const left = (xml) => {
-      const heading = [...xml.matchAll(/<w:p>(?:(?!<\/w:p>).)*<\/w:p>/gs)].map((match) => match[0]).findLast((paragraph) => paragraph.includes(">Notes<"));
-      expect(heading).toContain('<w:jc w:val="center"/>');
-      return xml.replace(heading, heading.replace('<w:jc w:val="center"/>', '<w:jc w:val="left"/><w:pPrChange w:id="900" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange>'));
-    };
-    expect(placed(["--shunn"], "7", left).map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    // Or lowered the number of a note, which is still a note's.
-    const lowered = (xml) => {
-      const number = xml.match(/<w:rPr>((?:(?!<\/w:rPr>).)*<w:vertAlign w:val="superscript"\/>)<\/w:rPr><w:t[^>]*>1<\/w:t>/);
-      return xml.replace(number[0], number[0].replace(number[1], `<w:rPrChange w:id="902" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:rPr>${number[1]}</w:rPr></w:rPrChange>`));
-    };
-    expect(placed(["--shunn"], "7", lowered).map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    // A digit the editor raised is the text's own, whatever its number.
-    const raisedLater = (xml) => {
-      const raised = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t xml:space="preserve"> across.';
-      expect(xml).toContain(raised);
-      return xml.replace(raised, raised.replace("</w:rPr>", '<w:rPrChange w:id="901" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr>'));
-    };
-    const prose = fs.readFileSync(chapter, "utf8");
-    fs.writeFileSync(chapter, prose.replace("ten m across.", "ten m2 across.\n\nThe room was ten m across."));
-    expect(placed(["--shunn"], "2", raisedLater)[1]).toEqual(["ch01-p2", "unchanged", "The room was ten m2 across."]);
-    // Nor is one that was raised before, when the paragraph is in the book.
-    expect(placed(["--shunn"], "2")[1]).toEqual(["ch01-p2", "unchanged", "The room was ten m2 across."]);
-    // A line of prose that is another part's title ends no chapter.
-    fs.writeFileSync(chapter, `${prose}\nInterlude\n\nHe left.\n`);
-    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Interlude\nnumber: 2\nstatus: draft\nnumbered: false", "## Chapter Text\n\nRain.\n");
-    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
-    fs.writeFileSync(chapter, prose);
-    // A numbered paragraph of the prose lists no note.
-    fs.appendFileSync(chapter, "\n7\\. Seventh item.\n");
-    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    // Nor does a line of prose with the word that heads the list open it.
-    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("She slept.[^2]", "She slept.[^2]\n\nNotes\n\nHe paused."));
-    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    // Not even with a numbered line under it.
-    const plain = fs.readFileSync(chapter, "utf8");
-    fs.writeFileSync(chapter, plain.replace("He paused.", "7\\. A list item."));
-    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    // A first note with no text still opens the list.
-    fs.writeFileSync(chapter, plain.replace("[^1]: The first note.", "[^1]:"));
-    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    fs.writeFileSync(chapter, plain);
-    // A page at the back can have the title of the list, which it is not.
-    expect(story(root, "add", "matter", "Notes", "--placement", "back").code).toBe(0);
-    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
-    // Word's own footnotes have no number in the text, so even a digit that
-    // a numbered paragraph starts with is the editor's.
-    fs.appendFileSync(chapter, "\n2\\. Item.\n");
-    expect(placed([], "2").map(([label, match]) => [label, match])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "edited"], ["ch01-p3", "unchanged"]]);
-  });
-
-  test("a raised digit of the prose that is also a note's number never moves a note to a twin paragraph", () => {
-    const dir = makeTempDir();
-    expect(story(dir, "init", "Notes", "--dir", "book").code).toBe(0);
-    const root = path.join(dir, "book");
-    const chapter = path.join(root, "chapters", "chapter-01.md");
-    const placed = (paragraphs) => {
-      writeMarkdown(chapter, "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${paragraphs.join("\n\n")}\n\n[^1]: The first note.\n[^2]: The second.\n`);
-      const book = builtBook(dir, root, ["--shunn"]);
-      const wanted = book.paragraphs.filter((paragraph) => paragraph.includes("He ran"));
+      const wanted = book.paragraphs.filter((paragraph) => starts.some((start) => paragraph.includes(`>${start}`)));
       const file = returned(book, (xml) => {
         const commented = wanted.reduce((result, paragraph, index) => result.replace(paragraph, () => commentOn(paragraph, String(index))), xml);
-        expect(commented).toContain("He ran 1 mile");
-        return commented.replace("He ran 1 mile", 'He ran </w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>1</w:t></w:r><w:r><w:t xml:space="preserve"> mile');
+        if (raised === null) return commented;
+        expect(commented).toContain(raised.join(""));
+        return commented.replace(raised.join(""), `${raised[0]}</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>${raised[1]}</w:t></w:r><w:r><w:t xml:space="preserve">${raised[2]}`);
       }, { comments: wanted.map((paragraph, index) => comment(String(index), "Here")).join("") });
-      return notesJson(dir, file).json.data.notes.filter((note) => note.type === "comment").map(({ label, match }) => [label, match]);
+      write(now);
+      return notesJson(dir, file).json.data.notes.filter((note) => note.type === "comment").map(({ label, match, quote }) => [label, match, quote]);
     };
-    const raised = "He ran 1 mile along the shore.[^1]";
-    // The twin has the text as it stands, or leaves out fewer numbers.
-    expect(placed([raised, "He ran mile along the shore.", "She slept.[^2]"])).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
-    expect(placed(["He ran mile along the shore.[^2]", raised])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "edited"]]);
-    // With no twin, and with copies of a footnoted paragraph.
-    expect(placed([raised, "She slept.[^2]"])).toEqual([["ch01-p1", "edited"]]);
-    expect(placed([raised, "He ran home.[^2]", "He ran home.[^2]"]).map((note) => note[1])).toEqual(["edited", "unchanged", "unchanged"]);
+    const homer = "They read Homer.[^1] And Ovid.[^2]";
+    // The number is still shown as the document has it.
+    expect(placed([homer, "The room was ten m across.", "She slept.[^2]"])).toEqual([
+      ["ch01-p1", "unchanged", "They read Homer.1 And Ovid.2"],
+      ["ch01-p2", "unchanged", "The room was ten m across."],
+      ["ch01-p3", "unchanged", "She slept.2"]
+    ]);
+    // Word's own footnotes have no number in the text.
+    expect(placed([homer], { args: [] })).toEqual([["ch01-p1", "unchanged", "They read Homer. And Ovid."]]);
+
+    const places = (...given) => placed(...given).map((note) => note.slice(0, 2));
+    // A paragraph that has changed, or whose notes have, is edited.
+    expect(places([homer, "She slept.[^2]"], { now: [homer.replace("read", "had read"), "She slept.[^3]"] })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "edited"]]);
+    expect(places(["They slept late.[^1]"], { now: ["They slept late."] })).toEqual([["ch01-p1", "edited"]]);
+    expect(places(["They slept late."], { now: ["They slept late.[^1]"] })).toEqual([["ch01-p1", "unchanged"]]);
+    // A digit the editor raises is still the text's, note's number or not,
+    // so a paragraph never takes the place of one that lacks the digit.
+    const mile = "He ran 1 mile along the shore.[^1]";
+    const raised = ["He ran ", "1", " mile"];
+    const twin = "He ran mile along the shore.";
+    expect(places([mile, twin], { raised })).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"]]);
+    expect(places([mile, `${twin}[^2][^3][^4]`], { raised })).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"]]);
+    expect(places([mile], { raised, now: [mile, twin] })).toEqual([["ch01-p1", "unchanged"]]);
+    expect(places([mile], { raised, now: [mile.replace("the shore", "the whole shore"), twin] })).toEqual([["ch01-p1", "edited"]]);
+    // Of two paragraphs that print alike but differ, the one with the note
+    // keeps its own text, so it is no exact match.
+    expect(places(["It was 20[^1] degrees out there.", "It was 201 degrees out there."]).sort()).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
+    // One with a note never takes the place of one with the same words.
+    const now = ["Rain fell.", "She slept.", "She slept.[^1]", "The wind rose."];
+    expect(places(now.slice(1), { now })).toEqual([["ch01-p2", "unchanged"], ["ch01-p3", "unchanged"], ["ch01-p4", "unchanged"]]);
+    // A paragraph of nothing but a marker has a place too.
+    expect(places([homer, "[^3]"], { starts: ["They read"] })).toEqual([["ch01-p1", "unchanged"]]);
   });
 
   test("places notes in a Shunn manuscript, whose headings have no style, by the chapter titles", () => {
