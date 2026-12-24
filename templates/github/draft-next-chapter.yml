@@ -411,8 +411,8 @@ jobs:
           git checkout --quiet "$BRANCH"
 
       # The agent could read the key from its environment and write it into
-      # a file or a commit message; GitHub masks secrets in logs, not in
-      # commits. This finds the key as written, not encoded, so it is a last
+      # a file, a commit message, or a commit's author or committer; GitHub
+      # masks secrets in logs, not in commits. This finds the key as written, not encoded, so it is a last
       # line of defence. The draft job's GITHUB_TOKEN was read-only and
       # expired with that job.
       - name: Check the draft holds no secrets
@@ -422,7 +422,7 @@ jobs:
           # grep reads to the end (no -q), so git never sees a closed pipe.
           # --text shows the changes of a file git would call binary (one NUL
           # byte is enough), and -m those a merge commit makes on its own.
-          if [ -n "$SECRET_API_KEY" ] && git log -p -m --text --format=%B "$BASE..HEAD" | grep -F -a -- "$SECRET_API_KEY" > /dev/null; then
+          if [ -n "$SECRET_API_KEY" ] && git log -p -m --text --format='%an%n%ae%n%cn%n%ce%n%B' "$BASE..HEAD" | grep -F -a -- "$SECRET_API_KEY" > /dev/null; then
             echo "::error::The drafted commits contain the value of ANTHROPIC_API_KEY. Nothing was pushed; rotate the key."
             exit 1
           fi

@@ -408,6 +408,21 @@ describe("draft-next-chapter guardrails (#294)", () => {
     expect(leaked.stdout).toContain("contain the value of ANTHROPIC_API_KEY");
   });
 
+  test("the secret check reads each commit's author and committer", () => {
+    const script = stepScript("Check the draft holds no secrets");
+    const { repo, base } = storyRepo();
+    git(repo, "checkout", "-q", "-b", "draft/chapter-1");
+    writeChapterProse(repo, 20);
+    git(repo, "commit", "-qam", "Draft chapter 1: Opening", "--author", "sk-ant-author-name <sk-ant-author-email@example.org>");
+    git(repo, "-c", "user.name=sk-ant-committer-name", "-c", "user.email=sk-ant-committer-email@example.org", "commit", "-q", "--allow-empty", "-m", "Tidy", "--author", "Ada <ada@example.org>");
+    for (const key of ["sk-ant-author-name", "sk-ant-author-email", "sk-ant-committer-name", "sk-ant-committer-email"]) {
+      const leaked = runStep(script, repo, { BASE: base, SECRET_API_KEY: key });
+      expect({ key, status: leaked.status }).toEqual({ key, status: 1 });
+      expect(leaked.stdout).toContain("contain the value of ANTHROPIC_API_KEY");
+    }
+    expect(runStep(script, repo, { BASE: base, SECRET_API_KEY: "sk-ant-other" }).status).toBe(0);
+  });
+
   test("the secret check reads a merge commit's own changes", () => {
     const script = stepScript("Check the draft holds no secrets");
     const { repo, base } = storyRepo();
