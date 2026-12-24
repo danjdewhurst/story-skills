@@ -301,6 +301,20 @@ describe("docxMarkdown on hand-made zips", () => {
     expect(only(`<w:r><w:rPr><w:vanish/></w:rPr>${symbol("Wingdings", "F0AB")}</w:r>`)).toBe("She shut the gate.\n\nMorning.\n");
   });
 
+  test("keeps a paragraph of signs that are no ornaments, and the signs in a table", () => {
+    const only = (font, char) => docxMarkdown(docxBytes([paragraph(run("They texted back:")), paragraph(`<w:r>${symbol(font, char)}</w:r>`), paragraph(run("Morning."))].join(""))).text;
+    for (const [font, char, sign] of [["Wingdings", "F04A", "☺"], ["Symbol", "F0BC", "…"], ["Symbol", "F0AE", "→"], ["Symbol", "F03F", "?"], ["Symbol", "F021", "!"], ["Wingdings", "F0FC", "✔"], ["Segoe UI Symbol", "2665", "♥"]]) {
+      expect(only(font, char)).toBe(`They texted back:\n\n${sign}\n\nMorning.\n`);
+    }
+    for (const [font, char] of [["Wingdings", "F06E"], ["Symbol", "F0B7"], ["Symbol", "F0E0"], ["Segoe UI Symbol", "2767"], ["Segoe UI Symbol", "2042"]]) {
+      expect(only(font, char)).toBe("They texted back:\n\n***\n\nMorning.\n");
+    }
+    const cell = (runs) => `<w:tc>${paragraph(runs)}</w:tc>`;
+    const table = `<w:tbl><w:tr>${cell(run("Milk"))}${cell(`<w:r>${symbol("Wingdings", "F0FC")}</w:r>`)}${cell(`<w:r>${symbol("Wingdings", "F06E")}</w:r>`)}${cell(`<w:r>${symbol("Webdings", "F061")}</w:r>`)}</w:tr></w:tbl>`;
+    const after = `<w:r>${symbol("Wingdings", "F06E")}</w:r>`;
+    expect(docxMarkdown(docxBytes([paragraph(run("Before.")), table, paragraph(after), paragraph(run("After."))].join(""))).text).toBe("Before.\n\nMilk\n\n✔\n\n■\n\n***\n\nAfter.\n");
+  });
+
   test("names each symbol it has no character for in one note", () => {
     const { text, notes } = docxMarkdown(docxBytes(paragraph(`${run("Call")}<w:r>${symbol("Webdings", "F0C9")}${symbol("Webdings", "F0C9")}${symbol("Symbol", "F0BD")}<w:sym/>${symbol("Calibri", "zz")}${symbol("Calibri", "D800")}</w:r>${run(" now.")}`)));
     expect(text).toBe("Call now.\n");
