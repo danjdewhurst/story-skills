@@ -347,23 +347,35 @@ describe("story notes on the edits editors make", () => {
     expect(places([homer, "She slept.[^2]"], { now: [homer.replace("read", "had read"), "She slept.[^3]"] })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "edited"]]);
     expect(places(["They slept late.[^1]"], { now: ["They slept late."] })).toEqual([["ch01-p1", "edited"]]);
     expect(places(["They slept late."], { now: ["They slept late.[^1]"] })).toEqual([["ch01-p1", "unchanged"]]);
-    // A digit the editor raises is still the text's, note's number or not,
-    // so a paragraph never takes the place of one that lacks the digit.
+    // A digit the editor raises, or types, is no note's number, whatever its
+    // value, so no paragraph takes the place of its twin.
     const mile = "He ran 1 mile along the shore.[^1]";
     const raised = ["He ran ", "1", " mile"];
     const twin = "He ran mile along the shore.";
-    expect(places([mile, twin], { raised })).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"]]);
-    expect(places([mile, `${twin}[^2][^3][^4]`], { raised })).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"]]);
-    expect(places([mile], { raised, now: [mile, twin] })).toEqual([["ch01-p1", "unchanged"]]);
-    expect(places([mile], { raised, now: [mile.replace("the shore", "the whole shore"), twin] })).toEqual([["ch01-p1", "edited"]]);
-    // Of two paragraphs that print alike but differ, the one with the note
-    // keeps its own text, so it is no exact match.
-    expect(places(["It was 20[^1] degrees out there.", "It was 201 degrees out there."]).sort()).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
+    expect(places([mile, twin], { raised })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
+    expect(places([mile, `${twin}[^2][^3][^4]`], { raised })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
+    expect(places([mile], { raised, now: [mile, twin] })).toEqual([["ch01-p1", "edited"]]);
+    expect(places(["We met at gate 21.", "We met at gate 2."], { now: ["We met at gate 22.", "We met at gate 2[^1]."] })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
+    expect(places(["We met at gate 2[^1].", "It rained.", "We met at gate 21."])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"], ["ch01-p3", "unchanged"]]);
     // One with a note never takes the place of one with the same words.
     const now = ["Rain fell.", "She slept.", "She slept.[^1]", "The wind rose."];
     expect(places(now.slice(1), { now })).toEqual([["ch01-p2", "unchanged"], ["ch01-p3", "unchanged"], ["ch01-p4", "unchanged"]]);
-    // A paragraph of nothing but a marker has a place too.
-    expect(places([homer, "[^3]"], { starts: ["They read"] })).toEqual([["ch01-p1", "unchanged"]]);
+    // Which of two alike a comment is on is unclear, so neither is exact.
+    expect(places(["Rain fell.", "She slept.[^2]", "The wind rose."], { starts: ["She"], now: ["She slept.[^1]", "Rain fell.", "She slept.[^2]", "The wind rose."] })).toEqual([["ch01-p3", "edited"]]);
+    expect(places(["She slept.[^1]", "It rained.", "She slept.[^1]"], { starts: ["She"] })[1]).toEqual(["ch01-p3", "edited"]);
+    // Two notes side by side, and a paragraph of nothing but a marker.
+    expect(places([`${twin}[^1][^2]`, "[^3]"], { starts: ["He ran", "3<"] })).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"]]);
+    // A paragraph is looked for in the chapter its heading names.
+    const second = path.join(root, "chapters", "chapter-02.md");
+    const chapterTwo = (text) => writeMarkdown(second, "title: Two\nnumber: 2\nstatus: draft", `## Chapter Text\n\n${text}\n\n[^1]: A note.\n`);
+    chapterTwo("Rain fell.");
+    write(["She slept late that day.[^1]"]);
+    const book = builtBook(dir, root, ["--shunn"]);
+    const slept = book.paragraphs.find((paragraph) => paragraph.includes("She slept late"));
+    const file = returned(book, (xml) => xml.replace(slept, () => commentOn(slept, "0")), { comments: comment("0", "Here") });
+    write(["Nobody slept."]);
+    chapterTwo("She slept late that day.[^1]");
+    expect(notesJson(dir, file).json.data.notes.map(({ label, match }) => [label, match])).toEqual([["ch02-p1", "edited"]]);
   });
 
   test("places notes in a Shunn manuscript, whose headings have no style, by the chapter titles", () => {
