@@ -306,6 +306,7 @@ describe("docxMarkdown on hand-made zips", () => {
     for (const [font, char, sign] of [["Wingdings", "F04A", "☺"], ["Symbol", "F0BC", "…"], ["Symbol", "F0AE", "→"], ["Symbol", "F03F", "?"], ["Symbol", "F021", "!"], ["Wingdings", "F0FC", "✔"], ["Segoe UI Symbol", "2665", "♥"]]) {
       expect(only(font, char)).toBe(`They texted back:\n\n${sign}\n\nMorning.\n`);
     }
+    expect(docxMarkdown(docxBytes(paragraph(`<w:r>${["F0A5", "F03D", "F0A5"].map((char) => symbol("Symbol", char)).join("")}</w:r>`))).text).toBe("∞=∞\n");
     for (const [font, char] of [["Wingdings", "F06E"], ["Symbol", "F0B7"], ["Symbol", "F0E0"], ["Segoe UI Symbol", "2767"], ["Segoe UI Symbol", "2042"], ["Segoe UI Symbol", "204E"]]) {
       expect(only(font, char)).toBe("They texted back:\n\n***\n\nMorning.\n");
     }
