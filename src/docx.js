@@ -2,15 +2,16 @@
 // headings from heading styles or outline levels, italic and bold, block
 // quotes, hard line breaks, and scene breaks. Anything the import cannot
 // carry over (comments, footnotes, text boxes, images, tables, tracked
-// changes, list numbering, ruby readings) is named in a note, so the writer
-// knows what to check.
+// changes, list numbering, ruby readings, a symbol with no plain character)
+// is named in a note, so the writer knows what to check.
 //
 // A .docx is a zip of XML parts. Only word/document.xml and
 // word/styles.xml are read, each under a size limit, through archive.js,
 // which refuses a document type declaration, so no entity is ever
 // expanded. rich-text.js writes the paragraphs as markdown.
-import { ArchiveError, MAX_PART_BYTES, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
+import { ArchiveError, MAX_PART_BYTES, printable, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
 import { LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
+import { symbolCharacter } from "./symbol-fonts.js";
 
 // story notes, story apply, and their tests read Word documents through
 // these names.
@@ -181,6 +182,15 @@ const NOTE_MESSAGES = {
   ruby: "it has ruby (furigana) readings, which the import leaves out, keeping the base text"
 };
 
+// The note for the symbols the import has no character for, each by its font
+// and code, the first few of them.
+const NAMED_SYMBOLS = 10;
+
+function symbolNote(names) {
+  const more = names.size - NAMED_SYMBOLS;
+  return `it has symbols with no plain character the import knows, which it leaves out: ${[...names].slice(0, NAMED_SYMBOLS).join(", ")}${more > 0 ? `, and ${more} more` : ""}`;
+}
+
 // A field whose result is generated, not prose: a table of contents or an
 // index.
 const GENERATED_FIELD = /^\s*(?:TOC|INDEX)\b/i;
@@ -188,6 +198,7 @@ const GENERATED_FIELD = /^\s*(?:TOC|INDEX)\b/i;
 // Walks document.xml and writes each paragraph as a markdown block.
 function documentMarkdown(xml, styles, chapterLine) {
   const notes = new Set();
+  const unknownSymbols = new Set();
   const blocks = [];
   let skipping = null;
   let depth = 0;
@@ -237,6 +248,7 @@ function documentMarkdown(xml, styles, chapterLine) {
         fields.at(-1).instruction += token.text;
       } else if (inText && run !== null && !run.hidden && !hidden()) {
         run.text += proseText(token.text);
+        run.typed ||= token.text.trim() !== "";
       }
       continue;
     }
@@ -337,7 +349,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     }
     if (name === "w:r") {
       if (type === "start") {
-        run = { text: "", italic: null, bold: null, style: null, hidden: false };
+        run = { text: "", italic: null, bold: null, style: null, hidden: false, typed: false, ornament: false };
       } else if (run !== null) {
         paragraph.runs.push(run);
         run = null;
@@ -372,6 +384,20 @@ function documentMarkdown(xml, styles, chapterLine) {
         run.text += kind === "page" || kind === "column" ? PARAGRAPH_BREAK : LINE_BREAK;
       } else if (name === "w:noBreakHyphen") {
         run.text += "‑";
+        run.typed = true;
+      } else if (name === "w:sym") {
+        const font = attributes["w:font"] ?? "";
+        const code = attributes["w:char"] ?? "";
+        const character = symbolCharacter(font, code);
+        if (character === null) {
+          unknownSymbols.add(printable(`${font.slice(0, 40) || "no font"} ${code.slice(0, 8) || "no code"}`));
+        }
+        run.text += character ?? "";
+        // A letter or number (α, ①) is text; anything else can be an
+        // ornament.
+        const typed = /[\p{L}\p{N}]/u.test(character ?? "");
+        run.typed ||= typed;
+        run.ornament ||= !typed && character?.trim() !== "";
       }
     }
   }
@@ -384,16 +410,24 @@ function documentMarkdown(xml, styles, chapterLine) {
   const text = blocks.join("\n\n");
   return {
     text: text === "" ? "" : `${text}\n`,
-    notes: [...notes].map((code) => ({ code, message: NOTE_MESSAGES[code] }))
+    notes: [
+      ...[...notes].map((code) => ({ code, message: NOTE_MESSAGES[code] })),
+      ...(unknownSymbols.size === 0 ? [] : [{ code: "symbols", message: symbolNote(unknownSymbols) }])
+    ]
   };
 }
 
 // One Word paragraph as markdown blocks: a page break inside it splits it.
+// A body paragraph of nothing but ornaments from a symbol font is a scene
+// break, also when the import has no character for them.
 function wordParagraphBlocks(paragraph, styles, chapterLine) {
   const style = styles.paragraph(paragraph.style);
   const level = Number.isInteger(paragraph.outline) && paragraph.outline >= 0 && paragraph.outline <= 9
     ? outlineLevel(paragraph.outline)
     : style.level;
+  if (level === 0 && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
+    return ["***"];
+  }
   const runs = paragraph.runs.map((run) => ({
     text: run.text,
     // A heading's own bold or italic is its style, not emphasis.
