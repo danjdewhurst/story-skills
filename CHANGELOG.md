@@ -89,6 +89,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Style-sheet `samples` are read the same way, so sentence, paragraph and phrase figures in a book with footnotes can change.
 - `story prose` now ends a sentence and a paragraph at every scene break the builds recognise.
   - This covers a break with no blank lines around it, and breaks written as `~~~` or `\* \* \*`, which were counted as paragraphs.
+- Word counts now end a URL or email address where the Chinese, Japanese or Thai text beside it goes on.
+  - A sentence with no space around `www.example.com` or `foo@bar.com` was counted as part of the address, so counts in such books can rise.
+  - `story rename --prose` and the `[TODO` marker check now read that text too.
 
 ### Changed
 

@@ -188,6 +188,35 @@ describe("#209 numbers, times, URLs, and emails are one word", () => {
     expect(splitWords("Chapter 1: One")).toEqual(["Chapter", "1", "One"]);
   });
 
+  test("ends an address where Chinese or Japanese text goes on", () => {
+    expect(wordCount("他打开网页www.example.com，然后关上电脑，慢慢地走回家去了。")).toBe(20);
+    expect(splitWords("请联系我foo@bar.com谢谢你们")).toEqual(["请", "联", "系", "我", "foo@bar.com", "谢", "谢", "你", "们"]);
+    expect(splitWords("见https://x.com。然后")).toEqual(["见", "https://x.com", "然", "后"]);
+    expect(splitWords("見https://x.com/a?b=1、次へ")).toEqual(["見", "https://x.com/a?b=1", "次", "へ"]);
+    expect(splitWords("「https://x.com」と")).toEqual(["https://x.com", "と"]);
+    expect(splitWords("ติดต่อfoo@bar.comครับ")).toEqual(["ติดต่อ", "foo@bar.com", "ครับ"]);
+    // A character in a path, a query, or a fragment is part of the address.
+    for (const url of ["https://ja.wikipedia.org/wiki/東京", "https://x.com/?q=佐々木&n=1", "https://中文.com/a", "https://th.wikipedia.org/wiki/แมว"]) {
+      expect(splitWords(`${url} b`)).toEqual([url, "b"]);
+      expect(splitWords(`${url}。`)).toEqual([url]);
+    }
+  });
+
+  test("keeps an address in any other letters whole, without the marks around it", () => {
+    for (const address of ["josé.núñez@café.fr", "ines@example.com", "иван@пример.рф", "https://example.com/é/ü", "www.x.org/y"]) {
+      expect(splitWords(`“${address},” (${address}). *${address}*`)).toEqual([address, address, address]);
+    }
+    expect(splitWords("https://, www. and a@b")).toEqual(["https", "www", "and", "a", "b"]);
+  });
+
+  test("reads addresses in long text in linear time", () => {
+    for (const unit of ["汉a", "/漢", "漢a@漢", "www.漢,", "漢/,", "a@b.", "/,", "a://漢"]) {
+      for (const start of ["", "https://x@"]) {
+        expectLinearTime(wordCount, (n) => `${start}${unit.repeat(n / unit.length)} www.x`, { length: 100000 });
+      }
+    }
+  });
+
   test("stays linear on long runs", () => {
     const make = (n) => `${"a.".repeat(n / 6)} ${"b".repeat(n / 3)} ${"x_".repeat(n / 6)}`;
     expectLinearTime((text) => wordCount(text), make, { length: 200000 });

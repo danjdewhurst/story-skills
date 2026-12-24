@@ -2,7 +2,7 @@ import { characterReference } from "./entities.js";
 import { fillLabel } from "./languages/index.js";
 import { formatNumeral } from "./numerals.js";
 import { LINK_NEXT_LINE, LINK_TITLE } from "./scan-links.js";
-import { UNSPACED_LETTER, WORD_PATTERN, wordSpans } from "./words.js";
+import { CJK, UNSPACED_LETTER, UNSPACED_LETTERS, WORD_PATTERN, wordSpans } from "./words.js";
 
 // Latin letters that NFKD does not decompose into a base letter plus marks,
 // spelled the way they are usually transliterated into ASCII.
@@ -123,9 +123,22 @@ const COUNTED_WORD = new RegExp(`${URL_PLACEHOLDER}|${WORD_PATTERN.source}`, "gu
 // Underscores markdown reads as emphasis: every run but one between two
 // letters or digits (`snake_case`), which is text and joins the word.
 const EMPHASIS_UNDERSCORES = /(?<![\p{L}\p{M}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu;
-// A bare URL or email address counts as one word. The lookbehinds start a
-// match only at the start of a token, so scanning stays linear.
-const URL_OR_EMAIL = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>()[\]`]*[^\s<>()[\]`.,;:!?'"\u2019\u201d*_~]|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
+// Chinese and Japanese put no space around an address, so a URL ends at
+// their punctuation, and at a character of theirs unless it follows a `/`,
+// `=`, or `#`, where it is part of the address
+// (`https://ja.wikipedia.org/wiki/東京`).
+const CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65";
+// A bare URL whose characters are none of `stops`. The lookbehind starts a
+// match only at the start of a token, and the tail starts at one character
+// of it at most, so scanning stays linear.
+const bareUrl = (stops) => `(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\\/\\/|www\\.)[^${stops}${CJK_MARKS}${CJK}]*(?:(?<=[/=#])(?=[${CJK}])[^${stops}${CJK_MARKS}]*)?`;
+// A bare email address, in any letters but those of a script written with no
+// spaces, which are the text around it.
+const emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`;
+const BARE_EMAIL = `(?<!${emailCharacter("._%+-")})${emailCharacter("")}${emailCharacter("._%+-")}*@${emailCharacter("-")}+(?:\\.${emailCharacter("-")}+)+`;
+// A bare URL or email address counts as one word. A URL leaves the
+// punctuation after it, and is more than its opening.
+const URL_OR_EMAIL = new RegExp(`${bareUrl("\\s<>()[\\]`")}(?<![.,;:!?'"\\u2019\\u201D*_~]|:\\/\\/)|${BARE_EMAIL}`, "giu");
 
 // A link as its visible text, and no image, which is how every build prints
 // them and how words are counted. Links and images are CommonMark inline
@@ -1295,10 +1308,10 @@ const LINK_TARGET = new RegExp([
   String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
   String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
 ].join("|"), "gim");
-// A bare URL, to the next space, so parentheses and brackets in it are
-// part of it (`https://example.com/(Ines)`, `http://[::1]/Ines`), and an
-// email address.
-const BARE_ADDRESS = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]*|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
+// A bare URL, to the next space or its end in Chinese or Japanese text, so
+// parentheses and brackets in it are part of it
+// (`https://example.com/(Ines)`, `http://[::1]/Ines`), and an email address.
+const BARE_ADDRESS = new RegExp(`${bareUrl("\\s<>")}|${BARE_EMAIL}`, "giu");
 // A shortcut (`[Ines]`) or collapsed (`[Ines][]`) reference: its text is
 // its label.
 const REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
