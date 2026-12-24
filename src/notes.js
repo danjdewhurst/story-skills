@@ -729,11 +729,12 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
     .map(anchorOf)
     .filter((index) => index !== undefined)
     .map(String);
-  // A footnoted paragraph found in a Shunn manuscript is no other's match.
+  // A footnoted paragraph found in a Shunn manuscript is no other's match,
+  // and has no other: both sides of it are blank to the rest.
   const footnoted = styled ? new Map() : footnotedLabels(paragraphs, originals, labels);
-  const taken = new Set(footnoted.values());
-  const free = labels.map((entry) => (taken.has(entry.label) ? { ...entry, text: "" } : entry));
-  const mapped = new Map(mapLabels(previous, free, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
+  const found = new Set([...footnoted].flatMap(([index, label]) => [String(index), label]));
+  const rest = (entries) => entries.map((entry) => (found.has(entry.label) ? { ...entry, text: "" } : entry));
+  const mapped = new Map(mapLabels(rest(previous), rest(labels), [...new Set(wanted)]).map((entry) => [entry.label, entry]));
   for (const [index, label] of footnoted) {
     mapped.set(String(index), { status: "unchanged", to: label, similarity: 1 });
   }
