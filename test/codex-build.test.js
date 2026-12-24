@@ -372,6 +372,21 @@ describe("codex chapter labels (#712)", () => {
     expect(site["progress.html"]).not.toContain("<th>3</th>");
     expect(site["threads.html"]).toContain("<th>1</th><th>Low Water</th><th>2</th>");
   });
+
+  test("the presence table gives the printed numbers and the unnumbered chapter's title", () => {
+    const { root } = project();
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nnumbered: false\nstatus: draft\npov: mara\ncharacters: [mara, tobias]", "## Chapter Text\n\nMara climbed.\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-03.md"), "title: The Lantern Room\nnumber: 3\nstatus: draft\npov: mara\ncharacters: [mara]", "## Chapter Text\n\nMara lit the lamp.\n");
+    writeMarkdown(path.join(root, "characters", "ines.md"), "name: Ines\nrole: minor\nstatus: deceased\ndied-in: chapter-01", "\n# Ines\n");
+    const row = (page, name) => page.slice(page.lastIndexOf("<table>")).split("\n").find((line) => line.includes(`${name}</a></td>`)).replace(/<\/td><td>/g, " | ").replace(/<[^>]+>/g, "");
+    const safe = readSite(buildBook(root, { format: "codex" }).outFile)["timeline.html"];
+    expect(row(safe, "Mara &lt;Keeper&gt;")).toBe("Mara &lt;Keeper&gt; | 3 | Arrival | 2 | 0");
+    expect(row(safe, "Tobias")).toBe("Tobias | 1 | Arrival | Arrival | 0");
+    const full = readSite(buildBook(root, { format: "codex", spoilers: true }).outFile)["timeline.html"];
+    expect(row(full, "Tobias")).toBe("Tobias | 1 | Arrival | Arrival | 0 | dies in chapter 1");
+    expect(row(full, "Ines")).toBe("Ines | 0 |  |  | 0 | Arrival");
+    expect(row(full, "Mara &lt;Keeper&gt;")).toBe("Mara &lt;Keeper&gt; | 3 | Arrival | 2 | 0 | ");
+  });
 });
 
 describe("a refused build lists the pages it wrote (#722)", () => {

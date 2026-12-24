@@ -35408,10 +35408,11 @@ ${timeline.pov.map((entry) => `<tr><td>${entry.pov === "unspecified" ? label2(si
 </tbody></table>`);
   }
   if (timeline.presence.length > 0) {
-    const died = (entry) => site.spoilers && entry.died !== null ? label2(site, "codex-dies-in-chapter", { n: entry.died }) : "";
+    const head = (number) => number === null ? "" : columnHead(site, { id: chapterIdOf(site, number), number });
+    const died = (entry) => entry.died === null || site.printedNumbers.get(chapterIdOf(site, entry.died)) === null ? head(entry.died) : label2(site, "codex-dies-in-chapter", { n: head(entry.died) });
     body.push(`<h2>${label2(site, "codex-presence")}</h2>
 <table><thead><tr>${columns(site, ["codex-character", "codex-chapters", "codex-first", "codex-last", "codex-longest-gap", ...site.spoilers ? ["codex-death"] : []])}</tr></thead><tbody>
-${timeline.presence.map((entry) => `<tr><td>${entityLink(site, "character", entry.id, 0)}</td><td>${entry.chapters}</td><td>${entry.first ?? ""}</td><td>${entry.last ?? ""}</td><td>${entry.longestGap}</td>${site.spoilers ? `<td>${died(entry)}</td>` : ""}</tr>`).join(`
+${timeline.presence.map((entry) => `<tr><td>${entityLink(site, "character", entry.id, 0)}</td><td>${entry.chapters}</td><td>${head(entry.first)}</td><td>${head(entry.last)}</td><td>${entry.longestGap}</td>${site.spoilers ? `<td>${died(entry)}</td>` : ""}</tr>`).join(`
 `)}
 </tbody></table>`);
   }

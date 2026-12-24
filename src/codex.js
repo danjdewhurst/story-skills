@@ -310,8 +310,10 @@ function timelinePage(site) {
     body.push(`<h2>${label(site, "codex-point-of-view")}</h2>\n<table><thead><tr>${columns(site, ["codex-pov", "codex-chapters", timeline.unit === "characters" ? "codex-character-count" : "codex-words", "codex-share"])}</tr></thead><tbody>\n${timeline.pov.map((entry) => `<tr><td>${entry.pov === "unspecified" ? label(site, "codex-unspecified") : entityLink(site, "character", entry.pov, 0)}</td><td>${entry.chapters}</td><td>${length(entry)}</td><td>${Math.round(entry.share)}%</td></tr>`).join("\n")}\n</tbody></table>`);
   }
   if (timeline.presence.length > 0) {
-    const died = (entry) => (site.spoilers && entry.died !== null ? label(site, "codex-dies-in-chapter", { n: entry.died }) : "");
-    body.push(`<h2>${label(site, "codex-presence")}</h2>\n<table><thead><tr>${columns(site, ["codex-character", "codex-chapters", "codex-first", "codex-last", "codex-longest-gap", ...(site.spoilers ? ["codex-death"] : [])])}</tr></thead><tbody>\n${timeline.presence.map((entry) => `<tr><td>${entityLink(site, "character", entry.id, 0)}</td><td>${entry.chapters}</td><td>${entry.first ?? ""}</td><td>${entry.last ?? ""}</td><td>${entry.longestGap}</td>${site.spoilers ? `<td>${died(entry)}</td>` : ""}</tr>`).join("\n")}\n</tbody></table>`);
+    // The view gives file numbers; the page shows the ones the book prints.
+    const head = (number) => (number === null ? "" : columnHead(site, { id: chapterIdOf(site, number), number }));
+    const died = (entry) => (entry.died === null || site.printedNumbers.get(chapterIdOf(site, entry.died)) === null ? head(entry.died) : label(site, "codex-dies-in-chapter", { n: head(entry.died) }));
+    body.push(`<h2>${label(site, "codex-presence")}</h2>\n<table><thead><tr>${columns(site, ["codex-character", "codex-chapters", "codex-first", "codex-last", "codex-longest-gap", ...(site.spoilers ? ["codex-death"] : [])])}</tr></thead><tbody>\n${timeline.presence.map((entry) => `<tr><td>${entityLink(site, "character", entry.id, 0)}</td><td>${entry.chapters}</td><td>${head(entry.first)}</td><td>${head(entry.last)}</td><td>${entry.longestGap}</td>${site.spoilers ? `<td>${died(entry)}</td>` : ""}</tr>`).join("\n")}\n</tbody></table>`);
   }
   return page(site, "timeline.html", fillLabel(site.labels, "codex-timeline"), body);
 }
@@ -576,9 +578,10 @@ function chapterLabel(site, id) {
   return escapeHtml(printed === null ? title : `${printed}. ${title}`);
 }
 
-// The head of a chapter's column in the plot grid and the clue matrix: the
-// number the book prints, as the chapter labels on the same page show it. An
-// unnumbered chapter has no number, so its column takes its label.
+// A chapter in the head of a plot grid or clue matrix column, or in the
+// presence table: the number the book prints, as the chapter labels on the
+// same site show it. An unnumbered chapter has no number, so it takes its
+// label.
 function columnHead(site, chapter) {
   const printed = site.printedNumbers.get(chapter.id);
   return printed === null ? chapterLabel(site, chapter.id) : String(printed ?? chapter.number);
