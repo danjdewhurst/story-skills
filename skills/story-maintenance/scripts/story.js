@@ -41908,6 +41908,47 @@ function shunnNoteNumbers(originals, noteHeading) {
   }
   return numbers;
 }
+function withoutNoteNumbers(paragraphs, originals, labels, noteNumbers) {
+  const copies = new Map;
+  for (const entry of labels) {
+    const text = normalise(entry.text);
+    copies.set(text, (copies.get(text) ?? 0) + 1);
+  }
+  const texts = originals.map((original) => original.text);
+  const claims = new Map;
+  originals.forEach((original, index) => {
+    if (original.heading) {
+      return;
+    }
+    let omitted = 0;
+    let text = original.text;
+    if (!copies.has(normalise(text))) {
+      text = textOf(paragraphs, original.members, "before", (segment) => {
+        const number = segment.superscript === true && noteNumbers[index].has(segment.text);
+        omitted += number ? 1 : 0;
+        return number;
+      })[0];
+    }
+    const claimed = normalise(text);
+    if (copies.has(claimed)) {
+      const byOmitted = claims.get(claimed) ?? [];
+      claims.set(claimed, byOmitted);
+      (byOmitted[omitted] ??= []).push({ index, text });
+    }
+  });
+  for (const [claimed, byOmitted] of claims) {
+    let left = copies.get(claimed);
+    byOmitted.forEach((claimants) => {
+      left -= claimants.length;
+      if (left >= 0) {
+        claimants.forEach(({ index, text }) => {
+          texts[index] = text;
+        });
+      }
+    });
+  }
+  return texts;
+}
 function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, noteHeading = null }, file) {
   const titles = partTitles(parts);
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
@@ -41938,11 +41979,8 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, n
     }
   }
   const anchorOf = (index) => originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined;
-  const noteNumbers = styled ? [] : shunnNoteNumbers(originals, noteHeading);
-  const noteNumber = (index) => (segment) => segment.superscript === true && Boolean(noteNumbers[index]?.has(segment.text));
-  const written = new Set(labels.map((entry) => normalise(entry.text)));
-  const compared = (original, index) => written.has(normalise(original.text)) ? original.text : textOf(paragraphs, original.members, "before", noteNumber(index))[0];
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: compared(original, index) })).filter((entry, index) => labelled(originals[index]));
+  const compared = styled ? originals.map((original) => original.text) : withoutNoteNumbers(paragraphs, originals, labels, shunnNoteNumbers(originals, noteHeading));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: compared[index] })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
   const topComments = [...comments.values()].filter((comment) => comment.parent === null || !comments.has(comment.parent));

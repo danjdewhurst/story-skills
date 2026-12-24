@@ -669,6 +669,56 @@ function shunnNoteNumbers(originals, noteHeading) {
   return numbers;
 }
 
+// Each original's text to compare with the book's paragraphs, which hold no
+// footnote numbers: a Shunn manuscript's numbers (see shunnNoteNumbers) are
+// left out where that gives a paragraph of the book. An editor can raise a
+// digit of the prose that is also a note's number, and leaving that out can
+// give another paragraph's text. So where more paragraphs give a text than
+// the book has copies of it, those that leave out the fewest numbers have
+// it, and the rest keep the text they came with.
+function withoutNoteNumbers(paragraphs, originals, labels, noteNumbers) {
+  const copies = new Map();
+  for (const entry of labels) {
+    const text = normalise(entry.text);
+    copies.set(text, (copies.get(text) ?? 0) + 1);
+  }
+  const texts = originals.map((original) => original.text);
+  // For each text of the book, the originals that give it, in lists by how
+  // many numbers each leaves out.
+  const claims = new Map();
+  originals.forEach((original, index) => {
+    if (original.heading) {
+      return;
+    }
+    let omitted = 0;
+    let text = original.text;
+    if (!copies.has(normalise(text))) {
+      text = textOf(paragraphs, original.members, "before", (segment) => {
+        const number = segment.superscript === true && noteNumbers[index].has(segment.text);
+        omitted += number ? 1 : 0;
+        return number;
+      })[0];
+    }
+    const claimed = normalise(text);
+    if (copies.has(claimed)) {
+      const byOmitted = claims.get(claimed) ?? [];
+      claims.set(claimed, byOmitted);
+      (byOmitted[omitted] ??= []).push({ index, text });
+    }
+  });
+  for (const [claimed, byOmitted] of claims) {
+    let left = copies.get(claimed);
+    // forEach skips the counts no paragraph has.
+    byOmitted.forEach((claimants) => {
+      left -= claimants.length;
+      if (left >= 0) {
+        claimants.forEach(({ index, text }) => { texts[index] = text; });
+      }
+    });
+  }
+  return texts;
+}
+
 // The review's notes placed on the current paragraphs of a book: `labels`
 // are its labelled paragraphs (see paragraphLabels) and `parts` its parts,
 // whose titles place a note on a heading; `noteHeading` is the heading a
@@ -722,14 +772,9 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
   const anchorOf = (index) => (originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined);
 
   // Every paragraph the editor saw, so a repeated paragraph pairs with the
-  // nearest copy (see mapLabels). The labelled paragraphs hold no footnote
-  // numbers, so a Shunn manuscript's are left out to compare them, except
-  // from a paragraph that is one of the book's as it stands.
-  const noteNumbers = styled ? [] : shunnNoteNumbers(originals, noteHeading);
-  const noteNumber = (index) => (segment) => segment.superscript === true && Boolean(noteNumbers[index]?.has(segment.text));
-  const written = new Set(labels.map((entry) => normalise(entry.text)));
-  const compared = (original, index) => (written.has(normalise(original.text)) ? original.text : textOf(paragraphs, original.members, "before", noteNumber(index))[0]);
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: compared(original, index) })).filter((entry, index) => labelled(originals[index]));
+  // nearest copy (see mapLabels).
+  const compared = styled ? originals.map((original) => original.text) : withoutNoteNumbers(paragraphs, originals, labels, shunnNoteNumbers(originals, noteHeading));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: compared[index] })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   // A change is placed on the first paragraph in its unit that has one.
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
