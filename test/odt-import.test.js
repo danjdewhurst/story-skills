@@ -251,6 +251,11 @@ describe("story import of an .odt", () => {
       p("Chapter 2"),
       p('She left.<text:note text:note-class="footnote"><text:note-body><text:p>Note.</text:p></text:note-body></text:note>')
     ].join(""));
+    const refused = importCli(dir, "draft.odt", "--title", "Trains", "--dir", "trains", "--fail-on-loss");
+    expect(refused.code).toBe(4);
+    expect(refused.err).toContain("[import-content-left-out]");
+    expect(refused.err).toContain("--fail-on-loss");
+    expect(fs.existsSync(path.join(dir, "trains"))).toBe(false);
     const text = importCli(dir, "draft.odt", "--title", "Trains", "--dir", "trains");
     expect(text.code).toBe(0);
     expect(chapterText(path.join(dir, "trains", "chapters", "chapter-01.md"))).toBe("She came by the *night* train.");

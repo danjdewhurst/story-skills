@@ -1269,7 +1269,8 @@ describe("frontmatter without a chapter number (#718)", () => {
   test("a note above the outline is still reported as unused", () => {
     const cwd = makeTempDir();
     fs.writeFileSync(path.join(cwd, "chapter-01.md"), "---\ntitle: Arrival\nnumber: 1\nstatus: outline\n---\n\nA note to self.\n\n## Outline\n\n1. Opening beat\n\n---\n\n## Chapter Text\n\nShip came in.\n", "utf8");
-    const result = importManuscript({ source: "chapter-01.md", title: "Notes", cwd, dir: "out" });
+    const result = importManuscript({ source: "chapter-01.md", title: "Notes", cwd, dir: "out", failOnLoss: true });
+    expect(result.chapters).toBe(1);
     expect(result.warnings.map((warning) => warning.code)).toEqual(["unused-chapter-text"]);
     expect(result.warnings[0].message).toContain("1 line above ## Chapter Text was not imported (first \"A note to self.\" at line 7)");
   });

@@ -938,6 +938,7 @@ var init_options = __esm(() => {
     { name: "form", value: "<form>", help: ["Story form for init (novel, novella, novelette,", "short-story, flash, serial, picture-book,", "chapter-book, poetry-collection); sets a default", "target-words, except for serial and", "poetry-collection"] },
     { name: "synopsis", value: "<text>", help: ["Starter synopsis for init or import"] },
     { name: "language", value: "<tag>", help: ["Manuscript language for import, a BCP 47 tag", "such as fr; defaults to the existing story.md"] },
+    { name: "fail-on-loss", help: ["Refuse import if Word, OpenDocument, or EPUB", "conversion warns about content left out"] },
     { name: "bylines", help: ["For import, read each chapter's author from a", 'leading by-line ("by Ada Writer", taken out of', "the prose) or its file's frontmatter author"] },
     { name: "series", value: "<id>", help: ["Series id for init"] },
     { name: "book-number", value: "<n>", help: ["Publication order for init"] },
@@ -38757,6 +38758,9 @@ function importManuscript(options) {
     const existing = target === null ? null : existingStoryData(target);
     const bylines = options.bylines ? bylineReader(buildLabels(existing ?? {}, pack), rules) : null;
     const chapters = splitChapters(documents, warnings, rules, bylines);
+    if (options.failOnLoss && warnings.some(({ code }) => code === "docx-content-left-out" || code === "import-content-left-out")) {
+      return { refusal: "--fail-on-loss stopped the import because conversion would leave out content. Nothing was changed.", warnings };
+    }
     if (chapters.length === 0) {
       throw usageError("No chapter content found in import source");
     }
@@ -44985,7 +44989,7 @@ var init_commands = __esm(() => {
       ...COMMAND_HELP["import"],
       project: "none",
       args: 1,
-      options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "force", ...WRITE_OPTIONS],
+      options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "fail-on-loss", "force", ...WRITE_OPTIONS],
       run({ parsed, io, cwd }) {
         const dryRun = isTruthy(parsed.options["dry-run"]);
         const options = {
@@ -45002,11 +45006,22 @@ var init_commands = __esm(() => {
           tense: parsed.options.tense,
           synopsis: parsed.options.synopsis,
           language: parsed.options.language,
+          failOnLoss: isTruthy(parsed.options["fail-on-loss"]),
           bylines: isTruthy(parsed.options.bylines),
           force: isTruthy(parsed.options.force)
         };
         const base = newProjectRoot({ title: options.title, cwd, dir: options.dir }) ?? cwd;
         const { result, changes } = dryRun ? previewImport(options) : recordWrites(base, () => importManuscript(options));
+        if (result.refusal) {
+          if (wantsJson(parsed)) {
+            const diagnostics = [failureDiagnostic(result.refusal, EXIT_CODES.refused, "import"), ...importDiagnostics(result)];
+            return writeJsonResult(io, { command: "import", ok: false, exitCode: EXIT_CODES.refused, diagnostics });
+          }
+          reportImportNotes(io, result);
+          io.stderr.write(`error: ${result.refusal}
+`);
+          return EXIT_CODES.refused;
+        }
         if (wantsJson(parsed)) {
           return writeFilesJson(io, "import", base, { data: importData(result), diagnostics: importDiagnostics(result), dryRun, changes });
         }

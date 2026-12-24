@@ -15,7 +15,7 @@ import { importManuscript } from "./import.js";
 import { codeSpan } from "./markdown.js";
 import { serveLanguageServer } from "./language-server.js";
 import { assertExistingAncestorInsideRoot, assertSafeProjectDirectory, lstatIfExists, planChanges, recordChanges } from "./files.js";
-import { diagnostic, diagnosticsFrom, resultData, wantsJson, writeJsonResult } from "./json.js";
+import { diagnostic, diagnosticsFrom, failureDiagnostic, resultData, wantsJson, writeJsonResult } from "./json.js";
 import { previewChanges, previewNewProject } from "./preview.js";
 import { markDeath, projectImpact } from "./impact.js";
 import { projectCheckSince, sinceNote } from "./since.js";
@@ -206,7 +206,7 @@ export const COMMANDS = [
     ...COMMAND_HELP["import"],
     project: "none",
     args: 1,
-    options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "force", ...WRITE_OPTIONS],
+    options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "fail-on-loss", "force", ...WRITE_OPTIONS],
     run({ parsed, io, cwd }) {
       const dryRun = isTruthy(parsed.options["dry-run"]);
       const options = {
@@ -223,6 +223,7 @@ export const COMMANDS = [
         tense: parsed.options.tense,
         synopsis: parsed.options.synopsis,
         language: parsed.options.language,
+        failOnLoss: isTruthy(parsed.options["fail-on-loss"]),
         bylines: isTruthy(parsed.options.bylines),
         force: isTruthy(parsed.options.force)
       };
@@ -230,6 +231,15 @@ export const COMMANDS = [
       // for init.
       const base = newProjectRoot({ title: options.title, cwd, dir: options.dir }) ?? cwd;
       const { result, changes } = dryRun ? previewImport(options) : recordWrites(base, () => importManuscript(options));
+      if (result.refusal) {
+        if (wantsJson(parsed)) {
+          const diagnostics = [failureDiagnostic(result.refusal, EXIT_CODES.refused, "import"), ...importDiagnostics(result)];
+          return writeJsonResult(io, { command: "import", ok: false, exitCode: EXIT_CODES.refused, diagnostics });
+        }
+        reportImportNotes(io, result);
+        io.stderr.write(`error: ${result.refusal}\n`);
+        return EXIT_CODES.refused;
+      }
       if (wantsJson(parsed)) {
         return writeFilesJson(io, "import", base, { data: importData(result), diagnostics: importDiagnostics(result), dryRun, changes });
       }
