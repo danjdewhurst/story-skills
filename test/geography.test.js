@@ -293,6 +293,25 @@ describe("distance travel check", () => {
     ]);
   });
 
+  test("a narrator who is only in mentions does not travel", () => {
+    const root = geographyProject();
+    const scenes = (fields) => {
+      writeScene(root, 1, 1, `location: greyhaven\n${fields}`);
+      writeScene(root, 1, 2, `location: stonebridge\ntravel-hours: 1\n${fields}`);
+    };
+    writeChapter(root, 1, "pov: mara\nmentions: [mara]");
+    scenes("pov: mara\nmentions: [mara]");
+    expect(distanceWarnings(root)).toEqual([]);
+    scenes("");
+    expect(distanceWarnings(root)).toEqual([]);
+    scenes("pov: mara");
+    expect(distanceWarnings(root)).toHaveLength(1);
+    // Scenes whose chapter has no file have no chapter POV to fall back on.
+    fs.rmSync(path.join(root, "chapters", "chapter-01.md"));
+    scenes("");
+    expect(distanceWarnings(root)).toEqual([]);
+  });
+
   test("mode names match ignoring letter case and extra spaces", () => {
     const root = geographyProject();
     writeScene(root, 1, 1, "pov: mara\nlocation: greyhaven\ntravel-mode: \"  On   Foot \"");
