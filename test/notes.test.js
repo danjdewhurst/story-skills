@@ -340,6 +340,12 @@ describe("story notes on the edits editors make", () => {
       return xml.replace(heading, heading.replace('<w:jc w:val="center"/>', '<w:jc w:val="left"/><w:pPrChange w:id="900" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange>'));
     };
     expect(placed(["--shunn"], "7", left).map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
+    // Or lowered the number of a note, which is still a note's.
+    const lowered = (xml) => {
+      const number = xml.match(/<w:rPr>((?:(?!<\/w:rPr>).)*<w:vertAlign w:val="superscript"\/>)<\/w:rPr><w:t[^>]*>1<\/w:t>/);
+      return xml.replace(number[0], number[0].replace(number[1], `<w:rPrChange w:id="902" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:rPr>${number[1]}</w:rPr></w:rPrChange>`));
+    };
+    expect(placed(["--shunn"], "7", lowered).map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
     // A digit the editor raised is the text's own, whatever its number.
     const raisedLater = (xml) => {
       const raised = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t xml:space="preserve"> across.';
