@@ -53,7 +53,7 @@ import { EXIT_CODES, exitCodeFor, projectError, usageError } from "./exit-codes.
 import { readTextFile, writeFile, withUndoLog } from "./files.js";
 import { warn } from "./findings.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentRanges, flattenHeadings, isSceneBreak, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
+import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentRanges, flattenHeadings, isSceneBreak, isSceneBreakLine, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
 import { assertWritable, undoCommand } from "./mutate-writes.js";
 import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, readReturnedFile, span } from "./notes.js";
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
@@ -2249,9 +2249,11 @@ function chapterSource(project, chapter, builtBody) {
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
     // A blank line in a quoted fence splits it, and half a fence is none: a
     // # or > that opens a line of it is escaped, to read as the code it is.
-    // A line that is a scene break is one in the whole chapter too.
+    // A line that is a scene break is one in the whole chapter too, as is a
+    // block that is one whatever its indent.
     const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
-    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size;
+    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size
+      && !(quoted.length === blockLines.length && isSceneBreakLine(quoted.map((line) => line.quotedCode).join(" ")));
     const prose = split
       ? blockLines.map((line) => (line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`)).join("\n")
       : strippedText.replace(/\r\n?/g, "\n");
