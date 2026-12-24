@@ -114,6 +114,46 @@ export function updatePasses(passes, change) {
   return next;
 }
 
+// The revision passes of two merged chapters, the first chapter's before the
+// second's, with one entry for each pass, as far on as the less advanced of
+// the two. The merged text is new, so a pass done in both keeps a
+// reviewed-hash of the text as it was, which shows it as stale. A done pass
+// with no such hash could not show that, so it is reopened. Returns { passes,
+// reopened }, where `reopened` holds the entries that are no longer done.
+export function mergeChapterPasses(passes) {
+  // An unsupported status sorts first, so it stays for validate to report.
+  const rank = (entry) => [...PASS_STATUSES].indexOf(entry.status ?? "pending");
+  const named = new Map();
+  for (const entry of passes) {
+    if (typeof entry?.pass === "string") {
+      named.set(entry.pass, (named.get(entry.pass) ?? []).concat(entry));
+    }
+  }
+  const reopened = [];
+  const merged = passes.flatMap((entry) => {
+    const same = named.get(entry?.pass);
+    if (same === undefined) {
+      return [entry];
+    }
+    if (same[0] !== entry) {
+      return [];
+    }
+    const status = same.reduce((low, other) => (rank(other) < rank(low) ? other : low)).status ?? "pending";
+    const hash = same.find((other) => other["reviewed-hash"])?.["reviewed-hash"];
+    if (!same.some((other) => other.status === "done")) {
+      return [status === (entry.status ?? "pending") ? entry : { ...entry, status }];
+    }
+    if (status === "done" && hash !== undefined) {
+      return [{ ...entry, "reviewed-hash": hash }];
+    }
+    const { "reviewed-hash": dropped, ...kept } = entry;
+    const next = { ...kept, status: status === "done" ? "pending" : status };
+    reopened.push(next);
+    return [next];
+  });
+  return { passes: merged, reopened };
+}
+
 // Notes for passes that --start or --done created: a name outside the
 // default ladder may be a typo, so name the closest default pass.
 export function addedPassNotes(before, after, chapter = false) {

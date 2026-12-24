@@ -633,6 +633,55 @@ describe("story merge", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
+  const passMessages = (result) => result.warnings.map((warning) => warning.message).filter((message) => message.startsWith("revision pass"));
+
+  test("keeps one entry for a revision pass both chapters list, and never calls the merged text reviewed", () => {
+    const root = book();
+    for (const [chapter, flag, pass] of [
+      ["chapter-02", "--done", "line"], ["chapter-03", "--done", "line"],
+      ["chapter-02", "--done", "copyedit"], ["chapter-03", "--start", "copyedit"],
+      ["chapter-02", "--start", "pacing"], ["chapter-03", "--start", "theme"], ["chapter-03", "--done", "proof"]
+    ]) {
+      expect(invoke(root, ["passes", ".", "--chapter", chapter, flag, pass]).code).toBe(0);
+    }
+    const hash = (id, pass) => data(root, "chapters", `${id}.md`)["revision-passes"].find((entry) => entry.pass === pass)["reviewed-hash"];
+    const [line, proof] = [hash("chapter-02", "line"), hash("chapter-03", "proof")];
+
+    const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+
+    expect(data(root, "chapters", "chapter-02.md")["revision-passes"]).toEqual([
+      { pass: "line", status: "done", "reviewed-hash": line },
+      { pass: "copyedit", status: "in-progress" },
+      { pass: "pacing", status: "in-progress" },
+      { pass: "theme", status: "in-progress" },
+      { pass: "proof", status: "done", "reviewed-hash": proof }
+    ]);
+    expect(passMessages(result)).toEqual([
+      "revision pass copyedit (now in-progress) is no longer done in the merged chapter-02, whose text is new. It was not done in both chapters, or had no reviewed-hash to show the change. Record a new review with story passes --chapter chapter-02 --done <pass>"
+    ]);
+    // A done pass is shown as stale, as after any other edit of the text.
+    const shown = JSON.parse(invoke(root, ["passes", ".", "--chapter", "chapter-02", "--json"]).out).data.passes;
+    expect(shown.map(({ pass, status }) => [pass, status])).toEqual([["line", "stale"], ["copyedit", "in-progress"], ["pacing", "in-progress"], ["theme", "in-progress"], ["proof", "stale"]]);
+    expect(errors(root)).toEqual([]);
+  });
+
+  test("reopens a done revision pass that has no reviewed-hash, and leaves malformed entries for validate", () => {
+    const root = book();
+    setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: done\n  - pass: proof\n  - pass: theme\n    status: done\n  - loose\n  - pass: pacing\n    status: started\n");
+    setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: done\n  - pass: proof\n    status: in-progress\n  - pass: theme\n  - pass: pacing\n    status: in-progress\n");
+    const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(data(root, "chapters", "chapter-02.md")["revision-passes"]).toEqual([
+      { pass: "line", status: "pending" },
+      { pass: "proof" },
+      { pass: "theme", status: "pending" },
+      "loose",
+      { pass: "pacing", status: "started" }
+    ]);
+    expect(passMessages(result)).toEqual([
+      expect.stringContaining("revision passes line (now pending), theme (now pending) are no longer done in the merged chapter-02")
+    ]);
+  });
+
   test("keeps the merged-away chapter when it is saved meanwhile, puts the merged one back, and a rerun merges the save (#547)", () => {
     const root = createStoryProject({ cwd: makeTempDir(), title: "Saved Merge" }).root;
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "\n# Chapter 1: One\n\n## Chapter Text\n\nFirst words.\n");

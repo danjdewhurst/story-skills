@@ -46,6 +46,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file.
   - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
+- `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`.
+  - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter.
+  - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status.
 
 ### Changed
 

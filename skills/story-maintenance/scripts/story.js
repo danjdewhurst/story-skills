@@ -27023,6 +27023,38 @@ function updatePasses(passes, change) {
   }
   return next;
 }
+function mergeChapterPasses(passes) {
+  const rank = (entry) => [...PASS_STATUSES].indexOf(entry.status ?? "pending");
+  const named = new Map;
+  for (const entry of passes) {
+    if (typeof entry?.pass === "string") {
+      named.set(entry.pass, (named.get(entry.pass) ?? []).concat(entry));
+    }
+  }
+  const reopened = [];
+  const merged = passes.flatMap((entry) => {
+    const same = named.get(entry?.pass);
+    if (same === undefined) {
+      return [entry];
+    }
+    if (same[0] !== entry) {
+      return [];
+    }
+    const status = same.reduce((low, other) => rank(other) < rank(low) ? other : low).status ?? "pending";
+    const hash = same.find((other) => other["reviewed-hash"])?.["reviewed-hash"];
+    if (!same.some((other) => other.status === "done")) {
+      return [status === (entry.status ?? "pending") ? entry : { ...entry, status }];
+    }
+    if (status === "done" && hash !== undefined) {
+      return [{ ...entry, "reviewed-hash": hash }];
+    }
+    const { "reviewed-hash": dropped, ...kept } = entry;
+    const next = { ...kept, status: status === "done" ? "pending" : status };
+    reopened.push(next);
+    return [next];
+  });
+  return { passes: merged, reopened };
+}
 function addedPassNotes(before, after, chapter = false) {
   const known = new Set(before.map((entry) => entry.pass));
   if (chapter)
@@ -33500,7 +33532,11 @@ function mergedChapterData(firstData, secondData) {
     delete data.hook;
   }
   const droppedHook = isBlankValue(secondData.hook) && !isBlankValue(firstData.hook) ? firstData.hook : null;
-  return { data, conflicts, droppedHook };
+  let reopened = [];
+  if (Array.isArray(data["revision-passes"])) {
+    ({ passes: data["revision-passes"], reopened } = mergeChapterPasses(data["revision-passes"]));
+  }
+  return { data, conflicts, droppedHook, reopened };
 }
 function closesNotes(line) {
   const text = line.trim();
@@ -33660,7 +33696,7 @@ function mergedChapter(first, second, project, firstId, secondId) {
   const [firstBody, secondBody] = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
 `)));
   const body = withLineEndings(mergedChapterBody(firstBody, secondBody, first.data.number, second.data.number), first.rawMarkdown);
-  const { data, conflicts, droppedHook } = mergedChapterData(first.data, second.data);
+  const { data, conflicts, droppedHook, reopened } = mergedChapterData(first.data, second.data);
   const label = `chapters/${firstId}.md`;
   const warnings = [];
   if (conflicts.length > 0) {
@@ -33668,6 +33704,10 @@ function mergedChapter(first, second, project, firstId, secondId) {
   }
   if (droppedHook !== null) {
     warnings.push(warn("merge-conflicts", `${firstId}'s hook ${JSON.stringify(droppedHook)} was dropped: the merged chapter ends where ${secondId} did, and ${secondId} had no hook. Set one if it needs it`, label));
+  }
+  if (reopened.length > 0) {
+    const [passes, are, they, were] = reopened.length === 1 ? ["pass", "is", "It", "was"] : ["passes", "are", "They", "were"];
+    warnings.push(warn("merge-conflicts", `revision ${passes} ${reopened.map((entry) => `${entry.pass} (now ${entry.status})`).join(", ")} ${are} no longer done in the merged ${firstId}, whose text is new. ${they} ${were} not done in both chapters, or had no reviewed-hash to show the change. Record a new review with story passes --chapter ${firstId} --done <pass>`, label));
   }
   const numbered = (data) => data.numbered !== false;
   if (numbered(first.data) !== numbered(second.data)) {
@@ -33689,6 +33729,7 @@ var init_mutate_merge = __esm(() => {
   init_markdown();
   init_footnotes();
   init_findings();
+  init_passes();
   init_forms();
   init_exit_codes();
   init_scan();
