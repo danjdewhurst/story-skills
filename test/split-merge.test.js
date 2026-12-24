@@ -720,7 +720,14 @@ describe("story merge", () => {
     setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: pending\n    editor: Bo\n    note: Check final page\n");
     const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
     expect(data(root, "chapters", "chapter-02.md")["revision-passes"]).toEqual([{ pass: "line", status: "pending", editor: "Ada", note: "Check final page" }]);
-    expect(result.warnings.map((warning) => warning.message)).toContainEqual(expect.stringContaining("chapter-03 set editor of revision pass line, which the merged chapter-02 does not take"));
+    expect(result.warnings.map((warning) => warning.message)).toContainEqual(expect.stringContaining("chapter-03 set editor \"Bo\" of revision pass line, which the merged chapter-02 does not take"));
+
+    // A field left blank is not set, as in the chapter's own fields.
+    const blank = book();
+    setFields(blank, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: pending\n    note:\n    editor: Ada\n");
+    setFields(blank, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: pending\n    note: Check final page\n    editor:\n");
+    expect(mergeChapters(blank, { id: "chapter-02", next: "chapter-03" }).warnings.filter((warning) => warning.message.includes("revision pass"))).toEqual([]);
+    expect(data(blank, "chapters", "chapter-02.md")["revision-passes"]).toEqual([{ pass: "line", status: "pending", note: "Check final page", editor: "Ada" }]);
   });
 
   test("merges a chapter whose unclosed comment hides nothing in the joined text", () => {
@@ -781,9 +788,15 @@ describe("story merge", () => {
     }
     expect(result.code).toBe(4);
     expect(result.err).toContain("Cannot merge: chapters/chapter-01.md opens an HTML comment (<!--) that never closes");
-    expect(result.err).toContain("neither chapter was changed");
+    expect(result.err).not.toContain("nothing was changed");
+    expect(result.err).toContain("run the same command again before you edit anything, which puts them back and names the comment to close");
+    const rerun = invoke(root, ["merge", "chapter-01", "chapter-02"]);
+    expect(rerun.code).toBe(4);
+    expect(rerun.err).toContain("nothing was changed. Close the comment, or delete its <!--, first");
     expect(fs.readFileSync(first, "utf8")).toBe(saved);
     expect(read(root, "chapters", "chapter-02.md")).toBe(second);
+    fs.writeFileSync(first, saved.replace("<!-- check", "<!-- check -->"));
+    expect(invoke(root, ["merge", "chapter-01", "chapter-02"]).code).toBe(0);
   });
 
   test("a chapter with no notes or prose merges cleanly", () => {
@@ -863,6 +876,16 @@ describe("style-sheet samples (split, merge, move, remove)", () => {
     expect(result.code).toBe(0);
     expect(result.err).toBe("warning: style-sheet.md samples still lists chapter-04, which remove does not change: delete the entry, or list another chapter [leftover-references]\n");
     expect(samples(root)).toEqual(["chapters/chapter-04.md"]);
+  });
+
+  test("move warns and split refuses when a chapter would take over an entry a removed one left", () => {
+    const root = sampled("chapters/chapter-05.md");
+    const refused = invoke(root, ["split", "chapter-02", "--at", "1"]);
+    expect(refused.code).toBe(4);
+    expect(refused.err).toContain("style-sheet.md names chapter-05, which has no file yet");
+    const moved = invoke(root, ["move", "chapter", "chapter-04", "--number", "5"]);
+    expect(moved.code).toBe(0);
+    expect(moved.err).toContain("chapter-05 was already referenced before this move, and those references now point at the moved chapter: style-sheet.md. Check them");
   });
 
   test("--dry-run lists the style sheet and writes nothing", () => {

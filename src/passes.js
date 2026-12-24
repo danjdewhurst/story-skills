@@ -114,12 +114,17 @@ export function updatePasses(passes, change) {
   return next;
 }
 
+// Whether a frontmatter value is as good as not set: a merge fills it in.
+export function isBlankValue(value) {
+  return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
+}
+
 // The revision passes of two merged chapters, the first chapter's before the
 // second's, with one entry for each pass, as far on as the less advanced of
 // the two. The merged text is new, so a pass done in both keeps a
 // reviewed-hash of the text as it was, which shows it as stale. A done pass
 // with no such hash could not show that, so it is reopened. A field only the
-// second has, such as a note of the writer's own, is kept. Returns { passes,
+// second has, or the first left blank, such as a note, is kept. Returns { passes,
 // reopened, conflicts }: `reopened` holds the entries that are no longer done,
 // and `conflicts` names the fields the two set differently, where the first
 // chapter's value stays.
@@ -147,10 +152,10 @@ export function mergeChapterPasses(passes) {
       if (key === "status" || key === "reviewed-hash") {
         continue;
       }
-      if (entry[key] === undefined) {
+      if (isBlankValue(entry[key])) {
         entry[key] = value;
-      } else if (JSON.stringify(entry[key]) !== JSON.stringify(value)) {
-        conflicts.push(`${key} of revision pass ${first.pass}`);
+      } else if (!isBlankValue(value) && JSON.stringify(entry[key]) !== JSON.stringify(value)) {
+        conflicts.push(`${key} ${JSON.stringify(value)} of revision pass ${first.pass}`);
       }
     }
     const status = same.reduce((low, other) => (rank(other) < rank(low) ? other : low)).status ?? "pending";

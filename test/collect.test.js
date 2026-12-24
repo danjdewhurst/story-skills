@@ -400,6 +400,8 @@ describe("story collect (#885)", () => {
     expect(result.err).toContain("- chapter-02 (story ../salt) would move to chapter-01, but characters/ruth.md names it");
     expect(result.err).toContain("- chapter-01 (story ../low-tide) would move to chapter-02, but scenes/chapter-01-scene-01.md names it");
     expect(treeSnapshot(collection)).toEqual(before);
+    writeMarkdown(path.join(collection, "style-sheet.md"), "type: style-sheet\nsamples:\n  - ./chapters/chapter-02.md", "# Style Sheet\n");
+    expect(run(collection).err).toContain("- chapter-02 (story ../salt) would move to chapter-01, but characters/ruth.md, style-sheet.md name it");
   });
 
   test("a story project with a stopped change, or a chapter that does not parse, is refused", () => {

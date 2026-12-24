@@ -35,6 +35,7 @@ import {
   ENTITY_SCAN_DIRS,
   SOURCE_ROOT_FILES,
   STYLE_SHEET_FILE,
+  existingStyleData,
   asArray
 } from "./scan.js";
 
@@ -265,7 +266,11 @@ export function adoptedReferenceFiles(root, kind, id, excludedFile, rename = ren
     const relinked = renameLinkTargets(root, file, body, context, probe);
     return numbered ? renameIdTokens(root, file, relinked, id, probe, rename) : relinked;
   });
-  return [...plan.keys()].map((file) => projectPath(root, file)).sort();
+  const files = new Set([...plan.keys()].map((file) => projectPath(root, file)));
+  if (kind === "chapter" && samplesChapter(root, existingStyleData(root)?.samples, id)) {
+    files.add(STYLE_SHEET_FILE);
+  }
+  return [...files].sort();
 }
 
 // Before a rename or move gives an entity `id`, warns about the references

@@ -10,7 +10,7 @@ import { projectPath, removeFile } from "./files.js";
 import { hidingComment, maskMarkup, proseStart } from "./markdown.js";
 import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
-import { mergeChapterPasses } from "./passes.js";
+import { isBlankValue, mergeChapterPasses } from "./passes.js";
 import { isVerseChapter } from "./forms.js";
 import { refusedError, usageError } from "./exit-codes.js";
 import {
@@ -105,7 +105,7 @@ function mergeNow(root, options) {
   });
 
   const files = [first, second].map((chapter) => relative(project, chapter.file));
-  refuseHiddenText(joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root)), files, "nothing was changed");
+  refuseHiddenText(joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root)), files, "; nothing was changed. Close the comment, or delete its <!--, first");
 
   const warnings = [];
   const [firstSampled, secondSampled] = [first, second].map((chapter) => samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id));
@@ -121,8 +121,14 @@ function mergeNow(root, options) {
     const current = scanProject(project.root);
     const kept = readMarkdown(first.file, project.root);
     const gone = readMarkdown(second.file, project.root);
-    // Again, in case a chapter was saved while the scenes moved.
-    refuseHiddenText(joinedBodies(kept, gone), files, "neither chapter was changed");
+    // Again, in case a chapter was saved while the scenes moved. The scene
+    // moves can have changed both chapters by now, so the rerun that puts
+    // them back comes before the writer's own fix.
+    try {
+      refuseHiddenText(joinedBodies(kept, gone), files);
+    } catch (error) {
+      throw Object.assign(error, { hint: "The scenes had moved by then: run the same command again before you edit anything, which puts them back and names the comment to close", resumable: true });
+    }
     const merged = mergedChapter(kept, gone, current, first.id, second.id);
     warnings.push(...merged.warnings);
     const context = entityReferenceContext(project.root, "chapter", second.id);
@@ -207,12 +213,6 @@ function mergeProgressions(root, plan, chapterId) {
     }
   }
   return warnings;
-}
-
-const BLANK_VALUES = [undefined, null, ""];
-
-function isBlankValue(value) {
-  return BLANK_VALUES.includes(value) || (Array.isArray(value) && value.length === 0);
 }
 
 // Chapter fields a merge never takes from the second chapter: it works them
@@ -456,10 +456,10 @@ function joinedBodies(first, second) {
 
 // Refuses a merge whose joined text a comment would hide (see
 // hidingComment), naming the file that opens it.
-function refuseHiddenText(bodies, files, state) {
+function refuseHiddenText(bodies, files, advice = "") {
   const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
   if (hiding !== -1) {
-    throw refusedError(`Cannot merge: ${files[hiding]} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; ${state}. Close the comment, or delete its <!--, first`);
+    throw refusedError(`Cannot merge: ${files[hiding]} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it${advice}`);
   }
 }
 
