@@ -1439,7 +1439,7 @@ author-note: |
   Support the serial at https://example.com/support
 ```
 
-An HTML comment in the note stays private, as in the prose, and `story validate` warns about one that never closes (`unclosed-comment`). The post build prints the note after the episode, under a rule and the `author-note` label (`Author's note` in English; see [Build labels](#build-labels)). No other build prints it, and it never counts toward word counts.
+An HTML comment in the note stays private, as in the prose, and `story validate` warns about one that never closes (`unclosed-comment`). The post build prints the note after the episode, under a rule and the `author-note` label (`Author's note` in English; see [Build labels](#build-labels)). A footnote in it is numbered on its own and printed after it, and an image in it is left out with the same `image-left-out` warning as one in the episode. No other build prints it, and it never counts toward word counts.
 
 **One episode at a time.** On a release day, build only the episode that is due. `--chapter` takes a chapter id or the chapter's `number` field. In a book with an unnumbered prologue, that number is not the printed chapter number. `--from` and `--to` take a range, and either one alone runs to the last chapter or from the first:
 

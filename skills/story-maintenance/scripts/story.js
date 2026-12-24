@@ -36016,17 +36016,18 @@ function postHtml(episode) {
   const block = (markup) => ({ quote: false, markup });
   const prose = (paragraphs) => paragraphs.map((paragraph) => paragraph === null ? block("<hr>") : { quote: paragraph.quote, markup: `<p>${paragraph.html}</p>` });
   const label = (key) => block(`<p><strong>${escapeHtml(fillLabel(episode.labels, key))}</strong></p>`);
-  const { paragraphs, notes } = episodeBody(episode);
+  const withNotes = ({ paragraphs, notes }) => [...prose(paragraphs), ...notes.length === 0 ? [] : [
+    block("<hr>"),
+    label("footnotes"),
+    ...notes.flatMap((note) => noteTexts(note.html).map((html, index) => block(index === 0 ? `<p id="${note.id}"><a href="#${note.backlink}">${note.number}.</a> ${html}</p>` : `<p>${html}</p>`)))
+  ]];
   const blocks = [];
   if (episode.byline !== "") {
     blocks.push(block(`<p><em>${escapeHtml(episode.byline)}</em></p>`));
   }
-  blocks.push(...prose(paragraphs));
-  if (notes.length > 0) {
-    blocks.push(block("<hr>"), label("footnotes"), ...notes.flatMap((note) => noteTexts(note.html).map((html, index) => block(index === 0 ? `<p id="${note.id}"><a href="#${note.backlink}">${note.number}.</a> ${html}</p>` : `<p>${html}</p>`))));
-  }
+  blocks.push(...withNotes(episodeBody(episode)));
   if (episode.authorNote !== "") {
-    blocks.push(block("<hr>"), label("author-note"), ...prose(postBody(episode.authorNote, { key: `${episode.key}-note` }).paragraphs));
+    blocks.push(block("<hr>"), label("author-note"), ...withNotes(authorNoteBody(episode)));
   }
   return blocks.length === 0 ? "" : `${withBlockquotes(blocks).join(`
 `)}
@@ -36041,17 +36042,18 @@ function postText(episode, sceneBreak = DEFAULT_TEXT_SCENE_BREAK) {
 `).map((line) => `    ${line}`).join(`
 `) : paragraph.lines;
   });
-  const { paragraphs, notes } = episodeBody(episode);
+  const withNotes = ({ paragraphs, notes }) => [...prose(paragraphs), ...notes.length === 0 ? [] : [
+    TEXT_RULE,
+    fillLabel(episode.labels, "footnotes"),
+    ...notes.flatMap((note) => noteTexts(note.lines).map((text, index) => index === 0 ? `${note.number}. ${text}` : text))
+  ]];
   const blocks = [];
   if (episode.byline !== "") {
     blocks.push(episode.byline);
   }
-  blocks.push(...prose(paragraphs));
-  if (notes.length > 0) {
-    blocks.push(TEXT_RULE, fillLabel(episode.labels, "footnotes"), ...notes.flatMap((note) => noteTexts(note.lines).map((text, index) => index === 0 ? `${note.number}. ${text}` : text)));
-  }
+  blocks.push(...withNotes(episodeBody(episode)));
   if (episode.authorNote !== "") {
-    blocks.push(TEXT_RULE, fillLabel(episode.labels, "author-note"), ...prose(postBody(episode.authorNote, { key: `${episode.key}-note` }).paragraphs));
+    blocks.push(TEXT_RULE, fillLabel(episode.labels, "author-note"), ...withNotes(authorNoteBody(episode)));
   }
   return blocks.length === 0 ? "" : `${blocks.join(`
 
@@ -36062,8 +36064,13 @@ function noteTexts(paragraphs) {
   return paragraphs.length === 0 ? [""] : paragraphs;
 }
 function episodeBody(episode) {
-  const { paragraphs, notes } = postBody(episode.body, { key: episode.key, verse: episode.verse === true });
-  while ((notes.length > 0 || episode.authorNote !== "") && paragraphs.length > 0 && paragraphs[paragraphs.length - 1] === null) {
+  return beforeRule(postBody(episode.body, { key: episode.key, verse: episode.verse === true }), episode.authorNote !== "");
+}
+function authorNoteBody(episode) {
+  return beforeRule(postBody(episode.authorNote, { key: `${episode.key}-note` }));
+}
+function beforeRule({ paragraphs, notes }, ruled = false) {
+  while ((ruled || notes.length > 0) && paragraphs.length > 0 && paragraphs[paragraphs.length - 1] === null) {
     paragraphs.pop();
   }
   return { paragraphs, notes };
@@ -36641,7 +36648,7 @@ function buildPosts(project, out, selection) {
     const book = chapters[range.start + offset];
     const label = relative(project, chapter.file);
     const episode = { key: chapter.id, byline: book.byline, body: book.body, verse: book.verse === true, authorNote: authorNoteText(chapter.frontmatter?.["author-note"]), labels: meta.labels };
-    for (const destination of new Set(proseImages(book.body).map((image) => image.destination))) {
+    for (const destination of new Set([book.body, episode.authorNote].flatMap((text) => proseImages(text)).map((image) => image.destination))) {
       leftOut.push(warn("image-left-out", `${label} image ${destination} is left out of the post: upload it through the serial site's own editor`, label));
     }
     if (wordCount(book.body) === 0) {

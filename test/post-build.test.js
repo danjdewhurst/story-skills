@@ -354,6 +354,28 @@ Support me at https://example.com
 });
 
 describe("chapter author-note", () => {
+  test("prints the note's own footnotes after it, and warns about an image in it", () => {
+    const root = project();
+    chapter(root, 1, {
+      body: "It ran.[^1]\n\n[^1]: From the prose.",
+      extra: "author-note: |\n  Thanks for reading.[^1]\n\n  ![Map](../art/map.png)\n\n  ***\n\n  [^1]: The *important* note text.\n"
+    });
+    const { warnings } = buildBook(root, { format: "post" });
+    expect(warnings.map((finding) => [finding.code, finding.message])).toEqual([["image-left-out", "chapters/chapter-01.md image ../art/map.png is left out of the post: upload it through the serial site's own editor"]]);
+    const html = read(root, "01-chapter-01.html");
+    expect(html).toEndWith(`<hr>
+<p><strong>Author's note</strong></p>
+<p>Thanks for reading.<sup><a href="#chapter-01-note-fn1" id="chapter-01-note-fnref1">1</a></sup></p>
+<hr>
+<p><strong>Notes</strong></p>
+<p id="chapter-01-note-fn1"><a href="#chapter-01-note-fnref1">1.</a> The <em>important</em> note text.</p>
+`);
+    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+    expect(new Set(ids).size).toBe(4);
+    expect([...html.matchAll(/href="#([^"]+)"/g)].filter((match) => !ids.includes(match[1]))).toEqual([]);
+    expect(read(root, "01-chapter-01.txt")).toEndWith("---\n\nAuthor's note\n\nThanks for reading.[1]\n\n---\n\nNotes\n\n1. The important note text.\n");
+  });
+
   test("validate asks for text", () => {
     const root = project();
     chapter(root, 1, { extra: "author-note: 1984\n" });

@@ -63,6 +63,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - A heading inside a block quote (`> ## NOTICE`) no longer prints its `#` marks in builds.
 - The ink build prints a block quote as its own paragraphs, instead of one line with stray `>` marks.
   - A quote wrapped over several lines is joined, each paragraph of it opens with one `>`, and a scene break inside a quote is kept.
+- The post build prints the footnotes of a chapter's `author-note` after the note, instead of a dead link with no note text.
+  - An image in an `author-note` now gives an `image-left-out` warning, like an image in the episode.
 
 ### Changed
 

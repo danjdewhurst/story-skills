@@ -19,7 +19,8 @@ const TEXT_RULE = "---";
 
 // The episode as an HTML fragment: the chapter's own byline, the prose,
 // its footnotes under the `footnotes` label, each linked both ways as the
-// review copy links them, and the author's note, each after a rule.
+// review copy links them, and the author's note with its own footnotes,
+// each after a rule.
 // `episode` is { key, byline, body, verse, authorNote, labels }, where
 // `key` (the chapter id) names the footnote anchors; an empty episode is
 // an empty file.
@@ -27,19 +28,18 @@ export function postHtml(episode) {
   const block = (markup) => ({ quote: false, markup });
   const prose = (paragraphs) => paragraphs.map((paragraph) => (paragraph === null ? block("<hr>") : { quote: paragraph.quote, markup: `<p>${paragraph.html}</p>` }));
   const label = (key) => block(`<p><strong>${escapeHtml(fillLabel(episode.labels, key))}</strong></p>`);
-  const { paragraphs, notes } = episodeBody(episode);
+  const withNotes = ({ paragraphs, notes }) => [...prose(paragraphs), ...(notes.length === 0 ? [] : [
+    block("<hr>"), label("footnotes"), ...notes.flatMap((note) => noteTexts(note.html).map((html, index) => block(index === 0
+      ? `<p id="${note.id}"><a href="#${note.backlink}">${note.number}.</a> ${html}</p>`
+      : `<p>${html}</p>`)))
+  ])];
   const blocks = [];
   if (episode.byline !== "") {
     blocks.push(block(`<p><em>${escapeHtml(episode.byline)}</em></p>`));
   }
-  blocks.push(...prose(paragraphs));
-  if (notes.length > 0) {
-    blocks.push(block("<hr>"), label("footnotes"), ...notes.flatMap((note) => noteTexts(note.html).map((html, index) => block(index === 0
-      ? `<p id="${note.id}"><a href="#${note.backlink}">${note.number}.</a> ${html}</p>`
-      : `<p>${html}</p>`))));
-  }
+  blocks.push(...withNotes(episodeBody(episode)));
   if (episode.authorNote !== "") {
-    blocks.push(block("<hr>"), label("author-note"), ...prose(postBody(episode.authorNote, { key: `${episode.key}-note` }).paragraphs));
+    blocks.push(block("<hr>"), label("author-note"), ...withNotes(authorNoteBody(episode)));
   }
   return blocks.length === 0 ? "" : `${withBlockquotes(blocks).join("\n")}\n`;
 }
@@ -47,7 +47,8 @@ export function postHtml(episode) {
 // The episode as plain text: paragraphs apart by a blank line, a hard break
 // as a line break, a quoted paragraph indented four spaces, a scene break
 // as `sceneBreak`, and a footnote marker as [n], with the notes numbered
-// after the prose. Emphasis marks go, as plain text has none.
+// after the prose, or after the author's note for its own. Emphasis marks
+// go, as plain text has none.
 export function postText(episode, sceneBreak = DEFAULT_TEXT_SCENE_BREAK) {
   const prose = (paragraphs) => paragraphs.map((paragraph) => {
     if (paragraph === null) {
@@ -55,17 +56,16 @@ export function postText(episode, sceneBreak = DEFAULT_TEXT_SCENE_BREAK) {
     }
     return paragraph.quote ? paragraph.lines.split("\n").map((line) => `    ${line}`).join("\n") : paragraph.lines;
   });
-  const { paragraphs, notes } = episodeBody(episode);
+  const withNotes = ({ paragraphs, notes }) => [...prose(paragraphs), ...(notes.length === 0 ? [] : [
+    TEXT_RULE, fillLabel(episode.labels, "footnotes"), ...notes.flatMap((note) => noteTexts(note.lines).map((text, index) => (index === 0 ? `${note.number}. ${text}` : text)))
+  ])];
   const blocks = [];
   if (episode.byline !== "") {
     blocks.push(episode.byline);
   }
-  blocks.push(...prose(paragraphs));
-  if (notes.length > 0) {
-    blocks.push(TEXT_RULE, fillLabel(episode.labels, "footnotes"), ...notes.flatMap((note) => noteTexts(note.lines).map((text, index) => (index === 0 ? `${note.number}. ${text}` : text))));
-  }
+  blocks.push(...withNotes(episodeBody(episode)));
   if (episode.authorNote !== "") {
-    blocks.push(TEXT_RULE, fillLabel(episode.labels, "author-note"), ...prose(postBody(episode.authorNote, { key: `${episode.key}-note` }).paragraphs));
+    blocks.push(TEXT_RULE, fillLabel(episode.labels, "author-note"), ...withNotes(authorNoteBody(episode)));
   }
   return blocks.length === 0 ? "" : `${blocks.join("\n\n")}\n`;
 }
@@ -81,8 +81,17 @@ function noteTexts(paragraphs) {
 // Before the notes or an author's note, a scene break that ends the
 // chapter goes, so their own rule does not follow another.
 function episodeBody(episode) {
-  const { paragraphs, notes } = postBody(episode.body, { key: episode.key, verse: episode.verse === true });
-  while ((notes.length > 0 || episode.authorNote !== "") && paragraphs.length > 0 && paragraphs[paragraphs.length - 1] === null) {
+  return beforeRule(postBody(episode.body, { key: episode.key, verse: episode.verse === true }), episode.authorNote !== "");
+}
+
+// The author's note's own paragraphs and footnotes, whose anchors have a
+// key of their own, so they never share one with the episode's.
+function authorNoteBody(episode) {
+  return beforeRule(postBody(episode.authorNote, { key: `${episode.key}-note` }));
+}
+
+function beforeRule({ paragraphs, notes }, ruled = false) {
+  while ((ruled || notes.length > 0) && paragraphs.length > 0 && paragraphs[paragraphs.length - 1] === null) {
     paragraphs.pop();
   }
   return { paragraphs, notes };
