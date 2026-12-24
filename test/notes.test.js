@@ -318,7 +318,7 @@ describe("story notes on the edits editors make", () => {
     const root = path.join(dir, "book");
     const chapter = path.join(root, "chapters", "chapter-01.md");
     writeMarkdown(chapter, "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThey read Homer.[^1] And Ovid.[^2]\n\nThe room was ten m across.\n\nShe slept.[^2]\n\n[^1]: The first note.\n[^2]: The second.\n");
-    const raise = (xml) => xml.replace("ten m across.", "ten m</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>RAISED</w:t></w:r><w:r><w:t xml:space=\"preserve\"> across.");
+    const raise = (xml) => xml.replace(/ten m2? across\./, "ten m</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>RAISED</w:t></w:r><w:r><w:t xml:space=\"preserve\"> across.");
     const placed = (args, raised, edit = (xml) => xml) => {
       const book = builtBook(dir, root, args);
       const wanted = ["They read Homer.", "The room was", "She slept."].map((text) => book.paragraphs.find((paragraph) => paragraph.includes(text)));
@@ -340,6 +340,16 @@ describe("story notes on the edits editors make", () => {
       return xml.replace(heading, heading.replace('<w:jc w:val="center"/>', '<w:jc w:val="left"/><w:pPrChange w:id="900" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange>'));
     };
     expect(placed(["--shunn"], "7", left).map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
+    // A digit the editor raised is the text's own, whatever its number.
+    const raisedLater = (xml) => {
+      const raised = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r><w:r><w:t xml:space="preserve"> across.';
+      expect(xml).toContain(raised);
+      return xml.replace(raised, raised.replace("</w:rPr>", '<w:rPrChange w:id="901" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:rPr/></w:rPrChange></w:rPr>'));
+    };
+    const prose = fs.readFileSync(chapter, "utf8");
+    fs.writeFileSync(chapter, prose.replace("ten m across.", "ten m2 across.\n\nThe room was ten m across."));
+    expect(placed(["--shunn"], "2", raisedLater)[1]).toEqual(["ch01-p2", "unchanged", "The room was ten m2 across."]);
+    fs.writeFileSync(chapter, prose);
     // A numbered paragraph of the prose lists no note.
     fs.appendFileSync(chapter, "\n7\\. Seventh item.\n");
     expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);

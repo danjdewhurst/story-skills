@@ -121,15 +121,18 @@ export function chapterText(project, chapter) {
   const { body } = markdown;
   const markup = maskMarkup(body);
   const start = proseStart(body, markup);
-  // A comment that runs over lines of a quote hides their markers, which
-  // are put back to find the fences.
+  // A line is quoted code when it is in a fence both with the comments, as
+  // the page shows it, and without them, so a `<!--` in the code or a fence
+  // line in a comment never hides prose. A comment that runs over lines of
+  // a quote hides their markers, which are put back.
   const written = body.split("\n");
   const lines = markup.split("\n");
-  const quotedCode = quotedFenceLines(lines.map((line, index) => {
+  const fencedAsWritten = quotedFenceLines(written);
+  const fencedAsMasked = quotedFenceLines(lines.map((line, index) => {
     const markers = /^(?:[ \t]*>[ \t]?)*/.exec(written[index])[0];
     return markers + line.slice(markers.length);
   }));
-  const masked = lines.map((line, index) => (quotedCode.has(index) ? line.replace(/[^\r]/g, " ") : line)).join("\n");
+  const masked = lines.map((line, index) => (fencedAsWritten.has(index) && fencedAsMasked.has(index) ? line.replace(/[^\r]/g, " ") : line)).join("\n");
   let text = "";
   for (let index = start; index < body.length; index += 1) {
     text += masked[index] === body[index] ? body[index] : BLANKED;

@@ -278,6 +278,7 @@ describe("story rename --prose", () => {
     const file = path.join(root, "chapters", "chapter-01.md");
     for (const [text, renamed] of [
       ["> ```\n> <!-- a\n> b -->\n> Ines\n> ```\n\nInes.\n", "> ```\n> <!-- a\n> b -->\n> Ines\n> ```\n\nRuth.\n"],
+      ["> ```js\n> const start = \"<!--\";\n> ```\n> <!-- note -->\n> Ines left.\n> ```js\n> log();\n> ```\n", "> ```js\n> const start = \"<!--\";\n> ```\n> <!-- note -->\n> Ruth left.\n> ```js\n> log();\n> ```\n"],
       ["> > ```\n> > log\n> Ines arrived.\n> ```\n> Ines\n> ```\n", "> > ```\n> > log\n> Ruth arrived.\n> ```\n> Ines\n> ```\n"],
       ["> ```\n> log\n> ```\n\n# Ines arrives\n\nInes.\n", "> ```\n> log\n> ```\n\n# Ruth arrives\n\nRuth.\n"]
     ]) {
