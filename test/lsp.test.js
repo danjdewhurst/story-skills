@@ -329,6 +329,7 @@ describe("finding locations", () => {
     expect(atMessage("cut-character-in-cast", "lists bob, who has status: cut; drop them from pov and characters")).toEqual(range(8, 4, 8, 7));
     expect(atMessage("deceased-in-cast", "lists cy, who died before the story (deceased with no died-in); move appearances to mentions")).toEqual(range(5, 5, 5, 7));
     expect(atMessage("posthumous-appearance", "lists sam, who died in chapter-02; move posthumous appearances to mentions")).toEqual(range(7, 4, 7, 7));
+    expect(atMessage("progression-deceased-in-cast", "lists cy, whose progressions make them deceased from chapter-02; move appearances after the death to mentions")).toEqual(range(5, 5, 5, 7));
     expect(atMessage("cut-character-relationship", "has a relationship with ada, but ada has status: cut; drop the relationship on both sides")).toEqual(range(11, 15, 11, 18));
   });
 

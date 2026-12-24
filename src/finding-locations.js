@@ -38,7 +38,7 @@ const RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
 const MISSING_REFERENCE = "references missing ";
 // A cast entry or relationship to change. The rest of the message says why,
 // in words that can also be keys (`status: cut`, `mentions`).
-const LISTED_CHARACTER = /^lists (.+?), who /;
+const LISTED_CHARACTER = /^lists (.+?), (?:who|whose) /;
 const RELATED_CHARACTER = /^has a relationship with (.+?), but /;
 const CAST_FIELDS = new Set(["pov", "characters"]);
 // Three reference fields have their own name in links diagnostics.
