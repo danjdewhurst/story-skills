@@ -386,6 +386,31 @@ describe("story notes on the edits editors make", () => {
     expect(placed([], "2").map(([label, match]) => [label, match])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "edited"], ["ch01-p3", "unchanged"]]);
   });
 
+  test("a raised digit of the prose that is also a note's number never moves a note to a twin paragraph", () => {
+    const dir = makeTempDir();
+    expect(story(dir, "init", "Notes", "--dir", "book").code).toBe(0);
+    const root = path.join(dir, "book");
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    const placed = (paragraphs) => {
+      writeMarkdown(chapter, "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${paragraphs.join("\n\n")}\n\n[^1]: The first note.\n[^2]: The second.\n`);
+      const book = builtBook(dir, root, ["--shunn"]);
+      const wanted = book.paragraphs.filter((paragraph) => paragraph.includes("He ran"));
+      const file = returned(book, (xml) => {
+        const commented = wanted.reduce((result, paragraph, index) => result.replace(paragraph, () => commentOn(paragraph, String(index))), xml);
+        expect(commented).toContain("He ran 1 mile");
+        return commented.replace("He ran 1 mile", 'He ran </w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>1</w:t></w:r><w:r><w:t xml:space="preserve"> mile');
+      }, { comments: wanted.map((paragraph, index) => comment(String(index), "Here")).join("") });
+      return notesJson(dir, file).json.data.notes.filter((note) => note.type === "comment").map(({ label, match }) => [label, match]);
+    };
+    const raised = "He ran 1 mile along the shore.[^1]";
+    // The twin has the text as it stands, or leaves out fewer numbers.
+    expect(placed([raised, "He ran mile along the shore.", "She slept.[^2]"])).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
+    expect(placed(["He ran mile along the shore.[^2]", raised])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "edited"]]);
+    // With no twin, and with copies of a footnoted paragraph.
+    expect(placed([raised, "She slept.[^2]"])).toEqual([["ch01-p1", "edited"]]);
+    expect(placed([raised, "He ran home.[^2]", "He ran home.[^2]"]).map((note) => note[1])).toEqual(["edited", "unchanged", "unchanged"]);
+  });
+
   test("places notes in a Shunn manuscript, whose headings have no style, by the chapter titles", () => {
     const book = sentBook({ example: "bo-and-the-missing-moon", args: ["--shunn"] });
     const heading = book.paragraphs.find((paragraph) => paragraph.includes("Chapter 2: Not Anywhere"));
