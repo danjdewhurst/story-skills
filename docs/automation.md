@@ -266,7 +266,27 @@ If the book already has errors you cannot fix yet, [`--since`](cli-reference.md#
 
 The second step still fails on `main` until the older errors are fixed. Leave it out if you want only the pull request check. `--since` needs a `STORY_VERSION` after 0.29.0.
 
-On GitLab, set `GIT_DEPTH: 0` for the job and run `story check --path="$STORY_DIR" --since "$CI_MERGE_REQUEST_DIFF_BASE_SHA"` in merge request pipelines. Leave `--since` out of a job that makes a Code Quality report: GitLab compares that report with the target branch itself, so it needs every finding.
+On GitLab, `--since` needs the full history and git in the job. The template's image, `node:24-bookworm-slim`, has no git: GitLab clones the repository from a separate container. Without git the job stops with `check --since needs git, which was not found on PATH`. In `story-checks` in the [GitLab template](#gitlab-ci), replace the `script` block with these keys:
+
+```yaml
+  variables:
+    GIT_DEPTH: 0
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends git
+    - !reference [.story-cli, before_script]
+  script:
+    - |
+      if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+        story check --path="$STORY_DIR" --since "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      else
+        story check --path="$STORY_DIR"
+      fi
+    - story report --path="$STORY_DIR" --actionable
+```
+
+The `before_script` here replaces the template's, so the `!reference` line keeps the step that installs the Story CLI. If you cannot run `apt-get` in the job, change the template's `image` to `node:24-bookworm`, which is larger but includes git, and leave out `before_script`.
+
+Leave `--since` out of a job that makes a Code Quality report: GitLab compares that report with the target branch itself, so it needs every finding.
 
 ### Rules of your own
 

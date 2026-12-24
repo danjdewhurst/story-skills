@@ -22,7 +22,8 @@ story-checks:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
   script:
     # Add --strict to fail on warnings too. For merge request reports,
-    # see "GitLab Code Quality" in docs/automation.md.
+    # see "GitLab Code Quality" in docs/automation.md. The image has no git,
+    # which --since needs: see "Failing only on new findings" there.
     - story check --path="$STORY_DIR"
     - story report --path="$STORY_DIR" --actionable
 
