@@ -268,8 +268,10 @@ describe("markdown utilities", () => {
 
   test("heading hashes and markup scans stay linear on long runs (#587)", () => {
     expect(flattenHeadings("# Title   ##\n## A # B ###  \n#")).toBe("Title\nA # B\n#");
+    expect(flattenHeadings("> ## Notice ##\n>> # Nested\n> ##\n> #\n>## Tight\n > # Set in\n # Indented\n> text")).toBe("> Notice\n>> Nested\n> \n> #\n>Tight\n > Set in\n # Indented\n> text");
     expect(maskMarkup("a `<!--` b\n<!-- c -->\nd")).toBe("a `<!--` b\n          \nd");
     expectLinearTime(flattenHeadings, (n) => `# a${" ".repeat(n)}b`);
+    expectLinearTime(flattenHeadings, (n) => "> ".repeat(n / 2));
     // Many lines and no backtick: each line once searched the rest of the
     // text for one. That search is fast, so the text is longer.
     expectLinearTime(maskMarkup, (n) => "a\n".repeat(n / 2), { length: 512000 });

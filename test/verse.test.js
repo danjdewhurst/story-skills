@@ -139,7 +139,7 @@ describe("poetry collections and verse chapters", () => {
     // they are not dropped; the builds print the block as one line, so it
     // counts once.
     const fenced = "one\ntwo\n\n```\n# literal heading\n* * *\nplain code\n```\n\nthree";
-    expect(wordParagraphs(fenced, true).map((paragraph) => paragraph.runs.map((run) => run.text).join(""))).toEqual([`one${LINE_BREAK}two`, "literal heading * * * plain code", "three"]);
+    expect(wordParagraphs(fenced, true).map((paragraph) => paragraph.runs.map((run) => run.text).join(""))).toEqual([`one${LINE_BREAK}two`, "# literal heading * * * plain code", "three"]);
     expect(verseLineCount(fenced)).toBe(4);
   });
 

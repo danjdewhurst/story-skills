@@ -2202,8 +2202,8 @@ function chapterSource(project, chapter, builtBody) {
     });
   }
   // Each line as markdownParagraphs reads it: headings flattened and
-  // block-quote markers off.
-  const read = (line) => flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
+  // block-quote markers off, and code as written.
+  const read = (line) => (line.code ? line.shown : flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
   // A footnote definition's lines print no paragraph of the text, so they
   // are blank here, as the whole chapter reads them.
   const noteLines = footnoteDefinitionLines(stripped);

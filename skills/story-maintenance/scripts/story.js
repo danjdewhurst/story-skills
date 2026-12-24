@@ -12016,12 +12016,12 @@ function skipLinkSpace(source, index, limit) {
   return index;
 }
 function flattenHeadings(text) {
-  return String(text).replace(/^(#+)(?:[ \t]+([^\n]*))?$/gm, (line, hashes, content) => {
+  return String(text).replace(/^((?:(?:[ \t]*>)+[ \t]?)?)(#+)(?:[ \t]+([^\n]*))?$/gm, (line, quote, hashes, content) => {
     const heading = String(content ?? "").replace(/(?:^|(?<![ \t])[ \t]+)#+[ \t]*$/, "").trim();
     if (heading !== "") {
-      return heading;
+      return `${quote}${heading}`;
     }
-    return hashes === "#" ? "#" : "";
+    return `${quote}${hashes === "#" ? "#" : ""}`;
   });
 }
 function wordText(markdown, urls) {
@@ -12061,7 +12061,7 @@ function breaksParagraph(line) {
   return /^ {0,3}[^ \t]/.test(line) && isSceneBreakLine(line);
 }
 function isHeadingLine(line) {
-  return /^#+(?:[ \t]|$)/.test(line);
+  return /^(?:(?:[ \t]*>)+[ \t]?)?#+(?:[ \t]|$)/.test(line);
 }
 function separateSceneBreaks(text) {
   const lines = String(text).split(`
@@ -16773,8 +16773,8 @@ function writeShunnMarkdown(outFile, manuscript, meta, writeOptions = {}) {
         continue;
       }
       const prefix = paragraph.quote ? "> " : "";
-      lines.push(`${prefix}${numbered(paragraph).split(LINE_BREAK3).join(`\\
-${prefix}`)}`, "");
+      const texts = numbered(paragraph).split(LINE_BREAK3);
+      lines.push((paragraph.code ? texts.map((text) => text.replace(/^(?=#{1,6}(?:[ \t]|$)|>)/, "\\")) : texts).map((text) => `${prefix}${text}`).join("\\\n"), "");
     }
     if (numbers.size > 0) {
       lines.push(fillLabel(manuscript.meta?.labels, "footnotes"), "");
@@ -17121,9 +17121,9 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
 `).replace(/[\uE002\uE003]/g, "�")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep)).split(`
 `).map((line) => ({ line, code: part.fenced })));
   for (const { line: sourceLine, code } of source) {
-    const heading = isHeadingLine(sourceLine);
-    const rawLine = flattenHeadings(sourceLine);
-    const marker = /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
+    const heading = !code && isHeadingLine(sourceLine);
+    const rawLine = code ? sourceLine : flattenHeadings(sourceLine);
+    const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
     const line = marker ? rawLine.slice(marker[0].length) : rawLine;
     if (line.trim() === "") {
       flush();
@@ -36177,8 +36177,8 @@ function pronunciationGuide(project) {
   return guide.sort((left, right) => compare(left.name, right.name) || left.kind.localeCompare(right.kind, "en"));
 }
 function narrationBody(body) {
-  const text = flattenHeadings(plainLinks(withoutFootnotes(String(body).replace(/\r\n?/g, `
-`)))).replace(/\\\n/g, `
+  const text = splitFences(plainLinks(withoutFootnotes(String(body).replace(/\r\n?/g, `
+`)))).map((part) => part.fenced ? part.text : flattenHeadings(part.text)).join("").replace(/\\\n/g, `
 `).replace(/^[^\S\n]+$/gm, "");
   return separateSceneBreaks(text).split(/\n{2,}/).map(trimSourceSpace).filter((paragraph) => paragraph !== "").map((paragraph) => isSceneBreakLine(paragraph) ? "[pause]" : paragraph).join(`
 
@@ -43492,7 +43492,7 @@ function chapterSource(project, chapter, builtBody) {
       lineStart += line.length + 1;
     });
   }
-  const read = (line) => flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
+  const read = (line) => line.code ? line.shown : flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
   const noteLines = footnoteDefinitionLines(stripped);
   const noteStarts = new Set;
   for (let index = 0, start = 0;start <= stripped.length; index += 1) {

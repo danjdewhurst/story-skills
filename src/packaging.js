@@ -1049,9 +1049,11 @@ export function writeShunnMarkdown(outFile, manuscript, meta, writeOptions = {})
         lines.push(sceneBreak, "");
         continue;
       }
-      // Hard breaks stay backslash breaks; a quote keeps its markers.
+      // Hard breaks stay backslash breaks; a quote keeps its markers. Code
+      // that starts with `#` or `>` is escaped, so it is no heading or quote.
       const prefix = paragraph.quote ? "> " : "";
-      lines.push(`${prefix}${numbered(paragraph).split(LINE_BREAK).join(`\\\n${prefix}`)}`, "");
+      const texts = numbered(paragraph).split(LINE_BREAK);
+      lines.push((paragraph.code ? texts.map((text) => text.replace(/^(?=#{1,6}(?:[ \t]|$)|>)/, "\\")) : texts).map((text) => `${prefix}${text}`).join("\\\n"), "");
     }
     if (numbers.size > 0) {
       lines.push(fillLabel(manuscript.meta?.labels, "footnotes"), "");
@@ -1492,11 +1494,13 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     .split("\n")
     .map((line) => ({ line, code: part.fenced })));
   for (const { line: sourceLine, code } of source) {
-    const heading = isHeadingLine(sourceLine);
-    const rawLine = flattenHeadings(sourceLine);
+    // Code has no headings and no quotes: a line of it that starts with
+    // `#` or `>` prints as written.
+    const heading = !code && isHeadingLine(sourceLine);
+    const rawLine = code ? sourceLine : flattenHeadings(sourceLine);
     // Blockquote markers (nested ones too) come off; the paragraph is
     // marked as quoted instead.
-    const marker = /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
+    const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
     const line = marker ? rawLine.slice(marker[0].length) : rawLine;
     if (line.trim() === "") {
       flush();

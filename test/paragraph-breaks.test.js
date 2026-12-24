@@ -116,6 +116,36 @@ describe("scene-break lines in builds (#551)", () => {
     expect(output.ink).toContain("``` INCOMING TRANSMISSION ---------- Origin: unknown ```");
   });
 
+  test("code lines that start with # or > print as written, not as a heading or a quote", () => {
+    const prose = "Before.\n\n```\n# Station log\n> lamp out 02:10\n```\n\n```\n> relit\n```\n\nAfter.\n";
+    const output = { ...builds(project("en", prose)), shunnPdf: shunnPdfHtml("en", prose) };
+    expect(output.epub).toContain("<p>Before.</p><p># Station log &gt; lamp out 02:10</p><p>&gt; relit</p><p>After.</p>");
+    expect(output.html).toMatch(/<p id="ch01-p2">.*# Station log &gt; lamp out 02:10<\/p>\n<p id="ch01-p3">.*&gt; relit<\/p>\n<p id="ch01-p4">.*After\.<\/p>/);
+    expect(output.shunnPdf).toContain("# Station log &gt; lamp out 02:10");
+    for (const format of ["docx", "shunnDocx", "print"]) {
+      expect({ format, text: output[format] }).toEqual({ format, text: expect.stringContaining("# Station log &gt; lamp out 02:10") });
+    }
+    for (const format of ["epub", "html", "print", "shunnPdf"]) {
+      expect({ format, quoted: output[format].includes("<blockquote>") }).toEqual({ format, quoted: false });
+    }
+    // Escaped, so a markdown reader shows the text and no chapter heading.
+    expect(output.shunn).toContain("Before.\n\n\\# Station log > lamp out 02:10\n\n\\> relit\n\nAfter.");
+    expect(output.narration).toContain("```\n# Station log\n> lamp out 02:10\n```");
+  });
+
+  test("a heading in a block quote loses its # marks, as one outside a quote does", () => {
+    const prose = "Before.\n\n> ## NOTICE ##\n> Keep off the rocks.\n>\n>> # By order\n\nAfter.\n";
+    const output = { ...builds(project("en", prose)), shunnPdf: shunnPdfHtml("en", prose) };
+    expect(output.epub).toContain("<p>Before.</p><blockquote><p>NOTICE Keep off the rocks.</p><p>By order</p></blockquote><p>After.</p>");
+    expect(output.html).toMatch(/<p id="ch01-p2">.*NOTICE Keep off the rocks\.<\/p>\n<p id="ch01-p3">.*By order<\/p>/);
+    expect(output.shunn).toContain("> NOTICE Keep off the rocks.\n\n> By order\n");
+    expect(output.narration).toContain("> NOTICE\n> Keep off the rocks.\n>\n>> By order");
+    for (const format of ["docx", "shunnDocx", "print", "shunnPdf"]) {
+      expect({ format, text: output[format] }).toEqual({ format, text: expect.stringContaining("NOTICE Keep off the rocks.") });
+      expect({ format, hashes: output[format].includes("## NOTICE") }).toEqual({ format, hashes: false });
+    }
+  });
+
   test("a break line indented by four columns or more stays in its paragraph, as in CommonMark", () => {
     const output = builds(project("en", "One\n    ---\ntwo.\n\nThree\n\t***\nfour.\n"));
     expect(output.epub).toContain("<p>One --- two.</p><p>Three *** four.</p>");
