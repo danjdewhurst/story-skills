@@ -371,9 +371,13 @@ describe("chapter author-note", () => {
 <p id="chapter-01-note-fn1"><a href="#chapter-01-note-fnref1">1.</a> The <em>important</em> note text.</p>
 `);
     const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
-    expect(new Set(ids).size).toBe(4);
+    expect(ids).toHaveLength(4);
+    expect(new Set(ids).size).toBe(ids.length);
     expect([...html.matchAll(/href="#([^"]+)"/g)].filter((match) => !ids.includes(match[1]))).toEqual([]);
     expect(read(root, "01-chapter-01.txt")).toEndWith("---\n\nAuthor's note\n\nThanks for reading.[1]\n\n---\n\nNotes\n\n1. The important note text.\n");
+    for (const name of ["01-chapter-01.html", "01-chapter-01.txt"]) {
+      expect(read(root, name)).not.toMatch(/Map|map\.png/);
+    }
   });
 
   test("validate asks for text", () => {
