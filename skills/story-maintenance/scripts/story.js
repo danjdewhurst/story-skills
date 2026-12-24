@@ -21814,8 +21814,11 @@ function lineCursor(lines, line = 0) {
     return { line, character: offset - start };
   };
 }
+function opensFrontmatter(lines) {
+  return /^\uFEFF?---[ \t]*$/.test(lines[0]);
+}
 function frontmatterEnd(lines) {
-  if (!/^\uFEFF?---[ \t]*$/.test(lines[0])) {
+  if (!opensFrontmatter(lines)) {
     return -1;
   }
   return lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
@@ -21894,7 +21897,8 @@ function linkTargetsByLine(lines) {
     const end = match.index + match[0].length;
     add(match[3], definitionPosition(end - match[3].length), definitionPosition(end));
   }
-  const bodyLine = frontmatterEnd(lines) + 1;
+  const end = frontmatterEnd(lines);
+  const bodyLine = end === -1 && opensFrontmatter(lines) ? lines.length : end + 1;
   for (let line = 0;line <= bodyLine; line += 1) {
     const text = line < bodyLine ? lines[line] : lines.slice(bodyLine).join(`
 `);
@@ -25155,11 +25159,15 @@ var init_submissions = __esm(() => {
 
 // src/config.js
 import path18 from "node:path";
-function buildsAnotherFile(commandName, defaults, given) {
+function buildsAnotherFile(commandName, defaults, given, options) {
   if (commandName !== "build") {
     return false;
   }
-  return LINKED_FLAGS.build[0].some(given) || String(defaults.format).trim().toLowerCase() !== "post" && SAMPLE_FLAGS.some(given);
+  const format = (value) => String(value ?? "markdown").trim().toLowerCase();
+  const usual = format(defaults.format);
+  const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
+  const sameFormat = given("format") && format(options.format) === usual && !others.some((flag) => given(flag) || defaults[flag] !== undefined);
+  return !sameFormat && LINKED_FLAGS.build[0].some(given) || usual !== "post" && SAMPLE_FLAGS.some(given);
 }
 function readCliConfig(root) {
   let data;
@@ -25345,7 +25353,7 @@ function applyDefaults(config, commandName, options) {
   const given = (name) => optionFamily(name).some((member) => commandLine[member] !== undefined);
   const defaults = config.defaults[commandName] ?? {};
   for (const [key, value] of Object.entries(defaults)) {
-    if (key === "out" && buildsAnotherFile(commandName, defaults, given)) {
+    if (key === "out" && buildsAnotherFile(commandName, defaults, given, commandLine)) {
       continue;
     }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
@@ -33745,11 +33753,8 @@ function mergeNow(root, options) {
     created: sceneFiles,
     chapterTargets: run.map((entry) => path37.join(project.root, "chapters", `${canonicalChapterId(entry.number - 1)}.md`))
   });
-  const bodies = joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root));
-  const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
-  if (hiding !== -1) {
-    throw refusedError(`Cannot merge: ${relative(project, [first, second][hiding].file)} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, first`);
-  }
+  const files = [first, second].map((chapter) => relative(project, chapter.file));
+  refuseHiddenText(joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root)), files, "nothing was changed");
   const warnings = [];
   const [firstSampled, secondSampled] = [first, second].map((chapter) => samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id));
   if (firstSampled !== secondSampled) {
@@ -33762,6 +33767,7 @@ function mergeNow(root, options) {
     const current = scanProject(project.root);
     const kept = readMarkdown(first.file, project.root);
     const gone = readMarkdown(second.file, project.root);
+    refuseHiddenText(joinedBodies(kept, gone), files, "neither chapter was changed");
     const merged = mergedChapter(kept, gone, current, first.id, second.id);
     warnings.push(...merged.warnings);
     const context = entityReferenceContext(project.root, "chapter", second.id);
@@ -34033,6 +34039,12 @@ function joinedBodies(first, second) {
   const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
 `)));
   return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
+}
+function refuseHiddenText(bodies, files, state) {
+  const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
+  if (hiding !== -1) {
+    throw refusedError(`Cannot merge: ${files[hiding]} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; ${state}. Close the comment, or delete its <!--, first`);
+  }
 }
 function mergedChapter(first, second, project, firstId, secondId) {
   const { unit } = project;
@@ -36533,7 +36545,7 @@ function inkParagraphs(body) {
       open = null;
       continue;
     }
-    if (open === null || marker && !open.quote) {
+    if (open === null || marker && !open.quote || code.has(index) && open.quote) {
       open = { quote: marker !== null, lines: [] };
       paragraphs.push(open);
     }

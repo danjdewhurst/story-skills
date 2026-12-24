@@ -72,8 +72,9 @@ function inkParagraphs(body) {
       open = null;
       continue;
     }
-    // An unmarked line below a quoted one goes on with the quote.
-    if (open === null || (marker && !open.quote)) {
+    // An unmarked line below a quoted one goes on with the quote; a code
+    // fence ends it.
+    if (open === null || (marker && !open.quote) || (code.has(index) && open.quote)) {
       open = { quote: marker !== null, lines: [] };
       paragraphs.push(open);
     }

@@ -104,11 +104,8 @@ function mergeNow(root, options) {
     chapterTargets: run.map((entry) => path.join(project.root, "chapters", `${canonicalChapterId(entry.number - 1)}.md`))
   });
 
-  const bodies = joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root));
-  const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
-  if (hiding !== -1) {
-    throw refusedError(`Cannot merge: ${relative(project, [first, second][hiding].file)} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, first`);
-  }
+  const files = [first, second].map((chapter) => relative(project, chapter.file));
+  refuseHiddenText(joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root)), files, "nothing was changed");
 
   const warnings = [];
   const [firstSampled, secondSampled] = [first, second].map((chapter) => samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id));
@@ -124,6 +121,8 @@ function mergeNow(root, options) {
     const current = scanProject(project.root);
     const kept = readMarkdown(first.file, project.root);
     const gone = readMarkdown(second.file, project.root);
+    // Again, in case a chapter was saved while the scenes moved.
+    refuseHiddenText(joinedBodies(kept, gone), files, "neither chapter was changed");
     const merged = mergedChapter(kept, gone, current, first.id, second.id);
     warnings.push(...merged.warnings);
     const context = entityReferenceContext(project.root, "chapter", second.id);
@@ -453,6 +452,15 @@ function sceneBreakLine(body) {
 function joinedBodies(first, second) {
   const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, "\n")));
   return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
+}
+
+// Refuses a merge whose joined text a comment would hide (see
+// hidingComment), naming the file that opens it.
+function refuseHiddenText(bodies, files, state) {
+  const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
+  if (hiding !== -1) {
+    throw refusedError(`Cannot merge: ${files[hiding]} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; ${state}. Close the comment, or delete its <!--, first`);
+  }
 }
 
 // The merged chapter file, from the first chapter's markdown, with the

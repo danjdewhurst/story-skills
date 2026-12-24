@@ -22,10 +22,14 @@ export function lineCursor(lines, line = 0) {
   };
 }
 
+function opensFrontmatter(lines) {
+  return /^\uFEFF?---[ \t]*$/.test(lines[0]);
+}
+
 // The line of the `---` that closes the frontmatter, or -1 when the text
 // opens with none (or never closes it): keys sit on the lines between.
 export function frontmatterEnd(lines) {
-  if (!/^\uFEFF?---[ \t]*$/.test(lines[0])) {
+  if (!opensFrontmatter(lines)) {
     return -1;
   }
   // An indented --- belongs to a block scalar, not the closing fence.
@@ -125,7 +129,9 @@ function linkTargetsByLine(lines) {
     const end = match.index + match[0].length;
     add(match[3], definitionPosition(end - match[3].length), definitionPosition(end));
   }
-  const bodyLine = frontmatterEnd(lines) + 1;
+  // Frontmatter that never closes, as while it is being typed, is all keys.
+  const end = frontmatterEnd(lines);
+  const bodyLine = end === -1 && opensFrontmatter(lines) ? lines.length : end + 1;
   for (let line = 0; line <= bodyLine; line += 1) {
     const text = line < bodyLine ? lines[line] : lines.slice(bodyLine).join("\n");
     const position = lineCursor(lines, line);
