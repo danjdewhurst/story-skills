@@ -503,6 +503,8 @@ jobs:
 
       # The agent wrote the commit message, so the pull request quotes it as
       # an indented block: a closing keyword or @mention in it does nothing.
+      # A carriage return ends a line in markdown too, so each becomes a line
+      # break before the indent.
       # The title is the commit's first line only when it has the expected
       # shape. The pull request targets the branch the run started from.
       - name: Open the pull request
@@ -523,7 +525,7 @@ jobs:
           {
             echo "## The agent's summary"
             echo
-            git log --reverse --format='%B' "$BASE..HEAD" | sed 's/^/    /'
+            git log --reverse --format='%B' "$BASE..HEAD" | tr '\r' '\n' | sed 's/^/    /'
             echo
             if [ "$PASSED" = "true" ]; then
               echo "## Checks"

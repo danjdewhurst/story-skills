@@ -109,6 +109,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The draft-next-chapter workflow now also refuses a draft whose commit author or committer contains your API key.
   - Before, it searched only the changes and the commit messages.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
+- The draft-next-chapter workflow now keeps the whole commit message inside its quoted block, even when the message contains a carriage return.
+  - Before, text after one could become live markdown, such as an `@mention` or `Closes #12`.
+  - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 
 ### Changed
 
