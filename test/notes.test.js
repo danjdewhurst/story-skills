@@ -333,6 +333,9 @@ describe("story notes on the edits editors make", () => {
       ["ch01-p2", "edited", "The room was ten m7 across."],
       ["ch01-p3", "unchanged", "She slept.2"]
     ]);
+    // A numbered paragraph of the prose lists no note.
+    fs.appendFileSync(chapter, "\n7\\. Seventh item.\n");
+    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
     // Word's own footnotes have no number in the text, so even a digit that
     // a numbered paragraph starts with is the editor's.
     fs.appendFileSync(chapter, "\n2\\. Item.\n");

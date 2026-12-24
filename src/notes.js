@@ -24,6 +24,7 @@ import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
 import { warn } from "./findings.js";
 import { openingWords, paragraphLabels } from "./html.js";
+import { fillLabel } from "./languages/index.js";
 import { htmlBook, SAMPLE_END } from "./packaging.js";
 import { assertProjectParses, scanProject } from "./scan.js";
 
@@ -70,7 +71,7 @@ export function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   }
   const { review, shown, project } = readReturnedFile(file, { cwd, command: "notes", root });
   const book = htmlBook(manuscriptParts(project, "place notes", { includePending: true, warnLeftOut: false }));
-  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts }, shown);
+  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, noteHeading: displayText(fillLabel(book.labels, "footnotes")) }, shown);
 }
 
 // The editor's returned Word file for `story <command>` (notes, apply), as
@@ -628,18 +629,30 @@ export function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
 }
 
-// Tells a footnote number a Shunn manuscript sets as text from any other
-// raised digits: that build has no Word footnotes, so it raises each number
-// in the prose and lists the note after the chapter as `1. Its text`. `texts`
-// are the document's paragraphs.
-function shunnNoteNumbers(texts) {
-  const listed = new Set(texts.map((text) => /^(\d+)\. /.exec(text)?.[1]));
-  return (segment) => segment.superscript === true && listed.has(segment.text);
+// The footnote numbers in each paragraph of a Shunn manuscript, as a list of
+// sets: that build has no Word footnotes, so it raises each number in the
+// prose and lists the notes at the end of the chapter, under `noteHeading`,
+// as `1. Its text`. Any other raised digits are the text's own.
+function shunnNoteNumbers(originals, noteHeading) {
+  const numbers = [];
+  let listed = new Set();
+  let below = new Set();
+  for (let index = originals.length - 1; index >= 0; index -= 1) {
+    const { text, heading } = originals[index];
+    if (heading || text === noteHeading) {
+      listed = heading ? new Set() : below;
+      below = new Set();
+    }
+    numbers[index] = listed;
+    below.add(/^(\d+)\. /.exec(text)?.[1]);
+  }
+  return numbers;
 }
 
 // The review's notes placed on the current paragraphs of a book: `labels`
 // are its labelled paragraphs (see paragraphLabels) and `parts` its parts,
-// whose titles place a note on a heading. Each note is { type: "comment" |
+// whose titles place a note on a heading; `noteHeading` is the heading a
+// Shunn build sets over a chapter's footnotes. Each note is { type: "comment" |
 // "change", label, match, similarity, section, quote, ... }: `label` is
 // the current paragraph label, the part's key (ch03) for a note on its
 // heading, or null; `match` says how it was found ("unchanged" text,
@@ -649,7 +662,7 @@ function shunnNoteNumbers(texts) {
 // resolved, hidden, replies }, where `on` is the text its range covers; a
 // change adds { kinds, authors, date, before, after }, the paragraphs
 // before and after the changes.
-export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts }, file) {
+export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, noteHeading = null }, file) {
   // The paragraphs the editor was sent, each with its text and whether it
   // is a heading: by its style, or, in a build with no heading styles (a
   // Shunn manuscript), by being a part's title.
@@ -691,8 +704,9 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
   // Every paragraph the editor saw, so a repeated paragraph pairs with the
   // nearest copy (see mapLabels). The labelled paragraphs hold no footnote
   // numbers, so a Shunn manuscript's are left out to compare them.
-  const noteNumber = styled ? undefined : shunnNoteNumbers(originals.map((original) => original.text));
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber)[0] })).filter((entry, index) => labelled(originals[index]));
+  const noteNumbers = styled ? [] : shunnNoteNumbers(originals, noteHeading);
+  const noteNumber = (index) => (segment) => segment.superscript === true && Boolean(noteNumbers[index]?.has(segment.text));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber(index))[0] })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   // A change is placed on the first paragraph in its unit that has one.
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
