@@ -417,14 +417,16 @@ describe("codex chapter labels (#712)", () => {
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nnumbered: false\nstatus: draft\npov: mara\ncharacters: [mara, tobias]", "## Chapter Text\n\nMara climbed.\n");
     writeMarkdown(path.join(root, "chapters", "chapter-03.md"), "title: The Lantern Room\nnumber: 3\nstatus: draft\npov: mara\ncharacters: [mara]", "## Chapter Text\n\nMara lit the lamp.\n");
     writeMarkdown(path.join(root, "characters", "ines.md"), "name: Ines\nrole: minor\nstatus: deceased\ndied-in: chapter-01", "\n# Ines\n");
-    const row = (page, name) => page.slice(page.lastIndexOf("<table>")).split("\n").find((line) => line.includes(`${name}</a></td>`)).replace(/<\/td><td>/g, " | ").replace(/<[^>]+>/g, "");
+    const row = (page, name) => page.slice(page.lastIndexOf("<table>")).split("\n").find((line) => line.includes(`${name}</a></td>`));
+    // The text of the row's cells, a link as its text.
+    const cells = (page, name) => [...row(page, name).matchAll(/<td>(?:<a [^>]*>)?(.*?)(?:<\/a>)?<\/td>/g)].map((match) => match[1]).join(" | ");
     const safe = readSite(buildBook(root, { format: "codex" }).outFile)["timeline.html"];
-    expect(row(safe, "Mara &lt;Keeper&gt;")).toBe("Mara &lt;Keeper&gt; | 3 | Arrival | 2 | 0");
-    expect(row(safe, "Tobias")).toBe("Tobias | 1 | Arrival | Arrival | 0");
+    expect(cells(safe, "Mara &lt;Keeper&gt;")).toBe("Mara &lt;Keeper&gt; | 3 | Arrival | 2 | 0");
+    expect(cells(safe, "Tobias")).toBe("Tobias | 1 | Arrival | Arrival | 0");
     const full = readSite(buildBook(root, { format: "codex", spoilers: true }).outFile)["timeline.html"];
-    expect(row(full, "Tobias")).toBe("Tobias | 1 | Arrival | Arrival | 0 | dies in chapter 1");
-    expect(row(full, "Ines")).toBe("Ines | 0 |  |  | 0 | Arrival");
-    expect(row(full, "Mara &lt;Keeper&gt;")).toBe("Mara &lt;Keeper&gt; | 3 | Arrival | 2 | 0 | ");
+    expect(cells(full, "Tobias")).toBe("Tobias | 1 | Arrival | Arrival | 0 | dies in chapter 1");
+    expect(cells(full, "Ines")).toBe("Ines | 0 |  |  | 0 | Arrival");
+    expect(cells(full, "Mara &lt;Keeper&gt;")).toBe("Mara &lt;Keeper&gt; | 3 | Arrival | 2 | 0 | ");
   });
 });
 
