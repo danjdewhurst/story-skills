@@ -248,6 +248,28 @@ describe("build --format codex", () => {
     expectLinearTime(notes, (n) => `\n# Mara\n\n${"> ".repeat(n / 2)}\nc\n`, { length: 128000 });
   });
 
+  test("the index gives the synopsis from story.md with --spoilers only, without comments or starter text", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Lamp", force: false });
+    const storyPath = path.join(root, "story.md");
+    const source = fs.readFileSync(storyPath, "utf8");
+    const starter = "Add a 2-3 sentence synopsis here.";
+    expect(source).toContain(`## Synopsis\n\n${starter}\n`);
+    // What the index holds between its heading and the note on spoilers.
+    const index = (synopsis, spoilers = true) => {
+      fs.writeFileSync(storyPath, source.replace(starter, synopsis), "utf8");
+      const { html } = codexPages(scanProject(root), { spoilers }).find((page) => page.path === "index.html");
+      return html.slice(html.indexOf("</h1>\n") + "</h1>\n".length, html.indexOf('<p class="note">'));
+    };
+    const synopsis = "Mara *lights* the lamp.<!-- Is it the lamp? -->\nTobias <dies>.\n\n- One twist\n\n<!-- cut this -->";
+    expect(index(synopsis)).toBe("<p>Mara <em>lights</em> the lamp. Tobias &lt;dies&gt;.</p>\n<ul>\n<li>One twist</li>\n</ul>\n");
+    expect(index(synopsis, false)).toBe("");
+    for (const text of [starter, "", "Imported from my draft.docx. Replace with a 2-3 sentence synopsis.", "Imported from drafts. Replace with a 2-3 sentence synopsis.", "Imported from stdin.", "Imported from draft.v2.md.", `<!-- later -->\n${starter}`]) {
+      expect({ text, html: index(text) }).toEqual({ text, html: "" });
+    }
+    expect(index("Imported from draft.docx.\n\nMara lights the lamp.")).toBe("<p>Mara lights the lamp.</p>\n");
+    expect(index("Imported from Venice, the glass is a fake.")).toBe("<p>Imported from Venice, the glass is a fake.</p>\n");
+  });
+
   test("a notes list goes on over blank lines and keeps its first number, and a quote is one block", () => {
     const { root } = createStoryProject({ cwd: makeTempDir(), title: "Lamp", force: false });
     const file = path.join(root, "characters", "mara.md");
