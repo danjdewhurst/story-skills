@@ -1989,11 +1989,15 @@ export function fencedLineIndexes(lines) {
 
 // [opening line, closing line] index pairs of the closed backtick fences.
 // `depths` gives how many block quotes each line is in, when any: a fence
-// line in a deeper quote than the one that opened the fence is code in it.
+// line in a deeper quote than the one that opened the fence is code in it,
+// and a line in fewer quotes ends that quote, its unclosed fence with it.
 function closedFences(lines, depths = []) {
   const fences = [];
   let open = null;
   for (const [index, line] of lines.entries()) {
+    if (open !== null && depths[index] < depths[open.index]) {
+      open = null;
+    }
     // As in scanMarkup, a line with a backtick after its run opens no fence.
     const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
     if (!marker) {

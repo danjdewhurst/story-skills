@@ -13221,6 +13221,9 @@ function closedFences(lines, depths = []) {
   const fences = [];
   let open = null;
   for (const [index, line] of lines.entries()) {
+    if (open !== null && depths[index] < depths[open.index]) {
+      open = null;
+    }
     const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
     if (!marker) {
       continue;
@@ -19043,12 +19046,18 @@ function chapterText(project, chapter) {
     return null;
   }
   const { body } = markdown;
-  const lines = maskMarkup(body).split(`
+  const markup = maskMarkup(body);
+  const start = proseStart(body, markup);
+  const written = body.split(`
 `);
-  const quotedCode = quotedFenceLines(lines);
+  const lines = markup.split(`
+`);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => {
+    const markers = /^(?:[ \t]*>[ \t]?)*/.exec(written[index])[0];
+    return markers + line.slice(markers.length);
+  }));
   const masked = lines.map((line, index) => quotedCode.has(index) ? line.replace(/[^\r]/g, " ") : line).join(`
 `);
-  const start = proseStart(body, masked);
   let text = "";
   for (let index = start;index < body.length; index += 1) {
     text += masked[index] === body[index] ? body[index] : BLANKED;
@@ -41698,11 +41707,17 @@ function documentParagraphs(xml, styles, comments) {
       if (name === "w:txbxContent") {
         leftOut.add("text-boxes");
       }
+      if (skip.name === "w:pPrChange" && name === "w:jc" && type !== "end" && paragraph !== null) {
+        paragraph.centered = attributes["w:val"] === "center";
+      }
       skip = skipped(skip, token);
       continue;
     }
     if (FORMAT_CHANGES.has(name) && type !== "end") {
       record("formatting", attributes);
+      if (name === "w:pPrChange" && paragraph !== null) {
+        paragraph.centered = false;
+      }
       if (type === "start") {
         skip = { name, depth: 1 };
       }
