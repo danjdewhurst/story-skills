@@ -1572,8 +1572,8 @@ function checkStrandRoutes(characterId, list, errors, graph, distance, longestRo
 // the journey since the previous scene, so each scene with travel-hours
 // above 0 is compared with the previous scene in reading order within its
 // chapter strand. Every character in both scenes (the scene's `characters`
-// plus its `pov`, or the chapter's POV; see charactersPresent) made the journey from the previous
-// scene's location. When the hours are too short to cover that distance by
+// plus its `pov`, or the chapter's POV; see charactersPresent) made the
+// journey from the previous scene's location. When the hours are too short to cover that distance by
 // the scene's `travel-mode`, or by the fastest mode when it names none or
 // one story.md does not list, it is a warning. A character who was not in
 // the previous scene may have had longer, so is not judged. A flashback

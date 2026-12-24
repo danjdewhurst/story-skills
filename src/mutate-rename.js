@@ -362,8 +362,8 @@ function withoutExemptions(root) {
 // What remove leaves for the author: body links and bare chapter or scene ids
 // (the ones `story links` checks, plus links in a registry's own sections),
 // which it never edits; story.md `queries` and `checks` filters naming the
-// id; exemption entries naming it, which no longer match anything; and references another
-// kind's entity with the id may mean (see ambiguousReferenceWarnings).
+// id; exemption entries naming it, which no longer match anything; and
+// references another kind's entity with the id may mean (see ambiguousReferenceWarnings).
 function leftoverReferenceWarnings(root, kind, id, queries, checks) {
   const warnings = [];
   const context = entityReferenceContext(root, kind, id);

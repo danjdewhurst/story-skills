@@ -412,9 +412,9 @@ jobs:
 
       # The agent could read the key from its environment and write it into
       # a file, a commit message, or a commit's author or committer; GitHub
-      # masks secrets in logs, not in commits. This finds the key as written, not encoded, so it is a last
-      # line of defence. The draft job's GITHUB_TOKEN was read-only and
-      # expired with that job.
+      # masks secrets in logs, not in commits. This finds the key as written,
+      # not encoded, so it is a last line of defence. The draft job's
+      # GITHUB_TOKEN was read-only and expired with that job.
       - name: Check the draft holds no secrets
         env:
           SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
