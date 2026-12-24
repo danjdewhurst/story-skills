@@ -41,16 +41,35 @@ export default {
     // What the report calls those adverbs.
     adverbLabel: "-ly adverbs",
 
-    // Words ending in -ly that are not manner adverbs.
+    // Words ending in -ly that are not manner adverbs, or are adjectives far
+    // more often (leisurely, nightly).
     adverbExceptions: [
-      "ally", "anomaly", "apply", "assembly", "belly", "bully", "burly", "butterfly",
-      "chilly", "comply", "costly", "curly", "daily", "deadly", "dolly", "dragonfly",
-      "early", "elderly", "family", "fly", "folly", "friendly", "ghastly", "ghostly",
-      "gully", "holly", "holy", "homely", "hourly", "imply", "italy", "jelly", "jolly",
-      "july", "lily", "likely", "lively", "lonely", "lovely", "melancholy", "monopoly",
-      "monthly", "multiply", "oily", "only", "orderly", "prickly", "rally", "rely",
-      "reply", "sickly", "silly", "sly", "smelly", "stately", "supply", "surly",
-      "tally", "ugly", "unlikely", "weekly", "wobbly", "woolly", "yearly"
+      "ally", "anomaly", "apply", "assembly", "beastly", "belly", "blowfly",
+      "bristly", "brolly", "brotherly", "bubbly", "bully", "burly", "butterfly",
+      "chilly", "comely", "comply", "costly", "cowardly", "crackly", "crinkly",
+      "crumbly", "cuddly", "curly", "curmudgeonly", "daily", "dally", "damselfly",
+      "dastardly", "deadly", "deathly", "disorderly", "doily", "dolly", "dragonfly",
+      "drizzly", "early", "earthly", "easterly", "elderly", "family", "fatherly",
+      "filly", "firefly", "fleshly", "fly", "folly", "fortnightly", "friendly",
+      "frilly", "gadfly", "gangly", "gentlemanly", "ghastly", "ghostly", "giggly",
+      "gnarly", "godly", "goodly", "gravelly", "grisly", "gristly", "grizzly",
+      "growly", "gully", "heavenly", "hillbilly", "hilly", "holly", "holy", "homely",
+      "homily", "horsefly", "hourly", "housefly", "imply", "italy", "jelly", "jiggly",
+      "jolly", "july", "kingly", "knobbly", "leisurely", "likely", "lily", "lively",
+      "lolly", "lonely", "lordly", "lovely", "lowly", "manly", "masterly", "matronly",
+      "mayfly", "mealy", "measly", "melancholy", "miserly", "monopoly", "monthly",
+      "motherly", "multiply", "neighborly", "neighbourly", "nightly", "northerly",
+      "oily", "only", "orderly", "otherworldly", "panoply", "pearly", "pimply",
+      "portly", "potbelly", "prickly", "priestly", "princely", "quarterly", "queenly",
+      "rally", "reapply", "rely", "reply", "saintly", "scaly", "scholarly",
+      "scraggly", "seemly", "shapely", "sickly", "silly", "sisterly", "slovenly",
+      "sly", "smelly", "southerly", "sparkly", "spindly", "sprightly", "squiggly",
+      "stately", "steely", "stubbly", "sully", "supply", "surly", "swirly", "tally",
+      "timely", "tingly", "treacly", "twinkly", "ugly", "underbelly", "unearthly",
+      "unfriendly", "ungainly", "ungodly", "unholy", "unlikely", "unlovely", "unruly",
+      "unseemly", "unsightly", "untimely", "unworldly", "weekly", "westerly",
+      "wiggly", "wily", "wobbly", "womanly", "woolly", "wooly", "worldly", "wriggly",
+      "wrinkly", "yearly"
     ],
 
     // Common words long enough to pass the echo length floor but too frequent
