@@ -427,7 +427,17 @@ describe("draft-next-chapter guardrails (#294)", () => {
     git(repo, "reset", "-q", "--hard", git(repo, "hash-object", "-t", "commit", "-w", raw).trim());
     expect(runStep(script, repo, { BASE: base, SECRET_API_KEY: "sk-ant-encoded" }).status).toBe(1);
     expect(runStep(script, repo, { BASE: base, SECRET_API_KEY: "sk-ant-other" }).status).toBe(0);
-    // A search that git could not finish never passes.
+    // The other way round, the pull request body would show the key decoded.
+    const ibm = Buffer.from("2525a292608195a36084858396848584", "hex");
+    fs.writeFileSync(raw, Buffer.concat([Buffer.from(`tree ${tree}\nparent ${git(repo, "rev-parse", "HEAD").trim()}\nauthor Ada <ada@example.org> 1700000000 +0000\ncommitter Ada <ada@example.org> 1700000000 +0000\nencoding IBM1047\n\n`), ibm]));
+    git(repo, "reset", "-q", "--hard", git(repo, "hash-object", "-t", "commit", "-w", raw).trim());
+    // A git whose iconv lacks the encoding decodes nothing, here or there.
+    const shown = git(repo, "log", "-1", "--format=%B").includes("sk-ant-decoded");
+    expect(shown || process.platform !== "linux").toBe(true);
+    expect(runStep(script, repo, { BASE: base, SECRET_API_KEY: "sk-ant-decoded" }).status).toBe(shown ? 1 : 0);
+    // A search that git or grep could not finish never passes.
+    const failed = runStep(`grep() { return 2; }\n${script}`, repo, { BASE: base, SECRET_API_KEY: "sk-ant-other" });
+    expect({ status: failed.status, told: failed.stdout.includes("The search of the drafted commits for ANTHROPIC_API_KEY failed") }).toEqual({ status: 1, told: true });
     expect(runStep(script, repo, { BASE: "no-such-commit", SECRET_API_KEY: "sk-ant-other" }).status).not.toBe(0);
   });
 

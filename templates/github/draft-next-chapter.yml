@@ -413,7 +413,7 @@ jobs:
       # The agent could read the key from its environment and write it into
       # a file, a commit message, or another part of a commit, such as its
       # author; GitHub masks secrets in logs, not in commits. This searches the
-      # commits as git stores them, and their changes, for the key as written,
+      # commits as git stores them and as it shows them, for the key as written,
       # not encoded, so it is a last line of defence. The draft job's
       # GITHUB_TOKEN was read-only and expired with that job.
       - name: Check the draft holds no secrets
@@ -421,15 +421,24 @@ jobs:
           SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           # --text shows the changes of a file git would call binary (one NUL
-          # byte is enough), and -m those a merge commit makes on its own. git
-          # writes to a file, so an error of its own stops the step rather
-          # than hides a match.
+          # byte is enough), and -m those a merge commit makes on its own. A
+          # commit can name an encoding, which git log decodes, as the pull
+          # request body does, so both forms are searched. git writes to a
+          # file, and only grep's 1 means no match, so an error of either
+          # stops the step rather than hides a match.
           draft="$RUNNER_TEMP/draft-commits"
           git rev-list "$BASE..HEAD" | git cat-file --batch > "$draft"
-          git log -p -m --text --format= "$BASE..HEAD" >> "$draft"
-          if [ -n "$SECRET_API_KEY" ] && grep -F -a -q -- "$SECRET_API_KEY" "$draft"; then
-            echo "::error::The drafted commits contain the value of ANTHROPIC_API_KEY. Nothing was pushed; rotate the key."
-            exit 1
+          git log -p -m --text --format='%an%n%ae%n%cn%n%ce%n%B' "$BASE..HEAD" >> "$draft"
+          if [ -n "$SECRET_API_KEY" ]; then
+            code=0
+            grep -F -a -q -- "$SECRET_API_KEY" "$draft" || code=$?
+            if [ "$code" -eq 0 ]; then
+              echo "::error::The drafted commits contain the value of ANTHROPIC_API_KEY. Nothing was pushed; rotate the key."
+              exit 1
+            elif [ "$code" -ne 1 ]; then
+              echo "::error::The search of the drafted commits for ANTHROPIC_API_KEY failed. Nothing was pushed."
+              exit 1
+            fi
           fi
 
       # Exit codes tell findings (1) from a project the CLI cannot use (2-4).
