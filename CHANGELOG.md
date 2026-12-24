@@ -43,78 +43,78 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Split and merge check write access for saved filters before any move.
 - Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
-- A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file.
+- A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
-- `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`.
+- `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter.
   - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status, or when the two entries set another field differently.
-- `story merge` and `story collect` refuse to join chapters when a `<!--` that never closes would hide text in the joined chapter.
+- `story merge` and `story collect` refuse to join chapters when a `<!--` that never closes would hide text in the joined chapter. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, the comment ran to the next `-->` in a later chapter, and the prose between them left builds and word counts without a warning.
   - The message names the chapter to fix, and nothing is changed. A chapter whose unclosed comment hides nothing in the joined text still merges.
-- `story remove chapter` leaves an exemption's `chapter` as written and warns about the entry, instead of clearing it and making the exemptions log invalid.
-- `story remove chapter` warns when `current-chapter` in `continuity/state.md` is now past the last chapter, and gives the number to set.
-- `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change.
+- `story remove chapter` leaves an exemption's `chapter` as written and warns about the entry, instead of clearing it and making the exemptions log invalid. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story remove chapter` warns when `current-chapter` in `continuity/state.md` is now past the last chapter, and gives the number to set. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.
   - `move` warns when a chapter takes a number that `samples` already lists, `split` refuses to give one to a chapter, and `story collect` refuses to move or remove a listed chapter.
-- Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds.
+- Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
-- A heading inside a block quote (`> ## NOTICE`) no longer prints its `#` marks in builds.
-- The ink build prints a block quote as its own paragraphs, instead of one line with stray `>` marks.
+- A heading inside a block quote (`> ## NOTICE`) no longer prints its `#` marks in builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- The ink build prints a block quote as its own paragraphs, instead of one line with stray `>` marks. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A quote wrapped over several lines is joined, each paragraph of it opens with one `>`, and a scene break inside a quote is kept.
-- The post build prints the footnotes of a chapter's `author-note` after the note, instead of a dead link with no note text.
+- The post build prints the footnotes of a chapter's `author-note` after the note, instead of a dead link with no note text. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - An image in an `author-note` now gives an `image-left-out` warning, like an image in the episode.
-- The codex timeline's presence table shows the chapter numbers the book prints, as the rest of the site does.
+- The codex timeline's presence table shows the chapter numbers the book prints, as the rest of the site does. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - In a book with an unnumbered prologue, First, Last, and Death gave the file numbers. An unnumbered chapter now shows its title.
-- Codex notes (`--spoilers`) keep a list with blank lines between its items as one list, so its items no longer all read 1.
+- Codex notes (`--spoilers`) keep a list with blank lines between its items as one list, so its items no longer all read 1. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A numbered list that starts at 7 shows 7.
   - The lines of a block quote make one quotation, not one each.
-- `story build --format codex --spoilers` now prints the story synopsis on the index page, as the docs say.
+- `story build --format codex --spoilers` now prints the story synopsis on the index page, as the docs say. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - It is the `## Synopsis` section of `story.md`, without HTML comments or the starter text that `init` and `import` write.
   - A codex built without `--spoilers` still leaves the synopsis out.
-- `story synopsis` leaves out an HTML comment that opens on a section's heading line, instead of printing the rest of it.
-- `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word.
+- `story synopsis` leaves out an HTML comment that opens on a section's heading line, instead of printing the rest of it. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
   - A paragraph of nothing but ornaments, such as stars or florets, becomes a scene break, so two scenes no longer run together.
   - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code.
-- Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`).
+- Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`). ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
   - Builds that leave images out, and chapters whose image cannot be placed, still get the warning.
-- `story check` no longer reports travel errors for a narrator who is not in the scene.
+- `story check` no longer reports travel errors for a narrator who is not in the scene. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A `pov` that is also in `mentions`, such as a posthumous narrator, is left out of the route travel, same-time and `travel-too-far` checks, as it already was for the death and birth checks.
-- Editor underlines and CI annotations for a cut, dead or unborn character now point at the entry that lists them.
+- Editor underlines and CI annotations for a cut, dead or unborn character now point at the entry that lists them. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, a one-word id such as `bob` put the finding on the file's own `status:` or `mentions:` line.
-- `story prose` and `story voices` no longer read footnotes as chapter prose or dialogue.
+- `story prose` and `story voices` no longer read footnotes as chapter prose or dialogue. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A footnote marker after a full stop no longer joins two sentences into one, and a quote in a note is no longer credited to a character.
   - Style-sheet `samples` are read the same way, so sentence, paragraph and phrase figures in a book with footnotes can change.
-- `story prose` now ends a sentence and a paragraph at every scene break the builds recognise.
+- `story prose` now ends a sentence and a paragraph at every scene break the builds recognise. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - This covers a break with no blank lines around it, and breaks written as `~~~` or `\* \* \*`, which were counted as paragraphs.
   - It also reads block quotes as builds do, and counts every line in a code fence, `# ` lines included.
-- Word counts now end a URL or email address where the Chinese, Japanese or Thai text beside it goes on.
+- Word counts now end a URL or email address where the Chinese, Japanese or Thai text beside it goes on. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A sentence with no space around `www.example.com` or `foo@bar.com` was counted as part of the address, so counts in such books can rise.
-- `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs.
-- `story notes` no longer marks an unedited paragraph with a footnote as edited in a returned Shunn manuscript.
-- In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line.
+- `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story notes` no longer marks an unedited paragraph with a footnote as edited in a returned Shunn manuscript. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `story lsp` now finds inline links the way `story rename` does, so both follow the same links.
-- `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text.
+- `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - The results match the published schema again. `story validate` still asks you to quote the title.
-- `story series --json` now includes `seriesTitle` (as `null`) when `story.md` cannot be parsed, as the result schema requires.
-- The CLI reference now describes list values, fenced code and web addresses as the commands read them.
+- `story series --json` now includes `seriesTitle` (as `null`) when `story.md` cannot be parsed, as the result schema requires. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- The CLI reference now describes list values, fenced code and web addresses as the commands read them. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `voice-words` and `voice-avoid` can be written as `[a, b]`.
   - `story prose` counts the code between fences, and only leaves out the fence lines.
   - `story similarity` counts a bare URL or email address as one word.
-- The draft-next-chapter workflow now refuses variants of agent instruction files, such as `CLAUDE.local.md` and `AGENTS.override.md`, in any letter case.
+- The draft-next-chapter workflow now refuses variants of agent instruction files, such as `CLAUDE.local.md` and `AGENTS.override.md`, in any letter case. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, one in a nested folder could reach a pull request marked ready.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
-- The draft-next-chapter workflow now also refuses a draft whose commit author or committer contains your API key.
+- The draft-next-chapter workflow now also refuses a draft whose commit author or committer contains your API key. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, it searched only the changes and the commit messages. It now also searches each commit as git stores it, and stops if that search fails.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
-- The draft-next-chapter workflow now keeps the whole commit message inside its quoted block, even when the message contains a carriage return.
+- The draft-next-chapter workflow now keeps the whole commit message inside its quoted block, even when the message contains a carriage return. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, text after one could become live markdown, such as an `@mention` or `Closes #12`.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
-- The guide to `story check --since` on GitLab now gives a complete job that installs git, which the template's image does not include.
+- The guide to `story check --since` on GitLab now gives a complete job that installs git, which the template's image does not include. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Without git the job always stopped with `check --since needs git`.
   - The guide also names an image that already includes git.
 
