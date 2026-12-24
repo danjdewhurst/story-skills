@@ -15831,7 +15831,7 @@ function labelledParagraphs(part) {
   });
 }
 function paragraphLabels(book) {
-  return book.parts.flatMap((part) => labelledParagraphs(part).filter((entry) => entry !== null && !entry.figure).map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text, ...entry.paragraph.numbered === undefined ? {} : { numbered: entry.paragraph.numbered } })));
+  return book.parts.flatMap((part) => labelledParagraphs(part).filter((entry) => entry !== null && !entry.figure).map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text })));
 }
 function openingWords(text, count = 6) {
   const source = String(text);
@@ -16499,7 +16499,6 @@ function htmlBook(manuscript, ownIndent = false) {
       image,
       note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
     };
-    const plain = (texts) => texts.join("").split(LINE_BREAK3).join(" ").replace(/\s+/g, " ").trim();
     const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
       if (paragraph.sceneBreak) {
         return null;
@@ -16507,8 +16506,7 @@ function htmlBook(manuscript, ownIndent = false) {
       const { runs } = paragraph;
       return {
         html: runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join(""),
-        text: plain(runs.map((run) => run.text)),
-        ...runs.some((run) => run.note) ? { numbered: joinRaised(plain(runs.map((run) => run.note ? `${RAISED_START}${run.note.number}${RAISED_END}` : run.text))) } : {},
+        text: runs.map((run) => run.text).join("").split(LINE_BREAK3).join(" ").replace(/\s+/g, " ").trim(),
         quote: paragraph.quote,
         ...paragraph.figure ? { figure: true } : {}
       };
@@ -17278,9 +17276,6 @@ function runMarkup(run, escape, lineBreak, media = {}) {
   }
   return markup;
 }
-function joinRaised(text) {
-  return text.replaceAll(`${RAISED_END}${RAISED_START}`, "");
-}
 function markdownParagraphs(markdown, ownIndent = false, verse = false, media = null) {
   const paragraphs = [];
   let lines = [];
@@ -17476,7 +17471,7 @@ function xmlEscape(value) {
 }
 var EPUB_IMAGE_RULES = `figure { margin: 1em 0; text-align: center; }
 img { max-width: 100%; height: auto; }
-`, SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", RAISED_START = "", RAISED_END = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
+`, SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
 var init_packaging = __esm(() => {
   init_deflate();
   init_files();
@@ -41709,7 +41704,7 @@ function documentParagraphs(xml, styles, comments) {
       return;
     }
     const segmentState = state();
-    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...lineBreak ? { lineBreak } : {}, ...run.superscript ? { superscript: true } : {} });
+    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...lineBreak ? { lineBreak } : {} });
     collect(text, segmentState);
   };
   const record = (kind, attributes) => {
@@ -41820,7 +41815,7 @@ function documentParagraphs(xml, styles, comments) {
       continue;
     }
     if (name === "w:r") {
-      run = type === "start" ? { hidden: null, style: null, italic: null, bold: null, superscript: false } : null;
+      run = type === "start" ? { hidden: null, style: null, italic: null, bold: null } : null;
       continue;
     }
     if (run === null) {
@@ -41833,8 +41828,6 @@ function documentParagraphs(xml, styles, comments) {
         run.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && (name === "w:i" || name === "w:b")) {
         run[name === "w:i" ? "italic" : "bold"] = isOn(attributes);
-      } else if (type !== "end" && name === "w:vertAlign") {
-        run.superscript = attributes["w:val"] === "superscript";
       }
       continue;
     }
@@ -41883,13 +41876,13 @@ function groups(paragraphs, joins) {
   }
   return result;
 }
-function textOf(paragraphs, members, view, read = (segment) => segment.text) {
+function textOf(paragraphs, members, view) {
   const dropped = view === "before" ? "inserted" : "deleted";
   const texts = [];
   let text = "";
   members.forEach((index, position) => {
     const paragraph = paragraphs[index];
-    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map(read).join("");
+    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map((segment) => segment.text).join("");
     if (paragraph.mark !== dropped || position === members.length - 1) {
       texts.push(displayText(text));
       text = "";
@@ -41899,30 +41892,6 @@ function textOf(paragraphs, members, view, read = (segment) => segment.text) {
 }
 function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
-}
-function footnotedLabels(paragraphs, originals, labels) {
-  const only = (entries) => {
-    const found = new Map;
-    for (const [key, value] of entries) {
-      found.set(key, found.has(key) ? null : value);
-    }
-    return found;
-  };
-  const footnoted = labels.filter((entry) => entry.numbered !== undefined);
-  const words = only(footnoted.map((entry) => [normalise(entry.text), entry]));
-  const printed = only(footnoted.map((entry) => [normalise(entry.numbered), entry]));
-  const sent = only(originals.map((original, index) => [normalise(joinRaised(textOf(paragraphs, original.members, "before", raisedText)[0])), index]));
-  const matches = new Map;
-  for (const [text, index] of sent) {
-    const entry = index === null ? null : printed.get(text) ?? null;
-    if (entry !== null && words.get(normalise(entry.text)) === entry && (originals[index].key ?? entry.key) === entry.key) {
-      matches.set(index, entry.label);
-    }
-  }
-  return matches;
-}
-function raisedText({ text, superscript }) {
-  return superscript ? `${RAISED_START}${text}${RAISED_END}` : text;
 }
 function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts }, file) {
   const titles = partTitles(parts);
@@ -41965,13 +41934,7 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts },
     }
   });
   const wanted = [...units.map(changeAt), ...topComments.map((comment) => commentAt.get(comment.id)).filter((index) => index !== undefined)].map(anchorOf).filter((index) => index !== undefined).map(String);
-  const footnoted = styled ? new Map : footnotedLabels(paragraphs, originals, labels);
-  const found = new Set([...footnoted].flatMap(([index, label]) => [String(index), label]));
-  const rest = (entries) => entries.map((entry) => found.has(entry.label) ? { ...entry, text: "" } : entry);
-  const mapped = new Map(mapLabels(rest(previous), rest(labels), [...new Set(wanted)]).map((entry) => [entry.label, entry]));
-  for (const [index, label] of footnoted) {
-    mapped.set(String(index), { status: "unchanged", to: label, similarity: 1 });
-  }
+  const mapped = new Map(mapLabels(previous, labels, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
   const place = (index) => {
     const original = originals[index];
     const title = original.heading ? titles.get(original.text) : undefined;

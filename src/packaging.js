@@ -343,7 +343,6 @@ export function htmlBook(manuscript, ownIndent = false) {
       image,
       note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
     };
-    const plain = (texts) => texts.join("").split(LINE_BREAK).join(" ").replace(/\s+/g, " ").trim();
     const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
       if (paragraph.sceneBreak) {
         return null;
@@ -352,9 +351,7 @@ export function htmlBook(manuscript, ownIndent = false) {
       return {
         html: runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join(""),
         // Plain text, one line, for matching labels and quoting in note links.
-        text: plain(runs.map((run) => run.text)),
-        // The same with its footnote numbers, as a Shunn manuscript raises them.
-        ...(runs.some((run) => run.note) ? { numbered: joinRaised(plain(runs.map((run) => (run.note ? `${RAISED_START}${run.note.number}${RAISED_END}` : run.text)))) } : {}),
+        text: runs.map((run) => run.text).join("").split(LINE_BREAK).join(" ").replace(/\s+/g, " ").trim(),
         quote: paragraph.quote,
         // A line of nothing but images, which takes no paragraph label.
         ...(paragraph.figure ? { figure: true } : {})
@@ -1426,16 +1423,6 @@ function runMarkup(run, escape, lineBreak, media = {}) {
 // format's break: <br> in HTML, <br/> in EPUB, <w:br/> in DOCX. Verse,
 // lyrics, and letter sign-offs keep their lines.
 export const LINE_BREAK = "\uE001";
-
-// What stands around raised text in a paragraph's `numbered` text (see
-// htmlBook). No prose holds them: markdownParagraphs replaces them. joinRaised
-// makes raised runs side by side one, since Word may split or join them.
-export const RAISED_START = "\uE002";
-export const RAISED_END = "\uE003";
-
-export function joinRaised(text) {
-  return text.replaceAll(`${RAISED_END}${RAISED_START}`, "");
-}
 
 // The body as paragraphs: { sceneBreak: true } for a thematic break (three
 // or more of the same marker, optionally spaced), otherwise
