@@ -153,7 +153,8 @@ export function mergeChapterPasses(passes) {
         continue;
       }
       if (!Object.hasOwn(entry, key) || isBlankValue(entry[key])) {
-        entry[key] = value;
+        // Defined, not assigned, so a field named __proto__ is kept too.
+        Object.defineProperty(entry, key, { value, writable: true, enumerable: true, configurable: true });
       } else if (!isBlankValue(value) && JSON.stringify(entry[key]) !== JSON.stringify(value)) {
         conflicts.push(`${key} ${JSON.stringify(value)} of revision pass ${first.pass}`);
       }

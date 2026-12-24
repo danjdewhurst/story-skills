@@ -685,9 +685,11 @@ describe("story merge", () => {
   test("keeps a merged revision pass's own fields, whatever they are called", () => {
     const root = book();
     setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n");
-    setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n    toString: kept\n");
+    setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n    toString: kept\n    __proto__: kept as well\n");
     const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
-    expect(data(root, "chapters", "chapter-02.md")["revision-passes"]).toEqual([{ pass: "line", status: "in-progress", toString: "kept" }]);
+    const [line, ...others] = data(root, "chapters", "chapter-02.md")["revision-passes"];
+    expect(others).toEqual([]);
+    expect(Object.entries(line)).toEqual([["pass", "line"], ["status", "in-progress"], ["toString", "kept"], ["__proto__", "kept as well"]]);
     expect(JSON.stringify(result.warnings ?? [])).not.toContain("of revision pass line");
   });
 
