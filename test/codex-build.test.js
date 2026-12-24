@@ -247,6 +247,8 @@ describe("build --format codex", () => {
     expectLinearTime(notes, (n) => `\n# Mara\n\na${" ".repeat(n)}b\nc\n`, { length: 128000 });
     expectLinearTime(notes, (n) => `\n# Mara\n\n${"> ".repeat(n / 2)}\nc\n`, { length: 128000 });
     expectLinearTime(notes, (n) => `\n# Mara\n\n> ## A${"#".repeat(n)}B\n`, { length: 128000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n#${" ".repeat(n)}A\u2028B\n`, { length: 128000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n-${" ".repeat(n)}A\u2028B\n`, { length: 128000 });
     expect(notes("\n# Mara\n\n## A # B ## \n### ###\n")).toContain("<h3>A # B</h3>\n<h4></h4>");
   });
 
@@ -269,7 +271,10 @@ describe("build --format codex", () => {
     expect(index("> ```\n> > literal\n> # line\n> ```")).toBe("<blockquote><pre><code>&gt; literal\n# line</code></pre></blockquote>\n");
     expect(index("> > ```\n> > > literal\n> > ```\n> Plain.")).toBe("<blockquote><pre><code>&gt; literal</code></pre>\n<p>Plain.</p></blockquote>\n");
     // A comment can open on the heading's own line.
-    expect(index(`${starter}\n\n## Synopsis <!-- planning\nPrivate outline.\n-->\nPublic.`)).toBe("");
+    fs.writeFileSync(storyPath, source.replace(`## Synopsis\n\n${starter}`, "## Synopsis <!-- planning\nPrivate outline.\n-->\nPublic."), "utf8");
+    const { html } = codexPages(scanProject(root), { spoilers: true }).find((page) => page.path === "index.html");
+    expect(html).toContain("<p>Public.</p>");
+    expect(html).not.toMatch(/Private outline|--&gt;/);
     for (const text of [starter, "", "Imported from my draft.docx. Replace with a 2-3 sentence synopsis.", "Imported from drafts. Replace with a 2-3 sentence synopsis.", "Imported from stdin.", "Imported from draft.v2.md.", `<!-- later -->\n${starter}`]) {
       expect({ text, html: index(text) }).toEqual({ text, html: "" });
     }

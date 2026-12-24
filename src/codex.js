@@ -716,7 +716,7 @@ function markdownHtml(lines, titled = false) {
       }
       continue;
     }
-    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
+    const heading = /^(#{1,6})[ \t]+([^]*)$/.exec(line);
     if (heading) {
       flush();
       // The file's own title heading repeats the page's.
@@ -736,7 +736,7 @@ function markdownHtml(lines, titled = false) {
       continue;
     }
     flushTable();
-    const item = /^\s*(?:([-*+])|(\d+)[.)])[ \t]+(.*)$/.exec(line);
+    const item = /^\s*(?:([-*+])|(\d+)[.)])[ \t]+([^]*)$/.exec(line);
     if (item) {
       flushParagraph();
       const tag = item[1] ? "ul" : "ol";
