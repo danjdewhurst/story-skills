@@ -569,6 +569,15 @@ describe("draft-next-chapter guardrails (#294)", () => {
       expect(body).not.toMatch(/^Closes/m);
     });
 
+    test("a carriage return in the commit message cannot end the quoted block", () => {
+      const { body } = openPr("Draft chapter 1: Opening\n\nSummary.\rCloses #12 and thanks @someone.\r\r# Big heading", "true");
+      expect(body).not.toContain("\r");
+      expect(body).toContain("    Summary.\n    Closes #12 and thanks @someone.\n    \n    # Big heading\n");
+      const html = Bun.markdown.html(body);
+      expect(html).not.toContain("<h1>");
+      expect(html).not.toContain("<p>Closes");
+    });
+
     test("opens a draft when the checks failed, and replaces a title of the wrong shape", () => {
       const { args, body } = openPr("Fixes #3 @everyone look", "false");
       expect(args[args.indexOf("--title") + 1]).toBe("Draft chapter 1");
