@@ -57,6 +57,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change.
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.
+  - `move` warns when a chapter takes a number that `samples` already lists, `split` refuses to give one to a chapter, and `story collect` refuses to move or remove a listed chapter.
 - Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds.
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
@@ -73,9 +74,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story build --format codex --spoilers` now prints the story synopsis on the index page, as the docs say.
   - It is the `## Synopsis` section of `story.md`, without HTML comments or the starter text that `init` and `import` write.
   - A codex built without `--spoilers` still leaves the synopsis out.
+- `story synopsis` leaves out an HTML comment that opens on a section's heading line, instead of printing the rest of it.
 - `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word.
   - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
-  - A paragraph of nothing but ornaments becomes a scene break, so two scenes no longer run together.
+  - A paragraph of nothing but ornaments, such as stars or florets, becomes a scene break, so two scenes no longer run together.
   - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code.
 - Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`).
   - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
@@ -107,7 +109,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, one in a nested folder could reach a pull request marked ready.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - The draft-next-chapter workflow now also refuses a draft whose commit author or committer contains your API key.
-  - Before, it searched only the changes and the commit messages. It now searches each commit as git stores it, and stops if that search fails.
+  - Before, it searched only the changes and the commit messages. It now also searches each commit as git stores it, and stops if that search fails.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - The draft-next-chapter workflow now keeps the whole commit message inside its quoted block, even when the message contains a carriage return.
   - Before, text after one could become live markdown, such as an `@mention` or `Closes #12`.

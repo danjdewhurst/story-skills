@@ -631,6 +631,10 @@ export const SHUNN_PAPERS = new Map([
 ]);
 export const DEFAULT_PAPER = "letter";
 
+// Other names `build --format` accepts for a format. Here, and not in
+// build.js, since config.js reads it on every command.
+export const BUILD_FORMAT_ALIASES = { md: "markdown" };
+
 function shunnPaper(name) {
   const paper = SHUNN_PAPERS.get(name ?? DEFAULT_PAPER);
   if (paper === undefined) {

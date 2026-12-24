@@ -75,6 +75,17 @@ describe("synopsis builder", () => {
     expect(text).not.toContain("Mara must find who lit the match.");
   });
 
+  test("leaves out a comment that opens on a section's heading line", () => {
+    const { root } = synopsisProject();
+    const storyPath = path.join(root, "story.md");
+    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("## Synopsis\n", "## Synopsis <!-- plan:\nMara is the killer -->\n"), "utf8");
+    writeArc(root, "test-arc", STANDARD_ARC.replace("## Setup\n", "## Setup <!-- plan:\nMara hides the match -->\n"));
+    const { text } = synopsisBook(root);
+    expect(fs.readFileSync(path.join(root, "plot", "arcs", "test-arc.md"), "utf8")).toContain("Mara hides the match");
+    expect(text).toContain("Logline: A ledger burns in the valley.");
+    expect(text).not.toMatch(/killer|hides the match|-->/);
+  });
+
   test("keeps an honorific with the premise sentence", () => {
     const { root } = synopsisProject();
     const storyPath = path.join(root, "story.md");

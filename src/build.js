@@ -35,7 +35,7 @@ import { narrationScript, pronunciationGuide } from "./narration.js";
 import { SCENE_SETTINGS, fountainScript } from "./fountain.js";
 import { inkSource } from "./ink.js";
 import { derivedIfid, isIfid, tweeSource } from "./twee.js";
-import { DEFAULT_PAPER, buildTimestamp, docxEntries, htmlBook, SHUNN_PAPERS, shunnDocxEntries, shunnHtml, writeDocx, writeEpub, writeShunnDocx, writeShunnMarkdown } from "./packaging.js";
+import { BUILD_FORMAT_ALIASES, DEFAULT_PAPER, buildTimestamp, docxEntries, htmlBook, SHUNN_PAPERS, shunnDocxEntries, shunnHtml, writeDocx, writeEpub, writeShunnDocx, writeShunnMarkdown } from "./packaging.js";
 import { renderPdf, resolvePdfEngine } from "./pdf.js";
 import { buildStyle, styleSheetFile, validateBuildStyle } from "./build-style.js";
 import { wordSpans } from "./words.js";
@@ -831,16 +831,23 @@ const SCAFFOLD_SENTENCES = new Set([
   "What changes because of this arc."
 ]);
 
+// A body without its HTML comments, to take sections from. They go before the
+// section is found, since one can open on the heading's own line.
+function sectionText(body) {
+  return scanComments(body, " ").text;
+}
+
 function synopsisPremise(project) {
-  const sentences = synopsisSentences(extractSection(project.story.body, "Synopsis"), project.pack)
+  const sentences = synopsisSentences(extractSection(sectionText(project.story.body), "Synopsis"), project.pack)
     .filter((sentence) => !/^Imported from .+\.$/.test(sentence));
   return sentences.length > 0 ? sentences[0] : "No logline recorded.";
 }
 
 // Sentences of a synopsis section: list markers are dropped and each list
-// item ends as a sentence, and scaffold text and HTML comments are skipped.
+// item ends as a sentence, and scaffold text is skipped. Pass a section of
+// sectionText, which has no HTML comments.
 function synopsisSentences(section, pack) {
-  const text = scanComments(String(section), " ").text
+  const text = section
     .split(/\r?\n/)
     .map((line) => {
       const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
@@ -864,20 +871,20 @@ function takeSentences(text, count, pack) {
 function renderSynopsis(title, premise, project, level, detail) {
   const lines = [`# Synopsis: ${title}`, "", `Logline: ${premise}`, ""];
   for (const arc of project.arcs) {
-    const markdown = readMarkdown(arc.file, project.root);
+    const body = sectionText(readMarkdown(arc.file, project.root).body);
     lines.push(`## ${arc.name}`, "");
-    const setup = takeSentences(extractSection(markdown.body, "Setup"), detail.setup, project.pack);
+    const setup = takeSentences(extractSection(body, "Setup"), detail.setup, project.pack);
     if (setup.length > 0) {
       lines.push(setup.join(" "), "");
     }
     if (level === 0) {
-      const rising = takeSentences(extractSection(markdown.body, "Rising Action"), detail.rising, project.pack);
+      const rising = takeSentences(extractSection(body, "Rising Action"), detail.rising, project.pack);
       if (rising.length > 0) {
         lines.push(rising.join(" "), "");
       }
     }
-    const climax = takeSentences(extractSection(markdown.body, "Climax"), detail.climax, project.pack);
-    const resolution = level < 2 ? takeSentences(extractSection(markdown.body, "Resolution"), detail.resolution, project.pack) : [];
+    const climax = takeSentences(extractSection(body, "Climax"), detail.climax, project.pack);
+    const resolution = level < 2 ? takeSentences(extractSection(body, "Resolution"), detail.resolution, project.pack) : [];
     const chain = climax.concat(resolution);
     if (chain.length > 0) {
       lines.push(`Because ${lowercaseCommonStart(chain.join(" "))}`, "");
@@ -1493,9 +1500,6 @@ export const SHUNN_DOCX_EXTENSION = "shunn.docx";
 
 // The file extension of each format --pdf renders.
 export const PDF_EXTENSIONS = { print: "pdf", shunn: "shunn.pdf" };
-
-// Other names --format accepts for a format.
-export const BUILD_FORMAT_ALIASES = { md: "markdown" };
 
 function normalizeBuildFormat(value) {
   const format = String(value).trim().toLowerCase();

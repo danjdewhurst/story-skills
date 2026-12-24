@@ -632,15 +632,18 @@ export function displayText(text) {
 // The footnote numbers in each paragraph of a Shunn manuscript, as a list of
 // sets: that build has no Word footnotes, so it raises each number in the
 // prose and lists the notes at the end of the chapter, under `noteHeading`,
-// as `1. Its text`. Any other raised digits are the text's own.
+// as `1. Its text`. Any other raised digits are the text's own. A part can
+// have that heading as its title too, such as a page of notes at the back,
+// so a title with a numbered line under it is the list.
 function shunnNoteNumbers(originals, noteHeading) {
   const numbers = [];
   let listed = new Set();
   let below = new Set();
   for (let index = originals.length - 1; index >= 0; index -= 1) {
     const { text, heading } = originals[index];
-    if (heading || text === noteHeading) {
-      listed = heading ? new Set() : below;
+    const opensNotes = text === noteHeading && (!heading || /^\d+\. /.test(originals[index + 1]?.text));
+    if (heading || opensNotes) {
+      listed = opensNotes ? below : new Set();
       below = new Set();
     }
     numbers[index] = listed;

@@ -360,6 +360,8 @@ describe("cli-defaults", () => {
     // default of its group, or is a sample.
     expect(built("--format", "html")).toBe("dist/book.html");
     expect(dropped({ out }, { format: "markdown" })).toBe(out);
+    expect(dropped({ out }, { format: "md" })).toBe(out);
+    expect(dropped({ format: "md", out }, { format: "Markdown" })).toBe(out);
     expect(dropped({ format: "HTML", out }, { format: "html" })).toBe(out);
     expect(dropped({ format: "html", stamp: "draft-2", out }, { format: "html" })).toBeUndefined();
     expect(dropped({ format: "html", out }, { format: "html", stamp: "draft-2" })).toBeUndefined();

@@ -12158,6 +12158,22 @@ function flattenHeadings(text) {
     return `${quote}${hashes === "#" ? "#" : ""}`;
   });
 }
+function quotedFenceLines(lines) {
+  const fenced = new Set;
+  let quote = [];
+  for (let index = 0;index <= lines.length; index += 1) {
+    const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
+    if (marker) {
+      quote.push(lines[index].slice(marker[0].length));
+    } else if (quote.length > 0) {
+      for (const line of fencedLineIndexes(quote)) {
+        fenced.add(index - quote.length + line);
+      }
+      quote = [];
+    }
+  }
+  return fenced;
+}
 function wordText(markdown, urls) {
   const source = String(markdown);
   if (!/[<>&\[\\`~_#*|@:\uE000]|www\./i.test(source))
@@ -13524,7 +13540,7 @@ var init_markdown = __esm(() => {
     String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
     String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
   ].join("|"), "gim");
-  BARE_ADDRESS = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]*|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
+  BARE_ADDRESS = /(?:(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)|(?<![a-z0-9])https?:\/\/)[^\s<>]*|(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]*@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/giu;
   REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
   BLOCK_LINE = /^[ \t>]*(?:#{1,6}(?:[ \t]|\r?$)|([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$)/;
   INLINE_ELEMENTS = new Set("a abbr b bdi bdo big cite code data del dfn em font i ins kbd mark q rp rt ruby s samp small span strike strong sub sup time tt u var wbr".split(" "));
@@ -17272,9 +17288,10 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   const source = splitFences(markdown.replace(/\r\n?/g, `
 `).replace(/[\uE002\uE003]/g, "�")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep)).split(`
 `).map((line) => ({ line, code: part.fenced })));
-  for (const { line: sourceLine, code } of source) {
-    const heading = !code && isHeadingLine(sourceLine);
-    const rawLine = code ? sourceLine : flattenHeadings(sourceLine);
+  const quotedCode = quotedFenceLines(source.map(({ line, code }) => code ? "" : line));
+  for (const [index, { line: sourceLine, code }] of source.entries()) {
+    const heading = !code && !quotedCode.has(index) && isHeadingLine(sourceLine);
+    const rawLine = code || quotedCode.has(index) ? sourceLine : flattenHeadings(sourceLine);
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
     const line = marker ? rawLine.slice(marker[0].length) : rawLine;
     if (line.trim() === "") {
@@ -17438,7 +17455,7 @@ function xmlEscape(value) {
 }
 var EPUB_IMAGE_RULES = `figure { margin: 1em 0; text-align: center; }
 img { max-width: 100%; height: auto; }
-`, SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
+`, SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
 var init_packaging = __esm(() => {
   init_deflate();
   init_files();
@@ -17457,6 +17474,7 @@ var init_packaging = __esm(() => {
     ["letter", { css: "letter", width: 12240, height: 15840 }],
     ["a4", { css: "A4", width: 11906, height: 16838 }]
   ]);
+  BUILD_FORMAT_ALIASES = { md: "markdown" };
   NAME_SUFFIX = /^(?:jr|jnr|sr|snr|ii|iii|iv|phd|ph\.d|md|m\.d|esq)\.?$/i;
   WIDE_CHARACTER = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
   ZIP_DOS_DATE = 0 << 9 | 1 << 5 | 1;
@@ -25163,7 +25181,10 @@ function buildsAnotherFile(commandName, defaults, given, options) {
   if (commandName !== "build") {
     return false;
   }
-  const format = (value) => String(value ?? "markdown").trim().toLowerCase();
+  const format = (value) => {
+    const name = String(value ?? "markdown").trim().toLowerCase();
+    return Object.hasOwn(BUILD_FORMAT_ALIASES, name) ? BUILD_FORMAT_ALIASES[name] : name;
+  };
   const usual = format(defaults.format);
   const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
   const sameFormat = given("format") && format(options.format) === usual && !others.some((flag) => given(flag) || defaults[flag] !== undefined);
@@ -25852,6 +25873,9 @@ var init_rich_text = __esm(() => {
 function fontCharacters(runs) {
   return new Map(runs.flatMap(([first, text]) => [...text].map((character, index) => [first + index, character])));
 }
+function isOrnament(character) {
+  return ORNAMENT.test(character);
+}
 function symbolCharacter(font, char) {
   const code = /^[0-9a-f]{1,4}$/i.test(char) ? Number.parseInt(char, 16) : 0;
   const place = code >= 61440 && code <= 61695 ? code - 61440 : code;
@@ -25861,7 +25885,7 @@ function symbolCharacter(font, char) {
   }
   return FONTS.get(font.toLowerCase())?.get(place) ?? null;
 }
-var FONTS;
+var FONTS, ORNAMENT;
 var init_symbol_fonts = __esm(() => {
   FONTS = new Map([
     ["symbol", fontCharacters([
@@ -25895,6 +25919,7 @@ var init_symbol_fonts = __esm(() => {
       [251, "✘✔☒☑"]
     ])]
   ]);
+  ORNAMENT = /^[*\u2217\u00b7\u2022\u22c5\u25a0-\u25a3\u25aa\u25ab\u25c6-\u25cc\u25cf\u25e6\u25ca\u2042\u2051\u2605\u2606\u2619\u2720\u2722-\u274b\u2751\u2752\u2756\u2766\u2767\u{1f650}-\u{1f67f}]$/u;
 });
 
 // src/docx.js
@@ -26005,6 +26030,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   const blocks = [];
   let skipping = null;
   let depth = 0;
+  let tableDepth = 0;
   let paragraph = null;
   let run = null;
   let inParagraphProperties = false;
@@ -26098,13 +26124,14 @@ function documentMarkdown(xml, styles, chapterLine) {
       notes.add("footnotes");
       continue;
     }
-    if (name === "w:tbl" && type === "start") {
+    if (name === "w:tbl") {
       notes.add("tables");
+      tableDepth += type === "start" ? 1 : type === "end" ? -1 : 0;
       continue;
     }
     if (name === "w:p") {
       if (type === "start") {
-        paragraph = { style: null, outline: null, runs: joined ?? [], markDeleted: false };
+        paragraph = { style: null, outline: null, runs: joined ?? [], markDeleted: false, inTable: tableDepth > 0 };
         joined = null;
       } else if (type === "end" && paragraph !== null) {
         if (paragraph.markDeleted) {
@@ -26185,9 +26212,9 @@ function documentMarkdown(xml, styles, chapterLine) {
           unknownSymbols.add(printable(`${font.slice(0, 40) || "no font"} ${code.slice(0, 8) || "no code"}`));
         }
         run.text += character ?? "";
-        const typed = /[\p{L}\p{N}]/u.test(character ?? "");
-        run.typed ||= typed;
-        run.ornament ||= !typed && character?.trim() !== "";
+        const ornament = character === null || isOrnament(character);
+        run.ornament ||= ornament;
+        run.typed ||= !ornament && character.trim() !== "";
       }
     }
   }
@@ -26211,7 +26238,7 @@ function documentMarkdown(xml, styles, chapterLine) {
 function wordParagraphBlocks(paragraph, styles, chapterLine) {
   const style = styles.paragraph(paragraph.style);
   const level = Number.isInteger(paragraph.outline) && paragraph.outline >= 0 && paragraph.outline <= 9 ? outlineLevel(paragraph.outline) : style.level;
-  if (level === 0 && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
+  if (level === 0 && !paragraph.inTable && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
     return ["***"];
   }
   const runs = paragraph.runs.map((run) => ({
@@ -27292,6 +27319,9 @@ function updatePasses(passes, change) {
   }
   return next;
 }
+function isBlankValue(value) {
+  return value === undefined || value === null || value === "" || Array.isArray(value) && value.length === 0;
+}
 function mergeChapterPasses(passes) {
   const rank = (entry) => [...PASS_STATUSES].indexOf(entry.status ?? "pending");
   const named = new Map;
@@ -27315,10 +27345,10 @@ function mergeChapterPasses(passes) {
       if (key === "status" || key === "reviewed-hash") {
         continue;
       }
-      if (entry[key] === undefined) {
+      if (isBlankValue(entry[key])) {
         entry[key] = value;
-      } else if (JSON.stringify(entry[key]) !== JSON.stringify(value)) {
-        conflicts.push(`${key} of revision pass ${first.pass}`);
+      } else if (!isBlankValue(value) && JSON.stringify(entry[key]) !== JSON.stringify(value)) {
+        conflicts.push(`${key} ${JSON.stringify(value)} of revision pass ${first.pass}`);
       }
     }
     const status = same.reduce((low, other) => rank(other) < rank(low) ? other : low).status ?? "pending";
@@ -31245,7 +31275,11 @@ function adoptedReferenceFiles(root, kind, id, excludedFile, rename = renameIdTe
     const relinked = renameLinkTargets(root, file, body, context, probe);
     return numbered ? renameIdTokens(root, file, relinked, id, probe, rename) : relinked;
   });
-  return [...plan.keys()].map((file) => projectPath(root, file)).sort();
+  const files = new Set([...plan.keys()].map((file) => projectPath(root, file)));
+  if (kind === "chapter" && samplesChapter(root, existingStyleData(root)?.samples, id)) {
+    files.add(STYLE_SHEET_FILE);
+  }
+  return [...files].sort();
 }
 function adoptedReferenceWarnings(root, kind, id, excludedFile, action) {
   const files = adoptedReferenceFiles(root, kind, id, excludedFile);
@@ -33754,7 +33788,7 @@ function mergeNow(root, options) {
     chapterTargets: run.map((entry) => path37.join(project.root, "chapters", `${canonicalChapterId(entry.number - 1)}.md`))
   });
   const files = [first, second].map((chapter) => relative(project, chapter.file));
-  refuseHiddenText(joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root)), files, "nothing was changed");
+  refuseHiddenText(joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root)), files, "; nothing was changed. Close the comment, or delete its <!--, first");
   const warnings = [];
   const [firstSampled, secondSampled] = [first, second].map((chapter) => samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id));
   if (firstSampled !== secondSampled) {
@@ -33767,7 +33801,11 @@ function mergeNow(root, options) {
     const current = scanProject(project.root);
     const kept = readMarkdown(first.file, project.root);
     const gone = readMarkdown(second.file, project.root);
-    refuseHiddenText(joinedBodies(kept, gone), files, "neither chapter was changed");
+    try {
+      refuseHiddenText(joinedBodies(kept, gone), files);
+    } catch (error) {
+      throw Object.assign(error, { hint: "The scenes had moved by then: run the same command again before you edit anything, which puts them back and names the comment to close", resumable: true });
+    }
     const merged = mergedChapter(kept, gone, current, first.id, second.id);
     warnings.push(...merged.warnings);
     const context = entityReferenceContext(project.root, "chapter", second.id);
@@ -33841,9 +33879,6 @@ function mergeProgressions(root, plan, chapterId) {
     }
   }
   return warnings;
-}
-function isBlankValue(value) {
-  return BLANK_VALUES.includes(value) || Array.isArray(value) && value.length === 0;
 }
 function mergedChapterData(firstData, secondData) {
   const data = { ...firstData };
@@ -34040,10 +34075,10 @@ function joinedBodies(first, second) {
 `)));
   return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
 }
-function refuseHiddenText(bodies, files, state) {
+function refuseHiddenText(bodies, files, advice = "") {
   const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
   if (hiding !== -1) {
-    throw refusedError(`Cannot merge: ${files[hiding]} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; ${state}. Close the comment, or delete its <!--, first`);
+    throw refusedError(`Cannot merge: ${files[hiding]} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it${advice}`);
   }
 }
 function mergedChapter(first, second, project, firstId, secondId) {
@@ -34072,7 +34107,7 @@ function mergedChapter(first, second, project, firstId, secondId) {
   }
   return { text: replaceFrontmatter(first.rawMarkdown, { ...data, ...chapterLengthFields(body, unit) }, body), warnings };
 }
-var BLANK_VALUES, MERGE_DERIVED_FIELDS, MERGE_SUMMED_FIELDS, CHAPTER_TEXT_HEADING, NOTE_SECTION_HEADING;
+var MERGE_DERIVED_FIELDS, MERGE_SUMMED_FIELDS, CHAPTER_TEXT_HEADING, NOTE_SECTION_HEADING;
 var init_mutate_merge = __esm(() => {
   init_continuity();
   init_chronology();
@@ -34091,7 +34126,6 @@ var init_mutate_merge = __esm(() => {
   init_mutate_maintenance();
   init_mutate_move();
   init_mutate_restructure();
-  BLANK_VALUES = [undefined, null, ""];
   MERGE_DERIVED_FIELDS = new Set(["title", "number", "word-count", "character-count", "hook", "numbered", "verse"]);
   MERGE_SUMMED_FIELDS = new Set(["target-words", "target-characters"]);
   CHAPTER_TEXT_HEADING = /^ {0,3}##[ \t]+Chapter Text(?:[ \t]+#+)?[ \t]*\r?$/i;
@@ -36494,9 +36528,16 @@ function pronunciationGuide(project) {
   const compare = compareText(project.pack);
   return guide.sort((left, right) => compare(left.name, right.name) || left.kind.localeCompare(right.kind, "en"));
 }
+function spokenHeadings(text) {
+  const lines = text.split(`
+`);
+  const code = quotedFenceLines(lines);
+  return lines.map((line, index) => code.has(index) ? line : flattenHeadings(line)).join(`
+`);
+}
 function narrationBody(body) {
   const text = splitFences(plainLinks(withoutFootnotes(String(body).replace(/\r\n?/g, `
-`)))).map((part) => part.fenced ? part.text : flattenHeadings(part.text)).join("").replace(/\\\n/g, `
+`)))).map((part) => part.fenced ? part.text : spokenHeadings(part.text)).join("").replace(/\\\n/g, `
 `).replace(/^[^\S\n]+$/gm, "");
   return separateSceneBreaks(text).split(/\n{2,}/).map(trimSourceSpace).filter((paragraph) => paragraph !== "").map((paragraph) => isSceneBreakLine(paragraph) ? "[pause]" : paragraph).join(`
 
@@ -37172,12 +37213,15 @@ function synopsisSections(text, arcs) {
     text: text.slice(entry.start, index + 1 < found.length ? found[index + 1].headingAt : text.length).trim()
   }));
 }
+function sectionText2(body) {
+  return scanComments(body, " ").text;
+}
 function synopsisPremise(project) {
-  const sentences = synopsisSentences(extractSection(project.story.body, "Synopsis"), project.pack).filter((sentence) => !/^Imported from .+\.$/.test(sentence));
+  const sentences = synopsisSentences(extractSection(sectionText2(project.story.body), "Synopsis"), project.pack).filter((sentence) => !/^Imported from .+\.$/.test(sentence));
   return sentences.length > 0 ? sentences[0] : "No logline recorded.";
 }
 function synopsisSentences(section, pack) {
-  const text = scanComments(String(section), " ").text.split(/\r?\n/).map((line) => {
+  const text = section.split(/\r?\n/).map((line) => {
     const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
     if (!item) {
       return line;
@@ -37194,20 +37238,20 @@ function takeSentences(text, count, pack) {
 function renderSynopsis(title, premise, project, level, detail) {
   const lines = [`# Synopsis: ${title}`, "", `Logline: ${premise}`, ""];
   for (const arc of project.arcs) {
-    const markdown = readMarkdown(arc.file, project.root);
+    const body = sectionText2(readMarkdown(arc.file, project.root).body);
     lines.push(`## ${arc.name}`, "");
-    const setup = takeSentences(extractSection(markdown.body, "Setup"), detail.setup, project.pack);
+    const setup = takeSentences(extractSection(body, "Setup"), detail.setup, project.pack);
     if (setup.length > 0) {
       lines.push(setup.join(" "), "");
     }
     if (level === 0) {
-      const rising = takeSentences(extractSection(markdown.body, "Rising Action"), detail.rising, project.pack);
+      const rising = takeSentences(extractSection(body, "Rising Action"), detail.rising, project.pack);
       if (rising.length > 0) {
         lines.push(rising.join(" "), "");
       }
     }
-    const climax = takeSentences(extractSection(markdown.body, "Climax"), detail.climax, project.pack);
-    const resolution = level < 2 ? takeSentences(extractSection(markdown.body, "Resolution"), detail.resolution, project.pack) : [];
+    const climax = takeSentences(extractSection(body, "Climax"), detail.climax, project.pack);
+    const resolution = level < 2 ? takeSentences(extractSection(body, "Resolution"), detail.resolution, project.pack) : [];
     const chain = climax.concat(resolution);
     if (chain.length > 0) {
       lines.push(`Because ${lowercaseCommonStart(chain.join(" "))}`, "");
@@ -37640,7 +37684,7 @@ function sampleChapters(project, all, selection) {
   }
   return sample;
 }
-var EXPORT_FILE = "dist/manuscript.md", MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md", CODEX_FOLDER, POST_FOLDER, CODEX_HEAD_BYTES = 4096, POST_FILE, POST_MANIFEST = ".story-posts.json", POST_GENERATOR = "story build --format post", POST_MANIFEST_BYTES, SCAFFOLD_SENTENCES, COMMON_OPENERS, MAX_PAGE_IMAGE_BYTES, MAX_ARCHIVE_IMAGE_BYTES, PAGE_IMAGES, CLEARED_PERMISSIONS, LABEL_TAIL, CHAPTER_LABEL_TAIL, RESERVED_KEY, HAND_EDITED_DIRECTORIES, PROTECTED_NAMES, NO_MATTER_FORMATS, BUILD_EXTENSIONS, SHUNN_DOCX_EXTENSION = "shunn.docx", PDF_EXTENSIONS, BUILD_FORMAT_ALIASES;
+var EXPORT_FILE = "dist/manuscript.md", MANUSCRIPT_BUILD_FILE = "dist/manuscript.book.md", CODEX_FOLDER, POST_FOLDER, CODEX_HEAD_BYTES = 4096, POST_FILE, POST_MANIFEST = ".story-posts.json", POST_GENERATOR = "story build --format post", POST_MANIFEST_BYTES, SCAFFOLD_SENTENCES, COMMON_OPENERS, MAX_PAGE_IMAGE_BYTES, MAX_ARCHIVE_IMAGE_BYTES, PAGE_IMAGES, CLEARED_PERMISSIONS, LABEL_TAIL, CHAPTER_LABEL_TAIL, RESERVED_KEY, HAND_EDITED_DIRECTORIES, PROTECTED_NAMES, NO_MATTER_FORMATS, BUILD_EXTENSIONS, SHUNN_DOCX_EXTENSION = "shunn.docx", PDF_EXTENSIONS;
 var init_build = __esm(() => {
   init_calendar();
   init_chronology();
@@ -37757,7 +37801,6 @@ var init_build = __esm(() => {
     post: ""
   };
   PDF_EXTENSIONS = { print: "pdf", shunn: "shunn.pdf" };
-  BUILD_FORMAT_ALIASES = { md: "markdown" };
 });
 
 // src/story.js
@@ -39663,7 +39706,8 @@ function assertNoChapterReferences(project, writes, leaving, ownFiles) {
   for (const { id, story, to } of moving) {
     const files = [
       ...project.scenes.filter((scene) => scene.chapter === id).map((scene) => scene.file),
-      ...removeEntityReferences(project.root, "chapter", id, regenerated).keys()
+      ...removeEntityReferences(project.root, "chapter", id, regenerated).keys(),
+      ...samplesChapter(project.root, project.styleSheet?.data.samples, id) ? [path43.join(project.root, STYLE_SHEET_FILE)] : []
     ];
     const named = [...new Set(files.map((file) => relative(project, file)))].sort();
     if (named.length > 0) {
@@ -41817,8 +41861,9 @@ function shunnNoteNumbers(originals, noteHeading) {
   let below = new Set;
   for (let index = originals.length - 1;index >= 0; index -= 1) {
     const { text, heading } = originals[index];
-    if (heading || text === noteHeading) {
-      listed = heading ? new Set : below;
+    const opensNotes = text === noteHeading && (!heading || /^\d+\. /.test(originals[index + 1]?.text));
+    if (heading || opensNotes) {
+      listed = opensNotes ? below : new Set;
       below = new Set;
     }
     numbers[index] = listed;
@@ -43861,7 +43906,11 @@ function chapterSource(project, chapter, builtBody) {
       lineStart += line.length + 1;
     });
   }
-  const read = (line) => line.code ? line.shown : flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
+  const quotedCode = quotedFenceLines(lines.map((line) => line.code ? "" : line.shown));
+  for (const index of quotedCode) {
+    lines[index].quotedCode = true;
+  }
+  const read = (line) => line.code ? line.shown : (line.quotedCode ? line.shown : flattenHeadings(line.shown)).replace(/^(?:[ \t]*>[ \t]?)+/, "");
   const noteLines = footnoteDefinitionLines(stripped);
   const noteStarts = new Set;
   for (let index = 0, start = 0;start <= stripped.length; index += 1) {
