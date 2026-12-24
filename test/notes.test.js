@@ -7,7 +7,7 @@ import { mapLabels } from "../src/compare.js";
 import { MAX_NOTES_PARAGRAPHS, formatNotes, placeNotes, readReview, span } from "../src/notes.js";
 import { writeZip } from "../src/packaging.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowth, makeTempDir, memoryIo, treeSnapshot } from "./helpers.js";
+import { expectLinearGrowth, makeTempDir, memoryIo, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const NAMESPACES = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"';
@@ -28,6 +28,11 @@ function sentBook({ example = "the-gull-rock-light", args = [] } = {}) {
   const dir = makeTempDir();
   const root = path.join(dir, "book");
   fs.cpSync(path.join(repoRoot, "examples", example), root, { recursive: true });
+  return builtBook(dir, root, args);
+}
+
+// The Word file built from the project at `root`, `book` in `dir`.
+function builtBook(dir, root, args = []) {
   expect(story(dir, "build", "book", "--format", "docx", ...args).code).toBe(0);
   const [built] = fs.readdirSync(path.join(root, "dist"));
   const bytes = fs.readFileSync(path.join(root, "dist", built));
@@ -305,6 +310,33 @@ describe("story notes on the edits editors make", () => {
     expect(json.data.notes.map((note) => [note.type, note.label, note.match])).toEqual([["change", "ch01-p3", "unchanged"], ["comment", "ch02", "heading"]]);
     // Word joins the cut paragraph's break to the heading after it.
     expect(json.data.notes[0].after).toBe("Chapter 2: The Rocks");
+  });
+
+  test("a footnoted paragraph of a build is unchanged, and other raised digits are text", () => {
+    const dir = makeTempDir();
+    expect(story(dir, "init", "Notes", "--dir", "book").code).toBe(0);
+    const root = path.join(dir, "book");
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    writeMarkdown(chapter, "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThey read Homer.[^1] And Ovid.[^2]\n\nThe room was ten m across.\n\nShe slept.[^2]\n\n[^1]: The first note.\n[^2]: The second.\n");
+    const raise = (xml) => xml.replace("ten m across.", "ten m</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>RAISED</w:t></w:r><w:r><w:t xml:space=\"preserve\"> across.");
+    const placed = (args, raised) => {
+      const book = builtBook(dir, root, args);
+      const wanted = ["They read Homer.", "The room was", "She slept."].map((text) => book.paragraphs.find((paragraph) => paragraph.includes(text)));
+      const file = returned(book, (xml) => raise(wanted.reduce((result, paragraph, index) => result.replace(paragraph, commentOn(paragraph, String(index))), xml)).replace("RAISED", raised), {
+        comments: wanted.map((paragraph, index) => comment(String(index), "Here")).join("")
+      });
+      return notesJson(dir, file).json.data.notes.map(({ label, match, quote }) => [label, match, quote]);
+    };
+    // The number is still shown as the document has it.
+    expect(placed(["--shunn"], "7")).toEqual([
+      ["ch01-p1", "unchanged", "They read Homer.1 And Ovid.2"],
+      ["ch01-p2", "edited", "The room was ten m7 across."],
+      ["ch01-p3", "unchanged", "She slept.2"]
+    ]);
+    // Word's own footnotes have no number in the text, so even a digit that
+    // a numbered paragraph starts with is the editor's.
+    fs.appendFileSync(chapter, "\n2\\. Item.\n");
+    expect(placed([], "2").map(([label, match]) => [label, match])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "edited"], ["ch01-p3", "unchanged"]]);
   });
 
   test("places notes in a Shunn manuscript, whose headings have no style, by the chapter titles", () => {

@@ -41558,7 +41558,7 @@ function documentParagraphs(xml, styles, comments) {
       return;
     }
     const segmentState = state();
-    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...lineBreak ? { lineBreak } : {} });
+    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...lineBreak ? { lineBreak } : {}, ...run.superscript ? { superscript: true } : {} });
     collect(text, segmentState);
   };
   const record = (kind, attributes) => {
@@ -41669,7 +41669,7 @@ function documentParagraphs(xml, styles, comments) {
       continue;
     }
     if (name === "w:r") {
-      run = type === "start" ? { hidden: null, style: null, italic: null, bold: null } : null;
+      run = type === "start" ? { hidden: null, style: null, italic: null, bold: null, superscript: false } : null;
       continue;
     }
     if (run === null) {
@@ -41682,6 +41682,8 @@ function documentParagraphs(xml, styles, comments) {
         run.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && (name === "w:i" || name === "w:b")) {
         run[name === "w:i" ? "italic" : "bold"] = isOn(attributes);
+      } else if (type !== "end" && name === "w:vertAlign") {
+        run.superscript = attributes["w:val"] === "superscript";
       }
       continue;
     }
@@ -41730,13 +41732,13 @@ function groups(paragraphs, joins) {
   }
   return result;
 }
-function textOf(paragraphs, members, view) {
+function textOf(paragraphs, members, view, omit = () => false) {
   const dropped = view === "before" ? "inserted" : "deleted";
   const texts = [];
   let text = "";
   members.forEach((index, position) => {
     const paragraph = paragraphs[index];
-    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map((segment) => segment.text).join("");
+    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT && !omit(segment)).map((segment) => segment.text).join("");
     if (paragraph.mark !== dropped || position === members.length - 1) {
       texts.push(displayText(text));
       text = "";
@@ -41746,6 +41748,10 @@ function textOf(paragraphs, members, view) {
 }
 function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+}
+function shunnNoteNumbers(texts) {
+  const listed = new Set(texts.map((text) => /^(\d+)\. /.exec(text)?.[1]));
+  return (segment) => segment.superscript === true && listed.has(segment.text);
 }
 function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts }, file) {
   const titles = partTitles(parts);
@@ -41777,7 +41783,8 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts },
     }
   }
   const anchorOf = (index) => originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined;
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => labelled(originals[index]));
+  const noteNumber = styled ? undefined : shunnNoteNumbers(originals.map((original) => original.text));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber)[0] })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
   const topComments = [...comments.values()].filter((comment) => comment.parent === null || !comments.has(comment.parent));
