@@ -11,7 +11,7 @@
 // expanded. rich-text.js writes the paragraphs as markdown.
 import { ArchiveError, MAX_PART_BYTES, printable, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
 import { LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
-import { symbolCharacter } from "./symbol-fonts.js";
+import { isOrnament, symbolCharacter } from "./symbol-fonts.js";
 
 // story notes, story apply, and their tests read Word documents through
 // these names.
@@ -202,6 +202,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   const blocks = [];
   let skipping = null;
   let depth = 0;
+  let tableDepth = 0;
   let paragraph = null;
   let run = null;
   let inParagraphProperties = false;
@@ -306,13 +307,14 @@ function documentMarkdown(xml, styles, chapterLine) {
       notes.add("footnotes");
       continue;
     }
-    if (name === "w:tbl" && type === "start") {
+    if (name === "w:tbl") {
       notes.add("tables");
+      tableDepth += type === "start" ? 1 : type === "end" ? -1 : 0;
       continue;
     }
     if (name === "w:p") {
       if (type === "start") {
-        paragraph = { style: null, outline: null, runs: joined ?? [], markDeleted: false };
+        paragraph = { style: null, outline: null, runs: joined ?? [], markDeleted: false, inTable: tableDepth > 0 };
         joined = null;
       } else if (type === "end" && paragraph !== null) {
         if (paragraph.markDeleted) {
@@ -393,11 +395,9 @@ function documentMarkdown(xml, styles, chapterLine) {
           unknownSymbols.add(printable(`${font.slice(0, 40) || "no font"} ${code.slice(0, 8) || "no code"}`));
         }
         run.text += character ?? "";
-        // A letter or number (α, ①) is text; anything else can be an
-        // ornament.
-        const typed = /[\p{L}\p{N}]/u.test(character ?? "");
-        run.typed ||= typed;
-        run.ornament ||= !typed && character?.trim() !== "";
+        const ornament = character === null || isOrnament(character);
+        run.ornament ||= ornament;
+        run.typed ||= !ornament && character.trim() !== "";
       }
     }
   }
@@ -419,13 +419,14 @@ function documentMarkdown(xml, styles, chapterLine) {
 
 // One Word paragraph as markdown blocks: a page break inside it splits it.
 // A body paragraph of nothing but ornaments from a symbol font is a scene
-// break, also when the import has no character for them.
+// break, also when the import has no character for them. In a table cell they
+// are the cell's text, such as a bullet or a tick.
 function wordParagraphBlocks(paragraph, styles, chapterLine) {
   const style = styles.paragraph(paragraph.style);
   const level = Number.isInteger(paragraph.outline) && paragraph.outline >= 0 && paragraph.outline <= 9
     ? outlineLevel(paragraph.outline)
     : style.level;
-  if (level === 0 && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
+  if (level === 0 && !paragraph.inTable && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
     return ["***"];
   }
   const runs = paragraph.runs.map((run) => ({

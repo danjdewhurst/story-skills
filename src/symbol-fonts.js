@@ -42,6 +42,15 @@ function fontCharacters(runs) {
   return new Map(runs.flatMap(([first, text]) => [...text].map((character, index) => [first + index, character])));
 }
 
+// The signs books print alone between scenes: stars, asterisks, florets,
+// bullets, squares, and diamonds. A paragraph of any other sign (a reply of
+// ☺, a lone … or →) is text, so it is kept as written.
+const ORNAMENT = /^[*\u2217\u00b7\u2022\u22c5\u25a0-\u25a3\u25aa\u25ab\u25c6-\u25cc\u25cf\u25e6\u25ca\u2042\u2051\u2605\u2606\u2619\u2720\u2722-\u274b\u2751\u2752\u2756\u2766\u2767\u{1f650}-\u{1f67f}]$/u;
+
+export function isOrnament(character) {
+  return ORNAMENT.test(character);
+}
+
 // The character of a `w:sym`, or null for one this has no character for.
 // `char` is the code in hexadecimal, which Word writes in the private use
 // area for a symbol font (F0AB for AB). A higher code outside that area is
