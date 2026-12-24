@@ -30869,6 +30869,9 @@ function followExemptionEntry(entry, kind, oldId, newId) {
   if (file !== null && (file === `${dir}/${oldId}.md` || ownScene)) {
     renamed.file = renameIdText(file, oldId, newId);
   }
+  if (kind === "chapter" && entry.chapter === oldId) {
+    renamed.chapter = newId;
+  }
   const sceneChapter = (id) => /^(.+)-scene-\d+$/.exec(id)?.[1];
   if (kind === "scene" && renamed.file !== entry.file && entry.chapter === sceneChapter(oldId) && sceneChapter(newId) !== undefined) {
     renamed.chapter = sceneChapter(newId);
@@ -31075,8 +31078,8 @@ function replaceEntityReferences(root, kind, oldId, newId, overrides) {
   const context = entityReferenceContext(root, kind, oldId);
   return planReferenceRewrites(root, context, overrides, (value) => idText(value) === oldId ? newId : value, (body, file) => renameLinkTargets(root, file, body, context, newId));
 }
-function removeEntityReferences(root, kind, id, overrides) {
-  const context = entityReferenceContext(root, kind, id);
+function removeEntityReferences(root, kind, id, overrides, narrow = (context) => context) {
+  const context = narrow(entityReferenceContext(root, kind, id));
   return planReferenceRewrites(root, context, overrides, (value) => idText(value) === id ? null : value, (body) => body);
 }
 function planReferenceRewrites(root, context, overrides, transform, transformBody) {
@@ -32493,7 +32496,7 @@ function removeNow(root, options) {
   requireKebabId(id, `${kind} id`);
   assertSafeProjectPath(file, project.root);
   const alreadyGone = !fs19.existsSync(file);
-  if (alreadyGone && removeEntityReferences(project.root, kind, id, new Map).size === 0) {
+  if (alreadyGone && removeEntityReferences(project.root, kind, id, new Map, withoutExemptions(project.root)).size === 0) {
     throw usageError(`${kind} ${id} does not exist`);
   }
   if (kind === "chapter") {
@@ -32511,7 +32514,7 @@ function removeNow(root, options) {
   }
   const choosers = kind === "chapter" ? project.chapters.filter((chapter) => chapter.id !== id && chapterChoices(chapter, "").choices.some((choice) => choice.to === id)).map((chapter) => relative(project, chapter.file)) : [];
   const wasBranching = choosers.length > 0 && branchGraph(project).branching;
-  const plan = removeEntityReferences(project.root, kind, id, new Map([[file, null]]));
+  const plan = removeEntityReferences(project.root, kind, id, new Map([[file, null]]), withoutExemptions(project.root));
   assertWritable(project.root, [...plan.keys(), file]);
   const original = alreadyGone ? undefined : readTextFile(file);
   commitWrites(() => {
@@ -32520,10 +32523,19 @@ function removeNow(root, options) {
   });
   const reindexed = reindexProject(project.root);
   const warnings = leftoverReferenceWarnings(project.root, kind, id, project.story.data.queries, project.story.data.checks);
+  const current = project.continuity?.data["current-chapter"];
+  const highest = project.chapters.reduce((max, chapter) => chapter.id === id ? max : Math.max(max, chapter.number), 0);
+  if (kind === "chapter" && current > highest) {
+    warnings.push(warn("leftover-references", `continuity/state.md current-chapter is still ${current}, but the highest chapter number is now ${highest}, which story continuity reports as an error: set it to ${highest}, and bring the state entries in line`, "continuity/state.md"));
+  }
   if (choosers.length > 0) {
     warnings.push(warn("choices-dropped", branchGraph(scanProject(project.root)).branching || !wasBranching ? `${choosers.join(", ")} had choices leading to ${id}, which remove dropped; a chapter left with no choices is an ending, so check where ${choosers.length === 1 ? "it leads" : "they lead"} now` : `${choosers.join(", ")} had the last choices in the book, leading to ${id}, which remove dropped; with no choices left the book is linear again and each chapter continues to the next, so add choices back to keep it branching`, choosers.length === 1 ? choosers[0] : null));
   }
   return { kind, id, file, alreadyGone, changed: [file].concat(reindexed.changed), warnings };
+}
+function withoutExemptions(root) {
+  const log = path33.join(root, EXEMPTIONS_FILE);
+  return (context) => ({ ...context, isReferenceKey: (key, listKey, file) => file !== log && context.isReferenceKey(key, listKey, file) });
 }
 function leftoverReferenceWarnings(root, kind, id, queries, checks) {
   const warnings = [];

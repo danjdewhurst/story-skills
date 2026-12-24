@@ -1093,6 +1093,20 @@ describe("remove (#206, #103)", () => {
     expect(character.err).toContain(`warning: ${"characters/_index.md"}, ${"plot/arcs/main.md"} still mention character bo in links in the text`);
   });
 
+  test("remove chapter says when current-chapter is now past the last chapter, and leaves it", () => {
+    const root = initProject();
+    for (const name of ["One", "Two", "Three"]) {
+      createEntity(root, { kind: "chapter", name });
+    }
+    const state = path.join(root, "continuity", "state.md");
+    fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace(/current-chapter: \d+/, "current-chapter: 2"), "utf8");
+    expect(invoke(root, ["remove", "chapter", "chapter-01"]).err).toBe("");
+    expect(invoke(root, ["remove", "chapter", "chapter-03"]).err).toBe("");
+    expect(invoke(root, ["remove", "chapter", "chapter-02"]).err)
+      .toBe("warning: continuity/state.md current-chapter is still 2, but the highest chapter number is now 0, which story continuity reports as an error: set it to 0, and bring the state entries in line [leftover-references]\n");
+    expect(fs.readFileSync(state, "utf8")).toContain("current-chapter: 2\n");
+  });
+
   test("a clean remove prints no warnings", () => {
     const root = initProject();
     createEntity(root, { kind: "character", name: "Bo" });
