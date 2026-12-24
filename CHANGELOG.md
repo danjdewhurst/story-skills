@@ -10,7 +10,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Added
 
-- `story import --fail-on-loss` stops before writing if Word, OpenDocument or EPUB conversion warns that it would leave content out, even with `--force`.
+- `story import --fail-on-loss` stops before writing if Word, OpenDocument or EPUB conversion warns that it would leave content out, even with `--force`. ([#954](https://github.com/danjdewhurst/story-skills/pull/954))
 - `story check --since <git-ref>` reports and fails on only the findings your changes added, so a long manuscript's older findings stay out of the way.
   - It checks the project as it was at a branch, tag, or commit beside your current files, and says how many earlier findings it left out and how many you cleared.
   - Moved lines, growing counts, renumbered chapters and moved scenes do not make an earlier finding look new.
