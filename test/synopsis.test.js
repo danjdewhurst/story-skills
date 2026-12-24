@@ -83,7 +83,9 @@ describe("synopsis builder", () => {
     const { text } = synopsisBook(root);
     expect(fs.readFileSync(path.join(root, "plot", "arcs", "test-arc.md"), "utf8")).toContain("Mara hides the match");
     expect(text).toContain("Logline: A ledger burns in the valley.");
-    expect(text).not.toMatch(/killer|hides the match|-->/);
+    for (const hidden of ["killer", "hides the match", "-->"]) {
+      expect(text).not.toContain(hidden);
+    }
   });
 
   test("keeps an honorific with the premise sentence", () => {
