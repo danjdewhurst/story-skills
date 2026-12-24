@@ -41966,9 +41966,9 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts },
   });
   const wanted = [...units.map(changeAt), ...topComments.map((comment) => commentAt.get(comment.id)).filter((index) => index !== undefined)].map(anchorOf).filter((index) => index !== undefined).map(String);
   const footnoted = styled ? new Map : footnotedLabels(paragraphs, originals, labels);
-  const taken = new Set(footnoted.values());
-  const free = labels.map((entry) => taken.has(entry.label) ? { ...entry, text: "" } : entry);
-  const mapped = new Map(mapLabels(previous, free, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
+  const found = new Set([...footnoted].flatMap(([index, label]) => [String(index), label]));
+  const rest = (entries) => entries.map((entry) => found.has(entry.label) ? { ...entry, text: "" } : entry);
+  const mapped = new Map(mapLabels(rest(previous), rest(labels), [...new Set(wanted)]).map((entry) => [entry.label, entry]));
   for (const [index, label] of footnoted) {
     mapped.set(String(index), { status: "unchanged", to: label, similarity: 1 });
   }
