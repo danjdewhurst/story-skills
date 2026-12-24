@@ -245,6 +245,23 @@ describe("build --format codex", () => {
     };
     expect(notes("\n# Mara\n\nLine one  \nline two\nline three\n")).toContain("<p>Line one<br>line two line three</p>");
     expectLinearTime(notes, (n) => `\n# Mara\n\na${" ".repeat(n)}b\nc\n`, { length: 128000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n${"> ".repeat(n / 2)}\nc\n`, { length: 128000 });
+  });
+
+  test("a notes list goes on over blank lines and keeps its first number, and a quote is one block", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Lamp", force: false });
+    const file = path.join(root, "characters", "mara.md");
+    const notes = (...lines) => {
+      fs.writeFileSync(file, `---\nname: Mara\nrole: protagonist\nstatus: alive\n---\n\n# Mara\n\n${lines.join("\n")}\n`, "utf8");
+      const html = codexPages(scanProject(root), { spoilers: true }).find((page) => page.path === "characters/mara.html").html;
+      return html.slice(html.indexOf('<div class="notes">\n') + '<div class="notes">\n'.length, html.indexOf("\n</div>\n</main>"));
+    };
+    expect(notes("1. First step", "", "2. Second step", "", "", "3. Third step", "", "After.")).toBe("<ol>\n<li>First step</li>\n<li>Second step</li>\n<li>Third step</li>\n</ol>\n<p>After.</p>");
+    expect(notes("7. Seven", "8. Eight")).toBe('<ol start="7">\n<li>Seven</li>\n<li>Eight</li>\n</ol>');
+    expect(notes("- One", "", "  More on", "  one.", "", "- Two", "", " Not in the list.")).toBe("<ul>\n<li><p>One</p><p>More on one.</p></li>\n<li>Two</li>\n</ul>\n<p>Not in the list.</p>");
+    // A typed indent (an ideographic space) opens a paragraph, not an item's.
+    expect(notes("- One", "", "\u3000Then.")).toBe("<ul>\n<li>One</li>\n</ul>\n<p>Then.</p>");
+    expect(notes("> The letter ran", "> over two lines.", ">", ">> 1. A *second*", "> # Signed", "", "> Another.", "Plain.", ">")).toBe("<blockquote><p>The letter ran over two lines.</p>\n<ol>\n<li>A <em>second</em></li>\n</ol>\n<h2>Signed</h2></blockquote>\n<blockquote><p>Another.</p></blockquote>\n<p>Plain.</p>");
   });
 
   test("a notes line that opens with a backtick run closed on that line is prose, not a fence (#704)", () => {

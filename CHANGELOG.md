@@ -67,6 +67,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - An image in an `author-note` now gives an `image-left-out` warning, like an image in the episode.
 - The codex timeline's presence table shows the chapter numbers the book prints, as the rest of the site does.
   - In a book with an unnumbered prologue, First, Last, and Death gave the file numbers. An unnumbered chapter now shows its title.
+- Codex notes (`--spoilers`) keep a list with blank lines between its items as one list, so its items no longer all read 1.
+  - A numbered list that starts at 7 shows 7.
+  - The lines of a block quote make one quotation, not one each.
 
 ### Changed
 
