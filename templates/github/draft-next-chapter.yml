@@ -44,9 +44,10 @@
 #     changes a plain git log does not show), that change nothing but the
 #     story's own markdown
 #     (chapters/, scenes/, characters/, and the other story folders, and
-#     story.md, style-sheet.md, and progress.md; no CLAUDE.md, AGENTS.md, or
-#     SKILL.md), and that hold no copy of the API key. Then it runs the
-#     checks, pushes, and opens the pull request.
+#     story.md, style-sheet.md, and progress.md; no CLAUDE.md, AGENTS.md,
+#     GEMINI.md, SKILL.md, or variant such as CLAUDE.local.md), and that
+#     hold no copy of the API key. Then it runs the checks, pushes, and
+#     opens the pull request.
 # Protect your default branch (require pull requests) as well.
 #
 # GitHub does not start other workflows for pull requests opened with the
@@ -394,7 +395,7 @@ jobs:
               echo "$file (not a markdown file)"
             elif [[ "/$file" == */.* ]]; then
               echo "$file (a hidden file or folder)"
-            elif [[ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" =~ ^(claude|agents|gemini|skill)\.md$ ]]; then
+            elif [[ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" =~ ^(claude|agents|gemini|skill)(\..*)?\.md$ ]]; then
               echo "$file (instructions for an agent)"
             elif ! [[ "$inside" =~ ^(story|style-sheet|progress)\.md$ || "$inside" =~ ^(chapters|scenes|characters|worldbuilding|plot|continuity|glossary|matter|research)/ ]]; then
               echo "$file (not a story file)"
