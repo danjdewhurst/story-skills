@@ -94,6 +94,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `story rename --prose` and the `[TODO` marker check now read that text too.
 - `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs.
 - `story notes` no longer marks an unedited paragraph with a footnote as edited in a returned Shunn manuscript.
+- In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line.
+  - `story lsp` now finds inline links the way `story rename` does, so both follow the same links.
 
 ### Changed
 

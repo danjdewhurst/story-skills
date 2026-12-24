@@ -193,6 +193,27 @@ describe("lsp list items, links, and edits", () => {
     expect(linkTargetAt(document, 5, 11)).toBeNull();
   });
 
+  test("linkTargetAt reads a link whatever its text holds, and across line breaks", () => {
+    const lines = ["[the [old] lord](a.md) [the \\] lord](b.md)", "[a long", "name](c.md) [d](", "  ../d.md", ") and [e](", "[f](f.md)"];
+    const document = { lines };
+    const targetAt = (line, text) => linkTargetAt(document, line, lines[line].indexOf(text));
+    expect(targetAt(0, "a.md")).toBe("a.md");
+    expect(targetAt(0, "b.md")).toBe("b.md");
+    expect(targetAt(0, "old")).toBeNull();
+    expect(targetAt(2, "c.md")).toBe("c.md");
+    expect(targetAt(3, "d.md")).toBe("\n  ../d.md\n");
+    expect(targetAt(4, "and")).toBeNull();
+    expect(targetAt(5, "f.md")).toBe("f.md");
+  });
+
+  test("linkTargetAt keeps a link inside its frontmatter line", () => {
+    const document = { lines: ["---", "title: The end](", "note: See [a](a.md)", "pov: sera", "---", "(Later.) [b](b.md)"] };
+    expect(linkTargetAt(document, 2, 16)).toBe("a.md");
+    expect(linkTargetAt(document, 3, 6)).toBeNull();
+    expect(linkTargetAt(document, 5, 2)).toBeNull();
+    expect(linkTargetAt(document, 5, 14)).toBe("b.md");
+  });
+
   test("minimalEdit changes only what differs, splitting no pair or line end", () => {
     const cases = [["abc", "abXc"], ["a\r\nb", "a\rc"], ["\uD83D\uDE00a", "\uD83D\uDE01a"], ["\uD83D\uDE00", "\uD83E\uDE00"], ["a\r\n", "b\n"], ["same", "same"]];
     for (const [before, after] of cases) {
@@ -809,6 +830,29 @@ describe("language server navigation", () => {
     expect(client.result("textDocument/definition", { ...chapterOneDocument, position: at(chapterOne, "[e]: ../characters/edran-vale.md", 20) })).toEqual([{ uri: uri(root, "characters/edran-vale.md"), range: range(0, 0) }]);
     expect(client.result("textDocument/prepareRename", { ...chapterOneDocument, position: at(chapterOne, "[e]: ../characters/edran-vale.md", 20) }).placeholder).toBe("edran-vale");
     expect(client.result("textDocument/prepareRename", { ...chapterOneDocument, position: at(chapterOne, "example.com/edran-vale.md", 14) })).toBeNull();
+  });
+
+  test("finds and renames a link whose text holds brackets or a line break, as story rename does", () => {
+    const root = storyProject();
+    const client = startServer();
+    const file = "chapters/chapter-01.md";
+    const links = [
+      "[the [old] lord](../characters/edran-vale.md)", "[the \\] lord](../characters/edran-vale.md)",
+      "[a lord of", "the coast](../characters/edran-vale.md)", "[the lord](", "../characters/edran-vale.md)"
+    ].join("\n");
+    edit(root, file, (text) => `${text}\n${links}\n`);
+    const text = client.open(root, file);
+    const textDocument = { uri: uri(root, file) };
+    const starts = [0, 1, 2, 3].map((index) => at(text, "characters/edran-vale.md", "characters/".length, index));
+    const found = client.result("textDocument/references", { textDocument, position: starts[0] })
+      .filter((location) => location.uri === textDocument.uri).map((location) => location.range.start);
+    for (const position of starts) {
+      expect(found).toContainEqual(position);
+      expect(client.result("textDocument/prepareRename", { textDocument, position })?.placeholder).toBe("edran-vale");
+      expect(client.result("textDocument/definition", { textDocument, position })).toEqual([{ uri: uri(root, "characters/edran-vale.md"), range: range(0, 0) }]);
+    }
+    expect(runCli(["rename", "character", "edran-vale", "Edran Moss"], memoryIo(root))).toBe(0);
+    expect(fs.readFileSync(path.join(root, file), "utf8")).toContain(links.replaceAll("edran-vale", "edran-moss"));
   });
 
   test("navigation distinguishes a wrapped local definition from the previous book's file", () => {

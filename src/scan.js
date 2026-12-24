@@ -145,6 +145,7 @@ export {
   idTokenPattern,
   visitChapterAndSceneIds,
   LINK_DEFINITION_PATTERN,
+  inlineLinkTargets,
   extractMarkdownLinkTargets
 } from "./scan-links.js";
 

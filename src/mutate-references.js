@@ -26,6 +26,7 @@ import {
   REFERENCE_FIELD_KINDS,
   isKebabId,
   LINK_DEFINITION_PATTERN,
+  inlineLinkTargets,
   registryHint,
   markdownFiles,
   MAX_SCAN_FILE_BYTES,
@@ -441,12 +442,7 @@ function targetFileName(target, id) {
 }
 
 // `body` with each link to the entity's file pointing at `newId`, and the
-// text of an inline link too where it is the bare id. An inline target is
-// any `](` up to the next `)`, across line breaks, as
-// extractMarkdownLinkTargets reads one, so every link that `story links`
-// checks is one a rename follows, whatever its text holds. One with another
-// `](` before that `)` ends there, which also finds links after an unclosed
-// one and keeps a run of them linear.
+// text of an inline link too where it is the bare id.
 export function renameLinkTargets(root, file, body, context, newId) {
   const { id } = context;
   const nameIn = (target) => (resolveLinkTarget(root, file, target) === context.entityFile ? targetFileName(target, id) : null);
@@ -456,25 +452,16 @@ export function renameLinkTargets(root, file, body, context, newId) {
     result += body.slice(position, start) + text;
     position = end;
   };
-  let close = -1;
-  for (let open = body.indexOf("]("); open !== -1;) {
-    const start = open + 2;
-    if (close < start) {
-      close = body.indexOf(")", start);
-      if (close === -1) {
-        break;
-      }
-    }
-    const next = body.indexOf("](", start);
-    const name = nameIn(body.slice(start, next === -1 ? close : Math.min(close, next)));
+  for (const [start, end] of inlineLinkTargets(body)) {
+    const name = nameIn(body.slice(start, end));
     if (name !== null) {
+      const open = start - 2;
       const text = open - id.length;
       if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
         replace(text, open, newId);
       }
       replace(start + name[0], start + name[1], `${newId}.md`);
     }
-    open = next;
   }
   return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
     const name = nameIn(target);
