@@ -88,6 +88,22 @@ describe("synopsis builder", () => {
     }
   });
 
+  test("keeps the text after a comment that opens on a section's heading line", () => {
+    const { root } = synopsisProject();
+    const storyPath = path.join(root, "story.md");
+    const story = fs.readFileSync(storyPath, "utf8");
+    for (const [comment, logline] of [
+      ["<!-- plan:\n-->", "The tide turns."],
+      ["<!-- plan --> <!-- more:\n-->", "The tide turns."],
+      ["<!-- plan:\n--> <!-- more:\n-->", "The tide turns."],
+      // What follows a comment never starts a section.
+      ["<!-- plan:\n-->## Setup\n", "## Setup The tide turns."]
+    ]) {
+      fs.writeFileSync(storyPath, story.replace("## Synopsis\n", () => `## Synopsis ${comment}The tide turns.\n`), "utf8");
+      expect(synopsisBook(root).text).toContain(`Logline: ${logline}\n`);
+    }
+  });
+
   test("a section heading after a comment on its line is no heading", () => {
     const { root } = synopsisProject();
     const storyPath = path.join(root, "story.md");

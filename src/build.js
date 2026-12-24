@@ -18,11 +18,11 @@ import {
   chapterHeading,
   chapterProse,
   characterCount,
+  commentRanges,
   countTodoMarkers,
   extractSection,
   kebabCase,
   proseImages,
-  scanComments,
   splitFootnotes,
   samplePrefix,
   titleCaseSlug,
@@ -832,10 +832,25 @@ const SCAFFOLD_SENTENCES = new Set([
 ]);
 
 // A body without its HTML comments, to take sections from. They go before the
-// section is found, since one can open on the heading's own line. Spaces take
-// the place of each, so what follows one on its line never becomes a heading.
+// section is found, since one can open on the heading's own line: what follows
+// that one starts a line of its own. Spaces take the place of each, so what
+// follows one on its line never becomes a heading.
 function sectionText(body) {
-  return scanComments(body, "    ").text;
+  let text = "";
+  let position = 0;
+  let onHeading = false;
+  for (const { start, end } of commentRanges(body)) {
+    const before = body.slice(position, start);
+    const line = before.lastIndexOf("\n") + 1;
+    if (line > 0 || position === 0) {
+      onHeading = /^ {0,3}#/.test(before.slice(line));
+    }
+    const ends = onHeading && body.slice(start, end).includes("\n");
+    text += `${before}${ends ? "\n" : ""}    `;
+    onHeading &&= !ends;
+    position = end;
+  }
+  return text + body.slice(position);
 }
 
 function synopsisPremise(project) {
