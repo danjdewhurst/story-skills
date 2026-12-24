@@ -11854,6 +11854,22 @@ function linksAndUrls(body) {
   }
   return spans;
 }
+function inlineLinkTargets(body) {
+  const targets = [];
+  let close = -1;
+  for (let open = body.indexOf("](");open !== -1; ) {
+    const start = open + 2;
+    if (close < start) {
+      close = body.indexOf(")", start);
+      if (close === -1) {
+        break;
+      }
+    }
+    open = body.indexOf("](", start);
+    targets.push([start, open === -1 ? close : Math.min(close, open)]);
+  }
+  return targets;
+}
 function extractMarkdownLinkTargets(body) {
   const targets = [];
   let open = body.indexOf("](");
@@ -21849,30 +21865,38 @@ function itemField(lines, item, key) {
   }
   return null;
 }
-function definitionTargets(lines) {
+function linkTargetsByLine(lines) {
   const targets = new Map;
-  const position = lineCursor(lines);
+  const add = (target, from, to) => {
+    for (let line = from.line;line <= to.line; line += 1) {
+      const start = line === from.line ? from.character : 0;
+      const end = line === to.line ? to.character : lines[line].length;
+      if (!targets.has(line)) {
+        targets.set(line, []);
+      }
+      targets.get(line).push({ target, start, end });
+    }
+  };
+  const definitionPosition = lineCursor(lines);
   for (const match of lines.join(`
 `).matchAll(LINK_DEFINITION_PATTERN)) {
-    const target = match[3];
-    const { line, character } = position(match.index + match[0].length - target.length);
-    targets.set(line, { target, start: character });
+    const end = match.index + match[0].length;
+    add(match[3], definitionPosition(end - match[3].length), definitionPosition(end));
+  }
+  const bodyLine = frontmatterEnd(lines) + 1;
+  for (let line = 0;line <= bodyLine; line += 1) {
+    const text = line < bodyLine ? lines[line] : lines.slice(bodyLine).join(`
+`);
+    const position = lineCursor(lines, line);
+    for (const [start, end] of inlineLinkTargets(text)) {
+      add(text.slice(start, end), position(start), position(end));
+    }
   }
   return targets;
 }
 function linkTargetAt(document, line, column) {
-  document.definitions ??= definitionTargets(document.lines);
-  const definition = document.definitions.get(line);
-  if (definition && column >= definition.start && column < definition.start + definition.target.length) {
-    return definition.target;
-  }
-  for (const match of document.lines[line].matchAll(INLINE_LINK)) {
-    const end = match.index + match[0].length - 1;
-    if (column >= end - match[1].length && column < end) {
-      return match[1];
-    }
-  }
-  return null;
+  document.linkTargets ??= linkTargetsByLine(document.lines);
+  return document.linkTargets.get(line)?.find(({ start, end }) => column >= start && column < end)?.target ?? null;
 }
 function indentOf2(lineText) {
   return lineText.length - lineText.trimStart().length;
@@ -21934,13 +21958,12 @@ function positionAt(text, offset) {
 `);
   return { line: lines.length - 1, character: lines[lines.length - 1].length };
 }
-var KEY_LINE, LIST_ITEM, INLINE_LINK;
+var KEY_LINE, LIST_ITEM;
 var init_lsp_text = __esm(() => {
   init_scan();
   init_scan_links();
   KEY_LINE = /^(\s*)(-\s+)?([A-Za-z0-9_-]+):(?=\s|$)/;
   LIST_ITEM = /^(\s*)-(?:\s|$)/;
-  INLINE_LINK = /\[[^\]\n]*\]\(([^)\n]*)\)/g;
 });
 
 // src/finding-locations.js
@@ -31292,25 +31315,16 @@ function renameLinkTargets(root, file, body, context, newId) {
     result += body.slice(position, start) + text;
     position = end;
   };
-  let close = -1;
-  for (let open = body.indexOf("](");open !== -1; ) {
-    const start = open + 2;
-    if (close < start) {
-      close = body.indexOf(")", start);
-      if (close === -1) {
-        break;
-      }
-    }
-    const next = body.indexOf("](", start);
-    const name = nameIn(body.slice(start, next === -1 ? close : Math.min(close, next)));
+  for (const [start, end] of inlineLinkTargets(body)) {
+    const name = nameIn(body.slice(start, end));
     if (name !== null) {
+      const open = start - 2;
       const text = open - id.length;
       if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
         replace(text, open, newId);
       }
       replace(start + name[0], start + name[1], `${newId}.md`);
     }
-    open = next;
   }
   return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
     const name = nameIn(target);

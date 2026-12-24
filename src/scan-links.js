@@ -136,6 +136,29 @@ export const LINK_DEFINITION_PATTERN = new RegExp(
   String.raw`^( {0,3}\[)${DEFINITION_LABEL}\]:${DEFINITION_TARGET}(?=(?:[ \t]+${LINK_TITLE})?[ \t]*$)`, "gm"
 );
 
+// Where each inline link target of `body` is, as [start, end] pairs in text
+// order: any `](` up to the next `)`, across line breaks, as
+// extractMarkdownLinkTargets reads one, so every link that `story links`
+// checks is one a rename and the language server follow, whatever its text
+// holds. One with another `](` before that `)` ends there, which also finds
+// links after an unclosed one and keeps a run of them linear.
+export function inlineLinkTargets(body) {
+  const targets = [];
+  let close = -1;
+  for (let open = body.indexOf("]("); open !== -1;) {
+    const start = open + 2;
+    if (close < start) {
+      close = body.indexOf(")", start);
+      if (close === -1) {
+        break;
+      }
+    }
+    open = body.indexOf("](", start);
+    targets.push([start, open === -1 ? close : Math.min(close, open)]);
+  }
+  return targets;
+}
+
 // The file targets of a body's inline and reference-style links, without
 // any #fragment or ?query: validate checks them, and a dry run copies what
 // they point at outside the project.

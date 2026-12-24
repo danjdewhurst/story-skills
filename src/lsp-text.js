@@ -1,5 +1,5 @@
 import { isKebabId } from "./scan.js";
-import { isIdCharacterAt, LINK_DEFINITION_PATTERN } from "./scan-links.js";
+import { inlineLinkTargets, isIdCharacterAt, LINK_DEFINITION_PATTERN } from "./scan-links.js";
 
 // Positions in a document's text, as the language server reads them: lines
 // and columns count from 0, and a column counts UTF-16 code units, as LSP
@@ -104,35 +104,43 @@ export function itemField(lines, item, key) {
   return null;
 }
 
-// A definition can span several lines. Index its destination on the
-// line where it appears, once per document in a navigation request.
-function definitionTargets(lines) {
+// The parts of a document's link targets on each line, as a Map of line to
+// [{ target, start, end }]: of inline links, which story rename reads
+// across line breaks, and of link definitions. No link crosses out of the
+// frontmatter, so a stray `](` in a value cannot take in the keys below it.
+function linkTargetsByLine(lines) {
   const targets = new Map();
-  const position = lineCursor(lines);
+  const add = (target, from, to) => {
+    for (let line = from.line; line <= to.line; line += 1) {
+      const start = line === from.line ? from.character : 0;
+      const end = line === to.line ? to.character : lines[line].length;
+      if (!targets.has(line)) {
+        targets.set(line, []);
+      }
+      targets.get(line).push({ target, start, end });
+    }
+  };
+  const definitionPosition = lineCursor(lines);
   for (const match of lines.join("\n").matchAll(LINK_DEFINITION_PATTERN)) {
-    const target = match[3];
-    const { line, character } = position(match.index + match[0].length - target.length);
-    targets.set(line, { target, start: character });
+    const end = match.index + match[0].length;
+    add(match[3], definitionPosition(end - match[3].length), definitionPosition(end));
+  }
+  const bodyLine = frontmatterEnd(lines) + 1;
+  for (let line = 0; line <= bodyLine; line += 1) {
+    const text = line < bodyLine ? lines[line] : lines.slice(bodyLine).join("\n");
+    const position = lineCursor(lines, line);
+    for (const [start, end] of inlineLinkTargets(text)) {
+      add(text.slice(start, end), position(start), position(end));
+    }
   }
   return targets;
 }
 
-// The target of an inline link or reference definition at this position.
-const INLINE_LINK = /\[[^\]\n]*\]\(([^)\n]*)\)/g;
-
+// The target of the inline link or link definition at this position. The
+// index is built once per document in a navigation request.
 export function linkTargetAt(document, line, column) {
-  document.definitions ??= definitionTargets(document.lines);
-  const definition = document.definitions.get(line);
-  if (definition && column >= definition.start && column < definition.start + definition.target.length) {
-    return definition.target;
-  }
-  for (const match of document.lines[line].matchAll(INLINE_LINK)) {
-    const end = match.index + match[0].length - 1;
-    if (column >= end - match[1].length && column < end) {
-      return match[1];
-    }
-  }
-  return null;
+  document.linkTargets ??= linkTargetsByLine(document.lines);
+  return document.linkTargets.get(line)?.find(({ start, end }) => column >= start && column < end)?.target ?? null;
 }
 
 function indentOf(lineText) {
