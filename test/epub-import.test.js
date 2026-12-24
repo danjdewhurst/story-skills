@@ -310,6 +310,11 @@ describe("story import of an .epub", () => {
   test("splits on chapter headings across documents and warns about what it left out", () => {
     const dir = makeTempDir();
     epubFile(path.join(dir, "book.epub"), ["<h1>Chapter 1: Arrival</h1><p>She came by the <em>night</em> train.</p>", '<h1>Chapter 2: Departure</h1><p>She left.<img src="x.png" alt=""/></p>']);
+    const refused = importCli(dir, "book.epub", "--title", "Trains", "--dir", "trains", "--fail-on-loss");
+    expect(refused.code).toBe(4);
+    expect(refused.err).toContain("[import-content-left-out]");
+    expect(refused.err).toContain("--fail-on-loss");
+    expect(fs.existsSync(path.join(dir, "trains"))).toBe(false);
     const text = importCli(dir, "book.epub", "--title", "Trains", "--dir", "trains");
     expect(text.code).toBe(0);
     expect(chapterText(path.join(dir, "trains", "chapters", "chapter-01.md"))).toBe("She came by the *night* train.");

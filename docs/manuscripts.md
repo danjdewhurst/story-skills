@@ -47,6 +47,8 @@ See the [Skills catalogue](skills.md) for all of them, and the [CLI reference](c
 
 ## Import an existing manuscript
 
+Add [`--fail-on-loss`](cli-reference.md#import) to stop before writing if the Word, OpenDocument or EPUB reader warns that it would leave content out. Without this flag, import reports the warnings and continues. Always check the result against the original. The readers cannot detect every loss.
+
 `story import` turns a draft you already have into a Story Skills project. It creates the same scaffold as `story init`, then splits your prose into numbered chapter files. It never writes character, location, or other bible files; instead it prints names that appear often, so you can decide which ones deserve an entry.
 
 For a new, empty project, use `story init` instead; see [Getting started](getting-started.md).

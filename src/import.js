@@ -210,6 +210,9 @@ export function importManuscript(options) {
     // the language's labels, with a kept story.md's own `labels`.
     const bylines = options.bylines ? bylineReader(buildLabels(existing ?? {}, pack), rules) : null;
     const chapters = splitChapters(documents, warnings, rules, bylines);
+    if (options.failOnLoss && warnings.some(({ code }) => code === "docx-content-left-out" || code === "import-content-left-out")) {
+      return { refusal: "--fail-on-loss stopped the import because conversion would leave out content. Nothing was changed.", warnings };
+    }
     if (chapters.length === 0) {
       throw usageError("No chapter content found in import source");
     }

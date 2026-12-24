@@ -382,6 +382,30 @@ describe("story import of a .docx", () => {
     expect(JSON.parse(json.out).diagnostics).toEqual([expect.objectContaining({ code: "docx-content-left-out", severity: "warning", file: null, source: path.join(dir, "draft.docx") })]);
   });
 
+  test("--fail-on-loss refuses a whole folder before --force snapshots or replaces chapters", () => {
+    const dir = makeTempDir();
+    const source = path.join(dir, "drafts");
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, "01.md"), "The tide rose.");
+    const args = ["drafts", "--title", "Notes", "--dir", "notes", "--fail-on-loss"];
+    expect(importCli(dir, ...args).code).toBe(0);
+    const root = path.join(dir, "notes");
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    const before = fs.readFileSync(chapter, "utf8");
+    fs.writeFileSync(path.join(source, "01.md"), "The tide fell.");
+    docxFile(path.join(source, "02.docx"), paragraph(`${run("Text")}<w:r><w:footnoteReference w:id="1"/></w:r>`));
+    for (const extra of [[], ["--dry-run"]]) {
+      const result = importCli(dir, ...args, "--force", "--json", ...extra);
+      expect(result.code).toBe(4);
+      expect(JSON.parse(result.out)).toMatchObject({
+        ok: false, writes: [], data: null,
+        diagnostics: [{ code: "write-refused" }, { code: "docx-content-left-out", source: path.join(source, "02.docx") }]
+      });
+      expect(fs.readFileSync(chapter, "utf8")).toBe(before);
+      expect(fs.existsSync(path.join(root, ".snapshots"))).toBe(false);
+    }
+  });
+
   test("a folder imports its Word documents with its markdown, skipping Word lock files", () => {
     const dir = makeTempDir();
     const source = path.join(dir, "drafts");

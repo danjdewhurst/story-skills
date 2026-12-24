@@ -22,6 +22,7 @@ export const OPTIONS = [
   { name: "form", value: "<form>", help: ["Story form for init (novel, novella, novelette,", "short-story, flash, serial, picture-book,", "chapter-book, poetry-collection); sets a default", "target-words, except for serial and", "poetry-collection"] },
   { name: "synopsis", value: "<text>", help: ["Starter synopsis for init or import"] },
   { name: "language", value: "<tag>", help: ["Manuscript language for import, a BCP 47 tag", "such as fr; defaults to the existing story.md"] },
+  { name: "fail-on-loss", help: ["Refuse import if Word, OpenDocument, or EPUB", "conversion warns about content left out"] },
   { name: "bylines", help: ["For import, read each chapter's author from a", "leading by-line (\"by Ada Writer\", taken out of", "the prose) or its file's frontmatter author"] },
   { name: "series", value: "<id>", help: ["Series id for init"] },
   { name: "book-number", value: "<n>", help: ["Publication order for init"] },
