@@ -93,6 +93,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A sentence with no space around `www.example.com` or `foo@bar.com` was counted as part of the address, so counts in such books can rise.
   - `story rename --prose` and the `[TODO` marker check now read that text too.
 - `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs.
+- `story notes` no longer marks an unedited paragraph with a footnote as edited in a returned Shunn manuscript.
 
 ### Changed
 

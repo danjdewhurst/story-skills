@@ -353,7 +353,8 @@ function threadComments(comments, xml) {
 // range covers, up to MAX_QUOTED_CHARACTERS characters.
 // For story apply, which writes the text back, a segment also carries its
 // run's own italic, bold, and character style (null when the run does not
-// set them) and `lineBreak` for a line break; a paragraph carries `hidden`
+// set them) and `lineBreak` for a line break, and for placeNotes, one whose
+// run is raised carries `superscript`; a paragraph carries `hidden`
 // when some of its text is hidden, `table` when it is in a table cell, and
 // `pageBreak` when a page break opens it, as a Shunn chapter heading does;
 // and `leftOut` names what the text leaves out: "images", "text-boxes",
@@ -406,7 +407,7 @@ function documentParagraphs(xml, styles, comments) {
       return;
     }
     const segmentState = state();
-    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...(lineBreak ? { lineBreak } : {}) });
+    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...(lineBreak ? { lineBreak } : {}), ...(run.superscript ? { superscript: true } : {}) });
     collect(text, segmentState);
   };
   const record = (kind, attributes) => {
@@ -522,7 +523,7 @@ function documentParagraphs(xml, styles, comments) {
       continue;
     }
     if (name === "w:r") {
-      run = type === "start" ? { hidden: null, style: null, italic: null, bold: null } : null;
+      run = type === "start" ? { hidden: null, style: null, italic: null, bold: null, superscript: false } : null;
       continue;
     }
     if (run === null) {
@@ -535,6 +536,8 @@ function documentParagraphs(xml, styles, comments) {
         run.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && (name === "w:i" || name === "w:b")) {
         run[name === "w:i" ? "italic" : "bold"] = isOn(attributes);
+      } else if (type !== "end" && name === "w:vertAlign") {
+        run.superscript = attributes["w:val"] === "superscript";
       }
       continue;
     }
@@ -600,14 +603,15 @@ export function groups(paragraphs, joins) {
 
 // The text of some paragraphs before the changes (kept and deleted text,
 // split at every break but an inserted one) or after them (kept and
-// inserted text, split at every break but a deleted one).
-function textOf(paragraphs, members, view) {
+// inserted text, split at every break but a deleted one). A segment `omit`
+// takes is left out.
+function textOf(paragraphs, members, view, omit = () => false) {
   const dropped = view === "before" ? "inserted" : "deleted";
   const texts = [];
   let text = "";
   members.forEach((index, position) => {
     const paragraph = paragraphs[index];
-    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map((segment) => segment.text).join("");
+    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT && !omit(segment)).map((segment) => segment.text).join("");
     if (paragraph.mark !== dropped || position === members.length - 1) {
       texts.push(displayText(text));
       text = "";
@@ -622,6 +626,15 @@ function textOf(paragraphs, members, view) {
 // a change to one shows.
 export function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+}
+
+// Tells a footnote number a Shunn manuscript sets as text from any other
+// raised digits: that build has no Word footnotes, so it raises each number
+// in the prose and lists the note after the chapter as `1. Its text`. `texts`
+// are the document's paragraphs.
+function shunnNoteNumbers(texts) {
+  const listed = new Set(texts.map((text) => /^(\d+)\. /.exec(text)?.[1]));
+  return (segment) => segment.superscript === true && listed.has(segment.text);
 }
 
 // The review's notes placed on the current paragraphs of a book: `labels`
@@ -676,8 +689,10 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
   const anchorOf = (index) => (originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined);
 
   // Every paragraph the editor saw, so a repeated paragraph pairs with the
-  // nearest copy (see mapLabels).
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => labelled(originals[index]));
+  // nearest copy (see mapLabels). The labelled paragraphs hold no footnote
+  // numbers, so a Shunn manuscript's are left out to compare them.
+  const noteNumber = styled ? undefined : shunnNoteNumbers(originals.map((original) => original.text));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber)[0] })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   // A change is placed on the first paragraph in its unit that has one.
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
