@@ -24277,7 +24277,7 @@ function formatProseReport(report) {
 `;
 }
 function proseParagraphs2(prose) {
-  return withoutFenceMarkers(scanComments(String(prose), " ").text).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.split(/\r?\n/).filter((line) => !/^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line)).join(" ")).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !/^([*_-])( ?\1){2,}$/.test(paragraph));
+  return withoutFenceMarkers(separateSceneBreaks(withoutFootnotes(scanComments(String(prose), " ").text))).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.split(/\r?\n/).filter((line) => !/^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line)).join(" ")).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
 }
 function dialogueTags(paragraphs, rules) {
   const plain = new Map;
@@ -37968,7 +37968,7 @@ function textDocument(file, name, prose = null) {
     text = chapterProse(withoutLeadingFrontmatter(text));
   }
   const paragraphs = text.split(/\n\s*\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "").map((paragraph, index) => ({ label: `p${index + 1}`, text: paragraph }));
-  return { file: name, path: file, paragraphs };
+  return { file: name, path: file, prose: text, paragraphs };
 }
 function projectProgress(root, options = {}) {
   const today = todayOption(options.date, "progress");
@@ -38189,8 +38189,8 @@ function voicesReport(root, options = {}) {
   const project = scanProject(root);
   const chapters = options.passage === undefined ? project.chapters.map((chapter) => ({
     id: chapter.id,
-    paragraphs: proseParagraphs(chapterProse(readMarkdown(chapter.file, project.root).body, " "))
-  })) : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(passageProse(options.passage)) }];
+    paragraphs: proseParagraphs(withoutFootnotes(chapterProse(readMarkdown(chapter.file, project.root).body, " ")))
+  })) : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(withoutFootnotes(passageProse(options.passage))) }];
   const errors = options.passage === undefined ? [...project.fileErrors] : passageErrors(project);
   return { ok: errors.length === 0, errors, ...buildVoices(project, chapters) };
 }
@@ -38302,7 +38302,7 @@ function proseBaseline(project, rules, options, warnings, sampled = new Set) {
         continue;
       }
       read.add(file);
-      const prose = document.paragraphs.map((paragraph) => paragraph.text).join(`
+      const prose = document.prose ?? document.paragraphs.map((paragraph) => paragraph.text).join(`
 
 `);
       samples.push({ file: document.file, analysis: analyzeChapter(prose, rules), sentenceLengths: sentenceLengths(prose, rules.pack), contentWords: contentWords(prose, rules) });

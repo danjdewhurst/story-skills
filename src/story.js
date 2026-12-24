@@ -14,7 +14,7 @@ import {
 import { buildContext, DEFAULT_CONTEXT_BUDGET, DEFAULT_CONTEXT_SCENES } from "./context.js";
 import { isPathInside, lstatIfExists, makeDirectories, projectPath, readTextFile, writeFile } from "./files.js";
 import { isTruthy } from "./options.js";
-import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, wordCount } from "./markdown.js";
+import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, withoutFootnotes, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
 import { buildGrid, chapterIndex } from "./grid.js";
@@ -665,7 +665,7 @@ function referenceEntries(dir, self, depth = 0, collected = []) {
 // A plain reference file as paragraphs labelled p1, p2, ... A markdown file
 // loses its frontmatter, and a Story Skills chapter file keeps only its
 // ## Chapter Text section. `prose` stands in for the file's text when the
-// caller has already read it.
+// caller has already read it. The result's `prose` is that text as markdown.
 function textDocument(file, name, prose = null) {
   let text = prose ?? readTextFile(file).replace(/^﻿/, "");
   text = text.replace(/\r\n?/g, "\n");
@@ -676,7 +676,7 @@ function textDocument(file, name, prose = null) {
     .map((paragraph) => paragraph.replace(/\s+/g, " ").trim())
     .filter((paragraph) => paragraph !== "")
     .map((paragraph, index) => ({ label: `p${index + 1}`, text: paragraph }));
-  return { file: name, path: file, paragraphs };
+  return { file: name, path: file, prose: text, paragraphs };
 }
 
 // Word-count progress against story.md target-words and deadline, chapter
@@ -939,15 +939,16 @@ export function mentionsReport(root, { kind, id } = {}, scan = scanProject) {
 
 // Dialogue fingerprints per character from attributed speech. Advisory.
 // With `passage` (text piped to `story voices -`), that text stands in for
-// the chapters, attributed against the project's characters.
+// the chapters, attributed against the project's characters. A quote in a
+// footnote is not a character's speech.
 export function voicesReport(root, options = {}) {
   const project = scanProject(root);
   const chapters = options.passage === undefined
     ? project.chapters.map((chapter) => ({
       id: chapter.id,
-      paragraphs: proseParagraphs(chapterProse(readMarkdown(chapter.file, project.root).body, " "))
+      paragraphs: proseParagraphs(withoutFootnotes(chapterProse(readMarkdown(chapter.file, project.root).body, " ")))
     }))
-    : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(passageProse(options.passage)) }];
+    : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(withoutFootnotes(passageProse(options.passage))) }];
   const errors = options.passage === undefined ? [...project.fileErrors] : passageErrors(project);
   return { ok: errors.length === 0, errors, ...buildVoices(project, chapters) };
 }
@@ -1096,7 +1097,9 @@ function proseBaseline(project, rules, options, warnings, sampled = new Set()) {
         continue;
       }
       read.add(file);
-      const prose = document.paragraphs.map((paragraph) => paragraph.text).join("\n\n");
+      // A file's own markdown, so its notes, headings, and scene breaks read
+      // as a chapter's do; another project's chapters are built text.
+      const prose = document.prose ?? document.paragraphs.map((paragraph) => paragraph.text).join("\n\n");
       samples.push({ file: document.file, analysis: analyzeChapter(prose, rules), sentenceLengths: sentenceLengths(prose, rules.pack), contentWords: contentWords(prose, rules) });
     }
   }

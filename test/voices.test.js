@@ -208,6 +208,16 @@ describe("voices (#83, #210, #214, #215, #216, #217)", () => {
     expect(voicesReport(root).profiles[0]).toMatchObject({ id: "mara", lines: 1, words: 2 });
   });
 
+  test("a quote in a footnote is no one's speech, in a chapter or a passage", () => {
+    const { root } = voiceProject();
+    const text = ['"I know,[^1] I do," Mara said.[^2]', '[^1]: "Never," Mara said, is what the diary has. "Not once."\n[^2]: "No."'];
+    writeChapter(root, 1, text);
+    for (const report of [voicesReport(root), voicesReport(root, { passage: text.join("\n\n") })]) {
+      expect(report.profiles.find((entry) => entry.id === "mara-quill")).toMatchObject({ lines: 1, words: 4 });
+      expect(report.unattributed).toBe(0);
+    }
+  });
+
   test("#217 shares exactly 10 points apart are treated alike", () => {
     const lines = (name, questions) => Array.from({ length: 10 }, (_, index) => `"${index < questions ? "Where are we going now?" : "We are going home now."}" ${name} said.`);
     const report = buildVoices(project(["Anna", "Bert", "Cara"]), [{ id: "chapter-01", paragraphs: [...lines("Anna", 3), ...lines("Bert", 2), ...lines("Cara", 4)] }]);

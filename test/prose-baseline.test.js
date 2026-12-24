@@ -193,6 +193,18 @@ describe("story prose with samples", () => {
     expect(codes(report)).toContain("prose-baseline-sentences");
   });
 
+  test("a sample's footnotes and scene breaks are read as a chapter's are", () => {
+    const text = "He ran.[^1] She hid.[^2]\n* * *\nMara slept.\n[^1]: The first note.\n[^2]: The second note, a good deal longer than the text.";
+    const { cwd, root } = project({ samples: text, chapter: text });
+    const other = createStoryProject({ cwd, title: "Book One", dir: "book-one", force: false }).root;
+    writeMarkdown(path.join(other, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${text}\n`);
+    for (const sample of ["research/samples.txt", "chapters/chapter-01.md", "../book-one"]) {
+      listSamples(root, [sample]);
+      const { baseline } = proseReport(root);
+      expect(baseline).toMatchObject({ words: 6, paragraphMean: 3, sentences: { count: 3, mean: 2, longest: 2 } });
+    }
+  });
+
   test("a missing sample is reported by prose and validate, and the rest are used", () => {
     const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: unspecified\nsamples:\n  - research/samples.txt\n  - ../gone", "# Style Sheet\n");

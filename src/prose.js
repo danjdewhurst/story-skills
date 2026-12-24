@@ -4,7 +4,7 @@ import { usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
 import { checkList, checkSet, hasLists, languagePack, skippedCheck, skippedChecks, skippedLines } from "./languages/index.js";
 import { compareText, lowerCase, matchingCase, matchingText } from "./languages/locale.js";
-import { escapeRegExp, scanComments, splitWords, withoutFenceMarkers } from "./markdown.js";
+import { escapeRegExp, isSceneBreakLine, scanComments, separateSceneBreaks, splitWords, withoutFenceMarkers, withoutFootnotes } from "./markdown.js";
 import { givenName } from "./names.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
@@ -467,17 +467,21 @@ export function formatProseReport(report) {
   return `${lines.join("\n")}\n`;
 }
 
-// Prose paragraphs without headings, HTML comments, or scene-break rules.
+// Prose paragraphs without headings, HTML comments, footnotes, or
+// scene-break rules. A note is not the text, and its marker, left after a
+// stop, would hide the end of the sentence (see withoutFootnotes). A
+// scene-break line ends a paragraph even with no blank line around it, as in
+// builds.
 function proseParagraphs(prose) {
   // Fence lines are dropped and the code kept, as word counts and builds do.
-  return withoutFenceMarkers(scanComments(String(prose), " ").text)
+  return withoutFenceMarkers(separateSceneBreaks(withoutFootnotes(scanComments(String(prose), " ").text)))
     .split(/\r?\n\s*\r?\n/)
     // Drop ATX heading lines (one to six `#` and a space, or nothing after),
     // not the prose that follows one without a blank line, nor a line of
     // prose that opens with "#1".
     .map((paragraph) => paragraph.split(/\r?\n/).filter((line) => !/^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line)).join(" "))
     .map((paragraph) => paragraph.replace(/\s+/g, " ").trim())
-    .filter((paragraph) => paragraph !== "" && !/^([*_-])( ?\1){2,}$/.test(paragraph));
+    .filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
 }
 
 function dialogueTags(paragraphs, rules) {
