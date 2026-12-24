@@ -174,6 +174,9 @@ describe("prose analysis", () => {
     // with the lines that would be a heading or a quote elsewhere.
     expect(analyze("```\nShe slept\n---\nand woke.\n```").sentences.count).toBe(1);
     expect(analyze("```\n# Station log\n> lamp out\n```").words).toBe(4);
+    expect(analyze("> ```\n> # Station log\n> 03:10 lamp out\n> ```").words).toBe(analyze("```\n# Station log\n03:10 lamp out\n```").words);
+    // A scene break ends the quote, so the next quote opens a paragraph.
+    expect(analyze("> She slept\n> ***\nThe bell rang\n> He woke.").paragraphs).toBe(3);
   });
 
   test("a block quote is read as the builds print it", () => {

@@ -4,7 +4,7 @@ import { usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
 import { checkList, checkSet, hasLists, languagePack, skippedCheck, skippedChecks, skippedLines } from "./languages/index.js";
 import { compareText, lowerCase, matchingCase, matchingText } from "./languages/locale.js";
-import { breaksParagraph, escapeRegExp, fencedLineIndexes, isSceneBreakLine, scanComments, splitWords, withoutFenceMarkers, withoutFootnotes } from "./markdown.js";
+import { breaksParagraph, escapeRegExp, fencedLineIndexes, isSceneBreakLine, quotedFenceLines, scanComments, splitWords, withoutFenceMarkers, withoutFootnotes } from "./markdown.js";
 import { givenName } from "./names.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
@@ -474,26 +474,29 @@ export function formatProseReport(report) {
 // does a quote that opens below one, as in builds.
 function proseParagraphs(prose) {
   const text = withoutFootnotes(scanComments(String(prose), " ").text);
-  const code = fencedLineIndexes(text.split(/\r?\n/));
+  const lines = text.split(/\r?\n/);
+  const code = fencedLineIndexes(lines);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)));
   let quoted = false;
   // Fence lines are dropped and the code kept as written, as word counts and
   // builds do.
   return withoutFenceMarkers(text)
     .split(/\r?\n/)
     .flatMap((written, index) => {
-      const line = code.has(index) ? written : written.replace(/^(?:[ \t]*>[ \t]?)+/, "");
+      const line = code.has(index) ? written : quotedCode.get(index) ?? written.replace(/^(?:[ \t]*>[ \t]?)+/, "");
       const opens = line !== written && !quoted;
       quoted = line.trim() !== "" && (quoted || opens);
       if (code.has(index)) {
         return [line];
       }
       if (breaksParagraph(line)) {
+        quoted = false;
         return ["", line, ""];
       }
       // Drop ATX heading lines (one to six `#` and a space, or nothing
       // after), not the prose that follows one without a blank line, nor a
       // line of prose that opens with "#1".
-      const kept = /^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line) ? [] : [line];
+      const kept = !quotedCode.has(index) && /^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line) ? [] : [line];
       return opens ? ["", ...kept] : kept;
     })
     .join("\n")

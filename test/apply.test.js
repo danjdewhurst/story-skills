@@ -545,13 +545,25 @@ describe("story apply: what it reports and does not write", () => {
   });
 
   test("a chapter with a # line in a quoted code fence still takes edits, and keeps it", () => {
-    const book = sentEdited(proseOf(BOAT, "> ```\n> # Station log\n> 03:10 lamp out\n> ```", DOOR));
-    const original = chapter(book, 1);
-    expect(book.paragraphs.map(textIn)).toContain("# Station log 03:10 lamp out");
-    const target = paragraphWith(book, "The tower door stands open.");
-    const result = story(book.dir, "apply", returned(book, (xml) => xml.replace(target, withText(target, "The tower door is shut."))), "--path", "book");
-    expect({ code: result.code, codes: codes(result.stderr) }).toEqual({ code: 0, codes: [] });
-    expect(chapter(book, 1)).toBe(original.replace(DOOR, "The tower door is shut."));
+    for (const [log, shown] of [
+      ["> ```\n> # Station log\n> 03:10 lamp out\n> ```", ["# Station log 03:10 lamp out"]],
+      ["> Mara read:\n> ```\n> # Station log\n>\n> # Later\n> > lamp out\n>\n> 03:10\n> ```", ["Mara read: ``` # Station log", "# Later > lamp out", "03:10 ```"]]
+    ]) {
+      const book = sentEdited(proseOf(BOAT, log, DOOR));
+      const original = chapter(book, 1);
+      expect(book.paragraphs.map(textIn)).toEqual(expect.arrayContaining(shown));
+      const edited = (words, text) => {
+        const target = book.paragraphs.find((paragraph) => textIn(paragraph) === words);
+        const result = story(book.dir, "apply", returned(book, (xml) => xml.replace(target, withText(target, text))), "--path", "book");
+        return { code: result.code, codes: codes(result.stderr) };
+      };
+      // Code is not rewritten, the middle of a split fence included.
+      const line = shown.find((text) => text.includes("lamp out"));
+      expect(edited(line, line.replace("lamp out", "lamp lit"))).toEqual({ code: 0, codes: ["apply-not-written"] });
+      expect(chapter(book, 1)).toBe(original);
+      expect(edited(DOOR, "The tower door is shut.")).toEqual({ code: 0, codes: [] });
+      expect(chapter(book, 1)).toBe(original.replace(DOOR, "The tower door is shut."));
+    }
   });
 
   test("a changed heading, an unplaced section, and a missing chapter are reported", () => {

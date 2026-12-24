@@ -2247,11 +2247,18 @@ function chapterSource(project, chapter, builtBody) {
     const code = first.code;
     // A fence longer than any run of backticks in the code.
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
-    const items = wordParagraphs(code ? `${fence}\n${strippedText}\n${fence}` : strippedText.replace(/\r\n?/g, "\n"), verse, defined);
+    // A blank line in a quoted fence splits it, and half a fence is none: a
+    // # or > that opens a line of it is escaped, to read as the code it is.
+    const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
+    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size;
+    const prose = split
+      ? blockLines.map((line) => (line.quotedCode === undefined ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`)).join("\n")
+      : strippedText.replace(/\r\n?/g, "\n");
+    const items = wordParagraphs(code ? `${fence}\n${strippedText}\n${fence}` : prose, verse, defined);
     const start = proseOffset + offsets[first.start];
     const end = proseOffset + offsets[last.start + last.text.length - 1] + 1;
     const text = raw.slice(start, end);
-    const why = code ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : UNCARRIED_MARKUP.test(text) ? "markup" : null;
+    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : UNCARRIED_MARKUP.test(text) ? "markup" : null;
     for (let item = 0; item < items.length; item += 1) {
       itemBlock.push(blocks.length);
     }
