@@ -84,6 +84,11 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A `pov` that is also in `mentions`, such as a posthumous narrator, is left out of the route travel, same-time and `travel-too-far` checks, as it already was for the death and birth checks.
 - Editor underlines and CI annotations for a cut, dead or unborn character now point at the entry that lists them.
   - Before, a one-word id such as `bob` put the finding on the file's own `status:` or `mentions:` line.
+- `story prose` and `story voices` no longer read footnotes as chapter prose or dialogue.
+  - A footnote marker after a full stop no longer joins two sentences into one, and a quote in a note is no longer credited to a character.
+  - Style-sheet `samples` are read the same way, so sentence, paragraph and phrase figures in a book with footnotes can change.
+- `story prose` now ends a sentence and a paragraph at every scene break the builds recognise.
+  - This covers a break with no blank lines around it, and breaks written as `~~~` or `\* \* \*`, which were counted as paragraphs.
 
 ### Changed
 

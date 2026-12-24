@@ -158,6 +158,28 @@ describe("prose analysis", () => {
     expect(analysis.words).toBe(6);
   });
 
+  test("a scene break with no blank lines around it ends a sentence and a paragraph", () => {
+    for (const mark of ["* * *", "---", "~~~", "\\* \\* \\*", "#"]) {
+      for (const [before, after] of [["\n", "\n"], ["\n\n", "\n\n"], ["\r\n", "\r\n"]]) {
+        const { paragraphs, sentences } = analyze(`She slept${before}${mark}${after}The bell rang.`);
+        expect([mark, paragraphs, sentences.count, sentences.mean]).toEqual([mark, 2, 2, 2.5]);
+      }
+    }
+    // The words between code fences stay prose, with no break among them.
+    expect(analyze("```\nShe slept\n---\nand woke.\n```").sentences.count).toBe(1);
+  });
+
+  test("footnotes are not prose, and a marker does not hide the end of a sentence", () => {
+    const analysis = analyze("He ran.[^1] She hid.[^two]\nMara slept.[^3]\n[^1]: The old harbour town was gone. The old harbour town was lost.\nThe old harbour town was mud, he really whispered.\n[^TWO]: Note.\n\n[^3]: \"Never,\" Mara snarled.\n\nShe woke.");
+    expect(analysis.words).toBe(8);
+    expect(analysis.paragraphs).toBe(2);
+    expect(analysis.sentences).toMatchObject({ count: 4, mean: 2, longest: 2 });
+    expect([analysis.adverbs, analysis.bookisms, repeatedPhrases([analysis])]).toEqual([[], [], []]);
+    // A marker with no definition prints as written, and so does one in code.
+    expect(analyze("He ran.[^9] She hid.[^1]\n\n[^1]: Note.").sentences.count).toBe(1);
+    expect(analyze("Type `[^1]` here.\n\n[^1]: Note.").words).toBe(analyze("Type `[^1]` here.").words);
+  });
+
   test("counts a sentence that ends at I. or a capital alone, but not at an initial (#586)", () => {
     const analysis = analyze("So do I. She laughed. He wanted plan B. Nobody agreed. J. R. Hale left.");
     expect(analysis.sentences.count).toBe(5);
