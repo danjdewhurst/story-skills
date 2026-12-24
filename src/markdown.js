@@ -1354,11 +1354,12 @@ const LINK_TARGET = new RegExp([
 ].join("|"), "gim");
 // A bare URL, to the next space, so parentheses and brackets in it are
 // part of it (`https://example.com/(Ines)`, `http://[::1]/Ines`), after a
-// typed dash too (`--https://example.com`), and an
+// typed dash or dots too (`--https://example.com`; the bounded forms, so a
+// long run of dashes stays linear), and an
 // email address. In a script written with no spaces the text beside one is
 // taken in too: the end of the address is a guess there, good enough to
 // count words (see URL_OR_EMAIL) but not to rename text in.
-const BARE_ADDRESS = /(?:(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)|(?<![a-z0-9])https?:\/\/)[^\s<>]*|(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]*@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/giu;
+const BARE_ADDRESS = /(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:\/\/|(?<=[+.-])[a-z][a-z0-9+.-]{0,30}:\/\/|(?<![a-z0-9])www\.)[^\s<>]*|(?:(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]*|(?<=[._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]{0,63})@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/giu;
 // A shortcut (`[Ines]`) or collapsed (`[Ines][]`) reference: its text is
 // its label.
 const REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
