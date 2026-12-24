@@ -23,7 +23,7 @@ import { inlineHtml, LINE_BREAK } from "./packaging.js";
 import { typesetting } from "./typesetting.js";
 import { chapterByline, creditLines, nameList, publishingMeta } from "./publishing.js";
 import { fillLabel } from "./languages/index.js";
-import { plainLinks, scanComments } from "./markdown.js";
+import { extractSection, plainLinks, scanComments } from "./markdown.js";
 import { asArray, readMarkdown } from "./scan.js";
 
 // The entity kinds with a page each, in the order the index lists them.
@@ -214,11 +214,10 @@ function indexPage(site) {
     ["codex-promises", project.promises.length],
     ...(site.spoilers ? [["codex-clues", project.clues.length]] : [])
   ];
-  const synopsis = typeof project.story.data.synopsis === "string" ? project.story.data.synopsis.trim() : "";
   const body = [
     `<h1>${escapeHtml(site.title)}</h1>`,
     ...site.credits.map((line) => `<p class="byline">${escapeHtml(line)}</p>`),
-    synopsis === "" || !site.spoilers ? "" : `<p>${inlineHtml(synopsis)}</p>`,
+    site.spoilers ? synopsisHtml(project) : "",
     `<p class="note">${site.spoilers ? label(site, "codex-note-spoilers") : label(site, "codex-note-safe", { flag: "<code>--spoilers</code>" })}</p>`,
     `<table class="facts"><tbody>\n${counts.map(([key, count]) => `<tr><th scope="row">${label(site, key)}</th><td>${count}</td></tr>`).join("\n")}\n</tbody></table>`,
     ...sections,
@@ -590,6 +589,17 @@ function columnHead(site, chapter) {
 // The timeline names a chapter by number (or its id when it has none).
 function chapterIdOf(site, number) {
   return site.chapters.find((chapter) => chapter.number === number)?.id ?? String(number);
+}
+
+// What init and import write under `## Synopsis` until the writer replaces
+// it (story synopsis skips the same sentences).
+const STARTER_SYNOPSIS = /^(?:Imported from [^\n]+?\. )?Replace with a 2-3 sentence synopsis\.|^Add a 2-3 sentence synopsis here\.|^Imported from (?:stdin|[^\n]+\.(?:md|markdown|txt|docx|odt|epub))\.$/gm;
+
+// The `## Synopsis` section of story.md as HTML, with HTML comments and the
+// starter text left out, or "" when nothing else is in it.
+function synopsisHtml(project) {
+  const { text } = scanComments(extractSection(project.story.body, "Synopsis").replace(/\r\n?/g, "\n"));
+  return markdownHtml(text.trim().replace(STARTER_SYNOPSIS, "").split("\n"), true);
 }
 
 // The entity file's body as HTML, with HTML comments and the leading title

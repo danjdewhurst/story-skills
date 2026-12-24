@@ -35281,11 +35281,10 @@ ${items.join(`
     ["codex-promises", project.promises.length],
     ...site.spoilers ? [["codex-clues", project.clues.length]] : []
   ];
-  const synopsis = typeof project.story.data.synopsis === "string" ? project.story.data.synopsis.trim() : "";
   const body = [
     `<h1>${escapeHtml(site.title)}</h1>`,
     ...site.credits.map((line) => `<p class="byline">${escapeHtml(line)}</p>`),
-    synopsis === "" || !site.spoilers ? "" : `<p>${inlineHtml(synopsis)}</p>`,
+    site.spoilers ? synopsisHtml(project) : "",
     `<p class="note">${site.spoilers ? label2(site, "codex-note-spoilers") : label2(site, "codex-note-safe", { flag: "<code>--spoilers</code>" })}</p>`,
     `<table class="facts"><tbody>
 ${counts.map(([key, count]) => `<tr><th scope="row">${label2(site, key)}</th><td>${count}</td></tr>`).join(`
@@ -35673,6 +35672,12 @@ function columnHead(site, chapter) {
 function chapterIdOf(site, number) {
   return site.chapters.find((chapter) => chapter.number === number)?.id ?? String(number);
 }
+function synopsisHtml(project) {
+  const { text } = scanComments(extractSection(project.story.body, "Synopsis").replace(/\r\n?/g, `
+`));
+  return markdownHtml(text.trim().replace(STARTER_SYNOPSIS, "").split(`
+`), true);
+}
 function notesHtml(site, entity) {
   const { body } = readMarkdown(entity.file, site.project.root);
   return markdownHtml(scanComments(body.replace(/\r\n?/g, `
@@ -35886,7 +35891,7 @@ ${body.filter((part) => part !== "").join(`
 </html>
 `;
 }
-var CODEX_KINDS, SECTION_PAGES, QUOTE_MARKERS2, CODEX_GENERATOR = "story build --format codex";
+var CODEX_KINDS, SECTION_PAGES, STARTER_SYNOPSIS, QUOTE_MARKERS2, CODEX_GENERATOR = "story build --format codex";
 var init_codex = __esm(() => {
   init_clues();
   init_grid();
@@ -35917,6 +35922,7 @@ var init_codex = __esm(() => {
     { file: "threads.html", title: "codex-threads" },
     { file: "progress.html", title: "codex-progress" }
   ];
+  STARTER_SYNOPSIS = /^(?:Imported from [^\n]+?\. )?Replace with a 2-3 sentence synopsis\.|^Add a 2-3 sentence synopsis here\.|^Imported from (?:stdin|[^\n]+\.(?:md|markdown|txt|docx|odt|epub))\.$/gm;
   QUOTE_MARKERS2 = /^(?:[ \t]*>[ \t]?)+/;
 });
 

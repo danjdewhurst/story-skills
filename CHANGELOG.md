@@ -70,6 +70,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Codex notes (`--spoilers`) keep a list with blank lines between its items as one list, so its items no longer all read 1.
   - A numbered list that starts at 7 shows 7.
   - The lines of a block quote make one quotation, not one each.
+- `story build --format codex --spoilers` now prints the story synopsis on the index page, as the docs say.
+  - It is the `## Synopsis` section of `story.md`, without HTML comments or the starter text that `init` and `import` write.
+  - A codex built without `--spoilers` still leaves the synopsis out.
 
 ### Changed
 
