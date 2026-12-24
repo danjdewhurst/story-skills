@@ -17,7 +17,7 @@ This page is for writers who draft in a code editor and want the checks there as
 
 | In the editor | What happens |
 |---|---|
-| Problems as you type | Every [`story check`](cli-reference.md#check) finding, underlined where it points: `edran-vale` in a later chapter's `characters` list after he died, `planted: chapter-03` on a promise paid off in chapter 2. The project is checked again 300 ms after you stop typing, unsaved text included. |
+| Problems as you type | Every [`story check`](cli-reference.md#check) finding, underlined where it points: `edran-vale` in a later chapter's `characters` list after he died, the entry of a character whose `status` is `cut`, `planted: chapter-03` on a promise paid off in chapter 2. The project is checked again 300 ms after you stop typing, unsaved text included. |
 | Go to definition | On an id such as `sera-voss` in `pov:` or `characters:`, or in a markdown link, opens `characters/sera-voss.md`. |
 | Find references | Lists every chapter, scene, and file whose frontmatter names the entity, and every link to its file. |
 | Hover | Shows the entity's name, kind, and status. In a chapter, a character also shows their age when the chapter is dated and they have a `born` date, what they know by then, and how their progressions have changed them, so you do not reveal something they have not learned. |

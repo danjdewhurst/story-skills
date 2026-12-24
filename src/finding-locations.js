@@ -36,6 +36,11 @@ const NUMBER = /^\d+$/;
 const LIST_ITEM = /^(\s*)-(?:\s|$)/;
 const RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
 const MISSING_REFERENCE = "references missing ";
+// A cast entry or relationship to change. The rest of the message says why,
+// in words that can also be keys (`status: cut`, `mentions`).
+const LISTED_CHARACTER = /^lists (.+?), who /;
+const RELATED_CHARACTER = /^has a relationship with (.+?), but /;
+const CAST_FIELDS = new Set(["pov", "characters"]);
 // Three reference fields have their own name in links diagnostics.
 const FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
 // A command a message suggests (`run story reindex`, `story wordcount
@@ -97,7 +102,7 @@ function findingRange(document, finding) {
     document.lists = new Map();
   }
   const { frontmatter, lists } = document;
-  const reference = missingReference(document, finding.code, message);
+  const reference = namedReference(document, finding.code, message);
   if (reference) {
     return reference;
   }
@@ -132,9 +137,16 @@ function findingRange(document, finding) {
 // "references missing character ada" means the value ada, not the first
 // character: key in a list. Match the kind too: a location and a character
 // can share an id. A field path before "references" still takes precedence.
-function missingReference(document, code, message) {
+// A character a chapter or scene lists is their first cast entry.
+function namedReference(document, code, message) {
   let target;
-  if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
+  const listed = LISTED_CHARACTER.exec(message);
+  const related = RELATED_CHARACTER.exec(message);
+  if (listed) {
+    target = `cast ${listed[1]}`;
+  } else if (related) {
+    target = `character ${related[1]}`;
+  } else if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
     target = message.slice(MISSING_REFERENCE.length);
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
@@ -163,10 +175,12 @@ function referenceRanges({ lines, frontmatter }) {
     if (!Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
       continue;
     }
-    const kind = FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or ");
-    const target = `${kind} ${value}`;
-    if (!found.has(target)) {
-      found.set(target, range(line, start, line, end));
+    const kinds = [FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or "), ...(CAST_FIELDS.has(key) ? ["cast"] : [])];
+    for (const kind of kinds) {
+      const target = `${kind} ${value}`;
+      if (!found.has(target)) {
+        found.set(target, range(line, start, line, end));
+      }
     }
   }
   return found;
