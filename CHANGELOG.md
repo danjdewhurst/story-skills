@@ -43,6 +43,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Split and merge check write access for saved filters before any move.
 - Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
+- A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file.
+  - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name.
+  - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
 
 ### Changed
 

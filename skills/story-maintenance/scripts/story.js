@@ -24962,6 +24962,12 @@ var init_submissions = __esm(() => {
 
 // src/config.js
 import path18 from "node:path";
+function buildsAnotherFile(commandName, defaults, given) {
+  if (commandName !== "build") {
+    return false;
+  }
+  return LINKED_FLAGS.build[0].some(given) || String(defaults.format).trim().toLowerCase() !== "post" && SAMPLE_FLAGS.some(given);
+}
 function readCliConfig(root) {
   let data;
   try {
@@ -25144,7 +25150,11 @@ function applyDefaults(config, commandName, options) {
   const filled = [];
   const commandLine = { ...options };
   const given = (name) => optionFamily(name).some((member) => commandLine[member] !== undefined);
-  for (const [key, value] of Object.entries(config.defaults[commandName] ?? {})) {
+  const defaults = config.defaults[commandName] ?? {};
+  for (const [key, value] of Object.entries(defaults)) {
+    if (key === "out" && buildsAnotherFile(commandName, defaults, given)) {
+      continue;
+    }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
     if (!group.some(given)) {
       options[key] = value;
@@ -25183,7 +25193,7 @@ function applySeverity(result, overrides = NO_OVERRIDES) {
   const promoted = errors.length > exempted.errors.length;
   return { ...exempted, ok: exempted.ok && !promoted, errors, warnings, dismissed };
 }
-var SEVERITY_LEVELS, TARGETED_COMMANDS, TARGETED_FLAGS, ONE_RUN_FLAGS, LINKED_FLAGS, EMPTY_CONFIG, MAX_GUESSES = 5, MAX_GUESSED_CODE = 64, NO_OVERRIDES;
+var SEVERITY_LEVELS, TARGETED_COMMANDS, TARGETED_FLAGS, ONE_RUN_FLAGS, LINKED_FLAGS, SAMPLE_FLAGS, EMPTY_CONFIG, MAX_GUESSES = 5, MAX_GUESSED_CODE = 64, NO_OVERRIDES;
 var init_config = __esm(() => {
   init_commands();
   init_exemptions();
@@ -25207,6 +25217,7 @@ var init_config = __esm(() => {
     compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
     similarity: [["against", "snapshot"]]
   };
+  SAMPLE_FLAGS = ["chapter", "from", "to", "max-words"];
   EMPTY_CONFIG = Object.freeze({ defaults: {}, severity: {}, exemptions: [], errors: [] });
   NO_OVERRIDES = Object.freeze({ severity: [], exemptions: [] });
 });
