@@ -35675,11 +35675,14 @@ function chapterIdOf(site, number) {
 }
 function notesHtml(site, entity) {
   const { body } = readMarkdown(entity.file, site.project.root);
-  const lines = scanComments(body.replace(/\r\n?/g, `
+  return markdownHtml(scanComments(body.replace(/\r\n?/g, `
 `)).text.split(`
-`);
+`));
+}
+function markdownHtml(lines, titled = false) {
   const out = [];
   let paragraph = [];
+  let quote = [];
   let list = null;
   let table = [];
   let fence = null;
@@ -35700,11 +35703,22 @@ function notesHtml(site, entity) {
   };
   const flushList = () => {
     if (list !== null) {
-      out.push(`<${list.tag}>
-${list.items.map((item) => `<li>${inlineHtml(plainLinks(item))}</li>`).join(`
+      const item = (paragraphs) => {
+        const texts = paragraphs.map((text) => inlineHtml(plainLinks(text)));
+        return `<li>${texts.length === 1 ? texts[0] : texts.map((text) => `<p>${text}</p>`).join("")}</li>`;
+      };
+      out.push(`<${list.tag}${list.start === 1 ? "" : ` start="${list.start}"`}>
+${list.items.map(item).join(`
 `)}
 </${list.tag}>`);
       list = null;
+    }
+  };
+  const flushQuote = () => {
+    const html = quote.length === 0 ? "" : markdownHtml(quote, true);
+    quote = [];
+    if (html !== "") {
+      out.push(`<blockquote>${html}</blockquote>`);
     }
   };
   const flushTable = () => {
@@ -35727,8 +35741,11 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
     flushList();
     flushTable();
   };
-  let titleSkipped = false;
+  let titleSkipped = titled;
   for (const line of lines) {
+    if (!QUOTE_MARKERS2.test(line)) {
+      flushQuote();
+    }
     if (fence !== null) {
       const closing = line.trim();
       if (closing.length >= fence.marker.length && closing === fence.marker[0].repeat(closing.length)) {
@@ -35747,7 +35764,11 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       continue;
     }
     if (line.trim() === "") {
-      flush();
+      flushParagraph();
+      flushTable();
+      if (list !== null) {
+        list.blank = true;
+      }
       continue;
     }
     const heading = /^(#{1,6})[ \t]+(.*?)[ \t#]*$/.exec(line);
@@ -35776,19 +35797,25 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       if (list !== null && list.tag !== tag) {
         flushList();
       }
-      list ??= { tag, items: [] };
-      list.items.push(item[3]);
+      list ??= { tag, start: tag === "ol" ? Number(item[2]) : 1, items: [] };
+      list.items.push([item[3]]);
+      list.blank = false;
       continue;
     }
-    if (list !== null && /^\s+\S/.test(line)) {
-      list.items[list.items.length - 1] += ` ${line.trim()}`;
+    if (list !== null && (list.blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
+      const paragraphs = list.items[list.items.length - 1];
+      if (list.blank) {
+        paragraphs.push(line.trim());
+        list.blank = false;
+      } else {
+        paragraphs[paragraphs.length - 1] += ` ${line.trim()}`;
+      }
       continue;
     }
     flushList();
-    const quote = /^\s*>[ \t]?(.*)$/.exec(line);
-    if (quote) {
+    if (QUOTE_MARKERS2.test(line)) {
       flushParagraph();
-      out.push(`<blockquote><p>${inlineHtml(plainLinks(quote[1]))}</p></blockquote>`);
+      quote.push(line.replace(QUOTE_MARKERS2, ""));
       continue;
     }
     paragraph.push(line);
@@ -35798,6 +35825,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
 `))}</code></pre>`);
   }
   flush();
+  flushQuote();
   return out.join(`
 `);
 }
@@ -35858,7 +35886,7 @@ ${body.filter((part) => part !== "").join(`
 </html>
 `;
 }
-var CODEX_KINDS, SECTION_PAGES, CODEX_GENERATOR = "story build --format codex";
+var CODEX_KINDS, SECTION_PAGES, QUOTE_MARKERS2, CODEX_GENERATOR = "story build --format codex";
 var init_codex = __esm(() => {
   init_clues();
   init_grid();
@@ -35889,6 +35917,7 @@ var init_codex = __esm(() => {
     { file: "threads.html", title: "codex-threads" },
     { file: "progress.html", title: "codex-progress" }
   ];
+  QUOTE_MARKERS2 = /^(?:[ \t]*>[ \t]?)+/;
 });
 
 // src/ics.js
