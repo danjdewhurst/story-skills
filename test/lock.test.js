@@ -235,6 +235,52 @@ describe("lock edge cases", () => {
     expect(fs.existsSync(lockPath)).toBe(false);
   });
 
+  // Runs `run` while the files under /proc that name this process say what
+  // these do, whatever the system.
+  function withProc({ boot, namespace, started }, run) {
+    const folder = makeTempDir();
+    const stand = { [path.join("/proc", "self", "stat")]: "stat", [path.join("/proc", "sys", "kernel", "random", "boot_id")]: "boot_id" };
+    fs.writeFileSync(path.join(folder, "stat"), `${process.pid} (story) ${"0 ".repeat(19)}${started} 0\n`);
+    fs.writeFileSync(path.join(folder, "boot_id"), `${boot}\n`);
+    const { lstatSync, openSync, readlinkSync } = fs;
+    const real = (file) => (Object.hasOwn(stand, file) ? path.join(folder, stand[file]) : file);
+    const spies = [
+      spyOn(fs, "lstatSync").mockImplementation((file, ...rest) => lstatSync(real(file), ...rest)),
+      spyOn(fs, "openSync").mockImplementation((file, ...rest) => openSync(real(file), ...rest)),
+      spyOn(fs, "readlinkSync").mockImplementation((file, ...rest) => (file === path.join("/proc", "self", "ns", "pid") ? namespace : readlinkSync(file, ...rest)))
+    ];
+    try {
+      return run();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  }
+
+  test("a lock records and checks what /proc says of the process, on any system (#547)", () => {
+    withProc({ boot: "0f2e-41", namespace: "pid:[42]", started: "700" }, () => {
+      const root = newProject();
+      const lockPath = path.join(root, LOCK_FILE);
+      expect(withProjectLock(root, () => fs.readFileSync(lockPath, "utf8")).split("\n")[3]).toBe("0f2e-41 pid:[42] 700");
+
+      // An earlier boot: stale, though the pid is alive.
+      ownPidLock(root, "0f2e-40 pid:[42] 700");
+      expect(addLocked(root, "Ann").id).toBe("ann");
+
+      // Another pid namespace: by age.
+      ownPidLock(root, "0f2e-41 pid:[1] 7");
+      expect(() => addLocked(root, "Bo")).toThrow(`another story command (process ${process.pid}) is modifying this project`);
+      ownPidLock(root, "0f2e-41 pid:[1] 7", FOREIGN_LOCK_STALE_MS + 1000);
+      expect(addLocked(root, "Bo").id).toBe("bo");
+
+      // This namespace: held by the same process, stale from an earlier one.
+      ownPidLock(root, "0f2e-41 pid:[42] 700");
+      expect(() => addLocked(root, "Cy")).toThrow(`another story command (process ${process.pid}) is modifying this project`);
+      ownPidLock(root, "0f2e-41 pid:[42] 699");
+      expect(addLocked(root, "Cy").id).toBe("cy");
+      expect(fs.existsSync(lockPath)).toBe(false);
+    });
+  });
+
   // The start time (clock ticks since boot) of a running process on Linux,
   // read as a lock records it.
   function startTimeOf(pid) {

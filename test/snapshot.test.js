@@ -974,6 +974,18 @@ describe("story snapshot --restore", () => {
     expect(fs.readdirSync(path.join(root, ".snapshots")).sort()).toEqual([".gitignore", "base"]);
   });
 
+  test("refuses a snapshot with two files that the project finds as one, on any file system (#581)", () => {
+    // Names that no file system folds together, so both can be saved, and a
+    // lookup that takes them for one file.
+    const { root } = project();
+    writeMarkdown(path.join(root, "notes", "one.md"), "title: One");
+    writeMarkdown(path.join(root, "notes", "two.md"), "title: Two");
+    snapshotProject(root, { name: "base" });
+    fs.unlinkSync(path.join(root, "notes", "two.md"));
+    const folded = (file) => identity(file.replace("two.md", "one.md"));
+    expect(() => planRestore(root, "base", { identity: folded })).toThrow("Cannot restore snapshot base: its notes/one.md and notes/two.md are one file in this project (notes/one.md), whose folder does not tell the two spellings apart. Nothing was changed");
+  });
+
   test.skipIf(IGNORES_CASE)("refuses a snapshot whose two spellings are one file in the project (#581)", () => {
     const { root } = project();
     writeMarkdown(path.join(root, "notes", "notes.md"), "title: Notes");

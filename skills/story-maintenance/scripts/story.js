@@ -27062,7 +27062,7 @@ function removeStale(lockPath, staleText) {
 function tryCreate(lockPath) {
   try {
     const descriptor = fs8.openSync(lockPath, "wx", 420);
-    const identity = ownIdentity();
+    const identity = processIdentity();
     const text = `${process.pid}
 ${os2.hostname()}
 ${new Date().toISOString()}
@@ -27098,7 +27098,7 @@ function readOwner(lockPath) {
   return { text, pid, host, alive: foreign ? !foreignLockStale(Date.parse(writtenAt), modified) : sameHostAlive(pid, identity, Date.parse(writtenAt), modified) };
 }
 function sameHostAlive(pid, recorded, written, modified) {
-  const own = ownIdentity();
+  const own = processIdentity();
   const comparable = own !== null && IDENTITY_PATTERN.test(recorded ?? "");
   const [boot, namespace, started] = comparable ? recorded.split(" ") : [];
   const [ownBoot, ownNamespace, ownStarted] = comparable ? own.split(" ") : [];
@@ -27137,12 +27137,6 @@ function processStartTime(pid, proc = "/proc") {
 function startTimeField(stat) {
   return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
 }
-function ownIdentity() {
-  if (identityRead === undefined) {
-    identityRead = processIdentity();
-  }
-  return identityRead;
-}
 function foreignLockStale(written, modified) {
   return Number.isFinite(written) && Date.now() - Math.max(written, modified) > FOREIGN_LOCK_STALE_MS;
 }
@@ -27178,7 +27172,7 @@ function realPath2(target) {
     return target;
   }
 }
-var LOCK_FILE = ".story.lock", DEFAULT_WAIT_MS = 1e4, POLL_MS = 50, CREATE_RETRY_MS = 200, FOREIGN_LOCK_STALE_MS, TAKEOVER_FILE = ".story-takeover.tmp", TAKEOVER_STALE_MS = 2000, held, MAX_LOCK_BYTES = 4096, IDENTITY_PATTERN, identityRead;
+var LOCK_FILE = ".story.lock", DEFAULT_WAIT_MS = 1e4, POLL_MS = 50, CREATE_RETRY_MS = 200, FOREIGN_LOCK_STALE_MS, TAKEOVER_FILE = ".story-takeover.tmp", TAKEOVER_STALE_MS = 2000, held, MAX_LOCK_BYTES = 4096, IDENTITY_PATTERN;
 var init_lock = __esm(() => {
   init_exit_codes();
   init_files();
