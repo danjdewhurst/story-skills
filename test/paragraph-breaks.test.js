@@ -128,6 +128,14 @@ describe("scene-break lines in builds (#551)", () => {
     for (const format of ["epub", "html", "print", "shunnPdf"]) {
       expect({ format, quoted: output[format].includes("<blockquote>") }).toEqual({ format, quoted: false });
     }
+    for (const format of ["docx", "shunnDocx"]) {
+      const styles = ["Station log", "relit"].map((words) => {
+        const paragraph = output[format].split("<w:p>").find((part) => part.includes(words));
+        expect(paragraph).toContain("</w:p>");
+        return /<w:pStyle w:val="([^"]*)"/.exec(paragraph)?.[1] ?? "";
+      });
+      expect({ format, marked: styles.filter((style) => /heading|quote/i.test(style)) }).toEqual({ format, marked: [] });
+    }
     // Escaped, so a markdown reader shows the text and no chapter heading.
     expect(output.shunn).toContain("Before.\n\n\\# Station log > lamp out 02:10\n\n\\> relit\n\nAfter.");
     expect(output.narration).toContain("```\n# Station log\n> lamp out 02:10\n```");

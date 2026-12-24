@@ -72,10 +72,17 @@ describe("a chapter of nothing but an image", () => {
 
   test("is not reported as a heading-only page by the builds that print the image", () => {
     const root = spread();
+    const page = fs.readFileSync(path.join(root, "art", "page-1.png"));
+    const holdsImage = (file) => /\.(epub|docx)$/.test(file)
+      ? readArchiveEntries(file).some((entry) => Buffer.from(entry.content).equals(page))
+      : /data:image\/png;base64,|!\[Bo looks up\]\([^)]*page-1\.png\)/.test(fs.readFileSync(file, "utf8"));
     for (const format of ["epub", "docx", "html", "print", "markdown"]) {
-      expect({ format, empty: empty(buildBook(root, { format }).warnings) }).toEqual({ format, empty: ["chapters/chapter-02.md"] });
+      const { warnings, outFile } = buildBook(root, { format });
+      expect({ format, empty: empty(warnings), image: holdsImage(outFile) }).toEqual({ format, empty: ["chapters/chapter-02.md"], image: true });
     }
-    expect(empty(exportManuscript(root).warnings)).toEqual(["chapters/chapter-02.md"]);
+    const exported = exportManuscript(root);
+    expect(empty(exported.warnings)).toEqual(["chapters/chapter-02.md"]);
+    expect(holdsImage(exported.outFile)).toBe(true);
   });
 
   test("is reported where the image is left out", () => {

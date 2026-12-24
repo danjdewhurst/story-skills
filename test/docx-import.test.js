@@ -292,6 +292,7 @@ describe("docxMarkdown on hand-made zips", () => {
     const broken = "She shut the gate.\n\n***\n\nMorning.\n";
     expect(only(`<w:r>${symbol("Wingdings", "F09B")}</w:r>`, '<w:jc w:val="center"/>')).toBe(broken);
     expect(only(`<w:r>${symbol("Wingdings", "F0AB")}<w:tab/>${symbol("Wingdings 2", "F0F5")}</w:r>${run(" ")}<w:r>${symbol("Webdings", "F021")}</w:r>`)).toBe(broken);
+    expect(only(`<w:r>${symbol("Webdings", "F021")}</w:r>`)).toBe(broken);
     // Text beside an ornament, a letter or number, and a blank are none.
     expect(only(`<w:r>${symbol("Wingdings", "F0AB")}<w:t> Star</w:t></w:r>`)).toBe("She shut the gate.\n\n★ Star\n\nMorning.\n");
     expect(only(`<w:r>${symbol("Symbol", "F061")}</w:r>`)).toBe("She shut the gate.\n\nα\n\nMorning.\n");
