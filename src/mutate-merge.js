@@ -7,7 +7,7 @@ import { chapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, removeFile } from "./files.js";
-import { maskMarkup, proseStart } from "./markdown.js";
+import { hidingComment, maskMarkup, proseStart } from "./markdown.js";
 import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { mergeChapterPasses } from "./passes.js";
@@ -100,6 +100,12 @@ function mergeNow(root, options) {
     created: sceneFiles,
     chapterTargets: run.map((entry) => path.join(project.root, "chapters", `${canonicalChapterId(entry.number - 1)}.md`))
   });
+
+  const bodies = joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root));
+  const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
+  if (hiding !== -1) {
+    throw refusedError(`Cannot merge: ${relative(project, [first, second][hiding].file)} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, first`);
+  }
 
   const warnings = [];
   restructureWrites(project.root, () => {
@@ -429,12 +435,18 @@ function sceneBreakLine(body) {
   return paragraph ? body.slice(paragraph.start, paragraph.end).trim() : null;
 }
 
+// The bodies of two chapters, with LF line ends and their footnotes kept
+// apart, and the body a merge joins them into.
+function joinedBodies(first, second) {
+  const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, "\n")));
+  return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
+}
+
 // The merged chapter file, from the first chapter's markdown, with the
 // warnings for fields the second set differently.
 function mergedChapter(first, second, project, firstId, secondId) {
   const { unit } = project;
-  const [firstBody, secondBody] = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, "\n")));
-  const body = withLineEndings(mergedChapterBody(firstBody, secondBody, first.data.number, second.data.number), first.rawMarkdown);
+  const body = withLineEndings(joinedBodies(first, second).joined, first.rawMarkdown);
   const { data, conflicts, droppedHook, reopened } = mergedChapterData(first.data, second.data);
   const label = `chapters/${firstId}.md`;
   const warnings = [];

@@ -682,6 +682,40 @@ describe("story merge", () => {
     ]);
   });
 
+  test("refuses a merge whose joined text an unclosed comment would hide, and names the chapter to fix", () => {
+    const root = book();
+    setProse(root, "chapter-02", "The bell rang twice. <!-- check the time\n\nNobody came to the door.\n");
+    setProse(root, "chapter-03", "The ferry crossed.\n\n<!-- tone -->\n\nIt was late.\n");
+    const before = snapshot(root);
+    const refused = invoke(root, ["merge", "chapter-02", "chapter-03"]);
+    expect(refused.code).toBe(4);
+    expect(refused.err).toBe("Cannot merge: chapters/chapter-02.md opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, first\n");
+    expect(snapshot(root)).toEqual(before);
+
+    // The second chapter's notes go above the first chapter's prose.
+    const other = book();
+    setProse(other, "chapter-02", "Mara woke. <!-- tone -->\n");
+    setProse(other, "chapter-03", "The ferry crossed.\n");
+    const third = path.join(other, "chapters", "chapter-03.md");
+    fs.writeFileSync(third, read(other, "chapters", "chapter-03.md").replace("## Chapter Text", "## Notes\n\nAsk Edran. <!-- when\n\n## Chapter Text"), "utf8");
+    expect(() => mergeChapters(other, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot merge: chapters/chapter-03.md opens an HTML comment");
+  });
+
+  test("merges a chapter whose unclosed comment hides nothing in the joined text", () => {
+    for (const [first, second, joined] of [
+      ["Mara woke. <!-- check\n", "The ferry crossed.\n", "Mara woke. <!-- check\n\n* * *\n\nThe ferry crossed."],
+      ["Mara <!-- quiet -->woke.\n", "The ferry crossed. <!-- check\n", "Mara woke.\n\n* * *\n\nThe ferry crossed. <!-- check"],
+      // A fence the join closes shows a comment again, but hides nothing.
+      ["Mara woke. <!-- check\n\n```\n", "<!-- tone\n\nThe ferry crossed.\n\n```\n", "Mara woke. <!-- check\n\n```\n\n* * *\n\n<!-- tone\n\nThe ferry crossed.\n\n```"]
+    ]) {
+      const root = book();
+      setProse(root, "chapter-02", first);
+      setProse(root, "chapter-03", second);
+      mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+      expect(prose(root, "chapter-02")).toBe(joined);
+    }
+  });
+
   test("keeps the merged-away chapter when it is saved meanwhile, puts the merged one back, and a rerun merges the save (#547)", () => {
     const root = createStoryProject({ cwd: makeTempDir(), title: "Saved Merge" }).root;
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "\n# Chapter 1: One\n\n## Chapter Text\n\nFirst words.\n");

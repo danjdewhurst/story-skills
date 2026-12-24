@@ -49,6 +49,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`.
   - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter.
   - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status.
+- `story merge` and `story collect` refuse to join chapters when a `<!--` that never closes would hide text in the joined chapter.
+  - Before, the comment ran to the next `-->` in a later chapter, and the prose between them left builds and word counts without a warning.
+  - The message names the chapter to fix, and nothing is changed. A chapter whose unclosed comment hides nothing in the joined text still merges.
 
 ### Changed
 

@@ -117,6 +117,21 @@ describe("story collect (#885)", () => {
     expect(treeSnapshot(collection)).toEqual(before);
   });
 
+  test("refuses a story whose joined chapters an unclosed comment would hide, and names the chapter to fix", () => {
+    const { salt, collection } = shelf();
+    chapter(salt, 1, "Morning", "Ruth raked the salt. <!-- check the time\n\nNobody came.");
+    // Nothing closes the comment, so it hides nothing.
+    expect(run(collection).code).toBe(0);
+    expect(parseFrontmatter(readChapter(collection, 2)).body).toContain("Nobody came.\n\n* * *\n\nThe pans were dry.");
+    const before = treeSnapshot(collection);
+
+    chapter(salt, 3, "Night", "Sleep. <!-- tone --> The end.");
+    const result = run(collection);
+    expect(result.code).toBe(4);
+    expect(result.err).toBe("Cannot collect: chapters/chapter-01.md in story ../salt opens an HTML comment (<!--) that never closes, and once the story's chapters are joined it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, in the story project first\n");
+    expect(treeSnapshot(collection)).toEqual(before);
+  });
+
   test("reports which stories changed since the last run", () => {
     const { salt, collection } = shelf();
     run(collection);
