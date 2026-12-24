@@ -65,6 +65,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A quote wrapped over several lines is joined, each paragraph of it opens with one `>`, and a scene break inside a quote is kept.
 - The post build prints the footnotes of a chapter's `author-note` after the note, instead of a dead link with no note text.
   - An image in an `author-note` now gives an `image-left-out` warning, like an image in the episode.
+- The codex timeline's presence table shows the chapter numbers the book prints, as the rest of the site does.
+  - In a book with an unnumbered prologue, First, Last, and Death gave the file numbers. An unnumbered chapter now shows its title.
 
 ### Changed
 
