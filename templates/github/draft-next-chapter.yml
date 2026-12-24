@@ -395,7 +395,7 @@ jobs:
               echo "$file (not a markdown file)"
             elif [[ "/$file" == */.* ]]; then
               echo "$file (a hidden file or folder)"
-            elif [[ "$name" == @(claude|agents|gemini|skill).md || "$name" == @(claude|agents|gemini|skill).*.md ]]; then
+            elif [[ "$name" =~ ^(claude|agents|gemini|skill)\. ]]; then
               echo "$file (instructions for an agent)"
             elif ! [[ "$inside" =~ ^(story|style-sheet|progress)\.md$ || "$inside" =~ ^(chapters|scenes|characters|worldbuilding|plot|continuity|glossary|matter|research)/ ]]; then
               echo "$file (not a story file)"
