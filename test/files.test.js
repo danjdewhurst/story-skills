@@ -159,6 +159,28 @@ describe("bounded reads (#548)", () => {
     expect(() => checkedAsFile(grown, small, () => readFileBytes(grown, 10))).toThrow(`${grown}: Refusing to read oversized file: it grew past the 10 byte limit while story was reading it`);
   });
 
+  test("a file that grows while it is read is read to its end, within the cap", () => {
+    // The first buffer is sized by the file as opened, so what is added
+    // before the first read arrives in later chunks.
+    const file = path.join(makeTempDir(), "growing.md");
+    const added = "y".repeat(100000);
+    const readGrowing = (maxBytes) => {
+      fs.writeFileSync(file, "x");
+      const read = fs.readSync;
+      const spy = spyOn(fs, "readSync").mockImplementationOnce((...args) => {
+        fs.appendFileSync(file, added);
+        return read(...args);
+      }).mockImplementation(read);
+      try {
+        return readFileBytes(file, maxBytes).toString();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    expect(readGrowing(MAX_READ_BYTES)).toBe(`x${added}`);
+    expect(() => readGrowing(added.length)).toThrow(`${file}: Refusing to read oversized file: it grew past the ${added.length} byte limit while story was reading it`);
+  });
+
   test.skipIf(!fs.existsSync("/proc/self/status"))("a file whose size the system does not report is read to its end, within the cap", () => {
     // /proc files report a size of 0, so the first buffer holds one byte and
     // the rest arrives in later chunks.

@@ -166,7 +166,7 @@ function removeStale(lockPath, staleText) {
 function tryCreate(lockPath) {
   try {
     const descriptor = fs.openSync(lockPath, "wx", 0o644);
-    const identity = ownIdentity();
+    const identity = processIdentity();
     const text = `${process.pid}\n${os.hostname()}\n${new Date().toISOString()}\n${identity === null ? "" : `${identity}\n`}`;
     try {
       fs.writeFileSync(descriptor, text, "utf8");
@@ -224,7 +224,7 @@ function readOwner(lockPath) {
 // which has a different start time. Without a record to compare, an own-pid
 // lock goes by age, and another pid by whether it runs.
 function sameHostAlive(pid, recorded, written, modified) {
-  const own = ownIdentity();
+  const own = processIdentity();
   const comparable = own !== null && IDENTITY_PATTERN.test(recorded ?? "");
   const [boot, namespace, started] = comparable ? recorded.split(" ") : [];
   const [ownBoot, ownNamespace, ownStarted] = comparable ? own.split(" ") : [];
@@ -278,14 +278,6 @@ export function processStartTime(pid, proc = "/proc") {
 // after it.
 function startTimeField(stat) {
   return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
-}
-
-let identityRead;
-function ownIdentity() {
-  if (identityRead === undefined) {
-    identityRead = processIdentity();
-  }
-  return identityRead;
 }
 
 function foreignLockStale(written, modified) {

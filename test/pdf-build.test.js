@@ -374,6 +374,13 @@ describe("build --pdf errors", () => {
     expect(fs.existsSync(path.join(root, "dist"))).toBe(false);
   });
 
+  test("a system with no engine on PATH and no usual browser folder names every engine to install", () => {
+    // Runs on a Mac too, where the build above may find Chrome.
+    const lookup = () => resolvePdfEngine(undefined, { env: { PATH: makeTempDir() }, platform: "linux" });
+    expect(lookup).toThrow("No PDF engine found on PATH (looked for prince, weasyprint, pagedjs-cli, chrome)");
+    expect(lookup).toThrow("pip install weasyprint");
+  });
+
   test("a named engine that is not installed is exit 4; an unknown one is a usage error", () => {
     const root = pdfProject();
     const missing = runWith({ PATH: makeTempDir() }, ["build", root, "--format", "shunn", "--pdf", "--pdf-engine", "prince"], root);

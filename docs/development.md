@@ -383,6 +383,8 @@ This runs the suite with lcov output into `coverage/`, then `node scripts/check-
 - A bare folder (`src`) is gated at 100%: every line and every function in each file must be hit. Branches are not gated, because Bun's lcov reporter writes no branch records: an untaken `??`, `||`, or ternary arm on a line that ran still counts as covered, so a test for each arm is up to the author.
 - `folder:N` (`scripts:85`, `evals:85`) requires each file to have at least N% of its lines hit. The check scripts, the release script, and the eval runners are gated this way rather than at 100% because each has a CLI entry block that only runs as a process, and some have small branches for platform or runtime errors. Their logic is still tested in-process: each exports its entry point with the commands it runs (git, gh, npm, bun, tar, or `claude`) passed in, so tests stub them. No test cuts a release, pushes, publishes, or calls a model.
 
+The gate should pass on macOS as well as on Linux. Cover a line that only one system reaches with a parameter (`platform`, `identity`) or a stubbed `fs` call, so that its test runs on both, rather than with a test that skips one of them.
+
 A passing run ends:
 
 ```text
