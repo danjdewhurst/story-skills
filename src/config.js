@@ -64,6 +64,20 @@ const LINKED_FLAGS = {
   similarity: [["against", "snapshot"]]
 };
 
+// Flags that build a sample or a part of the book, which every build but
+// `post` writes under a name of its own.
+const SAMPLE_FLAGS = ["chapter", "from", "to", "max-words"];
+
+// Whether the command line asks for another file than the build a default
+// `out` was set for: a build in another format, or a sample.
+function buildsAnotherFile(commandName, defaults, given) {
+  if (commandName !== "build") {
+    return false;
+  }
+  return LINKED_FLAGS.build[0].some(given)
+    || (String(defaults.format).trim().toLowerCase() !== "post" && SAMPLE_FLAGS.some(given));
+}
+
 const EMPTY_CONFIG = Object.freeze({ defaults: {}, severity: {}, exemptions: [], errors: [] });
 
 // The config for a project, read from its story.md, with the usable entries
@@ -289,12 +303,17 @@ function listItems(raw, field, errors) {
 // not give (an alias, or another flag of a linked group, given on the command
 // line counts), and returns the names of the flags it filled in. Only the
 // command line drops a group, so `format: html` with `stamp: draft-2` fills
-// in both, not just the first.
+// in both, not just the first. A default build `out` is dropped when the
+// command line asks for another file, which would replace the usual build.
 export function applyDefaults(config, commandName, options) {
   const filled = [];
   const commandLine = { ...options };
   const given = (name) => optionFamily(name).some((member) => commandLine[member] !== undefined);
-  for (const [key, value] of Object.entries(config.defaults[commandName] ?? {})) {
+  const defaults = config.defaults[commandName] ?? {};
+  for (const [key, value] of Object.entries(defaults)) {
+    if (key === "out" && buildsAnotherFile(commandName, defaults, given)) {
+      continue;
+    }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
     if (!group.some(given)) {
       options[key] = value;

@@ -330,6 +330,40 @@ describe("cli-defaults", () => {
     expect(options).toEqual({ against: "../old", anchor: "ch01-p1" });
   });
 
+  test("a build in another format, or a sample, does not take the default out", () => {
+    const { root, cwd } = noisyProject();
+    configure(root, "cli-defaults:\n  - command: build\n    format: html\n    out: dist/book.html");
+    const built = (...argv) => {
+      const result = invoke(cwd, ["build", root, ...argv]);
+      expect({ code: result.code, err: result.err }).toEqual({ code: 0, err: "" });
+      return path.relative(root, result.out.trim().split(" to ").at(-1)).split(path.sep).join("/");
+    };
+    expect(built()).toBe("dist/book.html");
+    const usual = fs.readFileSync(path.join(root, "dist", "book.html"), "utf8");
+    expect(built("--format", "epub")).toBe("dist/configured.epub");
+    expect(built("--format", "codex")).toBe("dist/codex");
+    expect(built("--format", "markdown", "--max-words", "5000")).toBe("dist/configured.sample.md");
+    expect(built("--format", "epub", "--out", "dist/mine.epub")).toBe("dist/mine.epub");
+    expect(fs.readFileSync(path.join(root, "dist", "book.html"), "utf8")).toBe(usual);
+
+    const dropped = (defaults, options) => {
+      applyDefaults({ defaults: { build: defaults } }, "build", options);
+      return options.out;
+    };
+    const out = "dist/book.md";
+    for (const flag of ["format", "shunn", "trim", "stamp", "note-url", "pdf", "chapter", "from", "to", "max-words"]) {
+      expect([flag, dropped({ out }, { [flag]: "1" })]).toEqual([flag, undefined]);
+      expect(dropped({ out }, { [flag]: "1", out: "mine.md" })).toBe("mine.md");
+    }
+    expect(dropped({ out }, { paper: "a4" })).toBe(out);
+    // Part of the book as posts goes to the usual folder, with an out or
+    // without one.
+    expect(dropped({ format: "Post", out: "dist/web" }, { chapter: "1" })).toBe("dist/web");
+    const options = { from: "2" };
+    applyDefaults({ defaults: { export: { out } } }, "export", options);
+    expect(options.out).toBe(out);
+  });
+
   test("an error unrelated to a default does not blame story.md", () => {
     const { root, cwd } = project();
     configure(root, "cli-defaults:\n  - command: build\n    out: dist/book.md");
