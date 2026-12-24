@@ -80,6 +80,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`).
   - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
   - Builds that leave images out, and chapters whose image cannot be placed, still get the warning.
+- `story check` no longer reports travel errors for a narrator who is not in the scene.
+  - A `pov` that is also in `mentions`, such as a posthumous narrator, is left out of the route travel, same-time and `travel-too-far` checks, as it already was for the death and birth checks.
 
 ### Changed
 

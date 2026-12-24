@@ -271,6 +271,36 @@ describe("routes", () => {
     ]);
   });
 
+  test("a narrator who is only in mentions does not travel", () => {
+    const root = baseProject(1);
+    addRoutes(root, "alpha", "- to: beta\n  hours: 5");
+    const scenes = (fields) => {
+      writeBaseScene(root, 1, 1, `date: 2024-05-01\ntime: "10:00"\nlocation: alpha\n${fields}`);
+      writeBaseScene(root, 1, 2, `date: 2024-05-01\ntime: "10:10"\nlocation: beta\n${fields}`);
+    };
+    const travel = () => continuity(root).errors.map((finding) => finding.code);
+    writeBaseChapter(root, 1, "pov: ann\nmentions:\n  - ann\nlocations:\n  - alpha\n  - beta");
+    // From the scene itself, then from its chapter.
+    scenes("pov: ann\nmentions:\n  - ann");
+    expect(travel()).toEqual([]);
+    scenes("");
+    expect(travel()).toEqual([]);
+    // The chapter's mentions say nothing about a scene's own pov.
+    scenes("pov: ann");
+    expect(travel()).toEqual(["route-too-fast"]);
+    // A scene that shows the narrator counts, whatever else mentions them.
+    scenes("pov: ann\ncharacters:\n  - ann\nmentions:\n  - ann");
+    expect(travel()).toEqual(["route-too-fast"]);
+    // A chapter's POV is not at a scene that only mentions them.
+    writeBaseChapter(root, 1, "pov: ann\ncharacters:\n  - ann\nlocations:\n  - alpha\n  - beta");
+    scenes("mentions:\n  - ann");
+    expect(travel()).toEqual([]);
+    // Two places at the same minute, with no route between them.
+    fs.rmSync(path.join(root, "worldbuilding", "locations", "alpha.md"));
+    writeBaseScene(root, 1, 2, "date: 2024-05-01\ntime: \"10:00\"\nlocation: beta\npov: ann\nmentions:\n  - ann");
+    expect(travel()).not.toContain("route-same-time");
+  });
+
   test("decimal route legs that exactly fit the gap are not an error (#166)", () => {
     const root = baseProject(1);
     addRoutes(root, "alpha", "- to: beta\n  hours: 0.1");

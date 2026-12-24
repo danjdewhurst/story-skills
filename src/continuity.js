@@ -1449,6 +1449,20 @@ function lastClockTime(hours) {
   return `${String(hours - 1).padStart(2, "0")}:59`;
 }
 
+// The characters at a scene's location: its cast and its POV. A scene with
+// no pov of its own is told by its chapter's POV, as story timeline shows
+// it. A POV listed in mentions narrates without being there (see
+// castIncludes), whether the chapter or the scene mentions them.
+function charactersPresent(scene, chapter) {
+  const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
+  const teller = idText(scene.pov) === "" ? chapter : scene;
+  const pov = idText(teller?.pov);
+  if (pov !== "" && castIncludes(teller, pov) && !scene.mentions.includes(pov)) {
+    present.add(pov);
+  }
+  return present;
+}
+
 // Location routes give the fastest journey between places. A character seen
 // at two different places in the same chapter strand needs at least the
 // shortest route time between the sightings, which may pass through other
@@ -1464,10 +1478,8 @@ function lastClockTime(hours) {
 // reported whatever the routes say, since no journey takes no time.
 function checkRouteTravel(project, hours, errors) {
   const graph = routeGraph(project.locations);
-  // A scene with no pov of its own is told by its chapter's POV, as story
-  // timeline shows it. Strand is the chapter's, as the clock reads it.
-  const chapterPov = new Map(project.chapters.map((chapter) => [chapter.id, idText(chapter.pov)]));
-  const chapterStrand = new Map(project.chapters.map((chapter) => [chapter.id, String(chapter.strand ?? "")]));
+  // Strand is the scene's chapter's, as the clock reads it.
+  const chapters = new Map(project.chapters.map((chapter) => [chapter.id, chapter]));
   const sightings = new Map();
   for (const scene of project.scenes) {
     const parsed = parseStoryDate(scene.date, project.calendar);
@@ -1475,12 +1487,9 @@ function checkRouteTravel(project, hours, errors) {
       continue;
     }
     const window = sceneWindow(parsed.days, scene.time, hours);
-    const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
-    const pov = idText(scene.pov) || chapterPov.get(scene.chapter) || "";
-    if (pov !== "") {
-      present.add(pov);
-    }
-    const strand = chapterStrand.get(scene.chapter) ?? "";
+    const chapter = chapters.get(scene.chapter);
+    const present = charactersPresent(scene, chapter);
+    const strand = String(chapter?.strand ?? "");
     for (const characterId of present) {
       const byStrand = sightings.get(characterId) ?? new Map();
       const list = byStrand.get(strand) ?? [];
@@ -1563,7 +1572,7 @@ function checkStrandRoutes(characterId, list, errors, graph, distance, longestRo
 // the journey since the previous scene, so each scene with travel-hours
 // above 0 is compared with the previous scene in reading order within its
 // chapter strand. Every character in both scenes (the scene's `characters`
-// plus its `pov`, or the chapter's POV) made the journey from the previous
+// plus its `pov`, or the chapter's POV; see charactersPresent) made the journey from the previous
 // scene's location. When the hours are too short to cover that distance by
 // the scene's `travel-mode`, or by the fastest mode when it names none or
 // one story.md does not list, it is a warning. A character who was not in
@@ -1578,7 +1587,6 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
   const distance = distanceResolver(project.locations, geography, shortestRoutesFrom);
   const modes = new Map(geography.modes.map((mode) => [mode.key, mode]));
   const unit = geography.unit;
-  const chapterPov = new Map(project.chapters.map((chapter) => [chapter.id, idText(chapter.pov)]));
   // strand -> the previous scene's location and cast, or null
   const previousByStrand = new Map();
   for (const { unit: scene, chapter, isChapter } of readingUnits(project)) {
@@ -1590,11 +1598,7 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
     if (scene.flashbackTo !== "") {
       continue;
     }
-    const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
-    const pov = idText(scene.pov) || chapterPov.get(scene.chapter) || "";
-    if (pov !== "") {
-      present.add(pov);
-    }
+    const present = charactersPresent(scene, chapter);
     const previous = previousByStrand.get(strand) ?? null;
     previousByStrand.set(strand, { location: scene.location, present });
     const to = scene.location;

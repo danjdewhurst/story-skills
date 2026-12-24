@@ -20277,10 +20277,18 @@ function dayMinute(minute, hours) {
 function lastClockTime(hours) {
   return `${String(hours - 1).padStart(2, "0")}:59`;
 }
+function charactersPresent(scene, chapter) {
+  const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
+  const teller = idText(scene.pov) === "" ? chapter : scene;
+  const pov = idText(teller?.pov);
+  if (pov !== "" && castIncludes(teller, pov) && !scene.mentions.includes(pov)) {
+    present.add(pov);
+  }
+  return present;
+}
 function checkRouteTravel(project, hours, errors) {
   const graph = routeGraph(project.locations);
-  const chapterPov = new Map(project.chapters.map((chapter) => [chapter.id, idText(chapter.pov)]));
-  const chapterStrand = new Map(project.chapters.map((chapter) => [chapter.id, String(chapter.strand ?? "")]));
+  const chapters = new Map(project.chapters.map((chapter) => [chapter.id, chapter]));
   const sightings = new Map;
   for (const scene of project.scenes) {
     const parsed = parseStoryDate(scene.date, project.calendar);
@@ -20288,12 +20296,9 @@ function checkRouteTravel(project, hours, errors) {
       continue;
     }
     const window = sceneWindow(parsed.days, scene.time, hours);
-    const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
-    const pov = idText(scene.pov) || chapterPov.get(scene.chapter) || "";
-    if (pov !== "") {
-      present.add(pov);
-    }
-    const strand = chapterStrand.get(scene.chapter) ?? "";
+    const chapter = chapters.get(scene.chapter);
+    const present = charactersPresent(scene, chapter);
+    const strand = String(chapter?.strand ?? "");
     for (const characterId of present) {
       const byStrand = sightings.get(characterId) ?? new Map;
       const list = byStrand.get(strand) ?? [];
@@ -20359,7 +20364,6 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
   const distance = distanceResolver(project.locations, geography, shortestRoutesFrom);
   const modes = new Map(geography.modes.map((mode) => [mode.key, mode]));
   const unit = geography.unit;
-  const chapterPov = new Map(project.chapters.map((chapter) => [chapter.id, idText(chapter.pov)]));
   const previousByStrand = new Map;
   for (const { unit: scene, chapter, isChapter } of readingUnits(project)) {
     const strand = String(chapter.strand ?? "");
@@ -20370,11 +20374,7 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
     if (scene.flashbackTo !== "") {
       continue;
     }
-    const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
-    const pov = idText(scene.pov) || chapterPov.get(scene.chapter) || "";
-    if (pov !== "") {
-      present.add(pov);
-    }
+    const present = charactersPresent(scene, chapter);
     const previous = previousByStrand.get(strand) ?? null;
     previousByStrand.set(strand, { location: scene.location, present });
     const to = scene.location;
