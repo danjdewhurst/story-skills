@@ -386,7 +386,7 @@ jobs:
             [ -n "$file" ] || continue
             mode=$(echo "$meta" | awk '{ print $2 }')
             inside="${file#"$prefix"}"
-            name="${file##*/}"
+            name=$(printf '%s' "${file##*/}" | tr '[:upper:]' '[:lower:]')
             if [ "$mode" = "120000" ] || [ "$mode" = "160000" ]; then
               echo "$file (a symlink or submodule)"
             elif [ -n "$prefix" ] && [ "$inside" = "$file" ]; then
@@ -395,7 +395,7 @@ jobs:
               echo "$file (not a markdown file)"
             elif [[ "/$file" == */.* ]]; then
               echo "$file (a hidden file or folder)"
-            elif [[ "$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" =~ ^(claude|agents|gemini|skill)(\..*)?\.md$ ]]; then
+            elif [[ "$name" == @(claude|agents|gemini|skill).md || "$name" == @(claude|agents|gemini|skill).*.md ]]; then
               echo "$file (instructions for an agent)"
             elif ! [[ "$inside" =~ ^(story|style-sheet|progress)\.md$ || "$inside" =~ ^(chapters|scenes|characters|worldbuilding|plot|continuity|glossary|matter|research)/ ]]; then
               echo "$file (not a story file)"
@@ -411,18 +411,23 @@ jobs:
           git checkout --quiet "$BRANCH"
 
       # The agent could read the key from its environment and write it into
-      # a file, a commit message, or a commit's author or committer; GitHub
-      # masks secrets in logs, not in commits. This finds the key as written,
+      # a file, a commit message, or another part of a commit, such as its
+      # author; GitHub masks secrets in logs, not in commits. This searches the
+      # commits as git stores them, and their changes, for the key as written,
       # not encoded, so it is a last line of defence. The draft job's
       # GITHUB_TOKEN was read-only and expired with that job.
       - name: Check the draft holds no secrets
         env:
           SECRET_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          # grep reads to the end (no -q), so git never sees a closed pipe.
           # --text shows the changes of a file git would call binary (one NUL
-          # byte is enough), and -m those a merge commit makes on its own.
-          if [ -n "$SECRET_API_KEY" ] && git log -p -m --text --format='%an%n%ae%n%cn%n%ce%n%B' "$BASE..HEAD" | grep -F -a -- "$SECRET_API_KEY" > /dev/null; then
+          # byte is enough), and -m those a merge commit makes on its own. git
+          # writes to a file, so an error of its own stops the step rather
+          # than hides a match.
+          draft="$RUNNER_TEMP/draft-commits"
+          git rev-list "$BASE..HEAD" | git cat-file --batch > "$draft"
+          git log -p -m --text --format= "$BASE..HEAD" >> "$draft"
+          if [ -n "$SECRET_API_KEY" ] && grep -F -a -q -- "$SECRET_API_KEY" "$draft"; then
             echo "::error::The drafted commits contain the value of ANTHROPIC_API_KEY. Nothing was pushed; rotate the key."
             exit 1
           fi
