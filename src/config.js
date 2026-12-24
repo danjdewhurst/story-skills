@@ -11,7 +11,7 @@ import { parseFrontmatter } from "./frontmatter.js";
 import { OPTIONS, normalizeBooleanValue, optionFamily, suggestion } from "./options.js";
 import { PDF_ENGINES, isPdfEngineName } from "./pdf.js";
 import { historyWeeks } from "./progress.js";
-import { SHUNN_PAPERS } from "./packaging.js";
+import { BUILD_FORMAT_ALIASES, SHUNN_PAPERS } from "./packaging.js";
 import { proseThresholds } from "./prose.js";
 import { similarityOptions } from "./similarity.js";
 import { followUpDays } from "./submissions.js";
@@ -76,7 +76,10 @@ function buildsAnotherFile(commandName, defaults, given, options) {
   if (commandName !== "build") {
     return false;
   }
-  const format = (value) => String(value ?? "markdown").trim().toLowerCase();
+  const format = (value) => {
+    const name = String(value ?? "markdown").trim().toLowerCase();
+    return Object.hasOwn(BUILD_FORMAT_ALIASES, name) ? BUILD_FORMAT_ALIASES[name] : name;
+  };
   const usual = format(defaults.format);
   const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
   const sameFormat = given("format") && format(options.format) === usual
