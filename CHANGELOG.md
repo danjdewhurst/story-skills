@@ -47,7 +47,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it, unless another of these flags is given or has a default.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
-  - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter.
+  - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter, or as pending when neither entry has a `reviewed-hash`.
   - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status, or when the two entries set another field differently.
 - `story merge` and `story collect` refuse to join chapters when a `<!--` that never closes would hide text in the joined chapter. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, the comment ran to the next `-->` in a later chapter, and the prose between them left builds and word counts without a warning.
@@ -77,8 +77,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story synopsis` leaves out an HTML comment that opens on a section's heading line, instead of printing the rest of it. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
-  - A paragraph of nothing but ornaments, such as stars or florets, becomes a scene break, so two scenes no longer run together.
-  - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code.
+  - Outside a table, a paragraph of nothing but ornaments, such as stars or florets, becomes a scene break, so two scenes no longer run together.
+  - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code. It names the first 10 such symbols and counts the rest.
 - Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`). ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
   - Builds that leave images out, and chapters whose image cannot be placed, still get the warning.
