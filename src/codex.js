@@ -23,7 +23,7 @@ import { inlineHtml, LINE_BREAK } from "./packaging.js";
 import { typesetting } from "./typesetting.js";
 import { chapterByline, creditLines, nameList, publishingMeta } from "./publishing.js";
 import { fillLabel } from "./languages/index.js";
-import { extractSection, plainLinks, scanComments } from "./markdown.js";
+import { extractSection, plainLinks, quotedFenceLines, scanComments } from "./markdown.js";
 import { asArray, readMarkdown } from "./scan.js";
 
 // The entity kinds with a page each, in the order the index lists them.
@@ -653,7 +653,8 @@ function markdownHtml(lines, titled = false) {
       list = null;
     }
   };
-  // The quote's own lines hold no markers, so this goes one level deep.
+  // The quote's own lines hold no markers, but in code, so this goes one
+  // level deep.
   const flushQuote = () => {
     const html = quote.length === 0 ? "" : markdownHtml(quote, true);
     quote = [];
@@ -681,7 +682,8 @@ function markdownHtml(lines, titled = false) {
     flushTable();
   };
   let titleSkipped = titled;
-  for (const line of lines) {
+  const quotedCode = quotedFenceLines(lines);
+  for (const [index, line] of lines.entries()) {
     if (!QUOTE_MARKERS.test(line)) {
       flushQuote();
     }
@@ -761,7 +763,7 @@ function markdownHtml(lines, titled = false) {
     flushList();
     if (QUOTE_MARKERS.test(line)) {
       flushParagraph();
-      quote.push(line.replace(QUOTE_MARKERS, ""));
+      quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS, ""));
       continue;
     }
     paragraph.push(line);

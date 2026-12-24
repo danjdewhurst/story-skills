@@ -12159,20 +12159,32 @@ function flattenHeadings(text) {
   });
 }
 function quotedFenceLines(lines) {
-  const fenced = new Set;
+  const fenced = new Map;
   let quote = [];
   for (let index = 0;index <= lines.length; index += 1) {
     const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
     if (marker) {
-      quote.push(lines[index].slice(marker[0].length));
+      quote.push(marker[0]);
     } else if (quote.length > 0) {
-      for (const line of fencedLineIndexes(quote)) {
-        fenced.add(index - quote.length + line);
+      const first = index - quote.length;
+      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)))) {
+        const depth = quote[start].split(">").length - 1;
+        for (let line = first + start;line <= first + end; line += 1) {
+          fenced.set(line, withoutQuoteMarkers(lines[line], depth));
+        }
       }
       quote = [];
     }
   }
   return fenced;
+}
+function withoutQuoteMarkers(line, depth) {
+  const marker = /[ \t]*>[ \t]?/y;
+  let end = 0;
+  for (let count = 0;count < depth && marker.test(line); count += 1) {
+    end = marker.lastIndex;
+  }
+  return line.slice(end);
 }
 function wordText(markdown, urls) {
   const source = String(markdown);
@@ -17293,7 +17305,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     const heading = !code && !quotedCode.has(index) && isHeadingLine(sourceLine);
     const rawLine = code || quotedCode.has(index) ? sourceLine : flattenHeadings(sourceLine);
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
-    const line = marker ? rawLine.slice(marker[0].length) : rawLine;
+    const line = quotedCode.get(index) ?? (marker ? rawLine.slice(marker[0].length) : rawLine);
     if (line.trim() === "") {
       flush();
       continue;
@@ -36056,7 +36068,8 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
     flushTable();
   };
   let titleSkipped = titled;
-  for (const line of lines) {
+  const quotedCode = quotedFenceLines(lines);
+  for (const [index, line] of lines.entries()) {
     if (!QUOTE_MARKERS2.test(line)) {
       flushQuote();
     }
@@ -36129,7 +36142,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
     flushList();
     if (QUOTE_MARKERS2.test(line)) {
       flushParagraph();
-      quote.push(line.replace(QUOTE_MARKERS2, ""));
+      quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS2, ""));
       continue;
     }
     paragraph.push(line);
@@ -36572,11 +36585,12 @@ function inkLine(line) {
 function inkParagraphs(body) {
   const lines = body.split(/\r?\n/);
   const code = fencedLineIndexes(lines);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line));
   const paragraphs = [];
   let open = null;
   for (const [index, written] of lines.entries()) {
     const marker = code.has(index) ? null : /^(?:[ \t]*>[ \t]?)+/.exec(written);
-    const line = marker ? written.slice(marker[0].length) : written;
+    const line = quotedCode.get(index) ?? (marker ? written.slice(marker[0].length) : written);
     if (/^[ \t]*$/.test(line)) {
       open = null;
       continue;
@@ -43907,10 +43921,10 @@ function chapterSource(project, chapter, builtBody) {
     });
   }
   const quotedCode = quotedFenceLines(lines.map((line) => line.code ? "" : line.shown));
-  for (const index of quotedCode) {
-    lines[index].quotedCode = true;
+  for (const [index, text] of quotedCode) {
+    lines[index].quotedCode = text;
   }
-  const read = (line) => line.code ? line.shown : (line.quotedCode ? line.shown : flattenHeadings(line.shown)).replace(/^(?:[ \t]*>[ \t]?)+/, "");
+  const read = (line) => line.code ? line.shown : line.quotedCode ?? flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
   const noteLines = footnoteDefinitionLines(stripped);
   const noteStarts = new Set;
   for (let index = 0, start = 0;start <= stripped.length; index += 1) {

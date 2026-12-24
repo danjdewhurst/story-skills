@@ -2204,10 +2204,10 @@ function chapterSource(project, chapter, builtBody) {
   // Each line as markdownParagraphs reads it: headings flattened and
   // block-quote markers off, and code as written.
   const quotedCode = quotedFenceLines(lines.map((line) => (line.code ? "" : line.shown)));
-  for (const index of quotedCode) {
-    lines[index].quotedCode = true;
+  for (const [index, text] of quotedCode) {
+    lines[index].quotedCode = text;
   }
-  const read = (line) => (line.code ? line.shown : (line.quotedCode ? line.shown : flattenHeadings(line.shown)).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
+  const read = (line) => (line.code ? line.shown : line.quotedCode ?? flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
   // A footnote definition's lines print no paragraph of the text, so they
   // are blank here, as the whole chapter reads them.
   const noteLines = footnoteDefinitionLines(stripped);

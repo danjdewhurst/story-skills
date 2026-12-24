@@ -1,4 +1,4 @@
-import { breaksParagraph, fencedLineIndexes, isHeadingLine, softBreak } from "./markdown.js";
+import { breaksParagraph, fencedLineIndexes, isHeadingLine, quotedFenceLines, softBreak } from "./markdown.js";
 
 // ink source for inkle's ink (Inky, inklecate, inkjs): the title, author,
 // and IFID as global tags, then one knot per chapter. A branching book gives
@@ -58,11 +58,12 @@ const HARD_BREAK = /(?:(?<! ) {2,}|(?:^|[^\\])(?:\\\\)*\\)$/;
 function inkParagraphs(body) {
   const lines = body.split(/\r?\n/);
   const code = fencedLineIndexes(lines);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)));
   const paragraphs = [];
   let open = null;
   for (const [index, written] of lines.entries()) {
     const marker = code.has(index) ? null : /^(?:[ \t]*>[ \t]?)+/.exec(written);
-    const line = marker ? written.slice(marker[0].length) : written;
+    const line = quotedCode.get(index) ?? (marker ? written.slice(marker[0].length) : written);
     if (/^[ \t]*$/.test(line)) {
       open = null;
       continue;

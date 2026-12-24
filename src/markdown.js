@@ -466,24 +466,40 @@ export function flattenHeadings(text) {
   });
 }
 
-// The indexes of the lines inside a closed code fence written in a block
-// quote (`> ```), fence lines included. splitFences reads those as quoted
-// text, so they print with it, but a `#` in them opens no heading.
+// The lines inside a closed code fence written in a block quote (`> ```),
+// fence lines included, as a Map of line index to the line without the
+// markers of the quote the fence is in. splitFences reads those lines as
+// quoted text, so they print with it, but a `#` in them opens no heading and
+// a further `>` is part of the code.
 export function quotedFenceLines(lines) {
-  const fenced = new Set();
+  const fenced = new Map();
   let quote = [];
   for (let index = 0; index <= lines.length; index += 1) {
     const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
     if (marker) {
-      quote.push(lines[index].slice(marker[0].length));
+      quote.push(marker[0]);
     } else if (quote.length > 0) {
-      for (const line of fencedLineIndexes(quote)) {
-        fenced.add(index - quote.length + line);
+      const first = index - quote.length;
+      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)))) {
+        const depth = quote[start].split(">").length - 1;
+        for (let line = first + start; line <= first + end; line += 1) {
+          fenced.set(line, withoutQuoteMarkers(lines[line], depth));
+        }
       }
       quote = [];
     }
   }
   return fenced;
+}
+
+// The line without its first `depth` block-quote markers.
+function withoutQuoteMarkers(line, depth) {
+  const marker = /[ \t]*>[ \t]?/y;
+  let end = 0;
+  for (let count = 0; count < depth && marker.test(line); count += 1) {
+    end = marker.lastIndex;
+  }
+  return line.slice(end);
 }
 
 function wordText(markdown, urls) {

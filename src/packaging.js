@@ -1506,7 +1506,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     // Blockquote markers (nested ones too) come off; the paragraph is
     // marked as quoted instead.
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
-    const line = marker ? rawLine.slice(marker[0].length) : rawLine;
+    const line = quotedCode.get(index) ?? (marker ? rawLine.slice(marker[0].length) : rawLine);
     if (line.trim() === "") {
       flush();
       continue;

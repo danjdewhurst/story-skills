@@ -265,6 +265,9 @@ describe("build --format codex", () => {
     const synopsis = "Mara *lights* the lamp.<!-- Is it the lamp? -->\nTobias <dies>.\n\n- One twist\n\n<!-- cut this -->";
     expect(index(synopsis)).toBe("<p>Mara <em>lights</em> the lamp. Tobias &lt;dies&gt;.</p>\n<ul>\n<li>One twist</li>\n</ul>\n");
     expect(index(synopsis, false)).toBe("");
+    // Code in a quote keeps a > of its own.
+    expect(index("> ```\n> > literal\n> # line\n> ```")).toBe("<blockquote><pre><code>&gt; literal\n# line</code></pre></blockquote>\n");
+    expect(index("> > ```\n> > > literal\n> > ```\n> Plain.")).toBe("<blockquote><pre><code>&gt; literal</code></pre>\n<p>Plain.</p></blockquote>\n");
     // A comment can open on the heading's own line.
     expect(index(`${starter}\n\n## Synopsis <!-- planning\nPrivate outline.\n-->\nPublic.`)).toBe("");
     for (const text of [starter, "", "Imported from my draft.docx. Replace with a 2-3 sentence synopsis.", "Imported from drafts. Replace with a 2-3 sentence synopsis.", "Imported from stdin.", "Imported from draft.v2.md.", `<!-- later -->\n${starter}`]) {
