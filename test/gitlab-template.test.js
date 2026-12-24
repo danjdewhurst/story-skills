@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createStoryProject } from "../src/story.js";
 import { VERSION } from "../src/version.js";
-import { compiledStory, makeTempDir, writeMarkdown } from "./helpers.js";
+import { compiledStory, git, gitEnv, makeTempDir, writeMarkdown } from "./helpers.js";
 
 const replayBin = compiledStory();
 const repo = path.resolve(import.meta.dir, "..");
@@ -13,15 +13,17 @@ const cli = pipeline[".story-cli"];
 const checks = pipeline["story-checks"];
 const review = pipeline[".story-review-copy"];
 
+// The last YAML block of a guide section. Its YAML tags, such as !reference,
+// are dropped.
 function guideExample(heading) {
   const guide = fs.readFileSync(path.join(repo, "docs/automation.md"), "utf8").replaceAll("\r\n", "\n");
   const section = guide.split(`### ${heading}\n`)[1].split("\n### ")[0];
-  return Bun.YAML.parse(/```yaml\n([^`]+)```/.exec(section)[1]);
+  return Bun.YAML.parse(section.split("```yaml\n").at(-1).split("```")[0]);
 }
 
 // Run the template itself offline. Stand in for npm only: require the
 // pinned install in a fresh directory and put this checkout's CLI there.
-function runJob(job, cwd, storyDir = ".") {
+function runJob(job, cwd, storyDir = ".", env = {}) {
   const temp = makeTempDir("story-gitlab-");
   fs.writeFileSync(path.join(temp, "npm"), `#!/bin/sh
 set -eu
@@ -31,11 +33,11 @@ mkdir bin
 cp "$TMPDIR/cli" bin/story
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(temp, "cli"), '#!/bin/sh\nexec "$RUNTIME" "$ENTRY" "$@"\n', { mode: 0o755 });
-  return spawnSync("sh", ["-ec", [...cli.before_script, ...job.script].join("\n")], {
+  return spawnSync(Bun.which("sh"), ["-ec", [...(job.before_script ?? cli.before_script), ...job.script].join("\n")], {
     cwd,
     encoding: "utf8",
     env: {
-      ...process.env,
+      ...gitEnv(),
       ...pipeline.variables,
       STORY_DIR: storyDir,
       CI_PROJECT_DIR: cwd,
@@ -43,7 +45,8 @@ cp "$TMPDIR/cli" bin/story
       RUNTIME: process.execPath,
       ENTRY: replayBin(),
       TMPDIR: temp,
-      PATH: `${temp}${path.delimiter}${process.env.PATH}`
+      ...env,
+      PATH: `${temp}${path.delimiter}${env.PATH ?? process.env.PATH}`
     }
   });
 }
@@ -131,6 +134,47 @@ describe("GitLab CI template", () => {
     expect(missing.status).toBe(3);
     expect(missing.stderr).toContain("missing story.md");
     expect(fs.existsSync(path.join(empty, artifact))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("the --since job installs the git its image lacks, then fails only on new findings", () => {
+    const job = guideExample("Failing only on new findings");
+    const install = job.before_script.findIndex((step) => step.includes("apt-get install"));
+    const reference = job.before_script.findIndex((step) => Array.isArray(step));
+    expect(job.before_script[reference]).toEqual([".story-cli", "before_script"]);
+    expect(job.variables).toEqual({ GIT_DEPTH: 0 });
+
+    // The image's PATH: the tools the job uses, and no git until apt-get
+    // puts one there.
+    const image = makeTempDir("story-image-");
+    const wrap = (target) => `#!/bin/sh\nexec "${target}" "$@"\n`;
+    for (const name of ["cp", "mkdir", "mktemp"]) {
+      fs.writeFileSync(path.join(image, name), wrap(Bun.which(name)), { mode: 0o755 });
+    }
+    fs.writeFileSync(path.join(image, "git.package"), wrap(Bun.which("git")), { mode: 0o755 });
+    fs.writeFileSync(path.join(image, "apt-get"), `#!/bin/sh\nif [ "$1" = install ]; then cp "${image}/git.package" "${image}/git"; fi\n`, { mode: 0o755 });
+
+    const root = path.join(makeTempDir(), "book");
+    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), root, { recursive: true });
+    git(root, "init", "-q");
+    git(root, "add", "-A");
+    git(root, "commit", "-qm", "Start with an old error");
+    const env = { PATH: image, CI_PIPELINE_SOURCE: "merge_request_event", CI_MERGE_REQUEST_DIFF_BASE_SHA: git(root, "rev-parse", "HEAD").trim() };
+    const run = (steps, source = {}) => runJob({ ...job, before_script: steps.flatMap((step) => (Array.isArray(step) ? cli.before_script : [step])) }, root, ".", { ...env, ...source });
+
+    const without = run(job.before_script.filter((step, index) => index !== install));
+    expect(without.status).toBe(3);
+    expect(without.stderr).toContain("check --since needs git, which was not found on PATH");
+
+    const clean = run(job.before_script);
+    expect(clean.status, clean.stderr).toBe(0);
+    expect(clean.stdout).toContain("The Unraveled Thread");
+    expect(run(job.before_script, { CI_PIPELINE_SOURCE: "push" }).status).toBe(1);
+
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("---\n", "---\npov: nobody\n").replace(/\npov: (?!nobody).*/, ""));
+    const added = run(job.before_script);
+    expect(added.status).toBe(1);
+    expect(added.stderr).toContain("nobody");
   });
 
   test.skipIf(process.platform === "win32")("the series matrix checks each book with its sibling available", () => {
