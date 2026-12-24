@@ -12723,8 +12723,16 @@ function commentRanges(text) {
 }
 function hidingComment(texts, joined) {
   const comments = (text) => commentRanges(text).map(({ start, end }) => text.slice(start, end));
-  const before = new Set(texts.flatMap(comments));
-  const openings = comments(joined).filter((comment) => !before.has(comment)).map((comment) => comment.split(`
+  const before = new Map;
+  for (const comment of texts.flatMap(comments)) {
+    before.set(comment, (before.get(comment) ?? 0) + 1);
+  }
+  const made = comments(joined).filter((comment) => {
+    const left = before.get(comment) ?? 0;
+    before.set(comment, left - 1);
+    return left <= 0;
+  });
+  const openings = made.map((comment) => comment.split(`
 `, 1)[0].trimEnd());
   return texts.findIndex((text) => hasUnclosedComment(text) && openings.some((opening) => text.includes(opening)));
 }
@@ -13356,7 +13364,7 @@ function samplePrefix(body, limit) {
 
 `);
 }
-var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", bareUrl = (stops) => `(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\\/\\/|www\\.)[^${stops}${CJK_MARKS}${CJK}]*(?:(?<=[/=#])(?=[${CJK}])[^${stops}${CJK_MARKS}]*)?`, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, BARE_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
+var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
 var init_markdown = __esm(() => {
   init_entities();
   init_languages();
@@ -13476,8 +13484,10 @@ var init_markdown = __esm(() => {
   UNTRANSLITERATED_LETTER = /[\p{Script=Cyrillic}\p{Script=Greek}]/u;
   COUNTED_WORD = new RegExp(`${URL_PLACEHOLDER}|${WORD_PATTERN.source}`, "gu");
   EMPHASIS_UNDERSCORES = /(?<![\p{L}\p{M}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu;
-  BARE_EMAIL = `(?<!${emailCharacter("._%+-")})${emailCharacter("")}${emailCharacter("._%+-")}*@${emailCharacter("-")}+(?:\\.${emailCharacter("-")}+)+`;
-  URL_OR_EMAIL = new RegExp(`${bareUrl("\\s<>()[\\]`")}(?<![.,;:!?'"\\u2019\\u201D*_~]|:\\/\\/)|${BARE_EMAIL}`, "giu");
+  URL_STOPS = `\\s<>()[\\]\`${CJK_MARKS}`;
+  COUNTED_URL = `(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\\/\\/|www\\.)[^${URL_STOPS}${UNSPACED_LETTERS}]*(?:(?<=[/=#])(?=[${UNSPACED_LETTERS}])[^${URL_STOPS}]*)?`;
+  COUNTED_EMAIL = `(?<!${emailCharacter("._%+-")})${emailCharacter("")}${emailCharacter("._%+-")}*@${emailCharacter("-")}+(?:\\.${emailCharacter("-")}+)+`;
+  URL_OR_EMAIL = new RegExp(`${COUNTED_URL}(?<![.,;:!?'"\\u2019\\u201D*_~]|:\\/\\/)|${COUNTED_EMAIL}`, "giu");
   IMAGE_TOKEN = /\uE002(\d+)\uE003/g;
   IMAGE_AT = /\uE002(\d+)\uE003/y;
   ESCAPABLE = /[!-/:-@[-`{-~]/;
@@ -13514,7 +13524,7 @@ var init_markdown = __esm(() => {
     String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
     String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
   ].join("|"), "gim");
-  BARE_ADDRESS = new RegExp(`${bareUrl("\\s<>")}|${BARE_EMAIL}`, "giu");
+  BARE_ADDRESS = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]*|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
   REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
   BLOCK_LINE = /^[ \t>]*(?:#{1,6}(?:[ \t]|\r?$)|([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$)/;
   INLINE_ELEMENTS = new Set("a abbr b bdi bdo big cite code data del dfn em font i ins kbd mark q rp rt ruby s samp small span strike strong sub sup time tt u var wbr".split(" "));
@@ -22197,7 +22207,7 @@ var init_finding_locations = __esm(() => {
   NUMBER = /^\d+$/;
   LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
   RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
-  LISTED_CHARACTER = /^lists (.+?), who /;
+  LISTED_CHARACTER = /^lists (.+?), (?:who|whose) /;
   RELATED_CHARACTER = /^has a relationship with (.+?), but /;
   CAST_FIELDS = new Set(["pov", "characters"]);
   FIELD_LABELS = new Map([["pov", "POV character"], ["members", "member"], ["owner", "owner"]]);
@@ -24419,7 +24429,23 @@ function formatProseReport(report) {
 `;
 }
 function proseParagraphs2(prose) {
-  return withoutFenceMarkers(separateSceneBreaks(withoutFootnotes(scanComments(String(prose), " ").text))).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.split(/\r?\n/).filter((line) => !/^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line)).join(" ")).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
+  const text = withoutFootnotes(scanComments(String(prose), " ").text);
+  const code = fencedLineIndexes(text.split(/\r?\n/));
+  let quoted = false;
+  return withoutFenceMarkers(text).split(/\r?\n/).flatMap((written, index) => {
+    const line = code.has(index) ? written : written.replace(/^(?:[ \t]*>[ \t]?)+/, "");
+    const opens = line !== written && !quoted;
+    quoted = line.trim() !== "" && (quoted || opens);
+    if (code.has(index)) {
+      return [line];
+    }
+    if (breaksParagraph(line)) {
+      return ["", line, ""];
+    }
+    const kept = /^[ \t]{0,3}#{1,6}(?:\s|$)/.test(line) ? [] : [line];
+    return opens ? ["", ...kept] : kept;
+  }).join(`
+`).split(/\n\s*\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
 }
 function dialogueTags(paragraphs, rules) {
   const plain = new Map;
@@ -27267,13 +27293,25 @@ function mergeChapterPasses(passes) {
     }
   }
   const reopened = [];
-  const merged = passes.flatMap((entry) => {
-    const same = named.get(entry?.pass);
+  const conflicts = [];
+  const merged = passes.flatMap((first) => {
+    const same = named.get(first?.pass);
     if (same === undefined) {
-      return [entry];
+      return [first];
     }
-    if (same[0] !== entry) {
+    if (same[0] !== first) {
       return [];
+    }
+    const entry = { ...first };
+    for (const [key, value] of same.slice(1).flatMap((other) => Object.entries(other))) {
+      if (key === "status" || key === "reviewed-hash") {
+        continue;
+      }
+      if (entry[key] === undefined) {
+        entry[key] = value;
+      } else if (JSON.stringify(entry[key]) !== JSON.stringify(value)) {
+        conflicts.push(`${key} of revision pass ${first.pass}`);
+      }
     }
     const status = same.reduce((low, other) => rank(other) < rank(low) ? other : low).status ?? "pending";
     const hash = same.find((other) => other["reviewed-hash"])?.["reviewed-hash"];
@@ -27288,7 +27326,7 @@ function mergeChapterPasses(passes) {
     reopened.push(next);
     return [next];
   });
-  return { passes: merged, reopened };
+  return { passes: merged, reopened, conflicts };
 }
 function addedPassNotes(before, after, chapter = false) {
   const known = new Set(before.map((entry) => entry.pass));
@@ -33831,7 +33869,10 @@ function mergedChapterData(firstData, secondData) {
   const droppedHook = isBlankValue(secondData.hook) && !isBlankValue(firstData.hook) ? firstData.hook : null;
   let reopened = [];
   if (Array.isArray(data["revision-passes"])) {
-    ({ passes: data["revision-passes"], reopened } = mergeChapterPasses(data["revision-passes"]));
+    const merged = mergeChapterPasses(data["revision-passes"]);
+    data["revision-passes"] = merged.passes;
+    reopened = merged.reopened;
+    conflicts.push(...merged.conflicts);
   }
   return { data, conflicts, droppedHook, reopened };
 }
@@ -33986,7 +34027,7 @@ function mergedProseStart(body, masked, number) {
 }
 function sceneBreakLine(body) {
   const paragraph = proseParagraphs3(body).find((entry) => entry.sceneBreak);
-  return paragraph ? body.slice(paragraph.start, paragraph.end).trim() : null;
+  return paragraph ? maskMarkup(body).slice(paragraph.start, paragraph.end).trim() : null;
 }
 function joinedBodies(first, second) {
   const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
@@ -35895,9 +35936,9 @@ function chapterIdOf(site, number) {
   return site.chapters.find((chapter) => chapter.number === number)?.id ?? String(number);
 }
 function synopsisHtml(project) {
-  const { text } = scanComments(extractSection(project.story.body, "Synopsis").replace(/\r\n?/g, `
-`));
-  return markdownHtml(text.trim().replace(STARTER_SYNOPSIS, "").split(`
+  const body = scanComments(project.story.body.replace(/\r\n?/g, `
+`)).text;
+  return markdownHtml(extractSection(body, "Synopsis").replace(STARTER_SYNOPSIS, "").split(`
 `), true);
 }
 function notesHtml(site, entity) {
@@ -35998,7 +36039,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       }
       continue;
     }
-    const heading = /^(#{1,6})[ \t]+(.*?)[ \t#]*$/.exec(line);
+    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
     if (heading) {
       flush();
       if (!titleSkipped && heading[1].length === 1) {
@@ -36006,7 +36047,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
         continue;
       }
       const level = Math.min(6, heading[1].length + 1);
-      out.push(`<h${level}>${inlineHtml(plainLinks(heading[2]))}</h${level}>`);
+      out.push(`<h${level}>${inlineHtml(plainLinks(heading[2].replace(/(?<![ \t#])[ \t#]+$/, "")))}</h${level}>`);
       continue;
     }
     titleSkipped = true;
@@ -41304,7 +41345,7 @@ function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   }
   const { review, shown, project } = readReturnedFile(file, { cwd, command: "notes", root });
   const book = htmlBook(manuscriptParts(project, "place notes", { includePending: true, warnLeftOut: false }));
-  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts }, shown);
+  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, noteHeading: displayText(fillLabel(book.labels, "footnotes")) }, shown);
 }
 function readReturnedFile(file, { cwd, command, root }) {
   const filePath = path47.resolve(cwd, file);
@@ -41758,11 +41799,22 @@ function textOf(paragraphs, members, view, omit = () => false) {
 function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
 }
-function shunnNoteNumbers(texts) {
-  const listed = new Set(texts.map((text) => /^(\d+)\. /.exec(text)?.[1]));
-  return (segment) => segment.superscript === true && listed.has(segment.text);
+function shunnNoteNumbers(originals, noteHeading) {
+  const numbers = [];
+  let listed = new Set;
+  let below = new Set;
+  for (let index = originals.length - 1;index >= 0; index -= 1) {
+    const { text, heading } = originals[index];
+    if (heading || text === noteHeading) {
+      listed = heading ? new Set : below;
+      below = new Set;
+    }
+    numbers[index] = listed;
+    below.add(/^(\d+)\. /.exec(text)?.[1]);
+  }
+  return numbers;
 }
-function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts }, file) {
+function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, noteHeading = null }, file) {
   const titles = partTitles(parts);
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
@@ -41792,8 +41844,9 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts },
     }
   }
   const anchorOf = (index) => originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined;
-  const noteNumber = styled ? undefined : shunnNoteNumbers(originals.map((original) => original.text));
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber)[0] })).filter((entry, index) => labelled(originals[index]));
+  const noteNumbers = styled ? [] : shunnNoteNumbers(originals, noteHeading);
+  const noteNumber = (index) => (segment) => segment.superscript === true && Boolean(noteNumbers[index]?.has(segment.text));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber(index))[0] })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
   const topComments = [...comments.values()].filter((comment) => comment.parent === null || !comments.has(comment.parent));
@@ -42072,6 +42125,7 @@ var init_notes = __esm(() => {
   init_files();
   init_findings();
   init_html();
+  init_languages();
   init_packaging();
   init_scan();
   MAX_NOTES_FILE_BYTES = 64 * 1024 * 1024;

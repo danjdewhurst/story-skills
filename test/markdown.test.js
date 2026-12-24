@@ -147,9 +147,11 @@ describe("markdown utilities", () => {
     expect(mask("![map](images/a(b(c-Ines))) and [x](img/Ines\\(draft.png) end")).toBe(`![map]${blank("(images/a(b(c-Ines)))")} and [x]${blank("(img/Ines\\(draft.png)")} end`);
     expect(mask("![x](\n img/Ines.png) end")).toBe(`![x]${blank("(\n img/Ines.png)")} end`);
     expect(mask("See https://example.com/(Ines) and http://[::1]/Ines now.")).toBe(`See ${blank("https://example.com/(Ines)")} and ${blank("http://[::1]/Ines")} now.`);
-    // An address ends where Chinese or Japanese text goes on.
-    expect(mask("見www.example.com、李明はa@b.jpへ")).toBe("見_______________、李明は______へ");
-    expect(mask("https://zh.wikipedia.org/wiki/李明。李明")).toBe(`${blank("https://zh.wikipedia.org/wiki/李明")}。李明`);
+    // Where an address ends in Chinese or Japanese text is a guess, so all of
+    // it stays masked: a rename must never change an address.
+    for (const address of ["https://example.org/A東京/Ines", "www.東京.jp/Ines", "Ines@東京.jp", "https://ja.wikipedia.org/wiki/東京（Ines）"]) {
+      expect(mask(`見 ${address} Ines`)).toBe(`見 ${blank(address)} Ines`);
+    }
     // A blank line ends the paragraph, and the destination with it.
     expect(mask("[a](Ines\n\nInes) and \\\\(x)")).toBe("[a](Ines\n\nInes) and \\\\(x)");
     expect(mask("[ref]: /url\n  \"Ines\"\n[Ines]:\n\n[Ines]")).toBe(`${blank("[ref]: /url\n  \"Ines\"")}\n[Ines]:\n\n[Ines]`);
@@ -514,7 +516,6 @@ describe("countTodoMarkers", () => {
     // Link text is printed; a destination, link title, URL, or tag is not.
     expect(countTodoMarkers("[TODO: the sequel](https://example.com) and [TODO: notes][ref]\n\n[ref]: https://example.com/[TODO]")).toBe(2);
     expect(countTodoMarkers("[notes](notes.md \"[TODO: title]\") [site](https://example.com/[TODO]) https://example.com/[TODO] <span title=\"[TODO]\">x</span>")).toBe(0);
-    expect(countTodoMarkers("見https://example.com、[TODO]")).toBe(1);
   });
 });
 

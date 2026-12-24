@@ -29,7 +29,7 @@ export const WORD_PATTERN = new RegExp(
 // which Unicode files under no single script. Chinese and Japanese count a
 // word per character, as Word and Scrivener count them. A combining mark
 // after the character is part of it, as it is after a Latin letter.
-export const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u30FC";
+const CJK = "\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u30FC";
 // A run of Thai, Lao, Khmer, or Myanmar (Burmese) script. These also put no
 // spaces between words, but a word is several characters, so the run is
 // split by Intl.Segmenter's dictionary. That dictionary is the runtime's ICU

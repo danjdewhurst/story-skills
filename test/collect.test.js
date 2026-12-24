@@ -130,6 +130,13 @@ describe("story collect (#885)", () => {
     expect(result.code).toBe(4);
     expect(result.err).toBe("Cannot collect: chapters/chapter-01.md in story ../salt opens an HTML comment (<!--) that never closes, and once the story's chapters are joined it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, in the story project first\n");
     expect(treeSnapshot(collection)).toEqual(before);
+
+    // Also when the hidden text is a copy of a comment the story has.
+    chapter(salt, 1, "Morning", "<!-- check\n\n* * *\n\nSleep.\n--> Ruth raked the salt. <!-- check");
+    chapter(salt, 2, "Evening", "Sleep.\n--> The end.");
+    chapter(salt, 3, "Night", "Ruth slept.");
+    expect(run(collection).code).toBe(4);
+    expect(treeSnapshot(collection)).toEqual(before);
   });
 
   test("reports which stories changed since the last run", () => {

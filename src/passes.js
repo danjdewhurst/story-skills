@@ -118,8 +118,11 @@ export function updatePasses(passes, change) {
 // second's, with one entry for each pass, as far on as the less advanced of
 // the two. The merged text is new, so a pass done in both keeps a
 // reviewed-hash of the text as it was, which shows it as stale. A done pass
-// with no such hash could not show that, so it is reopened. Returns { passes,
-// reopened }, where `reopened` holds the entries that are no longer done.
+// with no such hash could not show that, so it is reopened. A field only the
+// second has, such as a note of the writer's own, is kept. Returns { passes,
+// reopened, conflicts }: `reopened` holds the entries that are no longer done,
+// and `conflicts` names the fields the two set differently, where the first
+// chapter's value stays.
 export function mergeChapterPasses(passes) {
   // An unsupported status sorts first, so it stays for validate to report.
   const rank = (entry) => [...PASS_STATUSES].indexOf(entry.status ?? "pending");
@@ -130,13 +133,25 @@ export function mergeChapterPasses(passes) {
     }
   }
   const reopened = [];
-  const merged = passes.flatMap((entry) => {
-    const same = named.get(entry?.pass);
+  const conflicts = [];
+  const merged = passes.flatMap((first) => {
+    const same = named.get(first?.pass);
     if (same === undefined) {
-      return [entry];
+      return [first];
     }
-    if (same[0] !== entry) {
+    if (same[0] !== first) {
       return [];
+    }
+    const entry = { ...first };
+    for (const [key, value] of same.slice(1).flatMap((other) => Object.entries(other))) {
+      if (key === "status" || key === "reviewed-hash") {
+        continue;
+      }
+      if (entry[key] === undefined) {
+        entry[key] = value;
+      } else if (JSON.stringify(entry[key]) !== JSON.stringify(value)) {
+        conflicts.push(`${key} of revision pass ${first.pass}`);
+      }
     }
     const status = same.reduce((low, other) => (rank(other) < rank(low) ? other : low)).status ?? "pending";
     const hash = same.find((other) => other["reviewed-hash"])?.["reviewed-hash"];
@@ -151,7 +166,7 @@ export function mergeChapterPasses(passes) {
     reopened.push(next);
     return [next];
   });
-  return { passes: merged, reopened };
+  return { passes: merged, reopened, conflicts };
 }
 
 // Notes for passes that --start or --done created: a name outside the
