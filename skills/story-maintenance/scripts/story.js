@@ -19046,19 +19046,8 @@ function chapterText(project, chapter) {
     return null;
   }
   const { body } = markdown;
-  const markup = maskMarkup(body);
-  const start = proseStart(body, markup);
-  const written = body.split(`
-`);
-  const lines = markup.split(`
-`);
-  const fencedAsWritten = quotedFenceLines(written);
-  const fencedAsMasked = quotedFenceLines(lines.map((line, index) => {
-    const markers = /^(?:[ \t]*>[ \t]?)*/.exec(written[index])[0];
-    return markers + line.slice(markers.length);
-  }));
-  const masked = lines.map((line, index) => fencedAsWritten.has(index) && fencedAsMasked.has(index) ? line.replace(/[^\r]/g, " ") : line).join(`
-`);
+  const masked = maskMarkup(body);
+  const start = proseStart(body, masked);
   let text = "";
   for (let index = start;index < body.length; index += 1) {
     text += masked[index] === body[index] ? body[index] : BLANKED;
@@ -25217,7 +25206,7 @@ function buildsAnotherFile(commandName, defaults, given, options) {
   };
   const usual = format(defaults.format);
   const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
-  const sameFormat = given("format") && format(options.format) === usual && !others.some((flag) => given(flag) || defaults[flag] !== undefined);
+  const sameFormat = given("format") && format(options.format) === usual && !others.some((flag) => given(flag) || (defaults[flag] ?? false) !== false);
   return !sameFormat && LINKED_FLAGS.build[0].some(given) || usual !== "post" && SAMPLE_FLAGS.some(given);
 }
 function readCliConfig(root) {
@@ -25949,7 +25938,7 @@ var init_symbol_fonts = __esm(() => {
       [251, "✘✔☒☑"]
     ])]
   ]);
-  ORNAMENT = /^[*\u2217\u00b7\u2022\u22c5\u25a0-\u25a3\u25aa\u25ab\u25c6-\u25cc\u25cf\u25e6\u25ca\u2042\u2051\u2605\u2606\u2619\u2720\u2722-\u274b\u2751\u2752\u2756\u2766\u2767\u{1f650}-\u{1f67f}]$/u;
+  ORNAMENT = /^[*\u2217\u00b7\u2022\u22c5\u25a0-\u25a3\u25aa\u25ab\u25c6-\u25cc\u25cf\u25e6\u25ca\u204e\u2042\u2051\u2605\u2606\u2619\u2720\u2722-\u274b\u2751\u2752\u2756\u2766\u2767\u{1f650}-\u{1f67f}]$/u;
 });
 
 // src/docx.js
@@ -26070,6 +26059,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   const fields = [];
   const controls = [];
   let joined = null;
+  let joinedInTable = false;
   const hidden = () => fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
   for (const token of xmlTokens(xml)) {
     if (skipping !== null) {
@@ -26166,6 +26156,7 @@ function documentMarkdown(xml, styles, chapterLine) {
       } else if (type === "end" && paragraph !== null) {
         if (paragraph.markDeleted) {
           joined = paragraph.runs;
+          joinedInTable = paragraph.inTable;
         } else {
           for (const block of wordParagraphBlocks(paragraph, styles, chapterLine)) {
             blocks.push(block);
@@ -26249,7 +26240,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     }
   }
   if (joined !== null) {
-    for (const block of wordParagraphBlocks({ style: null, outline: null, runs: joined }, styles, chapterLine)) {
+    for (const block of wordParagraphBlocks({ style: null, outline: null, runs: joined, inTable: joinedInTable }, styles, chapterLine)) {
       blocks.push(block);
     }
   }
@@ -27375,7 +27366,7 @@ function mergeChapterPasses(passes) {
       if (key === "status" || key === "reviewed-hash") {
         continue;
       }
-      if (isBlankValue(entry[key])) {
+      if (!Object.hasOwn(entry, key) || isBlankValue(entry[key])) {
         entry[key] = value;
       } else if (!isBlankValue(value) && JSON.stringify(entry[key]) !== JSON.stringify(value)) {
         conflicts.push(`${key} ${JSON.stringify(value)} of revision pass ${first.pass}`);
@@ -37246,7 +37237,7 @@ function synopsisSections(text, arcs) {
   }));
 }
 function sectionText2(body) {
-  return scanComments(body, " ").text;
+  return scanComments(body, "    ").text;
 }
 function synopsisPremise(project) {
   const sentences = synopsisSentences(extractSection(sectionText2(project.story.body), "Synopsis"), project.pack).filter((sentence) => !/^Imported from .+\.$/.test(sentence));
@@ -41908,7 +41899,7 @@ function shunnNoteNumbers(originals, noteHeading) {
     const { text, heading, centered } = originals[index];
     const opensNotes = centered && text === noteHeading && /^\d+\.(?: |$)/.test(next);
     next = text === "" ? next : text;
-    if (heading || opensNotes) {
+    if (heading && centered || opensNotes) {
       listed = opensNotes ? below : new Set;
       below = new Set;
     }
@@ -41949,7 +41940,9 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, n
   const anchorOf = (index) => originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined;
   const noteNumbers = styled ? [] : shunnNoteNumbers(originals, noteHeading);
   const noteNumber = (index) => (segment) => segment.superscript === true && Boolean(noteNumbers[index]?.has(segment.text));
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber(index))[0] })).filter((entry, index) => labelled(originals[index]));
+  const written = new Set(labels.map((entry) => normalise(entry.text)));
+  const compared = (original, index) => written.has(normalise(original.text)) ? original.text : textOf(paragraphs, original.members, "before", noteNumber(index))[0];
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: compared(original, index) })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
   const topComments = [...comments.values()].filter((comment) => comment.parent === null || !comments.has(comment.parent));

@@ -152,7 +152,7 @@ export function mergeChapterPasses(passes) {
       if (key === "status" || key === "reviewed-hash") {
         continue;
       }
-      if (isBlankValue(entry[key])) {
+      if (!Object.hasOwn(entry, key) || isBlankValue(entry[key])) {
         entry[key] = value;
       } else if (!isBlankValue(value) && JSON.stringify(entry[key]) !== JSON.stringify(value)) {
         conflicts.push(`${key} ${JSON.stringify(value)} of revision pass ${first.pass}`);

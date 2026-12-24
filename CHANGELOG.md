@@ -44,7 +44,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
 - A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
-  - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it.
+  - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it, unless another of these flags is given or has a default.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter.
@@ -61,7 +61,6 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
-- `story mentions` and `story rename --prose` leave a code fence inside a block quote alone, as they do any other code. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - A heading inside a block quote (`> ## NOTICE`) no longer prints its `#` marks in builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - The ink build prints a block quote as its own paragraphs, instead of one line with stray `>` marks. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A quote wrapped over several lines is joined, each paragraph of it opens with one `>`, and a scene break inside a quote is kept.

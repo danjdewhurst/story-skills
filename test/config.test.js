@@ -365,6 +365,9 @@ describe("cli-defaults", () => {
     expect(dropped({ format: "HTML", out }, { format: "html" })).toBe(out);
     expect(dropped({ format: "html", stamp: "draft-2", out }, { format: "html" })).toBeUndefined();
     expect(dropped({ format: "html", out }, { format: "html", stamp: "draft-2" })).toBeUndefined();
+    // A flag that is off by default is nothing to lose.
+    expect(dropped({ format: "html", shunn: false, pdf: false, out }, { format: "html" })).toBe(out);
+    expect(dropped({ format: "docx", shunn: true, out }, { format: "docx" })).toBeUndefined();
     expect(dropped({ format: "html", out }, { format: "html", chapter: "1" })).toBeUndefined();
     expect(dropped({ format: "post", out: "dist/web" }, { format: "post", chapter: "1" })).toBe("dist/web");
     // Part of the book as posts goes to the usual folder, with an out or

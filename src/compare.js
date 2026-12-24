@@ -309,7 +309,7 @@ function nearest(indexes, index) {
   return indexes.slice(start, start + MAX_EXACT_CANDIDATES);
 }
 
-function normalise(text) {
+export function normalise(text) {
   return String(text).replace(/\s+/g, " ").trim();
 }
 

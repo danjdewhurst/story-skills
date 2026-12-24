@@ -83,7 +83,7 @@ function buildsAnotherFile(commandName, defaults, given, options) {
   const usual = format(defaults.format);
   const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
   const sameFormat = given("format") && format(options.format) === usual
-    && !others.some((flag) => given(flag) || defaults[flag] !== undefined);
+    && !others.some((flag) => given(flag) || (defaults[flag] ?? false) !== false);
   return (!sameFormat && LINKED_FLAGS.build[0].some(given))
     || (usual !== "post" && SAMPLE_FLAGS.some(given));
 }

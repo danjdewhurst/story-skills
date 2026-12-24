@@ -682,6 +682,15 @@ describe("story merge", () => {
     ]);
   });
 
+  test("keeps a merged revision pass's own fields, whatever they are called", () => {
+    const root = book();
+    setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n");
+    setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n    toString: kept\n");
+    const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(data(root, "chapters", "chapter-02.md")["revision-passes"]).toEqual([{ pass: "line", status: "in-progress", toString: "kept" }]);
+    expect(JSON.stringify(result.warnings ?? [])).not.toContain("of revision pass line");
+  });
+
   test("refuses a merge whose joined text an unclosed comment would hide, and names the chapter to fix", () => {
     const root = book();
     setProse(root, "chapter-02", "The bell rang twice. <!-- check the time\n\nNobody came to the door.\n");

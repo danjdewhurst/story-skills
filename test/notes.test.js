@@ -355,6 +355,13 @@ describe("story notes on the edits editors make", () => {
     const prose = fs.readFileSync(chapter, "utf8");
     fs.writeFileSync(chapter, prose.replace("ten m across.", "ten m2 across.\n\nThe room was ten m across."));
     expect(placed(["--shunn"], "2", raisedLater)[1]).toEqual(["ch01-p2", "unchanged", "The room was ten m2 across."]);
+    // Nor is one that was raised before, when the paragraph is in the book.
+    expect(placed(["--shunn"], "2")[1]).toEqual(["ch01-p2", "unchanged", "The room was ten m2 across."]);
+    // A line of prose that is another part's title ends no chapter.
+    fs.writeFileSync(chapter, `${prose}\nInterlude\n\nHe left.\n`);
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Interlude\nnumber: 2\nstatus: draft\nnumbered: false", "## Chapter Text\n\nRain.\n");
+    expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
+    fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
     fs.writeFileSync(chapter, prose);
     // A numbered paragraph of the prose lists no note.
     fs.appendFileSync(chapter, "\n7\\. Seventh item.\n");

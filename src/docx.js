@@ -218,6 +218,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   // The runs of a paragraph whose mark is a tracked deletion: accepting it
   // joins them to the next paragraph.
   let joined = null;
+  let joinedInTable = false;
   const hidden = () => fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
 
   for (const token of xmlTokens(xml)) {
@@ -319,6 +320,7 @@ function documentMarkdown(xml, styles, chapterLine) {
       } else if (type === "end" && paragraph !== null) {
         if (paragraph.markDeleted) {
           joined = paragraph.runs;
+          joinedInTable = paragraph.inTable;
         } else {
           for (const block of wordParagraphBlocks(paragraph, styles, chapterLine)) {
             blocks.push(block);
@@ -403,7 +405,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   }
 
   if (joined !== null) {
-    for (const block of wordParagraphBlocks({ style: null, outline: null, runs: joined }, styles, chapterLine)) {
+    for (const block of wordParagraphBlocks({ style: null, outline: null, runs: joined, inTable: joinedInTable }, styles, chapterLine)) {
       blocks.push(block);
     }
   }

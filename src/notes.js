@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { manuscriptParts } from "./build.js";
-import { mapLabels } from "./compare.js";
+import { mapLabels, normalise } from "./compare.js";
 import { DOCUMENT_PART, DocxError, EMPTY_STYLE, STYLES_PART, isOn, outlineLevel, printable, proseText, readStyles, xmlText, xmlTokens, zipEntries } from "./docx.js";
 import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
@@ -647,7 +647,8 @@ export function displayText(text) {
 // prose and lists the notes at the end of the chapter, under `noteHeading`,
 // as `1. Its text`. Any other raised digits are the text's own. A part's
 // title or a line of the prose can be the same word, so only a centered one
-// with a numbered line under it opens the list. A note can have no text.
+// with a numbered line under it opens the list, and only a centered title
+// starts a chapter. A note can have no text.
 function shunnNoteNumbers(originals, noteHeading) {
   const numbers = [];
   let listed = new Set();
@@ -658,7 +659,7 @@ function shunnNoteNumbers(originals, noteHeading) {
     const { text, heading, centered } = originals[index];
     const opensNotes = centered && text === noteHeading && /^\d+\.(?: |$)/.test(next);
     next = text === "" ? next : text;
-    if (heading || opensNotes) {
+    if ((heading && centered) || opensNotes) {
       listed = opensNotes ? below : new Set();
       below = new Set();
     }
@@ -722,10 +723,13 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
 
   // Every paragraph the editor saw, so a repeated paragraph pairs with the
   // nearest copy (see mapLabels). The labelled paragraphs hold no footnote
-  // numbers, so a Shunn manuscript's are left out to compare them.
+  // numbers, so a Shunn manuscript's are left out to compare them, except
+  // from a paragraph that is one of the book's as it stands.
   const noteNumbers = styled ? [] : shunnNoteNumbers(originals, noteHeading);
   const noteNumber = (index) => (segment) => segment.superscript === true && Boolean(noteNumbers[index]?.has(segment.text));
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: textOf(paragraphs, original.members, "before", noteNumber(index))[0] })).filter((entry, index) => labelled(originals[index]));
+  const written = new Set(labels.map((entry) => normalise(entry.text)));
+  const compared = (original, index) => (written.has(normalise(original.text)) ? original.text : textOf(paragraphs, original.members, "before", noteNumber(index))[0]);
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: compared(original, index) })).filter((entry, index) => labelled(originals[index]));
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   // A change is placed on the first paragraph in its unit that has one.
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
