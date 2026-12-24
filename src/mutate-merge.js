@@ -10,6 +10,7 @@ import { projectPath, removeFile } from "./files.js";
 import { maskMarkup, proseStart } from "./markdown.js";
 import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
+import { mergeChapterPasses } from "./passes.js";
 import { isVerseChapter } from "./forms.js";
 import { refusedError, usageError } from "./exit-codes.js";
 import {
@@ -213,6 +214,8 @@ const MERGE_SUMMED_FIELDS = new Set(["target-words", "target-characters"]);
 // summed, the earlier status of the two, and the second chapter's hook, since
 // the merged chapter ends where the second did. Any other field the two set
 // differently keeps the first chapter's value and is listed in `conflicts`.
+// A revision pass in both becomes one entry (see mergeChapterPasses), and
+// `reopened` lists the passes that are no longer done.
 function mergedChapterData(firstData, secondData) {
   const data = { ...firstData };
   const conflicts = [];
@@ -241,7 +244,11 @@ function mergedChapterData(firstData, secondData) {
     delete data.hook;
   }
   const droppedHook = isBlankValue(secondData.hook) && !isBlankValue(firstData.hook) ? firstData.hook : null;
-  return { data, conflicts, droppedHook };
+  let reopened = [];
+  if (Array.isArray(data["revision-passes"])) {
+    ({ passes: data["revision-passes"], reopened } = mergeChapterPasses(data["revision-passes"]));
+  }
+  return { data, conflicts, droppedHook, reopened };
 }
 
 const CHAPTER_TEXT_HEADING = /^ {0,3}##[ \t]+Chapter Text(?:[ \t]+#+)?[ \t]*\r?$/i;
@@ -428,7 +435,7 @@ function mergedChapter(first, second, project, firstId, secondId) {
   const { unit } = project;
   const [firstBody, secondBody] = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, "\n")));
   const body = withLineEndings(mergedChapterBody(firstBody, secondBody, first.data.number, second.data.number), first.rawMarkdown);
-  const { data, conflicts, droppedHook } = mergedChapterData(first.data, second.data);
+  const { data, conflicts, droppedHook, reopened } = mergedChapterData(first.data, second.data);
   const label = `chapters/${firstId}.md`;
   const warnings = [];
   if (conflicts.length > 0) {
@@ -436,6 +443,10 @@ function mergedChapter(first, second, project, firstId, secondId) {
   }
   if (droppedHook !== null) {
     warnings.push(warn("merge-conflicts", `${firstId}'s hook ${JSON.stringify(droppedHook)} was dropped: the merged chapter ends where ${secondId} did, and ${secondId} had no hook. Set one if it needs it`, label));
+  }
+  if (reopened.length > 0) {
+    const [passes, are, they, were] = reopened.length === 1 ? ["pass", "is", "It", "was"] : ["passes", "are", "They", "were"];
+    warnings.push(warn("merge-conflicts", `revision ${passes} ${reopened.map((entry) => `${entry.pass} (now ${entry.status})`).join(", ")} ${are} no longer done in the merged ${firstId}, whose text is new. ${they} ${were} not done in both chapters, or had no reviewed-hash to show the change. Record a new review with story passes --chapter ${firstId} --done <pass>`, label));
   }
   // The merged chapter keeps the first chapter's numbering, so a merge with
   // an unnumbered chapter (a prologue, an interlude) never changes which
