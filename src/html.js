@@ -46,7 +46,7 @@ export function labelledParagraphs(part) {
 
 // Every labelled paragraph in the book, in reading order, as
 // { label, key, text } with the paragraph's plain text, and `numbered`, that
-// text with its footnote numbers in it, when it has any.
+// text with its footnote numbers in it (see htmlBook), when it has any.
 export function paragraphLabels(book) {
   return book.parts.flatMap((part) => labelledParagraphs(part)
     .filter((entry) => entry !== null && !entry.figure)
