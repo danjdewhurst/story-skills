@@ -152,6 +152,7 @@ export {
   coverIsReady,
   coverImage,
   IMAGE_SIGNATURE_BYTES,
+  placesImage,
   proseImage,
   remoteImage
 } from "./scan-cover.js";

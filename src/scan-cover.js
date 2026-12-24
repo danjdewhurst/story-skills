@@ -103,6 +103,15 @@ export function remoteImage(destination) {
   return /^(?:https?:)?\/\//i.test(String(destination).trim());
 }
 
+// Whether a build that places images places this one.
+export function placesImage(project, file, destination) {
+  try {
+    return !remoteImage(destination) && proseImage(project, file, destination) !== null;
+  } catch {
+    return false;
+  }
+}
+
 // The checks the cover and prose images share. `written` is the path as
 // the project names it, `filePath` where it resolves to, and `shown` the
 // start of each message.

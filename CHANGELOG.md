@@ -77,6 +77,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
   - A paragraph of nothing but ornaments becomes a scene break, so two scenes no longer run together.
   - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code.
+- Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`).
+  - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
+  - Builds that leave images out, and chapters whose image cannot be placed, still get the warning.
 
 ### Changed
 
