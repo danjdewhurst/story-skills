@@ -37237,7 +37237,24 @@ function synopsisSections(text, arcs) {
   }));
 }
 function sectionText2(body) {
-  return scanComments(body, "    ").text;
+  let text = "";
+  let position = 0;
+  let onHeading = false;
+  for (const { start, end } of commentRanges(body)) {
+    const before = body.slice(position, start);
+    const line = before.lastIndexOf(`
+`) + 1;
+    if (line > 0 || position === 0) {
+      onHeading = /^ {0,3}#/.test(before.slice(line));
+    }
+    const ends = onHeading && body.slice(start, end).includes(`
+`);
+    text += `${before}${ends ? `
+` : ""}    `;
+    onHeading &&= !ends;
+    position = end;
+  }
+  return text + body.slice(position);
 }
 function synopsisPremise(project) {
   const sentences = synopsisSentences(extractSection(sectionText2(project.story.body), "Synopsis"), project.pack).filter((sentence) => !/^Imported from .+\.$/.test(sentence));
