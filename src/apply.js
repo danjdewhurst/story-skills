@@ -53,7 +53,7 @@ import { EXIT_CODES, exitCodeFor, projectError, usageError } from "./exit-codes.
 import { readTextFile, writeFile, withUndoLog } from "./files.js";
 import { warn } from "./findings.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentRanges, flattenHeadings, isSceneBreak, proseStart, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
+import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentRanges, flattenHeadings, isSceneBreak, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
 import { assertWritable, undoCommand } from "./mutate-writes.js";
 import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, readReturnedFile, span } from "./notes.js";
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
@@ -2203,7 +2203,11 @@ function chapterSource(project, chapter, builtBody) {
   }
   // Each line as markdownParagraphs reads it: headings flattened and
   // block-quote markers off, and code as written.
-  const read = (line) => (line.code ? line.shown : flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
+  const quotedCode = quotedFenceLines(lines.map((line) => (line.code ? "" : line.shown)));
+  for (const index of quotedCode) {
+    lines[index].quotedCode = true;
+  }
+  const read = (line) => (line.code ? line.shown : (line.quotedCode ? line.shown : flattenHeadings(line.shown)).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
   // A footnote definition's lines print no paragraph of the text, so they
   // are blank here, as the whole chapter reads them.
   const noteLines = footnoteDefinitionLines(stripped);

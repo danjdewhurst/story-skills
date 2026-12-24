@@ -466,6 +466,26 @@ export function flattenHeadings(text) {
   });
 }
 
+// The indexes of the lines inside a closed code fence written in a block
+// quote (`> ```), fence lines included. splitFences reads those as quoted
+// text, so they print with it, but a `#` in them opens no heading.
+export function quotedFenceLines(lines) {
+  const fenced = new Set();
+  let quote = [];
+  for (let index = 0; index <= lines.length; index += 1) {
+    const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
+    if (marker) {
+      quote.push(lines[index].slice(marker[0].length));
+    } else if (quote.length > 0) {
+      for (const line of fencedLineIndexes(quote)) {
+        fenced.add(index - quote.length + line);
+      }
+      quote = [];
+    }
+  }
+  return fenced;
+}
+
 function wordText(markdown, urls) {
   const source = String(markdown);
   // Most individual sentences have no markup, escape, URL or placeholder.
@@ -1317,11 +1337,12 @@ const LINK_TARGET = new RegExp([
   String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
 ].join("|"), "gim");
 // A bare URL, to the next space, so parentheses and brackets in it are
-// part of it (`https://example.com/(Ines)`, `http://[::1]/Ines`), and an
+// part of it (`https://example.com/(Ines)`, `http://[::1]/Ines`), after a
+// typed dash too (`--https://example.com`), and an
 // email address. In a script written with no spaces the text beside one is
 // taken in too: the end of the address is a guess there, good enough to
 // count words (see URL_OR_EMAIL) but not to rename text in.
-const BARE_ADDRESS = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]*|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
+const BARE_ADDRESS = /(?:(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)|(?<![a-z0-9])https?:\/\/)[^\s<>]*|(?<![\p{L}\p{M}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{M}\p{N}._%+-]*@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+/giu;
 // A shortcut (`[Ines]`) or collapsed (`[Ines][]`) reference: its text is
 // its label.
 const REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
