@@ -422,11 +422,18 @@ function documentParagraphs(xml, styles, comments) {
       if (name === "w:txbxContent") {
         leftOut.add("text-boxes");
       }
+      // The paragraph as the editor was sent it.
+      if (skip.name === "w:pPrChange" && name === "w:jc" && type !== "end" && paragraph !== null) {
+        paragraph.centered = attributes["w:val"] === "center";
+      }
       skip = skipped(skip, token);
       continue;
     }
     if (FORMAT_CHANGES.has(name) && type !== "end") {
       record("formatting", attributes);
+      if (name === "w:pPrChange" && paragraph !== null) {
+        paragraph.centered = false;
+      }
       if (type === "start") {
         skip = { name, depth: 1 };
       }

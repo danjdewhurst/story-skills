@@ -319,13 +319,13 @@ describe("story notes on the edits editors make", () => {
     const chapter = path.join(root, "chapters", "chapter-01.md");
     writeMarkdown(chapter, "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThey read Homer.[^1] And Ovid.[^2]\n\nThe room was ten m across.\n\nShe slept.[^2]\n\n[^1]: The first note.\n[^2]: The second.\n");
     const raise = (xml) => xml.replace("ten m across.", "ten m</w:t></w:r><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>RAISED</w:t></w:r><w:r><w:t xml:space=\"preserve\"> across.");
-    const placed = (args, raised) => {
+    const placed = (args, raised, edit = (xml) => xml) => {
       const book = builtBook(dir, root, args);
       const wanted = ["They read Homer.", "The room was", "She slept."].map((text) => book.paragraphs.find((paragraph) => paragraph.includes(text)));
-      const file = returned(book, (xml) => raise(wanted.reduce((result, paragraph, index) => result.replace(paragraph, commentOn(paragraph, String(index))), xml)).replace("RAISED", raised), {
+      const file = returned(book, (xml) => edit(raise(wanted.reduce((result, paragraph, index) => result.replace(paragraph, commentOn(paragraph, String(index))), xml)).replace("RAISED", raised)), {
         comments: wanted.map((paragraph, index) => comment(String(index), "Here")).join("")
       });
-      return notesJson(dir, file).json.data.notes.map(({ label, match, quote }) => [label, match, quote]);
+      return notesJson(dir, file).json.data.notes.filter((note) => note.type === "comment").map(({ label, match, quote }) => [label, match, quote]);
     };
     // The number is still shown as the document has it.
     expect(placed(["--shunn"], "7")).toEqual([
@@ -333,6 +333,13 @@ describe("story notes on the edits editors make", () => {
       ["ch01-p2", "edited", "The room was ten m7 across."],
       ["ch01-p3", "unchanged", "She slept.2"]
     ]);
+    // The editor may have moved the heading of the list to the left.
+    const left = (xml) => {
+      const heading = [...xml.matchAll(/<w:p>(?:(?!<\/w:p>).)*<\/w:p>/gs)].map((match) => match[0]).findLast((paragraph) => paragraph.includes(">Notes<"));
+      expect(heading).toContain('<w:jc w:val="center"/>');
+      return xml.replace(heading, heading.replace('<w:jc w:val="center"/>', '<w:jc w:val="left"/><w:pPrChange w:id="900" w:author="Editor" w:date="2026-01-01T00:00:00Z"><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrChange>'));
+    };
+    expect(placed(["--shunn"], "7", left).map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);
     // A numbered paragraph of the prose lists no note.
     fs.appendFileSync(chapter, "\n7\\. Seventh item.\n");
     expect(placed(["--shunn"], "7").map((note) => note[1])).toEqual(["unchanged", "edited", "unchanged"]);

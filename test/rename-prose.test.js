@@ -272,6 +272,25 @@ describe("story rename --prose", () => {
     expect(prose(file)).toBe(`Ruth wrote:\n\n${log}\n\n> Ruth signed it.\n`);
   });
 
+  test("finds the code in a block quote around a comment, a shallower quote, and a heading", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Log", force: false });
+    character(root, "ines-holt", "name: Ines Holt");
+    const file = path.join(root, "chapters", "chapter-01.md");
+    for (const [text, renamed] of [
+      ["> ```\n> <!-- a\n> b -->\n> Ines\n> ```\n\nInes.\n", "> ```\n> <!-- a\n> b -->\n> Ines\n> ```\n\nRuth.\n"],
+      ["> > ```\n> > log\n> Ines arrived.\n> ```\n> Ines\n> ```\n", "> > ```\n> > log\n> Ruth arrived.\n> ```\n> Ines\n> ```\n"],
+      ["> ```\n> log\n> ```\n\n# Ines arrives\n\nInes.\n", "> ```\n> log\n> ```\n\n# Ruth arrives\n\nRuth.\n"]
+    ]) {
+      character(root, "ines-holt", "name: Ines Holt");
+      writeMarkdown(file, "title: One\nnumber: 1\nstatus: draft", text);
+      const before = fs.readFileSync(file, "utf8");
+      expect(before).toContain(text);
+      expect(invoke(root, ["rename", "character", "ines-holt", "Ruth Holt", "--prose"]).code).toBe(0);
+      expect(fs.readFileSync(file, "utf8")).toBe(before.replace(text, renamed));
+      fs.rmSync(path.join(root, "characters", "ruth-holt.md"));
+    }
+  });
+
   test("leaves an address in any script as written", () => {
     const { root } = createStoryProject({ cwd: makeTempDir(), title: "Links", force: false });
     character(root, "ines-holt", "name: Ines Holt");
