@@ -390,6 +390,7 @@ describe("story import of a .docx", () => {
     const args = ["drafts", "--title", "Notes", "--dir", "notes", "--fail-on-loss"];
     expect(importCli(dir, ...args).code).toBe(0);
     const root = path.join(dir, "notes");
+    const originalFiles = fs.readdirSync(path.join(root, "chapters")).sort();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     const before = fs.readFileSync(chapter, "utf8");
     fs.writeFileSync(path.join(source, "01.md"), "The tide fell.");
@@ -401,6 +402,7 @@ describe("story import of a .docx", () => {
         ok: false, writes: [], data: null,
         diagnostics: [{ code: "write-refused" }, { code: "docx-content-left-out", source: path.join(source, "02.docx") }]
       });
+      expect(fs.readdirSync(path.join(root, "chapters")).sort()).toEqual(originalFiles);
       expect(fs.readFileSync(chapter, "utf8")).toBe(before);
       expect(fs.existsSync(path.join(root, ".snapshots"))).toBe(false);
     }
