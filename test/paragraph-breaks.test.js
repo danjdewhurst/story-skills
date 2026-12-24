@@ -155,11 +155,11 @@ describe("scene-break lines in builds (#551)", () => {
   });
 
   test("a # line in a code fence inside a block quote prints as written", () => {
-    const prose = "Before.\n\n> ```\n> # Station log\n> 03:10 lamp out\n> ```\n> # Signed\n\nPlain.\n> ```\n> # Not code\n\nAfter.\n";
+    const prose = "Before.\n\n> ```\n> # Station log\n> > lamp out 02:10\n> 03:10 lamp out\n> ```\n> # Signed\n\nPlain.\n> ```\n> # Not code\n\nAfter.\n";
     const output = { ...builds(project("en", prose)), shunnPdf: shunnPdfHtml("en", prose) };
     for (const [format, text] of Object.entries(output)) {
       const has = (words) => text.replaceAll("\\", "").includes(words);
-      expect({ format, log: has("# Station log"), signed: has("# Signed"), open: has("# Not code") })
+      expect({ format, log: has("# Station log") && /(?:>|&gt;) lamp out 02:10/.test(text), signed: has("# Signed"), open: has("# Not code") })
         .toEqual({ format, log: true, signed: format === "ink", open: format === "ink" });
     }
   });
