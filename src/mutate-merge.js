@@ -260,7 +260,10 @@ function mergedChapterData(firstData, secondData) {
   const droppedHook = isBlankValue(secondData.hook) && !isBlankValue(firstData.hook) ? firstData.hook : null;
   let reopened = [];
   if (Array.isArray(data["revision-passes"])) {
-    ({ passes: data["revision-passes"], reopened } = mergeChapterPasses(data["revision-passes"]));
+    const merged = mergeChapterPasses(data["revision-passes"]);
+    data["revision-passes"] = merged.passes;
+    reopened = merged.reopened;
+    conflicts.push(...merged.conflicts);
   }
   return { data, conflicts, droppedHook, reopened };
 }
@@ -440,7 +443,9 @@ function mergedProseStart(body, masked, number) {
 // The first scene break line a chapter body's prose uses, or null.
 function sceneBreakLine(body) {
   const paragraph = proseParagraphs(body).find((entry) => entry.sceneBreak);
-  return paragraph ? body.slice(paragraph.start, paragraph.end).trim() : null;
+  // A comment can open beside the break and run on below it: copied, its
+  // `<!--` would hide the text after the new break.
+  return paragraph ? maskMarkup(body).slice(paragraph.start, paragraph.end).trim() : null;
 }
 
 // The bodies of two chapters, with LF line ends and their footnotes kept

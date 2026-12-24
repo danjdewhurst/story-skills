@@ -263,6 +263,15 @@ describe("story rename --prose", () => {
     ].join("\n"));
   });
 
+  test("leaves an address in any script as written", () => {
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Links", force: false });
+    character(root, "ines-holt", "name: Ines Holt");
+    const addresses = "https://example.org/A東京/Ines www.東京.jp/Ines Ines@東京.jp https://ja.wikipedia.org/wiki/東京（Ines）";
+    const file = chapter(root, 1, `Ines wrote ${addresses} twice.`);
+    expect(invoke(root, ["rename", "character", "ines-holt", "Ruth Holt", "--prose"]).code).toBe(0);
+    expect(prose(file)).toBe(`Ruth wrote ${addresses} twice.\n`);
+  });
+
   test("never renames an initial as a given name, nor writes one", () => {
     const root = project();
     character(root, "j-r-dunn", "name: J. R. Dunn\naliases:\n  - J");

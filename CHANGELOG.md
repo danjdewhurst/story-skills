@@ -48,7 +48,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`.
   - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter.
-  - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status.
+  - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status, or when the two entries set another field differently.
 - `story merge` and `story collect` refuse to join chapters when a `<!--` that never closes would hide text in the joined chapter.
   - Before, the comment ran to the next `-->` in a later chapter, and the prose between them left builds and word counts without a warning.
   - The message names the chapter to fix, and nothing is changed. A chapter whose unclosed comment hides nothing in the joined text still merges.
@@ -89,9 +89,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Style-sheet `samples` are read the same way, so sentence, paragraph and phrase figures in a book with footnotes can change.
 - `story prose` now ends a sentence and a paragraph at every scene break the builds recognise.
   - This covers a break with no blank lines around it, and breaks written as `~~~` or `\* \* \*`, which were counted as paragraphs.
+  - It also reads block quotes as builds do, and counts every line in a code fence, `# ` lines included.
 - Word counts now end a URL or email address where the Chinese, Japanese or Thai text beside it goes on.
   - A sentence with no space around `www.example.com` or `foo@bar.com` was counted as part of the address, so counts in such books can rise.
-  - `story rename --prose` and the `[TODO` marker check now read that text too.
 - `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs.
 - `story notes` no longer marks an unedited paragraph with a footnote as edited in a returned Shunn manuscript.
 - In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line.
@@ -107,7 +107,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, one in a nested folder could reach a pull request marked ready.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - The draft-next-chapter workflow now also refuses a draft whose commit author or committer contains your API key.
-  - Before, it searched only the changes and the commit messages.
+  - Before, it searched only the changes and the commit messages. It now searches each commit as git stores it, and stops if that search fails.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - The draft-next-chapter workflow now keeps the whole commit message inside its quoted block, even when the message contains a carriage return.
   - Before, text after one could become live markdown, such as an `@mention` or `Closes #12`.

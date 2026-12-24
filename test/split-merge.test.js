@@ -701,6 +701,28 @@ describe("story merge", () => {
     expect(() => mergeChapters(other, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot merge: chapters/chapter-03.md opens an HTML comment");
   });
 
+  test("a merge counts the comments it joins, and copies a scene break without the comment beside it", () => {
+    const root = book();
+    setProse(root, "chapter-02", "<!-- check\n\n* * *\n\nDusk.\n--> Mara woke. <!-- check\n");
+    setProse(root, "chapter-03", "Dusk.\n--> The ferry crossed.\n");
+    expect(() => mergeChapters(root, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot merge: chapters/chapter-02.md opens an HTML comment");
+
+    const other = book();
+    setProse(other, "chapter-02", "Mara woke.\n\n* * * <!-- leave\nthis here -->\n\nNoon.\n");
+    setProse(other, "chapter-03", "Dusk.\n\n<!-- tone -->\n\nNight.\n");
+    mergeChapters(other, { id: "chapter-02", next: "chapter-03" });
+    expect(read(other, "chapters", "chapter-02.md")).toContain("Mara woke.\n\n* * * <!-- leave\nthis here -->\n\nNoon.\n\n* * *\n\nDusk.\n\n<!-- tone -->\n\nNight.\n");
+  });
+
+  test("a merged revision pass keeps the writer's own fields, and names the ones that differ", () => {
+    const root = book();
+    setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n    editor: Ada\n");
+    setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: pending\n    editor: Bo\n    note: Check final page\n");
+    const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(data(root, "chapters", "chapter-02.md")["revision-passes"]).toEqual([{ pass: "line", status: "pending", editor: "Ada", note: "Check final page" }]);
+    expect(result.warnings.map((warning) => warning.message)).toContainEqual(expect.stringContaining("chapter-03 set editor of revision pass line, which the merged chapter-02 does not take"));
+  });
+
   test("merges a chapter whose unclosed comment hides nothing in the joined text", () => {
     for (const [first, second, joined] of [
       ["Mara woke. <!-- check\n", "The ferry crossed.\n", "Mara woke. <!-- check\n\n* * *\n\nThe ferry crossed."],

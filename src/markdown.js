@@ -2,7 +2,7 @@ import { characterReference } from "./entities.js";
 import { fillLabel } from "./languages/index.js";
 import { formatNumeral } from "./numerals.js";
 import { LINK_NEXT_LINE, LINK_TITLE } from "./scan-links.js";
-import { CJK, UNSPACED_LETTER, UNSPACED_LETTERS, WORD_PATTERN, wordSpans } from "./words.js";
+import { UNSPACED_LETTER, UNSPACED_LETTERS, WORD_PATTERN, wordSpans } from "./words.js";
 
 // Latin letters that NFKD does not decompose into a base letter plus marks,
 // spelled the way they are usually transliterated into ASCII.
@@ -123,22 +123,22 @@ const COUNTED_WORD = new RegExp(`${URL_PLACEHOLDER}|${WORD_PATTERN.source}`, "gu
 // Underscores markdown reads as emphasis: every run but one between two
 // letters or digits (`snake_case`), which is text and joins the word.
 const EMPHASIS_UNDERSCORES = /(?<![\p{L}\p{M}\p{N}_])_+|(?<!_)_+(?![\p{L}\p{N}_])/gu;
-// Chinese and Japanese put no space around an address, so a URL ends at
-// their punctuation, and at a character of theirs unless it follows a `/`,
-// `=`, or `#`, where it is part of the address
-// (`https://ja.wikipedia.org/wiki/東京`).
+// A script written with no spaces puts none around an address, so a counted
+// URL ends at Chinese and Japanese punctuation, and at a letter of such a
+// script unless it follows a `/`, `=`, or `#`, where it is part of the
+// address (`https://ja.wikipedia.org/wiki/東京`).
 const CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65";
-// A bare URL whose characters are none of `stops`. The lookbehind starts a
-// match only at the start of a token, and the tail starts at one character
-// of it at most, so scanning stays linear.
-const bareUrl = (stops) => `(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\\/\\/|www\\.)[^${stops}${CJK_MARKS}${CJK}]*(?:(?<=[/=#])(?=[${CJK}])[^${stops}${CJK_MARKS}]*)?`;
+// The lookbehind starts a match only at the start of a token, and the tail
+// starts at one character of it at most, so scanning stays linear.
+const URL_STOPS = `\\s<>()[\\]\`${CJK_MARKS}`;
+const COUNTED_URL = `(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\\/\\/|www\\.)[^${URL_STOPS}${UNSPACED_LETTERS}]*(?:(?<=[/=#])(?=[${UNSPACED_LETTERS}])[^${URL_STOPS}]*)?`;
 // A bare email address, in any letters but those of a script written with no
 // spaces, which are the text around it.
 const emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`;
-const BARE_EMAIL = `(?<!${emailCharacter("._%+-")})${emailCharacter("")}${emailCharacter("._%+-")}*@${emailCharacter("-")}+(?:\\.${emailCharacter("-")}+)+`;
+const COUNTED_EMAIL = `(?<!${emailCharacter("._%+-")})${emailCharacter("")}${emailCharacter("._%+-")}*@${emailCharacter("-")}+(?:\\.${emailCharacter("-")}+)+`;
 // A bare URL or email address counts as one word. A URL leaves the
 // punctuation after it, and is more than its opening.
-const URL_OR_EMAIL = new RegExp(`${bareUrl("\\s<>()[\\]`")}(?<![.,;:!?'"\\u2019\\u201D*_~]|:\\/\\/)|${BARE_EMAIL}`, "giu");
+const URL_OR_EMAIL = new RegExp(`${COUNTED_URL}(?<![.,;:!?'"\\u2019\\u201D*_~]|:\\/\\/)|${COUNTED_EMAIL}`, "giu");
 
 // A link as its visible text, and no image, which is how every build prints
 // them and how words are counted. Links and images are CommonMark inline
@@ -1262,13 +1262,21 @@ export function commentRanges(text) {
 // A `<!--` that never closes hides nothing, until its text is joined with
 // another that holds a `-->`: then it hides everything up to there. Returns
 // the index of the first of `texts` whose unclosed comment would do that in
-// `joined`, the text they are joined into, or -1. A comment `joined` has and
-// no text had is one the join made, and its first line is in the text that
-// opened it.
+// `joined`, the text they are joined into, or -1. A comment `joined` has more
+// often than the texts did is one the join made, and its first line is in the
+// text that opened it.
 export function hidingComment(texts, joined) {
   const comments = (text) => commentRanges(text).map(({ start, end }) => text.slice(start, end));
-  const before = new Set(texts.flatMap(comments));
-  const openings = comments(joined).filter((comment) => !before.has(comment)).map((comment) => comment.split("\n", 1)[0].trimEnd());
+  const before = new Map();
+  for (const comment of texts.flatMap(comments)) {
+    before.set(comment, (before.get(comment) ?? 0) + 1);
+  }
+  const made = comments(joined).filter((comment) => {
+    const left = before.get(comment) ?? 0;
+    before.set(comment, left - 1);
+    return left <= 0;
+  });
+  const openings = made.map((comment) => comment.split("\n", 1)[0].trimEnd());
   return texts.findIndex((text) => hasUnclosedComment(text) && openings.some((opening) => text.includes(opening)));
 }
 
@@ -1308,10 +1316,12 @@ const LINK_TARGET = new RegExp([
   String.raw`<[a-z][a-z0-9+.-]{1,31}:[^<>\s]*>`,
   String.raw`<\/?[a-z][a-z0-9-]*(?:\s(?:[^<>\n]|${LINK_NEXT_LINE}){0,2000})?\/?>`
 ].join("|"), "gim");
-// A bare URL, to the next space or its end in Chinese or Japanese text, so
-// parentheses and brackets in it are part of it
-// (`https://example.com/(Ines)`, `http://[::1]/Ines`), and an email address.
-const BARE_ADDRESS = new RegExp(`${bareUrl("\\s<>")}|${BARE_EMAIL}`, "giu");
+// A bare URL, to the next space, so parentheses and brackets in it are
+// part of it (`https://example.com/(Ines)`, `http://[::1]/Ines`), and an
+// email address. In a script written with no spaces the text beside one is
+// taken in too: the end of the address is a guess there, good enough to
+// count words (see URL_OR_EMAIL) but not to rename text in.
+const BARE_ADDRESS = /(?<![a-z0-9+.-])(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]*|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}][\p{L}\p{N}._%+-]*@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
 // A shortcut (`[Ines]`) or collapsed (`[Ines][]`) reference: its text is
 // its label.
 const REFERENCE_TEXT = /\[([^[\]\n]{1,999})\](?:\[\])?(?![([])/g;
