@@ -19052,11 +19052,12 @@ function chapterText(project, chapter) {
 `);
   const lines = markup.split(`
 `);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => {
+  const fencedAsWritten = quotedFenceLines(written);
+  const fencedAsMasked = quotedFenceLines(lines.map((line, index) => {
     const markers = /^(?:[ \t]*>[ \t]?)*/.exec(written[index])[0];
     return markers + line.slice(markers.length);
   }));
-  const masked = lines.map((line, index) => quotedCode.has(index) ? line.replace(/[^\r]/g, " ") : line).join(`
+  const masked = lines.map((line, index) => fencedAsWritten.has(index) && fencedAsMasked.has(index) ? line.replace(/[^\r]/g, " ") : line).join(`
 `);
   let text = "";
   for (let index = start;index < body.length; index += 1) {
@@ -41709,6 +41710,8 @@ function documentParagraphs(xml, styles, comments) {
       }
       if (skip.name === "w:pPrChange" && name === "w:jc" && type !== "end" && paragraph !== null) {
         paragraph.centered = attributes["w:val"] === "center";
+      } else if (skip.name === "w:rPrChange" && name === "w:vertAlign" && type !== "end" && run !== null) {
+        run.superscript = attributes["w:val"] === "superscript";
       }
       skip = skipped(skip, token);
       continue;
@@ -41717,6 +41720,8 @@ function documentParagraphs(xml, styles, comments) {
       record("formatting", attributes);
       if (name === "w:pPrChange" && paragraph !== null) {
         paragraph.centered = false;
+      } else if (name === "w:rPrChange" && run !== null) {
+        run.superscript = false;
       }
       if (type === "start") {
         skip = { name, depth: 1 };
