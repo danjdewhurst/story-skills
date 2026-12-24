@@ -1244,6 +1244,19 @@ export function commentRanges(text) {
   return scanMarkup(String(text)).ranges.filter((range) => range.kind === "comment").map(({ start, end }) => ({ start, end }));
 }
 
+// A `<!--` that never closes hides nothing, until its text is joined with
+// another that holds a `-->`: then it hides everything up to there. Returns
+// the index of the first of `texts` whose unclosed comment would do that in
+// `joined`, the text they are joined into, or -1. A comment `joined` has and
+// no text had is one the join made, and its first line is in the text that
+// opened it.
+export function hidingComment(texts, joined) {
+  const comments = (text) => commentRanges(text).map(({ start, end }) => text.slice(start, end));
+  const before = new Set(texts.flatMap(comments));
+  const openings = comments(joined).filter((comment) => !before.has(comment)).map((comment) => comment.split("\n", 1)[0].trimEnd());
+  return texts.findIndex((text) => hasUnclosedComment(text) && openings.some((opening) => text.includes(opening)));
+}
+
 // The text with every HTML comment and closed code fence blanked to spaces,
 // keeping line breaks, so headings and dividers can be found by offset
 // without matching one written inside a comment or a fence.

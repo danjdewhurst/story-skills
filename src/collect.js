@@ -14,7 +14,7 @@ import { UNDO_LOG, contentHash, currentText, isPathInside, lstatIfExists, projec
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { importedChapterBody, importedChapterData, importedChapterText } from "./import.js";
 import { languagePack, projectLanguage } from "./languages/index.js";
-import { characterCount, proseStart, scanComments, wordCount } from "./markdown.js";
+import { characterCount, hidingComment, proseStart, scanComments, wordCount } from "./markdown.js";
 import { countUnit } from "./forms.js";
 import { plural } from "./plural.js";
 import { nameList, publishingMeta } from "./publishing.js";
@@ -333,11 +333,17 @@ function storyContent(story, ownAuthors, cwd) {
   if (chapters.length === 0) {
     throw projectError(`Cannot collect: ${label} has no chapters yet; write the story, or take it out of story.md stories`);
   }
-  const texts = chapters
-    .map((chapter) => chapterProseText(readMarkdown(chapter.file, project.root).body))
-    .filter((text) => text !== "");
+  const parts = chapters
+    .map((chapter) => ({ chapter, text: chapterProseText(readMarkdown(chapter.file, project.root).body) }))
+    .filter((part) => part.text !== "");
+  const texts = parts.map((part) => part.text);
   // Every chapter may have a [^1] of its own.
-  const prose = separateFootnotes(texts, 0).join(CHAPTER_JOIN);
+  const separated = separateFootnotes(texts, 0);
+  const prose = separated.join(CHAPTER_JOIN);
+  const hiding = hidingComment(separated, prose);
+  if (hiding !== -1) {
+    throw refusedError(`Cannot collect: ${relative(project, parts[hiding].chapter.file)} in ${label} opens an HTML comment (<!--) that never closes, and once the story's chapters are joined it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, in the story project first`);
+  }
   const title = String(story.data.title ?? "").replace(/\s+/g, " ").trim() || path.basename(story.root);
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   // A collection by one writer credits them once, on its title page.

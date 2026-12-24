@@ -12587,6 +12587,13 @@ function scanComments(text, replacement = "") {
 function commentRanges(text) {
   return scanMarkup(String(text)).ranges.filter((range) => range.kind === "comment").map(({ start, end }) => ({ start, end }));
 }
+function hidingComment(texts, joined) {
+  const comments = (text) => commentRanges(text).map(({ start, end }) => text.slice(start, end));
+  const before = new Set(texts.flatMap(comments));
+  const openings = comments(joined).filter((comment) => !before.has(comment)).map((comment) => comment.split(`
+`, 1)[0].trimEnd());
+  return texts.findIndex((text) => hasUnclosedComment(text) && openings.some((opening) => text.includes(opening)));
+}
 function maskMarkup(text) {
   const source = String(text);
   let result = "";
@@ -33420,6 +33427,11 @@ function mergeNow(root, options) {
     created: sceneFiles,
     chapterTargets: run.map((entry) => path37.join(project.root, "chapters", `${canonicalChapterId(entry.number - 1)}.md`))
   });
+  const bodies = joinedBodies(readMarkdown(first.file, project.root), readMarkdown(second.file, project.root));
+  const hiding = hidingComment([bodies.first, bodies.second], bodies.joined);
+  if (hiding !== -1) {
+    throw refusedError(`Cannot merge: ${relative(project, [first, second][hiding].file)} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, first`);
+  }
   const warnings = [];
   restructureWrites(project.root, () => {
     for (const [index, scene] of scenes.entries()) {
@@ -33691,11 +33703,14 @@ function sceneBreakLine(body) {
   const paragraph = proseParagraphs3(body).find((entry) => entry.sceneBreak);
   return paragraph ? body.slice(paragraph.start, paragraph.end).trim() : null;
 }
+function joinedBodies(first, second) {
+  const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
+`)));
+  return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
+}
 function mergedChapter(first, second, project, firstId, secondId) {
   const { unit } = project;
-  const [firstBody, secondBody] = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
-`)));
-  const body = withLineEndings(mergedChapterBody(firstBody, secondBody, first.data.number, second.data.number), first.rawMarkdown);
+  const body = withLineEndings(joinedBodies(first, second).joined, first.rawMarkdown);
   const { data, conflicts, droppedHook, reopened } = mergedChapterData(first.data, second.data);
   const label = `chapters/${firstId}.md`;
   const warnings = [];
@@ -39281,8 +39296,14 @@ function storyContent(story, ownAuthors, cwd) {
   if (chapters.length === 0) {
     throw projectError(`Cannot collect: ${label} has no chapters yet; write the story, or take it out of story.md stories`);
   }
-  const texts = chapters.map((chapter) => chapterProseText(readMarkdown(chapter.file, project.root).body)).filter((text) => text !== "");
-  const prose = separateFootnotes(texts, 0).join(CHAPTER_JOIN);
+  const parts = chapters.map((chapter) => ({ chapter, text: chapterProseText(readMarkdown(chapter.file, project.root).body) })).filter((part) => part.text !== "");
+  const texts = parts.map((part) => part.text);
+  const separated = separateFootnotes(texts, 0);
+  const prose = separated.join(CHAPTER_JOIN);
+  const hiding = hidingComment(separated, prose);
+  if (hiding !== -1) {
+    throw refusedError(`Cannot collect: ${relative(project, parts[hiding].chapter.file)} in ${label} opens an HTML comment (<!--) that never closes, and once the story's chapters are joined it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, in the story project first`);
+  }
   const title = String(story.data.title ?? "").replace(/\s+/g, " ").trim() || path43.basename(story.root);
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
