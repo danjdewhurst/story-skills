@@ -12167,8 +12167,9 @@ function quotedFenceLines(lines) {
       quote.push(marker[0]);
     } else if (quote.length > 0) {
       const first = index - quote.length;
-      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)))) {
-        const depth = quote[start].split(">").length - 1;
+      const depths = quote.map((markers) => markers.split(">").length - 1);
+      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
+        const depth = depths[start];
         for (let line = first + start;line <= first + end; line += 1) {
           fenced.set(line, withoutQuoteMarkers(lines[line], depth));
         }
@@ -13216,7 +13217,7 @@ function fencedLineIndexes(lines) {
   }
   return fenced;
 }
-function closedFences(lines) {
+function closedFences(lines, depths = []) {
   const fences = [];
   let open = null;
   for (const [index, line] of lines.entries()) {
@@ -13226,7 +13227,7 @@ function closedFences(lines) {
     }
     if (open === null) {
       open = { index, fence: marker[1] };
-    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1]) {
+    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1] && !(depths[index] > depths[open.index])) {
       fences.push([open.index, index]);
       open = null;
     }
@@ -19042,7 +19043,11 @@ function chapterText(project, chapter) {
     return null;
   }
   const { body } = markdown;
-  const masked = maskMarkup(body);
+  const lines = maskMarkup(body).split(`
+`);
+  const quotedCode = quotedFenceLines(lines);
+  const masked = lines.map((line, index) => quotedCode.has(index) ? line.replace(/[^\r]/g, " ") : line).join(`
+`);
   const start = proseStart(body, masked);
   let text = "";
   for (let index = start;index < body.length; index += 1) {
@@ -41761,7 +41766,7 @@ function documentParagraphs(xml, styles, comments) {
         if (paragraphs.length >= MAX_NOTES_PARAGRAPHS) {
           throw new ArchiveError(`it has more than ${MAX_NOTES_PARAGRAPHS} paragraphs, far more than a book has`);
         }
-        paragraph = { segments: [], mark: "kept", changes: [], comments: pending, style: null, outline: null, hidden: false, table: tables > 0, pageBreak: false };
+        paragraph = { segments: [], mark: "kept", changes: [], comments: pending, style: null, outline: null, hidden: false, table: tables > 0, pageBreak: false, centered: false };
         pending = [];
       }
       if (type !== "start" && paragraph !== null) {
@@ -41788,6 +41793,8 @@ function documentParagraphs(xml, styles, comments) {
         paragraph.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && name === "w:outlineLvl") {
         paragraph.outline = Number.parseInt(attributes["w:val"], 10);
+      } else if (type !== "end" && name === "w:jc") {
+        paragraph.centered = attributes["w:val"] === "center";
       }
       continue;
     }
@@ -41878,15 +41885,15 @@ function shunnNoteNumbers(originals, noteHeading) {
   let below = new Set;
   let next = "";
   for (let index = originals.length - 1;index >= 0; index -= 1) {
-    const { text, heading } = originals[index];
-    const opensNotes = text === noteHeading && /^\d+\. /.test(next);
+    const { text, heading, centered } = originals[index];
+    const opensNotes = centered && text === noteHeading && /^\d+\.(?: |$)/.test(next);
     next = text === "" ? next : text;
     if (heading || opensNotes) {
       listed = opensNotes ? below : new Set;
       below = new Set;
     }
     numbers[index] = listed;
-    below.add(/^(\d+)\. /.exec(text)?.[1]);
+    below.add(/^(\d+)\.(?: |$)/.exec(text)?.[1]);
   }
   return numbers;
 }
@@ -41895,7 +41902,7 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, n
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
     const heading = styled ? paragraphs[members[0]].level > 0 : text !== "" && titles.has(text);
-    return { members, text, heading };
+    return { members, text, heading, centered: paragraphs[members[0]].centered };
   });
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
   let section = null;
@@ -43966,7 +43973,7 @@ function chapterSource(project, chapter, builtBody) {
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
     const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
     const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size;
-    const prose = split ? blockLines.map((line) => line.quotedCode === undefined ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`).join(`
+    const prose = split ? blockLines.map((line) => line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`).join(`
 `) : strippedText.replace(/\r\n?/g, `
 `);
     const items = wordParagraphs(code ? `${fence}

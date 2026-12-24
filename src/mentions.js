@@ -2,7 +2,7 @@ import { warn } from "./findings.js";
 import { projectPath } from "./files.js";
 import { checkList, checkSet, languagePack } from "./languages/index.js";
 import { lowerCase, upperCase } from "./languages/locale.js";
-import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
+import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart, quotedFenceLines } from "./markdown.js";
 import { existingNames, givenName } from "./names.js";
 import { readMarkdown } from "./scan.js";
 import { nfc } from "./unicode.js";
@@ -106,11 +106,11 @@ function namePattern(name, pack) {
 }
 
 // The chapter's prose as it sits in its file, and `offset`, where the
-// prose starts in the file. Comments and code fences are blanked with a
-// character that is neither a letter nor a space, keeping line breaks, so
-// offsets and line numbers still match the file and no name runs across
-// one. Null when the file cannot be read, which the scan has already
-// reported.
+// prose starts in the file. Comments and code fences, those in a block
+// quote too, are blanked with a character that is neither a letter nor a
+// space, keeping line breaks, so offsets and line numbers still match the
+// file and no name runs across one. Null when the file cannot be read,
+// which the scan has already reported.
 export function chapterText(project, chapter) {
   let markdown;
   try {
@@ -119,7 +119,9 @@ export function chapterText(project, chapter) {
     return null;
   }
   const { body } = markdown;
-  const masked = maskMarkup(body);
+  const lines = maskMarkup(body).split("\n");
+  const quotedCode = quotedFenceLines(lines);
+  const masked = lines.map((line, index) => (quotedCode.has(index) ? line.replace(/[^\r]/g, " ") : line)).join("\n");
   const start = proseStart(body, masked);
   let text = "";
   for (let index = start; index < body.length; index += 1) {
