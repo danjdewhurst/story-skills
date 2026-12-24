@@ -438,16 +438,18 @@ function skipLinkSpace(source, index, limit) {
 
 // Heading markers removed, so an in-prose heading reads as a paragraph. A
 // heading with no text is dropped, except a lone `#` (even with trailing
-// spaces), which stays a scene break. Closing hashes go with the markers.
+// spaces), which stays a scene break. Closing hashes go with the markers. A
+// heading in a block quote keeps the quote's markers. Pass no code: a line
+// of it that starts with `#` is not a heading (see splitFences).
 export function flattenHeadings(text) {
-  return String(text).replace(/^(#+)(?:[ \t]+([^\n]*))?$/gm, (line, hashes, content) => {
+  return String(text).replace(/^((?:(?:[ \t]*>)+[ \t]?)?)(#+)(?:[ \t]+([^\n]*))?$/gm, (line, quote, hashes, content) => {
     // The spaces before closing hashes match only from the start of their
     // run, so a long run of spaces inside a heading stays linear.
     const heading = String(content ?? "").replace(/(?:^|(?<![ \t])[ \t]+)#+[ \t]*$/, "").trim();
     if (heading !== "") {
-      return heading;
+      return `${quote}${heading}`;
     }
-    return hashes === "#" ? "#" : "";
+    return `${quote}${hashes === "#" ? "#" : ""}`;
   });
 }
 
@@ -516,7 +518,7 @@ export function breaksParagraph(line) {
 
 // An ATX heading line, as flattenHeadings reads one.
 export function isHeadingLine(line) {
-  return /^#+(?:[ \t]|$)/.test(line);
+  return /^(?:(?:[ \t]*>)+[ \t]?)?#+(?:[ \t]|$)/.test(line);
 }
 
 // The text with a blank line above and below each line that breaks a

@@ -522,6 +522,28 @@ describe("story apply: untrusted text", () => {
 });
 
 describe("story apply: what it reports and does not write", () => {
+  test("a chapter with # and > lines in code and a quoted heading still takes edits, and keeps both", () => {
+    const code = "```\n# Station log\n>\n> lamp out 02:10\n```";
+    const notice = "> ## NOTICE\n> Keep off the rocks.";
+    for (const args of [[], ["--shunn"]]) {
+      const book = sentEdited(proseOf(BOAT, code, notice, DOOR), { args });
+      const original = chapter(book, 1);
+      const target = paragraphWith(book, "The tower door stands open.");
+      const log = paragraphWith(book, "# Station log > > lamp out 02:10");
+      const sign = book.paragraphs.find((paragraph) => textIn(paragraph) === "NOTICE Keep off the rocks.");
+      const file = returned(book, (xml) => xml
+        .replace(log, withText(log, "# Station log > > lamp out 03:10"))
+        .replace(sign, withText(sign, "NOTICE Keep off these rocks."))
+        .replace(target, withText(target, "The tower door is shut.")));
+      const result = story(book.dir, "apply", file, "--path", "book");
+      expect(result.code).toBe(0);
+      expect(chapter(book, 1)).toBe(original.replace(DOOR, "The tower door is shut."));
+      expect(codes(result.stderr)).toEqual(["apply-not-written", "apply-not-written"]);
+      expect(result.stderr).toContain("ch01-p2");
+      expect(result.stderr).toContain("ch01-p3");
+    }
+  });
+
   test("a changed heading, an unplaced section, and a missing chapter are reported", () => {
     const book = sentBook();
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));

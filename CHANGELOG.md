@@ -57,6 +57,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change.
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.
+- Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds.
+  - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
+  - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
+- A heading inside a block quote (`> ## NOTICE`) no longer prints its `#` marks in builds.
 
 ### Changed
 
