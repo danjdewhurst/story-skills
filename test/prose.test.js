@@ -124,6 +124,11 @@ describe("prose analysis", () => {
     expect(analysis.adverbs).toEqual([{ word: "quickly", count: 1 }]);
   });
 
+  test("skips common -ly adjectives and nouns", () => {
+    const analysis = analyze("The unruly, cowardly, leisurely crowd watched a grizzly, a firefly, and a worldly, fatherly man in timely, steely, heavenly light. The scholarly, motherly, ungainly priest bodily and unfriendlily slowly rose.");
+    expect(analysis.adverbs.map((entry) => entry.word)).toEqual(["bodily", "slowly", "unfriendlily"]);
+  });
+
   test("classifies dialogue tags after curly and straight closing quotes", () => {
     const analysis = analyze([
       "“Go,” she hissed.",
