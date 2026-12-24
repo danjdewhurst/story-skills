@@ -103,6 +103,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `voice-words` and `voice-avoid` can be written as `[a, b]`.
   - `story prose` counts the code between fences, and only leaves out the fence lines.
   - `story similarity` counts a bare URL or email address as one word.
+- The draft-next-chapter workflow now refuses variants of agent instruction files, such as `CLAUDE.local.md` and `AGENTS.override.md`, in any letter case.
+  - Before, one in a nested folder could reach a pull request marked ready.
+  - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 
 ### Changed
 
