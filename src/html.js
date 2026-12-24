@@ -45,12 +45,11 @@ export function labelledParagraphs(part) {
 }
 
 // Every labelled paragraph in the book, in reading order, as
-// { label, key, text } with the paragraph's plain text, and `numbered`, that
-// text with its footnote numbers in it (see htmlBook), when it has any.
+// { label, key, text } with the paragraph's plain text.
 export function paragraphLabels(book) {
   return book.parts.flatMap((part) => labelledParagraphs(part)
     .filter((entry) => entry !== null && !entry.figure)
-    .map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text, ...(entry.paragraph.numbered === undefined ? {} : { numbered: entry.paragraph.numbered }) })));
+    .map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text })));
 }
 
 // The first few words of a paragraph, with an ellipsis when there are more:

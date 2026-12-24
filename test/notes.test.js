@@ -7,7 +7,7 @@ import { mapLabels } from "../src/compare.js";
 import { MAX_NOTES_PARAGRAPHS, formatNotes, placeNotes, readReview, span } from "../src/notes.js";
 import { writeZip } from "../src/packaging.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowth, makeTempDir, memoryIo, treeSnapshot, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowth, makeTempDir, memoryIo, treeSnapshot } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const NAMESPACES = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"';
@@ -28,11 +28,6 @@ function sentBook({ example = "the-gull-rock-light", args = [] } = {}) {
   const dir = makeTempDir();
   const root = path.join(dir, "book");
   fs.cpSync(path.join(repoRoot, "examples", example), root, { recursive: true });
-  return builtBook(dir, root, args);
-}
-
-// The Word file built from the project at `root`, `book` in `dir`.
-function builtBook(dir, root, args = []) {
   expect(story(dir, "build", "book", "--format", "docx", ...args).code).toBe(0);
   const [built] = fs.readdirSync(path.join(root, "dist"));
   const bytes = fs.readFileSync(path.join(root, "dist", built));
@@ -310,72 +305,6 @@ describe("story notes on the edits editors make", () => {
     expect(json.data.notes.map((note) => [note.type, note.label, note.match])).toEqual([["change", "ch01-p3", "unchanged"], ["comment", "ch02", "heading"]]);
     // Word joins the cut paragraph's break to the heading after it.
     expect(json.data.notes[0].after).toBe("Chapter 2: The Rocks");
-  });
-
-  test("a footnoted paragraph of a Shunn manuscript is matched as the build prints it, numbers and all", () => {
-    const dir = makeTempDir();
-    expect(story(dir, "init", "Notes", "--dir", "book").code).toBe(0);
-    const root = path.join(dir, "book");
-    const write = (paragraphs) => writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${paragraphs.join("\n\n")}\n\n[^1]: The first note.\n[^2]: The second.\n[^3]: The third.\n[^4]: The fourth.\n`);
-    // Where a comment on each paragraph of `sent` that `starts` as given is
-    // placed, once the editor has raised `raised` and the book reads `now`.
-    const placed = (sent, { starts = sent.map((text) => text.slice(0, 6)), raised = null, now = sent, args = ["--shunn"] } = {}) => {
-      write(sent);
-      const book = builtBook(dir, root, args);
-      const wanted = book.paragraphs.filter((paragraph) => starts.some((start) => paragraph.includes(`>${start}`)));
-      const file = returned(book, (xml) => {
-        const commented = wanted.reduce((result, paragraph, index) => result.replace(paragraph, () => commentOn(paragraph, String(index))), xml);
-        if (raised === null) return commented;
-        expect(commented).toContain(raised.join(""));
-        return commented.replace(raised.join(""), `${raised[0]}</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>${raised[1]}</w:t></w:r><w:r><w:t xml:space="preserve">${raised[2]}`);
-      }, { comments: wanted.map((paragraph, index) => comment(String(index), "Here")).join("") });
-      write(now);
-      return notesJson(dir, file).json.data.notes.filter((note) => note.type === "comment").map(({ label, match, quote }) => [label, match, quote]);
-    };
-    const homer = "They read Homer.[^1] And Ovid.[^2]";
-    // The number is still shown as the document has it.
-    expect(placed([homer, "The room was ten m across.", "She slept.[^2]"])).toEqual([
-      ["ch01-p1", "unchanged", "They read Homer.1 And Ovid.2"],
-      ["ch01-p2", "unchanged", "The room was ten m across."],
-      ["ch01-p3", "unchanged", "She slept.2"]
-    ]);
-    // Word's own footnotes have no number in the text.
-    expect(placed([homer], { args: [] })).toEqual([["ch01-p1", "unchanged", "They read Homer. And Ovid."]]);
-
-    const places = (...given) => placed(...given).map((note) => note.slice(0, 2));
-    // A paragraph that has changed, or whose notes have, is edited.
-    expect(places([homer, "She slept.[^2]"], { now: [homer.replace("read", "had read"), "She slept.[^3]"] })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "edited"]]);
-    expect(places(["They slept late.[^1]"], { now: ["They slept late."] })).toEqual([["ch01-p1", "edited"]]);
-    expect(places(["They slept late."], { now: ["They slept late.[^1]"] })).toEqual([["ch01-p1", "unchanged"]]);
-    // A digit the editor raises, or types, is no note's number, whatever its
-    // value, so no paragraph takes the place of its twin.
-    const mile = "He ran 1 mile along the shore.[^1]";
-    const raised = ["He ran ", "1", " mile"];
-    const twin = "He ran mile along the shore.";
-    expect(places([mile, twin], { raised })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
-    expect(places([mile, `${twin}[^2][^3][^4]`], { raised })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
-    expect(places([mile], { raised, now: [mile, twin] })).toEqual([["ch01-p1", "edited"]]);
-    expect(places(["We met at gate 21.", "We met at gate 2."], { now: ["We met at gate 22.", "We met at gate 2[^1]."] })).toEqual([["ch01-p1", "edited"], ["ch01-p2", "unchanged"]]);
-    expect(places(["We met at gate 2[^1].", "It rained.", "We met at gate 21."])).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"], ["ch01-p3", "unchanged"]]);
-    // One with a note never takes the place of one with the same words.
-    const now = ["Rain fell.", "She slept.", "She slept.[^1]", "The wind rose."];
-    expect(places(now.slice(1), { now })).toEqual([["ch01-p2", "unchanged"], ["ch01-p3", "unchanged"], ["ch01-p4", "unchanged"]]);
-    // Which of two alike a comment is on is unclear, so neither is exact.
-    expect(places(["Rain fell.", "She slept.[^2]", "The wind rose."], { starts: ["She"], now: ["She slept.[^1]", "Rain fell.", "She slept.[^2]", "The wind rose."] })).toEqual([["ch01-p3", "edited"]]);
-    expect(places(["She slept.[^1]", "It rained.", "She slept.[^1]"], { starts: ["She"] })[1]).toEqual(["ch01-p3", "edited"]);
-    // Two notes side by side, and a paragraph of nothing but a marker.
-    expect(places([`${twin}[^1][^2]`, "[^3]"], { starts: ["He ran", "3<"] })).toEqual([["ch01-p1", "unchanged"], ["ch01-p2", "unchanged"]]);
-    // A paragraph is looked for in the chapter its heading names.
-    const second = path.join(root, "chapters", "chapter-02.md");
-    const chapterTwo = (text) => writeMarkdown(second, "title: Two\nnumber: 2\nstatus: draft", `## Chapter Text\n\n${text}\n\n[^1]: A note.\n`);
-    chapterTwo("Rain fell.");
-    write(["She slept late that day.[^1]"]);
-    const book = builtBook(dir, root, ["--shunn"]);
-    const slept = book.paragraphs.find((paragraph) => paragraph.includes("She slept late"));
-    const file = returned(book, (xml) => xml.replace(slept, () => commentOn(slept, "0")), { comments: comment("0", "Here") });
-    write(["Nobody slept."]);
-    chapterTwo("She slept late that day.[^1]");
-    expect(notesJson(dir, file).json.data.notes.map(({ label, match }) => [label, match])).toEqual([["ch02-p1", "edited"]]);
   });
 
   test("places notes in a Shunn manuscript, whose headings have no style, by the chapter titles", () => {
