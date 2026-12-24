@@ -283,7 +283,7 @@ function removeNow(root, options) {
   // not silently adopt them. With no file and no references, the id is
   // simply unknown.
   const alreadyGone = !fs.existsSync(file);
-  if (alreadyGone && removeEntityReferences(project.root, kind, id, new Map()).size === 0) {
+  if (alreadyGone && removeEntityReferences(project.root, kind, id, new Map(), withoutExemptions(project.root)).size === 0) {
     throw usageError(`${kind} ${id} does not exist`);
   }
 
@@ -315,7 +315,7 @@ function removeNow(root, options) {
     ? project.chapters.filter((chapter) => chapter.id !== id && chapterChoices(chapter, "").choices.some((choice) => choice.to === id)).map((chapter) => relative(project, chapter.file))
     : [];
   const wasBranching = choosers.length > 0 && branchGraph(project).branching;
-  const plan = removeEntityReferences(project.root, kind, id, new Map([[file, null]]));
+  const plan = removeEntityReferences(project.root, kind, id, new Map([[file, null]]), withoutExemptions(project.root));
   assertWritable(project.root, [...plan.keys(), file]);
   // An edit saved after this read keeps the file.
   const original = alreadyGone ? undefined : readTextFile(file);
@@ -328,6 +328,13 @@ function removeNow(root, options) {
   // remove never rewrites story.md's frontmatter, so its queries and checks
   // are as scanned.
   const warnings = leftoverReferenceWarnings(project.root, kind, id, project.story.data.queries, project.story.data.checks);
+  // The state entries describe the story up to current-chapter, so remove
+  // does not set it to an earlier chapter by itself.
+  const current = project.continuity?.data["current-chapter"];
+  const highest = project.chapters.reduce((max, chapter) => (chapter.id === id ? max : Math.max(max, chapter.number)), 0);
+  if (kind === "chapter" && current > highest) {
+    warnings.push(warn("leftover-references", `continuity/state.md current-chapter is still ${current}, but the highest chapter number is now ${highest}, which story continuity reports as an error: set it to ${highest}, and bring the state entries in line`, "continuity/state.md"));
+  }
   if (choosers.length > 0) {
     // With the last choice gone the book is linear again: every chapter
     // continues to the next, endings included.
@@ -338,11 +345,18 @@ function removeNow(root, options) {
   return { kind, id, file, alreadyGone, changed: [file].concat(reindexed.changed), warnings };
 }
 
+// Leaves the exemptions log out of the references remove scrubs. An empty
+// `chapter` there is an error, and an entry without the key would dismiss
+// more, so the entry stays as written and leftoverReferenceWarnings lists it.
+function withoutExemptions(root) {
+  const log = path.join(root, EXEMPTIONS_FILE);
+  return (context) => ({ ...context, isReferenceKey: (key, listKey, file) => file !== log && context.isReferenceKey(key, listKey, file) });
+}
+
 // What remove leaves for the author: body links and bare chapter or scene ids
 // (the ones `story links` checks, plus links in a registry's own sections),
 // which it never edits; story.md `queries` and `checks` filters naming the
-// id; exemption
-// patterns naming it, which no longer match anything; and references another
+// id; exemption entries naming it, which no longer match anything; and references another
 // kind's entity with the id may mean (see ambiguousReferenceWarnings).
 function leftoverReferenceWarnings(root, kind, id, queries, checks) {
   const warnings = [];

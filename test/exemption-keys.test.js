@@ -349,6 +349,20 @@ describe("exemption keys (#284)", () => {
       .toBe("continuity/exemptions.md has an entry naming anna (exemptions[2]), which no longer matches anything: pattern \"lists anna\", file \"characters/anna.md\". Delete or update it");
   });
 
+  test("remove chapter leaves an entry's chapter key as written and lists it", () => {
+    const { root, cwd } = povProject();
+    writeLog(root, "  - code: pov-not-in-cast\n    chapter: chapter-02\n    reason: by chapter");
+    const log = path.join(root, "continuity", "exemptions.md");
+    const before = fs.readFileSync(log, "utf8");
+    const removed = removeEntity(root, { kind: "chapter", id: "chapter-02" });
+    expect(removed.warnings.find((warning) => warning.code === "stale-exemption").message)
+      .toBe("continuity/exemptions.md has an entry naming chapter-02 (exemptions[0]), which no longer matches anything: chapter \"chapter-02\". Delete or update it");
+    expect(fs.readFileSync(log, "utf8")).toBe(before);
+    expect(validateProject(root).errors).toEqual([]);
+    // The entry is not a reference left to scrub.
+    expect(invoke(cwd, ["remove", "chapter", "chapter-02", "--path", root]).err).toBe("chapter chapter-02 does not exist\n");
+  });
+
   test("the schema checks the keys as validate does", () => {
     const schema = JSON.parse(fs.readFileSync(path.join(import.meta.dir, "..", "schemas", "story.schema.json"), "utf8")).$defs.exemption.properties;
     const filePattern = new RegExp(schema.file.pattern, "u");

@@ -119,9 +119,8 @@ export function exemptionEntries(root) {
 // changed. A pattern changes wherever it names the id as a whole token, as
 // it quotes finding text. A file changes only when it is that entity's own
 // file (or, for a chapter, one of its scene files), so a location sharing a
-// character's id keeps its path. `chapter` is a reference field, so the
-// reference rewrites already follow a moved chapter and scrub a removed
-// one; here it follows a scene the entry names to its new chapter.
+// character's id keeps its path. `chapter` changes when it names the chapter,
+// or the chapter of a scene the entry names, to its new chapter.
 export function followExemptionEntry(entry, kind, oldId, newId) {
   const renamed = { ...entry };
   if (typeof entry.pattern === "string") {
@@ -132,6 +131,9 @@ export function followExemptionEntry(entry, kind, oldId, newId) {
   const ownScene = kind === "chapter" && file !== null && new RegExp(`^scenes/${escapeRegExp(oldId)}-scene-\\d+\\.md$`).test(file);
   if (file !== null && (file === `${dir}/${oldId}.md` || ownScene)) {
     renamed.file = renameIdText(file, oldId, newId);
+  }
+  if (kind === "chapter" && entry.chapter === oldId) {
+    renamed.chapter = newId;
   }
   const sceneChapter = (id) => /^(.+)-scene-\d+$/.exec(id)?.[1];
   if (kind === "scene" && renamed.file !== entry.file && entry.chapter === sceneChapter(oldId) && sceneChapter(newId) !== undefined) {
@@ -443,8 +445,9 @@ export function replaceEntityReferences(root, kind, oldId, newId, overrides) {
     (body, file) => renameLinkTargets(root, file, body, context, newId));
 }
 
-export function removeEntityReferences(root, kind, id, overrides) {
-  const context = entityReferenceContext(root, kind, id);
+// `narrow` can leave some references out, as in adoptedReferenceFiles.
+export function removeEntityReferences(root, kind, id, overrides, narrow = (context) => context) {
+  const context = narrow(entityReferenceContext(root, kind, id));
   return planReferenceRewrites(root, context, overrides, (value) => (idText(value) === id ? null : value), (body) => body);
 }
 
