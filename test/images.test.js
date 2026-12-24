@@ -7,7 +7,7 @@ import { crc32, wordParagraphs, writeZip } from "../src/packaging.js";
 import { imageSize, proseImage, proseImageBytes } from "../src/scan-cover.js";
 import { scanProject } from "../src/scan.js";
 import { proseImages, wordCount } from "../src/markdown.js";
-import { buildBook, createEntity, createStoryProject, validateProject } from "../src/story.js";
+import { buildBook, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
 import { makeTempDir, memoryIo, readArchiveEntries, writeMarkdown } from "./helpers.js";
 
 // A real PNG of `width` by `height` pixels, so its signature and IHDR
@@ -60,6 +60,48 @@ function entries(file) {
 function text(map, name) {
   return map.get(name).content.toString("utf8");
 }
+
+describe("a chapter of nothing but an image", () => {
+  const empty = (warnings) => warnings.filter((finding) => finding.code === "empty-chapter").map((finding) => finding.file);
+  // Chapter 1 is a wordless spread, chapter 2 an outline.
+  const spread = (prose = "![Bo looks up](../art/page-1.png)") => {
+    const root = project(prose);
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Day\nnumber: 2\nstatus: draft", "## Chapter Text\n");
+    return root;
+  };
+
+  test("is not reported as a heading-only page by the builds that print the image", () => {
+    const root = spread();
+    for (const format of ["epub", "docx", "html", "print", "markdown"]) {
+      expect({ format, empty: empty(buildBook(root, { format }).warnings) }).toEqual({ format, empty: ["chapters/chapter-02.md"] });
+    }
+    expect(empty(exportManuscript(root).warnings)).toEqual(["chapters/chapter-02.md"]);
+  });
+
+  test("is reported where the image is left out", () => {
+    const both = ["chapters/chapter-01.md", "chapters/chapter-02.md"];
+    const root = spread();
+    for (const options of [{ format: "shunn" }, { format: "docx", shunn: true }, { format: "narration" }, { format: "post" }]) {
+      expect({ options, empty: empty(buildBook(root, options).warnings) }).toEqual({ options, empty: both });
+    }
+    for (const prose of ["![Gone](../art/none.png)", "![Web](https://example.com/a.png)", "[^1]\n\n[^1]: ![Bo](../art/page-1.png)"]) {
+      expect({ prose, empty: empty(buildBook(spread(prose), { format: "epub" }).warnings) }).toEqual({ prose, empty: both });
+    }
+  });
+
+  test("is not an empty chapter to validate once it is final, unless builds leave the image out", () => {
+    const reported = (prose) => {
+      const root = project(prose);
+      const file = path.join(root, "chapters", "chapter-01.md");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("status: draft", "status: final"), "utf8");
+      return empty(validateProject(root).warnings);
+    };
+    expect(reported("![Bo looks up](../art/page-1.png)")).toEqual([]);
+    for (const prose of ["", "![Gone](../art/none.png)", "![Web](https://example.com/a.png)", "[^1]\n\n[^1]: ![Bo](../art/page-1.png)"]) {
+      expect({ prose, empty: reported(prose) }).toEqual({ prose, empty: ["chapters/chapter-01.md"] });
+    }
+  });
+});
 
 describe("images in builds", () => {
   test("the EPUB stores each image once, lists it in the manifest, and sets a line of images as a figure", () => {

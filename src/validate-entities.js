@@ -53,6 +53,7 @@ import {
   asArray,
   SCENE_FILENAME_PATTERN,
   chapterNumberFromFile,
+  placesImage,
   relative
 } from "./scan.js";
 import {
@@ -298,6 +299,12 @@ export function validateArcs(project, errors, warnings) {
   }
 }
 
+// Whether a build that places images prints one of a chapter's; an image in
+// a footnote never is.
+function printsImage(project, file, images) {
+  return images.some((image) => image.note === undefined && placesImage(project, file, image.destination));
+}
+
 export function validateChapters(project, errors, warnings) {
   const seenNumbers = new Map();
 
@@ -389,7 +396,8 @@ export function validateChapters(project, errors, warnings) {
     // A planned chapter with no prose yet would ship as a heading-only page.
     // While drafting that is normal, so validate says so only once the book
     // or the chapter claims to be finished; build and export always say so.
-    if (chapter.wordCount === 0 && (project.story.data.status === "complete" || WRITTEN_CHAPTER_STATUSES.has(chapter.status))) {
+    // A wordless spread prints its image.
+    if (chapter.wordCount === 0 && (project.story.data.status === "complete" || WRITTEN_CHAPTER_STATUSES.has(chapter.status)) && !printsImage(project, label, chapter.images)) {
       warnings.push(warn("empty-chapter", `${label} has no prose yet, so export and build print it as a heading-only page`, label));
     }
 
