@@ -246,6 +246,8 @@ describe("build --format codex", () => {
     expect(notes("\n# Mara\n\nLine one  \nline two\nline three\n")).toContain("<p>Line one<br>line two line three</p>");
     expectLinearTime(notes, (n) => `\n# Mara\n\na${" ".repeat(n)}b\nc\n`, { length: 128000 });
     expectLinearTime(notes, (n) => `\n# Mara\n\n${"> ".repeat(n / 2)}\nc\n`, { length: 128000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n> ## A${"#".repeat(n)}B\n`, { length: 128000 });
+    expect(notes("\n# Mara\n\n## A # B ## \n### ###\n")).toContain("<h3>A # B</h3>\n<h4></h4>");
   });
 
   test("the index gives the synopsis from story.md with --spoilers only, without comments or starter text", () => {
@@ -263,6 +265,8 @@ describe("build --format codex", () => {
     const synopsis = "Mara *lights* the lamp.<!-- Is it the lamp? -->\nTobias <dies>.\n\n- One twist\n\n<!-- cut this -->";
     expect(index(synopsis)).toBe("<p>Mara <em>lights</em> the lamp. Tobias &lt;dies&gt;.</p>\n<ul>\n<li>One twist</li>\n</ul>\n");
     expect(index(synopsis, false)).toBe("");
+    // A comment can open on the heading's own line.
+    expect(index(`${starter}\n\n## Synopsis <!-- planning\nPrivate outline.\n-->\nPublic.`)).toBe("");
     for (const text of [starter, "", "Imported from my draft.docx. Replace with a 2-3 sentence synopsis.", "Imported from drafts. Replace with a 2-3 sentence synopsis.", "Imported from stdin.", "Imported from draft.v2.md.", `<!-- later -->\n${starter}`]) {
       expect({ text, html: index(text) }).toEqual({ text, html: "" });
     }

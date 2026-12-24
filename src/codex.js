@@ -598,8 +598,9 @@ const STARTER_SYNOPSIS = /^(?:Imported from [^\n]+?\. )?Replace with a 2-3 sente
 // The `## Synopsis` section of story.md as HTML, with HTML comments and the
 // starter text left out, or "" when nothing else is in it.
 function synopsisHtml(project) {
-  const { text } = scanComments(extractSection(project.story.body, "Synopsis").replace(/\r\n?/g, "\n"));
-  return markdownHtml(text.trim().replace(STARTER_SYNOPSIS, "").split("\n"), true);
+  // Comments go first: one can open on the heading's own line.
+  const body = scanComments(project.story.body.replace(/\r\n?/g, "\n")).text;
+  return markdownHtml(extractSection(body, "Synopsis").replace(STARTER_SYNOPSIS, "").split("\n"), true);
 }
 
 // The entity file's body as HTML, with HTML comments and the leading title
@@ -713,7 +714,7 @@ function markdownHtml(lines, titled = false) {
       }
       continue;
     }
-    const heading = /^(#{1,6})[ \t]+(.*?)[ \t#]*$/.exec(line);
+    const heading = /^(#{1,6})[ \t]+(.*)$/.exec(line);
     if (heading) {
       flush();
       // The file's own title heading repeats the page's.
@@ -722,7 +723,7 @@ function markdownHtml(lines, titled = false) {
         continue;
       }
       const level = Math.min(6, heading[1].length + 1);
-      out.push(`<h${level}>${inlineHtml(plainLinks(heading[2]))}</h${level}>`);
+      out.push(`<h${level}>${inlineHtml(plainLinks(heading[2].replace(/(?<![ \t#])[ \t#]+$/, "")))}</h${level}>`);
       continue;
     }
     titleSkipped = true;
