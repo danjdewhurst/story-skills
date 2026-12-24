@@ -420,7 +420,15 @@ describe("draft-next-chapter guardrails (#294)", () => {
       expect({ key, status: leaked.status }).toEqual({ key, status: 1 });
       expect(leaked.stdout).toContain("contain the value of ANTHROPIC_API_KEY");
     }
+    // git log would decode a commit that names an encoding before the search.
+    const tree = git(repo, "rev-parse", "HEAD^{tree}").trim();
+    const raw = path.join(repo, "raw-commit");
+    fs.writeFileSync(raw, `tree ${tree}\nparent ${git(repo, "rev-parse", "HEAD").trim()}\nauthor sk-ant-encoded <a@example.org> 1700000000 +0000\ncommitter Ada <ada@example.org> 1700000000 +0000\nencoding IBM1047\n\nTidy\n`);
+    git(repo, "reset", "-q", "--hard", git(repo, "hash-object", "-t", "commit", "-w", raw).trim());
+    expect(runStep(script, repo, { BASE: base, SECRET_API_KEY: "sk-ant-encoded" }).status).toBe(1);
     expect(runStep(script, repo, { BASE: base, SECRET_API_KEY: "sk-ant-other" }).status).toBe(0);
+    // A search that git could not finish never passes.
+    expect(runStep(script, repo, { BASE: "no-such-commit", SECRET_API_KEY: "sk-ant-other" }).status).not.toBe(0);
   });
 
   test("the secret check reads a merge commit's own changes", () => {
