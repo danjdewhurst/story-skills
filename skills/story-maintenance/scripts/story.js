@@ -10607,6 +10607,7 @@ function buildSeries(startRoot, scan) {
     return {
       root: startRoot,
       series: null,
+      seriesTitle: null,
       books: [],
       ordered: false,
       shared: [],

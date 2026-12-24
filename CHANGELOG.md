@@ -98,6 +98,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `story lsp` now finds inline links the way `story rename` does, so both follow the same links.
 - `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text.
   - The results match the published schema again. `story validate` still asks you to quote the title.
+- `story series --json` now includes `seriesTitle` (as `null`) when `story.md` cannot be parsed, as the result schema requires.
 
 ### Changed
 
