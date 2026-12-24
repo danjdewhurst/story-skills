@@ -764,6 +764,87 @@ function unreachable(root) {
   return validateLinks(root).warnings.filter((warning) => warning.code === "unreachable-chapter").map((warning) => warning.file);
 }
 
+describe("style-sheet samples (split, merge, move, remove)", () => {
+  // The book with `entries` as its style sheet's samples.
+  function sampled(...entries) {
+    const root = book();
+    writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\ndialect: unspecified\nsamples:\n${entries.map((entry) => `  - ${entry}\n`).join("")}`, "# Style Sheet\n");
+    return root;
+  }
+  const samples = (root) => data(root, "style-sheet.md").samples;
+  const told = (result) => result.warnings.filter((warning) => warning.file === "style-sheet.md").map(({ code, message }) => [code, message]);
+
+  test("split and move take a listed chapter's entry along with it", () => {
+    const root = sampled("../another-book", "./chapters//chapter-03.md", "chapters/chapter-01.md", "research/approved.md");
+    expect(told(splitChapter(root, { id: "chapter-02", at: "1" }))).toEqual([]);
+    expect(samples(root)).toEqual(["../another-book", "chapters/chapter-04.md", "chapters/chapter-01.md", "research/approved.md"]);
+    expect(prose(root, "chapter-04")).toBe("The ferry crossed.");
+    expect(invoke(root, ["move", "chapter", "chapter-04", "--number", "9"]).code).toBe(0);
+    expect(samples(root)).toEqual(["../another-book", "chapters/chapter-09.md", "chapters/chapter-01.md", "research/approved.md"]);
+  });
+
+  test("a move leaves an absolute entry, and drops one that is listed already", () => {
+    const root = book();
+    const absolute = path.join(root, "chapters", "chapter-04.md");
+    writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\nsamples:\n  - ${JSON.stringify(absolute)}\n  - chapters/chapter-04.md\n  - ./chapters/chapter-04.md`, "# Style Sheet\n");
+    expect(invoke(root, ["move", "chapter", "chapter-04", "--number", "6"]).code).toBe(0);
+    expect(samples(root)).toEqual([absolute, "chapters/chapter-06.md"]);
+  });
+
+  test("splitting a listed chapter keeps the entry and says the rest is not listed", () => {
+    const root = sampled("chapters/chapter-02.md");
+    expect(told(splitChapter(root, { id: "chapter-02", at: "1" }))).toEqual([
+      ["split-references", "style-sheet.md samples lists chapter-02, which now holds only the text before the split: add chapters/chapter-03.md to samples if the rest should stay a sample"]
+    ]);
+    expect(samples(root)).toEqual(["chapters/chapter-02.md"]);
+  });
+
+  test("a merge lists the merged chapter once, and warns when only one of the two was listed", () => {
+    const both = sampled("chapters/chapter-01.md", "chapters/chapter-02.md", "chapters/chapter-04.md");
+    expect(told(mergeChapters(both, { id: "chapter-01", next: "chapter-02" }))).toEqual([]);
+    expect(samples(both)).toEqual(["chapters/chapter-01.md", "chapters/chapter-03.md"]);
+
+    const message = (listed, other) => `style-sheet.md samples listed ${listed} but not ${other}, and now lists the merged chapter-01, with the text of both: take it out if ${other}'s text should not be a sample`;
+    const second = sampled("chapters/chapter-02.md");
+    expect(told(mergeChapters(second, { id: "chapter-01", next: "chapter-02" }))).toEqual([["merge-conflicts", message("chapter-02", "chapter-01")]]);
+    expect(samples(second)).toEqual(["chapters/chapter-01.md"]);
+    const first = sampled("chapters/chapter-01.md");
+    expect(told(mergeChapters(first, { id: "chapter-01", next: "chapter-02" }))).toEqual([["merge-conflicts", message("chapter-01", "chapter-02")]]);
+    expect(samples(first)).toEqual(["chapters/chapter-01.md"]);
+  });
+
+  test("remove leaves a listed chapter's entry and says so", () => {
+    const root = sampled("chapters/chapter-04.md");
+    const result = invoke(root, ["remove", "chapter", "chapter-04"]);
+    expect(result.code).toBe(0);
+    expect(result.err).toBe("warning: style-sheet.md samples still lists chapter-04, which remove does not change: delete the entry, or list another chapter [leftover-references]\n");
+    expect(samples(root)).toEqual(["chapters/chapter-04.md"]);
+  });
+
+  test("--dry-run lists the style sheet and writes nothing", () => {
+    const root = sampled("chapters/chapter-03.md");
+    const before = snapshot(root);
+    for (const argv of [["split", "chapter-02", "--at", "1"], ["merge", "chapter-01", "chapter-02"], ["move", "chapter", "chapter-03", "--number", "9"]]) {
+      const preview = invoke(root, [...argv, "--dry-run"]);
+      expect(preview.code).toBe(0);
+      expect(preview.out).toContain("style-sheet.md");
+    }
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  test.skipIf(READONLY_IGNORED)("a read-only style sheet stops a split or merge before its first write, unless its samples keep their numbers", () => {
+    const root = sampled("chapters/chapter-03.md");
+    fs.chmodSync(path.join(root, "style-sheet.md"), 0o444);
+    const before = snapshot(root);
+    expect(() => splitChapter(root, { id: "chapter-02", at: "1" })).toThrow("Cannot write to style-sheet.md (permission denied); nothing was changed");
+    expect(() => mergeChapters(root, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot write to style-sheet.md (permission denied); nothing was changed");
+    expect(snapshot(root)).toEqual(before);
+    const kept = sampled("chapters/chapter-02.md");
+    fs.chmodSync(path.join(kept, "style-sheet.md"), 0o444);
+    expect(splitChapter(kept, { id: "chapter-02", at: "1" }).newId).toBe("chapter-03");
+  });
+});
+
 describe("split and merge in a branching book", () => {
   // book() made branching: chapter 1 leads to chapter 2 or chapter 3, and
   // chapter 3 on to chapter 4, so chapters 2 and 4 are endings.

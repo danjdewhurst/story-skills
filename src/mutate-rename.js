@@ -33,7 +33,8 @@ import {
   branchGraph,
   readMarkdown,
   safeRead,
-  relative
+  relative,
+  STYLE_SHEET_FILE
 } from "./scan.js";
 import {
   withUndo,
@@ -58,7 +59,8 @@ import {
   renameLinkTargets,
   replaceEntityReferences,
   removeEntityReferences,
-  planReferenceRewrites
+  planReferenceRewrites,
+  samplesChapter
 } from "./mutate-references.js";
 import { reindexProject } from "./mutate-maintenance.js";
 
@@ -315,6 +317,7 @@ function removeNow(root, options) {
     ? project.chapters.filter((chapter) => chapter.id !== id && chapterChoices(chapter, "").choices.some((choice) => choice.to === id)).map((chapter) => relative(project, chapter.file))
     : [];
   const wasBranching = choosers.length > 0 && branchGraph(project).branching;
+  const sampled = kind === "chapter" && samplesChapter(project.root, project.styleSheet?.data.samples, id);
   const plan = removeEntityReferences(project.root, kind, id, new Map([[file, null]]), withoutExemptions(project.root));
   assertWritable(project.root, [...plan.keys(), file]);
   // An edit saved after this read keeps the file.
@@ -328,6 +331,9 @@ function removeNow(root, options) {
   // remove never rewrites story.md's frontmatter, so its queries and checks
   // are as scanned.
   const warnings = leftoverReferenceWarnings(project.root, kind, id, project.story.data.queries, project.story.data.checks);
+  if (sampled) {
+    warnings.push(warn("leftover-references", `${STYLE_SHEET_FILE} samples still lists ${id}, which remove does not change: delete the entry, or list another chapter`, STYLE_SHEET_FILE));
+  }
   // The state entries describe the story up to current-chapter, so remove
   // does not set it to an earlier chapter by itself.
   const current = project.continuity?.data["current-chapter"];

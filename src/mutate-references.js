@@ -17,6 +17,7 @@ import { warn } from "./findings.js";
 import { EXEMPTIONS_FILE, exemptionFile } from "./exemptions.js";
 import { queryFiltersNaming, retargetFilter } from "./list.js";
 import { projectError, usageError } from "./exit-codes.js";
+import { samplePath } from "./validate-files.js";
 import {
   REGISTRY_FILES,
   mapOutsideLinks,
@@ -32,6 +33,7 @@ import {
   readMarkdown,
   ENTITY_SCAN_DIRS,
   SOURCE_ROOT_FILES,
+  STYLE_SHEET_FILE,
   asArray
 } from "./scan.js";
 
@@ -205,6 +207,49 @@ export function followQueryFilters(root, plan, kind, oldId, newId) {
     plan.originals?.set(filePath, text);
   }
   plan.set(filePath, replaceFrontmatter(text, { ...data, ...changed }));
+}
+
+// Whether a style sheet's `samples` list the chapter file `id` on its own,
+// however the entry spells it (see samplePath). An absolute path is an error
+// that validate reports, so it names none.
+export function samplesChapter(root, samples, id) {
+  return Array.isArray(samples) && samples.some((entry) => namesChapterFile(root, entry, id));
+}
+
+function namesChapterFile(root, entry, id) {
+  return typeof entry === "string" && !path.isAbsolute(entry.trim())
+    && samplePath(path.resolve(root, entry.trim())) === samplePath(path.join(root, "chapters", `${id}.md`));
+}
+
+// A style sheet can list an approved chapter as a prose sample. When move,
+// split, or merge changes the chapter's id, the entry follows its text, so
+// story prose never takes whichever chapter has the old number for the
+// writer's own. An entry whose new file is listed already goes.
+export function followSamples(root, plan, oldId, newId) {
+  const filePath = path.join(root, STYLE_SHEET_FILE);
+  if (!lstatIfExists(filePath)) {
+    return;
+  }
+  const text = plan.get(filePath) ?? readTextFile(filePath);
+  // The plan already parsed it: a broken style sheet stops the command.
+  const data = parseFrontmatter(text, filePath).data;
+  if (!samplesChapter(root, data.samples, oldId)) {
+    return;
+  }
+  let listed = samplesChapter(root, data.samples, newId);
+  const samples = [];
+  for (const entry of data.samples) {
+    if (!namesChapterFile(root, entry, oldId)) {
+      samples.push(entry);
+    } else if (!listed) {
+      samples.push(`chapters/${newId}.md`);
+      listed = true;
+    }
+  }
+  if (!plan.has(filePath)) {
+    plan.originals.set(filePath, text);
+  }
+  plan.set(filePath, replaceFrontmatter(text, { ...data, samples }));
 }
 
 // The files besides `excludedFile` (when not null) that already reference

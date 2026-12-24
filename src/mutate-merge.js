@@ -21,7 +21,8 @@ import {
   entityConfig,
   nextSceneNumber,
   readMarkdown,
-  relative
+  relative,
+  STYLE_SHEET_FILE
 } from "./scan.js";
 import {
   withUndo,
@@ -32,6 +33,8 @@ import {
 import {
   followExemptionPatterns,
   followQueryFilters,
+  followSamples,
+  samplesChapter,
   idRenamer,
   renameIdTokens,
   entityReferenceContext,
@@ -108,6 +111,10 @@ function mergeNow(root, options) {
   }
 
   const warnings = [];
+  const [firstSampled, secondSampled] = [first, second].map((chapter) => samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id));
+  if (firstSampled !== secondSampled) {
+    warnings.push(warn("merge-conflicts", `${STYLE_SHEET_FILE} samples listed ${firstSampled ? first.id : second.id} but not ${firstSampled ? second.id : first.id}, and now lists the merged ${first.id}, with the text of both: take it out if ${firstSampled ? second.id : first.id}'s text should not be a sample`, STYLE_SHEET_FILE));
+  }
   restructureWrites(project.root, () => {
     // The scenes go first, so the chapter they leave is the only file that
     // still names it by id.
@@ -127,6 +134,7 @@ function mergeNow(root, options) {
     setCurrentChapter(project.root, second.number, first.number, plan);
     followExemptionPatterns(project.root, plan, "chapter", second.id, first.id);
     followQueryFilters(project.root, plan, "chapter", second.id, first.id);
+    followSamples(project.root, plan, second.id, first.id);
     reorderProgressions(current, plan, chapterChronology(current));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);
