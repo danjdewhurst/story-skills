@@ -411,7 +411,7 @@ const SETUPS = {
   // cli-reference.md voices: reckon in Kael's voice-words and soldiers in
   // his voice-avoid.
   "last-ember-kael-voice": (home, stories) => {
-    edit(path.join(stories, "the-last-ember", "characters", "kael-voss.md"), "---\n", "---\nvoice-words:\n  - reckon\nvoice-avoid:\n  - soldiers\n");
+    edit(path.join(stories, "the-last-ember", "characters", "kael-voss.md"), "---\n", "---\nvoice-words: [reckon]\nvoice-avoid: [soldiers]\n");
   },
   // continuity.md voices: voice-words and voice-avoid on Kael, and Sera's
   // pronoun tags changed to name her.

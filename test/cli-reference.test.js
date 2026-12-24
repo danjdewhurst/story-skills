@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { BUILD_EXTENSIONS, BUILD_FORMAT_ALIASES, EXPORT_FILE, MANUSCRIPT_BUILD_FILE, PDF_EXTENSIONS, SHUNN_DOCX_EXTENSION } from "../src/build.js";
@@ -254,6 +255,30 @@ describe("docs/cli-reference.md", () => {
       expect(row[2]).toBe(command.name);
       expect(reference.split("\n")).toContain(`### ${command.name}`);
     }
+  });
+
+  test("prose, similarity, and voices read fenced code, URLs, and flow lists as their sections say", () => {
+    const run = (cwd, argv, stdin = "") => {
+      const io = Object.assign(memoryIo(cwd), { readStdin: () => Buffer.from(stdin) });
+      expect(runCli(argv, io)).toBe(0);
+      return `${io.output()}${io.error()}`;
+    };
+    expect(section("### prose")).toContain("leaves out `` ``` `` fence lines and counts the code between them");
+    expect(run(makeTempDir(), ["prose", "-"], "She slept.\n\n```\nMARA quietly QUIETLY said\n```\n")).toContain("passage (6 words)");
+
+    const text = "see https://example.com/a-b now me@example.org one two three four five six";
+    const root = exampleCopy((copy) => {
+      const character = path.join(copy, "characters", "kael-voss.md");
+      fs.writeFileSync(character, fs.readFileSync(character, "utf8").replace("---\n", "---\nvoice-avoid: [soldiers, \"no, sir\"]\n"));
+      fs.appendFileSync(path.join(copy, "chapters", "chapter-01.md"), `\n${text}\n`);
+    });
+    const other = path.join(path.dirname(root), "other.txt");
+    fs.writeFileSync(other, text);
+    expect(section("### similarity")).toContain("A bare URL or email address is one word, as in `wordcount`");
+    expect(run(root, ["similarity", "--against", other, "--min-words", "10"])).toContain("shares 10 words");
+
+    expect(section("### voices")).not.toContain("the parser does not read");
+    expect(run(root, ["voices"])).toContain('kael-voss says "soldiers", which is in their voice-avoid list');
   });
 
   test("the page contents name every command", () => {
