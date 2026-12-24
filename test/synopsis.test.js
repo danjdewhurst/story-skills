@@ -88,6 +88,13 @@ describe("synopsis builder", () => {
     }
   });
 
+  test("a section heading after a comment on its line is no heading", () => {
+    const { root } = synopsisProject();
+    const storyPath = path.join(root, "story.md");
+    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("## Synopsis\n", "<!-- old --> ## Synopsis\n"), "utf8");
+    expect(synopsisBook(root).text).toContain("Logline: No logline recorded.");
+  });
+
   test("keeps an honorific with the premise sentence", () => {
     const { root } = synopsisProject();
     const storyPath = path.join(root, "story.md");

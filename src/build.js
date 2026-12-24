@@ -832,9 +832,10 @@ const SCAFFOLD_SENTENCES = new Set([
 ]);
 
 // A body without its HTML comments, to take sections from. They go before the
-// section is found, since one can open on the heading's own line.
+// section is found, since one can open on the heading's own line. Spaces take
+// the place of each, so what follows one on its line never becomes a heading.
 function sectionText(body) {
-  return scanComments(body, " ").text;
+  return scanComments(body, "    ").text;
 }
 
 function synopsisPremise(project) {

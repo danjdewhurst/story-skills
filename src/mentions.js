@@ -2,7 +2,7 @@ import { warn } from "./findings.js";
 import { projectPath } from "./files.js";
 import { checkList, checkSet, languagePack } from "./languages/index.js";
 import { lowerCase, upperCase } from "./languages/locale.js";
-import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart, quotedFenceLines } from "./markdown.js";
+import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
 import { existingNames, givenName } from "./names.js";
 import { readMarkdown } from "./scan.js";
 import { nfc } from "./unicode.js";
@@ -106,11 +106,11 @@ function namePattern(name, pack) {
 }
 
 // The chapter's prose as it sits in its file, and `offset`, where the
-// prose starts in the file. Comments and code fences, those in a block
-// quote too, are blanked with a character that is neither a letter nor a
-// space, keeping line breaks, so offsets and line numbers still match the
-// file and no name runs across one. Null when the file cannot be read,
-// which the scan has already reported.
+// prose starts in the file. Comments and code fences are blanked with a
+// character that is neither a letter nor a space, keeping line breaks, so
+// offsets and line numbers still match the file and no name runs across
+// one. Null when the file cannot be read, which the scan has already
+// reported.
 export function chapterText(project, chapter) {
   let markdown;
   try {
@@ -119,20 +119,8 @@ export function chapterText(project, chapter) {
     return null;
   }
   const { body } = markdown;
-  const markup = maskMarkup(body);
-  const start = proseStart(body, markup);
-  // A line is quoted code when it is in a fence both with the comments, as
-  // the page shows it, and without them, so a `<!--` in the code or a fence
-  // line in a comment never hides prose. A comment that runs over lines of
-  // a quote hides their markers, which are put back.
-  const written = body.split("\n");
-  const lines = markup.split("\n");
-  const fencedAsWritten = quotedFenceLines(written);
-  const fencedAsMasked = quotedFenceLines(lines.map((line, index) => {
-    const markers = /^(?:[ \t]*>[ \t]?)*/.exec(written[index])[0];
-    return markers + line.slice(markers.length);
-  }));
-  const masked = lines.map((line, index) => (fencedAsWritten.has(index) && fencedAsMasked.has(index) ? line.replace(/[^\r]/g, " ") : line)).join("\n");
+  const masked = maskMarkup(body);
+  const start = proseStart(body, masked);
   let text = "";
   for (let index = start; index < body.length; index += 1) {
     text += masked[index] === body[index] ? body[index] : BLANKED;
