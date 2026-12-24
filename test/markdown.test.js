@@ -24,7 +24,8 @@ import {
   splitWords,
   titleCaseSlug,
   wordCount,
-  scanComments
+  scanComments,
+  quotedFenceLines
 } from "../src/markdown.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
 import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, startTimer, expectLinearTime, makeTempDir, messages, writeMarkdown } from "./helpers.js";
@@ -888,4 +889,11 @@ describe("sweep fixes", () => {
     const { chapterProse } = await import("../src/markdown.js");
     expect(chapterProse("Type `<!-- x -->`")).toBe("Type `<!-- x -->`");
   });
+});
+
+test("a code fence in a block quote ends with its own quote", () => {
+  const fenced = (text) => [...quotedFenceLines(text.split("\n"))];
+  expect(fenced("> ```\n> > ```\n> # log\n> ```")).toEqual([[0, "```"], [1, "> ```"], [2, "# log"], [3, "```"]]);
+  // A line in fewer quotes ends the quote, and the fence it left open.
+  expect(fenced("> > ```\n> > log\n> Ines arrived.\n> ```\n> # log\n> ```")).toEqual([[3, "```"], [4, "# log"], [5, "```"]]);
 });
