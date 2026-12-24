@@ -18,7 +18,7 @@ import { characterCount, hidingComment, proseStart, scanComments, wordCount } fr
 import { countUnit } from "./forms.js";
 import { plural } from "./plural.js";
 import { nameList, publishingMeta } from "./publishing.js";
-import { assertProjectParses, relative, scanProject } from "./scan.js";
+import { STYLE_SHEET_FILE, assertProjectParses, relative, scanProject } from "./scan.js";
 import { readMarkdown } from "./scan-files.js";
 import { canonicalPath } from "./series.js";
 import { reindexProject } from "./mutate-maintenance.js";
@@ -26,7 +26,7 @@ import { assertWritable, withUndo } from "./mutate-writes.js";
 import { interruptedChange } from "./undo.js";
 import { lockedByAnother } from "./lock.js";
 import { separateFootnotes } from "./footnotes.js";
-import { removeEntityReferences } from "./mutate-references.js";
+import { removeEntityReferences, samplesChapter } from "./mutate-references.js";
 import { mirrorFolderNames } from "./preview.js";
 import { SNAPSHOTS_DIR, nextSnapshotId, snapshotProject } from "./snapshots.js";
 import { PATH_CONTROL_CHARACTERS } from "./scan-ids.js";
@@ -278,7 +278,8 @@ function assertNoChapterReferences(project, writes, leaving, ownFiles) {
   for (const { id, story, to } of moving) {
     const files = [
       ...project.scenes.filter((scene) => scene.chapter === id).map((scene) => scene.file),
-      ...removeEntityReferences(project.root, "chapter", id, regenerated).keys()
+      ...removeEntityReferences(project.root, "chapter", id, regenerated).keys(),
+      ...(samplesChapter(project.root, project.styleSheet?.data.samples, id) ? [path.join(project.root, STYLE_SHEET_FILE)] : [])
     ];
     const named = [...new Set(files.map((file) => relative(project, file)))].sort();
     if (named.length > 0) {
