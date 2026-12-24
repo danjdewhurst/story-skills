@@ -50,8 +50,8 @@ function setProse(root, id, text) {
 
 // Three chapters with a character in each, two scenes in chapter 2 with a
 // scene break between their text, a clue planted in chapter 2 and paid off
-// in chapter 3, and story.md queries that name the character and a
-// chapter, so each command changes several files.
+// in chapter 3, story.md queries that name the character and a chapter, and
+// style-sheet.md samples that name chapters 2 and 3, so each command changes several files.
 function book() {
   const root = createStoryProject({ cwd: makeTempDir(), title: "Undo Book" }).root;
   createEntity(root, { kind: "character", name: "Mara Quill" });
@@ -69,6 +69,8 @@ function book() {
   const end = text.indexOf("\n---\n", 4);
   const queries = ["queries:", "  - name: with-mara", "    kind: chapters", "    where: [characters=mara-quill]", "  - name: quay", "    kind: scenes", "    where: [chapter=chapter-02]"];
   fs.writeFileSync(story, `${text.slice(0, end)}\n${queries.join("\n")}${text.slice(end)}`, "utf8");
+  const style = path.join(root, "style-sheet.md");
+  fs.writeFileSync(style, fs.readFileSync(style, "utf8").replace("type: style-sheet\n", "type: style-sheet\nsamples:\n  - chapters/chapter-02.md\n  - chapters/chapter-03.md\n"), "utf8");
   expect(runCli(["wordcount", "--write", "--path", root], memoryIo(root))).toBe(0);
   return root;
 }
@@ -229,6 +231,9 @@ describe("undo logs (#604)", () => {
       const changed = Object.entries(snapshot(clean)).filter(([file, text]) => original[file] !== text).map(([file]) => file);
       if (["rename", "move", "merge"].includes(command)) {
         expect(changed).toContain("story.md");
+      }
+      if (["split", "move", "merge"].includes(command)) {
+        expect(changed).toContain("style-sheet.md");
       }
       if (make === branching) {
         expect(changed).toContain("chapters/chapter-01.md");

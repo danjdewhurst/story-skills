@@ -30929,6 +30929,37 @@ function followQueryFilters(root, plan, kind, oldId, newId) {
   }
   plan.set(filePath, replaceFrontmatter(text, { ...data, ...changed }));
 }
+function samplesChapter(root, samples, id) {
+  return Array.isArray(samples) && samples.some((entry) => namesChapterFile(root, entry, id));
+}
+function namesChapterFile(root, entry, id) {
+  return typeof entry === "string" && !path29.isAbsolute(entry.trim()) && samplePath(path29.resolve(root, entry.trim())) === samplePath(path29.join(root, "chapters", `${id}.md`));
+}
+function followSamples(root, plan, oldId, newId) {
+  const filePath = path29.join(root, STYLE_SHEET_FILE);
+  if (!lstatIfExists(filePath)) {
+    return;
+  }
+  const text = plan.get(filePath) ?? readTextFile(filePath);
+  const data = parseFrontmatter(text, filePath).data;
+  if (!samplesChapter(root, data.samples, oldId)) {
+    return;
+  }
+  let listed = samplesChapter(root, data.samples, newId);
+  const samples = [];
+  for (const entry of data.samples) {
+    if (!namesChapterFile(root, entry, oldId)) {
+      samples.push(entry);
+    } else if (!listed) {
+      samples.push(`chapters/${newId}.md`);
+      listed = true;
+    }
+  }
+  if (!plan.has(filePath)) {
+    plan.originals.set(filePath, text);
+  }
+  plan.set(filePath, replaceFrontmatter(text, { ...data, samples }));
+}
 function adoptedReferenceFiles(root, kind, id, excludedFile, rename = renameIdText, narrow = (context) => context) {
   const context = narrow(entityReferenceContext(root, kind, id));
   const probe = `${id}-adopted-probe`;
@@ -31258,6 +31289,7 @@ var init_mutate_references = __esm(() => {
   init_exemptions();
   init_list();
   init_exit_codes();
+  init_validate_files();
   init_scan();
   EXEMPTION_TEXT_KEYS = ["pattern", "file", "chapter"];
   ID_TOKEN_REGISTRIES = new Set(["plot/timeline.md", "plot/_index.md"]);
@@ -32514,6 +32546,7 @@ function removeNow(root, options) {
   }
   const choosers = kind === "chapter" ? project.chapters.filter((chapter) => chapter.id !== id && chapterChoices(chapter, "").choices.some((choice) => choice.to === id)).map((chapter) => relative(project, chapter.file)) : [];
   const wasBranching = choosers.length > 0 && branchGraph(project).branching;
+  const sampled = kind === "chapter" && samplesChapter(project.root, project.styleSheet?.data.samples, id);
   const plan = removeEntityReferences(project.root, kind, id, new Map([[file, null]]), withoutExemptions(project.root));
   assertWritable(project.root, [...plan.keys(), file]);
   const original = alreadyGone ? undefined : readTextFile(file);
@@ -32523,6 +32556,9 @@ function removeNow(root, options) {
   });
   const reindexed = reindexProject(project.root);
   const warnings = leftoverReferenceWarnings(project.root, kind, id, project.story.data.queries, project.story.data.checks);
+  if (sampled) {
+    warnings.push(warn("leftover-references", `${STYLE_SHEET_FILE} samples still lists ${id}, which remove does not change: delete the entry, or list another chapter`, STYLE_SHEET_FILE));
+  }
   const current = project.continuity?.data["current-chapter"];
   const highest = project.chapters.reduce((max, chapter) => chapter.id === id ? max : Math.max(max, chapter.number), 0);
   if (kind === "chapter" && current > highest) {
@@ -32669,6 +32705,7 @@ function moveChapter(project, oldId, options, action = "move") {
   }
   followExemptionPatterns(project.root, plan, "chapter", oldId, newId);
   followQueryFilters(project.root, plan, "chapter", oldId, newId);
+  followSamples(project.root, plan, oldId, newId);
   reorderProgressions(project, plan, renumberedChronology(chapterChronology(project), oldId, newId, number));
   const moves = [{ oldFile: chapter.file, newFile }, ...sceneMoves];
   if (taken && !interruptedMove(plan, moves)) {
@@ -32940,6 +32977,12 @@ function rewrittenFiles(root, kind, ids) {
     const data = parseFrontmatter(readTextFile(story), story).data;
     if (contexts.slice(1).some(({ id, isReferenceKey }) => [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
       files.push(story);
+    }
+  }
+  if (kind === "chapter") {
+    const samples = existingStyleData(root)?.samples;
+    if (contexts.slice(1).some(({ id }) => samplesChapter(root, samples, id))) {
+      files.push(path35.join(root, STYLE_SHEET_FILE));
     }
   }
   return files;
@@ -33321,6 +33364,9 @@ function splitNow(root, options) {
   if (referencing.length > 0) {
     warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
   }
+  if (samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id)) {
+    warnings.push(warn("split-references", `${STYLE_SHEET_FILE} samples lists ${chapter.id}, which now holds only the text before the split: add chapters/${newId}.md to samples if the rest should stay a sample`, STYLE_SHEET_FILE));
+  }
   const runIds = new Set(run.map((entry) => entry.id));
   const chapterTargets = [newFile, ...run.map((entry) => path36.join(project.root, "chapters", `${canonicalChapterId(entry.number + 1)}.md`))];
   assertRestructurable(project, {
@@ -33445,6 +33491,10 @@ function mergeNow(root, options) {
     throw refusedError(`Cannot merge: ${relative(project, [first, second][hiding].file)} opens an HTML comment (<!--) that never closes, and in the merged chapter it would run to the next --> and hide the text before it; nothing was changed. Close the comment, or delete its <!--, first`);
   }
   const warnings = [];
+  const [firstSampled, secondSampled] = [first, second].map((chapter) => samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id));
+  if (firstSampled !== secondSampled) {
+    warnings.push(warn("merge-conflicts", `${STYLE_SHEET_FILE} samples listed ${firstSampled ? first.id : second.id} but not ${firstSampled ? second.id : first.id}, and now lists the merged ${first.id}, with the text of both: take it out if ${firstSampled ? second.id : first.id}'s text should not be a sample`, STYLE_SHEET_FILE));
+  }
   restructureWrites(project.root, () => {
     for (const [index, scene] of scenes.entries()) {
       warnings.push(...moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge").warnings);
@@ -33460,6 +33510,7 @@ function mergeNow(root, options) {
     setCurrentChapter(project.root, second.number, first.number, plan);
     followExemptionPatterns(project.root, plan, "chapter", second.id, first.id);
     followQueryFilters(project.root, plan, "chapter", second.id, first.id);
+    followSamples(project.root, plan, second.id, first.id);
     reorderProgressions(current, plan, chapterChronology(current));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);

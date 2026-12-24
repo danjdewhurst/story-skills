@@ -15,7 +15,8 @@ import {
   CONTINUE_CHOICE,
   readMarkdown,
   asArray,
-  relative
+  relative,
+  STYLE_SHEET_FILE
 } from "./scan.js";
 import { withUndo, flag } from "./mutate-writes.js";
 import {
@@ -29,6 +30,7 @@ import {
   entityReferenceContext,
   renameLinkTargets,
   planReferenceRewrites,
+  samplesChapter,
   REGISTRY_FILES
 } from "./mutate-references.js";
 import { reindexProject } from "./mutate-maintenance.js";
@@ -269,6 +271,9 @@ function splitNow(root, options) {
   const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
   if (referencing.length > 0) {
     warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
+  }
+  if (samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id)) {
+    warnings.push(warn("split-references", `${STYLE_SHEET_FILE} samples lists ${chapter.id}, which now holds only the text before the split: add chapters/${newId}.md to samples if the rest should stay a sample`, STYLE_SHEET_FILE));
   }
   const runIds = new Set(run.map((entry) => entry.id));
   const chapterTargets = [newFile, ...run.map((entry) => path.join(project.root, "chapters", `${canonicalChapterId(entry.number + 1)}.md`))];

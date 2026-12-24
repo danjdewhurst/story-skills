@@ -22,6 +22,7 @@ import { withUndo, flag, commitMoves, interruptedMove } from "./mutate-writes.js
 import {
   followExemptionPatterns,
   followQueryFilters,
+  followSamples,
   adoptedReferenceWarnings,
   idRenamer,
   renameIdTokens,
@@ -123,6 +124,7 @@ export function moveChapter(project, oldId, options, action = "move") {
   }
   followExemptionPatterns(project.root, plan, "chapter", oldId, newId);
   followQueryFilters(project.root, plan, "chapter", oldId, newId);
+  followSamples(project.root, plan, oldId, newId);
   reorderProgressions(project, plan, renumberedChronology(chapterChronology(project), oldId, newId, number));
   const moves = [{ oldFile: chapter.file, newFile }, ...sceneMoves];
   // The number is taken, unless an earlier run of this move was interrupted

@@ -14,13 +14,14 @@ import {
 } from "./markdown.js";
 import { EXEMPTIONS_FILE } from "./exemptions.js";
 import { refusedError, usageError } from "./exit-codes.js";
-import { scanProject, canonicalChapterId, requireKebabId, relative } from "./scan.js";
+import { scanProject, canonicalChapterId, existingStyleData, requireKebabId, relative, STYLE_SHEET_FILE } from "./scan.js";
 import { assertWritable } from "./mutate-writes.js";
 import {
   renameIdTokens,
   entityReferenceContext,
   renameLinkTargets,
   planReferenceRewrites,
+  samplesChapter,
   REGISTRY_FILES
 } from "./mutate-references.js";
 import { queryFiltersNaming } from "./list.js";
@@ -266,6 +267,13 @@ function rewrittenFiles(root, kind, ids) {
     if (contexts.slice(1).some(({ id, isReferenceKey }) =>
       [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
       files.push(story);
+    }
+  }
+  // So do style-sheet.md samples.
+  if (kind === "chapter") {
+    const samples = existingStyleData(root)?.samples;
+    if (contexts.slice(1).some(({ id }) => samplesChapter(root, samples, id))) {
+      files.push(path.join(root, STYLE_SHEET_FILE));
     }
   }
   return files;
