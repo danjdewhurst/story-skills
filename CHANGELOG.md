@@ -96,6 +96,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story notes` no longer marks an unedited paragraph with a footnote as edited in a returned Shunn manuscript.
 - In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line.
   - `story lsp` now finds inline links the way `story rename` does, so both follow the same links.
+- `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text.
+  - The results match the published schema again. `story validate` still asks you to quote the title.
 
 ### Changed
 

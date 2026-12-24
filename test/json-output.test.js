@@ -64,6 +64,25 @@ describe("--json result envelope", () => {
     }
   });
 
+  test("a title written as a bare number is text in every result, and validate still reports it", () => {
+    const root = path.join(makeTempDir(), "the-unraveled-thread");
+    fs.cpSync(path.join(examplesRoot, "the-unraveled-thread"), root, { recursive: true });
+    const files = ["chapters", "scenes", "continuity/clues", "continuity/questions", "continuity/promises"]
+      .flatMap((folder) => fs.readdirSync(path.join(root, folder)).filter((name) => name.endsWith(".md") && name !== "_index.md").map((name) => `${folder}/${name}`));
+    for (const file of files) {
+      const target = path.join(root, file);
+      fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(/^title: .*$/m, "title: 1984"));
+    }
+    for (const argv of [["timeline"], ["prose"], ["clues"], ["context", "chapter-02"], ["report"], ["next"], ["list", "chapters"]]) {
+      expect(invokeJson(root, [...argv, "--json"]).code).toBe(0);
+    }
+    expect(invokeJson(root, ["context", "chapter-02", "--json"]).envelope.data.target.title).toBe("1984");
+    const { code, envelope } = invokeJson(root, ["validate", "--json"]);
+    expect(code).toBe(1);
+    const reported = envelope.diagnostics.filter((entry) => entry.code === "field-not-text").map((entry) => entry.file);
+    expect(reported.sort()).toEqual(files.sort());
+  });
+
   test("a failing check reports ok false, exits 1, and lists diagnostics with their file and check", () => {
     const root = brokenProject();
     const { code, envelope } = invokeJson(root, ["links", "--json"]);
