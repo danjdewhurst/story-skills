@@ -44023,7 +44023,7 @@ function chapterSource(project, chapter, builtBody) {
     const code = first.code;
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
     const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
-    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size;
+    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size && !(quoted.length === blockLines.length && isSceneBreakLine(quoted.map((line) => line.quotedCode).join(" ")));
     const prose = split ? blockLines.map((line) => line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`).join(`
 `) : strippedText.replace(/\r\n?/g, `
 `);
