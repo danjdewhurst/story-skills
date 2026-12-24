@@ -170,8 +170,16 @@ describe("prose analysis", () => {
         expect([mark, paragraphs, sentences.count, sentences.mean]).toEqual([mark, 2, 2, 2.5]);
       }
     }
-    // The words between code fences stay prose, with no break among them.
+    // The words between code fences stay prose, with no break among them, and
+    // with the lines that would be a heading or a quote elsewhere.
     expect(analyze("```\nShe slept\n---\nand woke.\n```").sentences.count).toBe(1);
+    expect(analyze("```\n# Station log\n> lamp out\n```").words).toBe(4);
+  });
+
+  test("a block quote is read as the builds print it", () => {
+    const { paragraphs, sentences, words } = analyze("Mara read:\n> She slept\n> * * *\n> The bell\nrang.\n>\n>> # Signed\n>> Ada.");
+    expect([paragraphs, sentences.count, words]).toEqual([4, 4, 8]);
+    expectLinearTime(analyze, (n) => "> ".repeat(n / 2), { length: 100000 });
   });
 
   test("footnotes are not prose, and a marker does not hide the end of a sentence", () => {
