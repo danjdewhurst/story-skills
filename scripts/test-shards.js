@@ -20,64 +20,75 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."
 
 export const DEFAULT_WEIGHT_SECONDS = 1;
 
-// macOS and coverage retain the larger per-file estimate from the two
-// platforms in run 48912070637. That run used serial workers.
+// Seconds of test time per file in the macOS job of run 51695816799, for files
+// over two seconds. Coverage uses the same order.
 // Update weights when a shard repeatedly finishes later than the others.
 export const FILE_WEIGHT_SECONDS = {
-  "check-since.test.js": 10.1,
-  "apply.test.js": 6.5,
-  "release-run.test.js": 4.5,
-  "draft-workflow.test.js": 3.8,
-  "split-merge.test.js": 3.7,
-  "undo.test.js": 3.6,
-  "story.test.js": 3.6,
-  "issue-worktree.test.js": 3.4,
-  "lock.test.js": 3.3,
-  "continuity.test.js": 3.2,
-  "validate-schema-property.test.js": 3.1,
-  "snapshot.test.js": 2.8,
-  "series.test.js": 2.7,
-  "rename-remove.test.js": 2.7,
-  "init-add-safety.test.js": 2.7,
-  "apply-property.test.js": 2.6,
-  "cli.test.js": 2.4,
-  "eval-runners.test.js": 2.3,
-  "dry-run.test.js": 2.3,
-  "exit-codes.test.js": 2.2,
-  "import.test.js": 2.1
+  "check-since.test.js": 11.8,
+  "split-merge.test.js": 9.6,
+  "doc-samples.test.js": 6.9,
+  "release-run.test.js": 6.7,
+  "undo.test.js": 6.5,
+  "issue-worktree.test.js": 6.3,
+  "snapshot.test.js": 6.2,
+  "impact.test.js": 5.2,
+  "rename-remove.test.js": 5.1,
+  "story.test.js": 4.9,
+  "exit-codes.test.js": 4.8,
+  "dry-run.test.js": 4.6,
+  "apply.test.js": 4.5,
+  "gitlab-template.test.js": 4.3,
+  "lsp.test.js": 4,
+  "collect.test.js": 3.5,
+  "dry-run-outputs.test.js": 3.5,
+  "series.test.js": 3.5,
+  "cli.test.js": 3.4,
+  "import.test.js": 3.4,
+  "continuity.test.js": 3.1,
+  "paragraph-breaks.test.js": 2.8,
+  "init-add-safety.test.js": 2.5,
+  "translation.test.js": 2.4,
+  "compare.test.js": 2.3,
+  "prose.test.js": 2.2,
+  "pdf-build.test.js": 2.1,
+  "build.test.js": 2
 };
 
-// Windows skips most doc samples and spends more time on file operations.
-// Average the per-file sums of Bun case times across runs 50556237393,
-// 50556593289, 50559838841 and 50614635318. Files below ten seconds
-// average about two seconds, so they use the default.
+// The same from the Windows shards of that run. Windows skips most doc samples
+// and spends more time on processes and file operations.
 export const WINDOWS_FILE_WEIGHT_SECONDS = {
-  "check-since.test.js": 15.1,
+  "check-since.test.js": 20.7,
+  "release-run.test.js": 16,
+  "impact.test.js": 8.6,
   "split-merge.test.js": 8.3,
-  "draft-workflow.test.js": 8.3,
-  "apply.test.js": 7.5,
-  "release-run.test.js": 7.4,
-  "apply-property.test.js": 4.8,
-  "undo.test.js": 3.8,
-  "chronology.test.js": 3.8,
-  "story.test.js": 3.5,
-  "lsp.test.js": 3.4,
-  "import.test.js": 3.3,
-  "validate-schema-property.test.js": 3.2,
-  "rename-remove.test.js": 3,
-  "impact.test.js": 3,
-  "check-scripts.test.js": 2.8,
-  "lock.test.js": 2.6,
-  "snapshot.test.js": 2.5,
-  "docx-import.test.js": 2.5,
-  "publish-gate.test.js": 2.4,
-  "dry-run-outputs.test.js": 2.4,
-  "dry-run.test.js": 2.4,
-  "notes.test.js": 2.3,
-  "exit-codes.test.js": 2.3,
-  "translation.test.js": 2.2,
-  "eval-runners.test.js": 2,
-  "compare.test.js": 2
+  "dry-run.test.js": 6.9,
+  "rename-remove.test.js": 6,
+  "cli.test.js": 5.4,
+  "apply.test.js": 5.3,
+  "exit-codes.test.js": 5.2,
+  "snapshot.test.js": 5.1,
+  "undo.test.js": 5.1,
+  "lsp.test.js": 5,
+  "story.test.js": 4.9,
+  "import.test.js": 4.4,
+  "dry-run-outputs.test.js": 4.3,
+  "paragraph-breaks.test.js": 4.2,
+  "compare.test.js": 3.8,
+  "collect.test.js": 3.6,
+  "label-mapping.test.js": 2.9,
+  "series.test.js": 2.9,
+  "chronology.test.js": 2.8,
+  "build.test.js": 2.6,
+  "collection-authors.test.js": 2.6,
+  "continuity.test.js": 2.6,
+  "init-add-safety.test.js": 2.6,
+  "eval-runners.test.js": 2.3,
+  "helpers.test.js": 2.3,
+  "docx-import.test.js": 2.2,
+  "prose.test.js": 2.2,
+  "deflate.test.js": 2.1,
+  "json-commands.test.js": 2.1,
+  "json-output.test.js": 2.1
 };
 
 // The same set `bun test ./test/*.test.js` runs: files in this directory
