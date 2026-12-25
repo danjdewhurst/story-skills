@@ -189,15 +189,19 @@ jobs:
           JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1
         run: bun test --timeout 60000 ./test/epubcheck.test.js
 
-  # macOS arm64 runners are scarce: a job can wait ten minutes for one, and
-  # GitHub cancels it after fifteen. So one job takes one runner and does all
-  # the arm64 work, and binary-darwin-arm64 reports the binary's own result.
+  # macOS runners are scarce: a job can wait ten minutes for one, and GitHub
+  # cancels it after fifteen. So CI takes one runner of each architecture, and
+  # each builds its own binary and runs half of the suite.
   test-os:
-    name: Tests macos-latest
-    runs-on: macos-latest
+    name: Binary ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
-    outputs:
-      binary: ${{ steps.binary.outcome }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-arm64, runner: macos-latest, shard: 1 }
+          - { target: darwin-x64, runner: macos-15-intel, shard: 2 }
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -210,47 +214,36 @@ jobs:
           bun-version: 1.4.2
 
       - name: Build and smoke-test the binary
-        id: binary
         run: |
-          bun scripts/build-binaries.js --target darwin-arm64 --smoke --out dist/binaries
-          compgen -G "dist/binaries/story-skills_*_darwin_arm64.tar.gz"
-
-      # Thousands of small project files are the slow part, so keep them in
-      # memory. APFS on this disk ignores letter case, as the runner's own does.
-      - name: Use a RAM disk for temporary files
-        if: ${{ !cancelled() }}
-        run: |
-          device=$(hdiutil attach -nomount ram://4194304 | tr -d '[:space:]')
-          diskutil erasevolume APFS story-tmp "$device"
-          echo "TMPDIR=/Volumes/story-tmp" >> "$GITHUB_ENV"
+          bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke --out dist/binaries
+          target="${{ matrix.target }}"
+          compgen -G "dist/binaries/story-skills_*_${target//-/_}.tar.gz"
 
       - name: Run tests
         if: ${{ !cancelled() }}
         run: |
           timings="${RUNNER_TEMP}/macos-timings.json"
           node scripts/test-shards.js --write-timings "$timings"
-          bun run test -- --timings="$timings"
+          bun run test -- --shard="${{ matrix.shard }}/2" --timings="$timings"
 
       - name: Install and run the packed tarball
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         timeout-minutes: 10
         run: bun run check:package
 
   # Keeps the check name for branch protection. `always()`, not
   # `!cancelled()`: a skipped job counts as passed for a required check.
-  binary-darwin-arm64:
-    name: Binary darwin-arm64
+  test-os-done:
+    name: Tests macos-latest
     needs: test-os
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require the macOS arm64 binary
-        env:
-          BINARY: ${{ needs.test-os.outputs.binary }}
+      - name: Require both macOS runners
         run: |
-          if [ "$BINARY" != "success" ]; then
-            echo "::error::The darwin-arm64 binary step finished with ${BINARY:-no result}."
+          if [ "${{ needs.test-os.result }}" != "success" ]; then
+            echo "::error::macOS jobs finished with ${{ needs.test-os.result }}."
             exit 1
           fi
 
@@ -377,7 +370,8 @@ jobs:
         run: node scripts/check-package.js
 
   # Builds the standalone binary on each release OS and runs it there, as the
-  # publish workflow does for a release. test-os builds darwin-arm64.
+  # publish workflow does for a release. test-os builds
+  # the macOS ones.
   binary:
     name: Binary ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -386,7 +380,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-x64, runner: macos-15-intel }
           - { target: linux-x64, runner: ubuntu-latest }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
           # The musl builds smoke-test in an Alpine container on a Linux

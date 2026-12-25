@@ -65,7 +65,7 @@ CI runs `check:metadata`, `check:evals`, `check:links`, `eval:selftest`, `test:c
 
 Before finishing code or skill work run those six scripts via `bun run` in CI order, then `node skills/story-maintenance/scripts/story.js --help`. Always use coverage for CLI, parser, scanner, validation, bundle or release work. Confirm help matches skills and registries, backlinks and counts stay deterministic.
 
-CI also checks examples, CLIs and packed installs on Node 18/20/22/24, tests macOS in one job and Windows in six shards, and runs pinned EPUBCheck. Without `EPUBCHECK_JAR` or `INKLECATE` respective tests skip.
+CI also checks examples, CLIs and packed installs on Node 18/20/22/24, tests macOS in two shards and Windows in six, and runs pinned EPUBCheck. Without `EPUBCHECK_JAR` or `INKLECATE` respective tests skip.
 
 ## Git And Commits
 

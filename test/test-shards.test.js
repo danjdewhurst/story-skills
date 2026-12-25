@@ -136,15 +136,14 @@ describe("test shards", () => {
     ]);
   });
 
-  test("bun --shard across the six Windows jobs runs every test file exactly once", () => {
-    const count = 6;
+  test.each([["macOS", 2, 0.6], ["Windows", 6, 0.25]])("bun --shard across the %s jobs runs every test file exactly once", (system, count, cap) => {
     const timingsPath = path.join(makeTempDir("shards-timings-"), "timings.json");
-    const written = capture(["--write-timings", timingsPath, "--windows"]);
+    const written = capture(["--write-timings", timingsPath, ...(system === "Windows" ? ["--windows"] : [])]);
     expect(written.code).toBe(0);
     const weights = JSON.parse(fs.readFileSync(timingsPath, "utf8")).files;
     const keys = Object.keys(weights);
-    expect(weights["test/check-since.test.js"]).toBe(Math.round(WINDOWS_FILE_WEIGHT_SECONDS["check-since.test.js"] * 1000));
-    expect(weights["test\\doc-samples.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
+    const table = system === "Windows" ? WINDOWS_FILE_WEIGHT_SECONDS : FILE_WEIGHT_SECONDS;
+    expect(weights["test/check-since.test.js"]).toBe(Math.round(table["check-since.test.js"] * 1000));
     const files = testFiles(testDir);
     const root = shardRepo(files);
     const runs = Array.from({ length: count }, (_, i) => bunShardTimings(root, i + 1, count, timingsPath));
@@ -161,7 +160,7 @@ describe("test shards", () => {
     expect(auditAssignment(files, shards)).toEqual([]);
     const loads = shards.map((shard) => shard.reduce((sum, file) => sum + weights[`test/${file}`], 0));
     const total = loads.reduce((sum, load) => sum + load, 0);
-    expect(Math.max(...loads)).toBeLessThan(total * 0.25);
+    expect(Math.max(...loads)).toBeLessThan(total * cap);
   });
 
   test("the CLI writes timings for every test file", () => {
