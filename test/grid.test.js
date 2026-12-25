@@ -4,7 +4,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { createStoryProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -14,10 +14,11 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
+const grid = reusableFixture("story-grid-", (cwd) => path.basename(createStoryProject({ cwd, title: "Plot Grid", force: false }).root));
+
 function gridProject() {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Plot Grid", force: false });
-  return root;
+  const { copy, value } = grid();
+  return path.join(copy, value);
 }
 
 function writeArc(root, id) {

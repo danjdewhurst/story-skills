@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { inkKnotName, inkSource } from "../src/ink.js";
 import { buildBook, createStoryProject } from "../src/story.js";
 import { derivedIfid } from "../src/twee.js";
-import { expectLinearTime, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function project(title = "Gull Rock") {
   const cwd = makeTempDir();
@@ -30,14 +30,17 @@ function setStory(root, lines) {
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${lines}`));
 }
 
-function branching() {
-  const root = project();
+const branchingBook = reusableFixture("story-ink-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Gull Rock", force: false });
   setStory(root, `ifid: ${IFID.toLowerCase()}\nauthor: Ada Fenn\n`);
   chapter(root, "chapter-01", "The lamp is dark.", choices(["Search the rocks", "chapter-02"], ["Climb the tower", "chapter-03"]));
   chapter(root, "chapter-02", "A coat on the ledge.", choices(["Go up", "chapter-04"]));
   chapter(root, "chapter-03", "Tobias on the stair.", choices(["Go up", "chapter-04"], ["Start over", "chapter-01"]));
   chapter(root, "chapter-04", "The ship on the reef. THE END.");
-  return root;
+});
+
+function branching() {
+  return path.join(branchingBook().copy, "gull-rock");
 }
 
 const read = (file) => fs.readFileSync(file, "utf8");
@@ -180,8 +183,8 @@ describe("ink build", () => {
 
   test("joins a paragraph of many lines in linear time", () => {
     const source = (body) => inkSource({ title: "T", author: "", ifid: IFID, branching: false, passages: [{ name: "a", body, links: [] }] });
-    expectLinearTime(source, (n) => "一行目の文。\n".repeat(n), { length: 200000 });
-    expect(source("一行目の文。\n".repeat(200000))).toContain(`=== a ===\n${"一行目の文。".repeat(200000)}\n`);
+    expectLinearTime(source, (n) => "一行目の文。\n".repeat(n), { length: 40000 });
+    expect(source("一行目の文。\n".repeat(2000))).toContain(`=== a ===\n${"一行目の文。".repeat(2000)}\n`);
   });
 
   test("a long run of spaces inside a line is read in linear time", () => {

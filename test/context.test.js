@@ -6,7 +6,7 @@ import { buildContext, characterStateAt, estimateTokens, formatContext } from ".
 import { chapterChronology } from "../src/chronology.js";
 import { createStoryProject, draftingContext, scanProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -30,8 +30,7 @@ function invoke(cwd, argv) {
 
 // Four chapters. Everything set up in chapter 3 or 4 carries a SPOILER marker,
 // so a test drafting chapter 2 can assert none of it leaks.
-function contextProject() {
-  const cwd = makeTempDir();
+const contextBook = reusableFixture("story-context-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Context Book", force: false });
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8")
@@ -108,7 +107,11 @@ function contextProject() {
   thread("clues", "here-clue", "status: planned\nplanted: chapter-02\nred-herring: true", "# C\n\n## Clue\n\nMuddy boots.\n");
   thread("clues", "abandoned-clue", "status: abandoned\nplanted: chapter-01", "# C\n\n## Clue\n\nSPOILER-ABANDONED\n");
   thread("questions", "who-lied", "status: answered\nintroduced: chapter-02\nresolved: chapter-02", "# Q\n\n## Question\n\nWho lied?\n");
-  return { root, cwd };
+});
+
+function contextProject() {
+  const cwd = contextBook().copy;
+  return { root: path.join(cwd, "context-book"), cwd };
 }
 
 function contextOf(root, target, options) {

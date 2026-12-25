@@ -6,7 +6,7 @@ import { parseFrontmatter, stringifyFrontmatter } from "../src/frontmatter.js";
 import * as scanFiles from "../src/scan-files.js";
 import { checkProjectContinuity, validateLinks, validateProject } from "../src/story.js";
 import { SCHEMA_PATH, buildSchemaDocument, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, reusableFixture } from "./helpers.js";
+import { makeTempDir, REPEATS_LINUX_CI, reusableFixture } from "./helpers.js";
 
 // story validate and schemas/story.schema.json check the same frontmatter,
 // and have drifted apart before (#132). This test writes a valid project
@@ -25,7 +25,9 @@ import { makeTempDir, reusableFixture } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
-const RUNS = Number(process.env.STORY_PROPERTY_RUNS ?? 800);
+// The suite's own seed is a quick pass; a seed someone names, such as the ones
+// the CI properties job runs, gets four times the documents.
+const RUNS = Number(process.env.STORY_PROPERTY_RUNS ?? (process.env.STORY_PROPERTY_SEED === undefined ? 200 : 800));
 const SEED = process.env.STORY_PROPERTY_SEED === "random"
   ? Math.floor(Math.random() * 2 ** 31)
   : Number(process.env.STORY_PROPERTY_SEED ?? 20260928);
@@ -131,9 +133,9 @@ const copyProject = reusableFixture("story-property-", (cwd) => {
     ["arc", "The Key", "--type", "main", "--character", "mara-quill"],
     ["chapter", "Opening", "--pov", "mara-quill"],
     ["scene", "Arrival", "--chapter", "chapter-01", "--pov", "mara-quill"],
-    ["question", "Who Left It"],
-    ["promise", "The Chest"],
-    ["clue", "Muddy Boots"],
+    ["question", "Who Left It", "--introduced", "chapter-01"],
+    ["promise", "The Chest", "--planted", "chapter-01"],
+    ["clue", "Muddy Boots", "--planted", "chapter-01"],
     ["term", "Skerry"],
     ["matter", "Dedication"],
     ["research", "Lighthouses"]
@@ -260,6 +262,18 @@ function withField(text, key, lines) {
   return `---\n${kept.join("\n")}\n---\n${text.slice(match[0].length)}`;
 }
 
+// What `check` returns while `key` of one project file holds `lines`.
+function withFieldSet(root, file, key, lines, check) {
+  const target = path.join(root, file);
+  const pristine = fs.readFileSync(target, "utf8");
+  fs.writeFileSync(target, withField(pristine, key, lines));
+  try {
+    return check();
+  } finally {
+    fs.writeFileSync(target, pristine);
+  }
+}
+
 // Reuse only unchanged Markdown reads. The scanner still derives the whole
 // project afresh (including fields that depend on story.md), and both the
 // scanner and validator read the changed file from disk as usual.
@@ -293,7 +307,10 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
   test("on the base project", () => {
     const root = baseProject();
     expect(validateProject(root).errors).toEqual([]);
-    expect(validateAgainstSchema(buildSchemaDocument(root), schema)).toEqual([]);
+    const document = buildSchemaDocument(root);
+    expect(document.worldbuilding.artifacts.map((artifact) => artifact.id)).toEqual(["brass-key"]);
+    expect(document.glossary.map((term) => term.id)).toEqual(["skerry"]);
+    expect(validateAgainstSchema(document, schema)).toEqual([]);
   });
 
   test("an example that does not parse fails the run, whatever the parse error (#773)", () => {
@@ -317,9 +334,9 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
     expect(exampleValues(dir)).toEqual({ title: ["Real"] });
   });
 
-  // Keep the suite’s 60s allowance even for the default 800 cases. Parallel
-  // Windows workers can take over 40s. Larger searches get extra time.
-  test(`on ${RUNS} generated documents (seed ${SEED})`, () => {
+  // Keep the suite’s 60s allowance for a small run; larger searches get extra
+  // time.
+  test.skipIf(REPEATS_LINUX_CI)(`on ${RUNS} generated documents (seed ${SEED})`, () => {
     if (process.env.STORY_PROPERTY_SEED === "random") {
       console.log(`validate-schema property seed: ${SEED}`);
     }
@@ -464,45 +481,47 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
   });
 
   describe("the validate rules this test brought in line with the schema", () => {
-    // Each rewrite puts one field into the base project and returns the
-    // messages validate reports for that file.
-    function errorsWith(file, key, lines) {
-      const root = baseProject();
-      const target = path.join(root, file);
-      fs.writeFileSync(target, withField(fs.readFileSync(target, "utf8"), key, lines));
-      return validateProject(root).errors.filter((error) => error.file === file).map((error) => error.message);
+    // Puts one field into a file of the project, returns the messages
+    // validate reports for that file, and puts the file back.
+    function errorsWith(root, file, key, lines) {
+      return withFieldSet(root, file, key, lines, () => validateProject(root).errors.filter((error) => error.file === file).map((error) => error.message));
     }
 
     test("free-text fields take text, not a list", () => {
-      expect(errorsWith("characters/mara-quill.md", "lie", ["lie:", "  - one", "  - two"])).toEqual(["characters/mara-quill.md frontmatter field lie must be text, not a list"]);
-      expect(errorsWith("story.md", "premise", ["premise:", "  - a"])).toEqual(["story.md frontmatter field premise must be text, not a list"]);
+      const root = baseProject();
+      expect(errorsWith(root, "characters/mara-quill.md", "lie", ["lie:", "  - one", "  - two"])).toEqual(["characters/mara-quill.md frontmatter field lie must be text, not a list"]);
+      expect(errorsWith(root, "story.md", "premise", ["premise:", "  - a"])).toEqual(["story.md frontmatter field premise must be text, not a list"]);
     });
 
     test("a character's arc-type is change-positive, change-negative, or flat", () => {
-      expect(errorsWith("characters/mara-quill.md", "arc-type", ["arc-type: sideways"])).toEqual(["characters/mara-quill.md frontmatter field arc-type has unsupported value sideways"]);
-      expect(errorsWith("characters/mara-quill.md", "arc-type", ["arc-type: flat"])).toEqual([]);
+      const root = baseProject();
+      expect(errorsWith(root, "characters/mara-quill.md", "arc-type", ["arc-type: sideways"])).toEqual(["characters/mara-quill.md frontmatter field arc-type has unsupported value sideways"]);
+      expect(errorsWith(root, "characters/mara-quill.md", "arc-type", ["arc-type: flat"])).toEqual([]);
     });
 
     test("population is a whole number or text", () => {
+      const root = baseProject();
       const message = "worldbuilding/locations/the-mill.md frontmatter field population must be a whole number or text, such as 300 or \"about 300\"";
-      expect(errorsWith("worldbuilding/locations/the-mill.md", "population", ["population: 2.5"])).toEqual([message]);
-      expect(errorsWith("worldbuilding/locations/the-mill.md", "population", ["population: true"])).toEqual([message]);
-      expect(errorsWith("worldbuilding/locations/the-mill.md", "population", ["population: 300"])).toEqual([]);
-      expect(errorsWith("worldbuilding/locations/the-mill.md", "population", ["population: about 300"])).toEqual([]);
+      expect(errorsWith(root, "worldbuilding/locations/the-mill.md", "population", ["population: 2.5"])).toEqual([message]);
+      expect(errorsWith(root, "worldbuilding/locations/the-mill.md", "population", ["population: true"])).toEqual([message]);
+      expect(errorsWith(root, "worldbuilding/locations/the-mill.md", "population", ["population: 300"])).toEqual([]);
+      expect(errorsWith(root, "worldbuilding/locations/the-mill.md", "population", ["population: about 300"])).toEqual([]);
     });
 
     test("story.md lists hold non-empty text, and mice-threads is a list", () => {
+      const root = baseProject();
       for (const field of ["themes", "contact", "authors", "keywords"]) {
-        expect(errorsWith("story.md", field, [`${field}:`, "  - \"\""])).toEqual([`story.md frontmatter field ${field} must contain only non-empty strings`]);
+        expect(errorsWith(root, "story.md", field, [`${field}:`, "  - \"\""])).toEqual([`story.md frontmatter field ${field} must contain only non-empty strings`]);
       }
-      expect(errorsWith("story.md", "contact", ["contact: me@example.com"])).toEqual(["story.md frontmatter field contact must be a list"]);
-      expect(errorsWith("plot/arcs/the-key.md", "mice-threads", ["mice-threads: event"])).toEqual(["plot/arcs/the-key.md frontmatter field mice-threads must be a list"]);
+      expect(errorsWith(root, "story.md", "contact", ["contact: me@example.com"])).toEqual(["story.md frontmatter field contact must be a list"]);
+      expect(errorsWith(root, "plot/arcs/the-key.md", "mice-threads", ["mice-threads: event"])).toEqual(["plot/arcs/the-key.md frontmatter field mice-threads must be a list"]);
     });
 
     test("a state entry's documented keys hold one value, not a list", () => {
-      expect(errorsWith("continuity/state.md", "character-state", ["character-state:", "  - character: mara-quill", "    emotional: []"])).toEqual(["continuity/state.md character-state[0] emotional must be a single value, not a list"]);
+      const root = baseProject();
+      expect(errorsWith(root, "continuity/state.md", "character-state", ["character-state:", "  - character: mara-quill", "    emotional: []"])).toEqual(["continuity/state.md character-state[0] emotional must be a single value, not a list"]);
       // An undocumented key stays free-form, as the schema leaves it.
-      expect(errorsWith("continuity/state.md", "character-state", ["character-state:", "  - character: mara-quill", "    mood-notes: []"])).toEqual([]);
+      expect(errorsWith(root, "continuity/state.md", "character-state", ["character-state:", "  - character: mara-quill", "    mood-notes: []"])).toEqual([]);
     });
   });
 
@@ -510,20 +529,18 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
   // rewrite returns the schema's errors under `prefix` and each command's
   // messages for the file.
   describe("the rules the schema and the CLI now share", () => {
-    function findingsWith(file, key, lines, prefix) {
-      const root = baseProject();
-      const target = path.join(root, file);
-      fs.writeFileSync(target, withField(fs.readFileSync(target, "utf8"), key, lines));
+    function findingsWith(root, file, key, lines, prefix) {
       const about = (findings) => findings.filter((finding) => finding.file === file).map((finding) => finding.message);
-      return {
+      return withFieldSet(root, file, key, lines, () => ({
         schema: validateAgainstSchema(buildSchemaDocument(root), schema).filter((error) => error.startsWith(prefix)),
         validate: about(validateProject(root).errors),
         links: about(validateLinks(root).errors),
         continuity: about(checkProjectContinuity(root).errors)
-      };
+      }));
     }
 
     test("a state entry names its character or artifact, and knowledge has knows, as story continuity requires", () => {
+      const root = baseProject();
       const cases = [
         ["character-state", ["  - location: the-mill"], "character", "character-state[0] references missing character (unset)"],
         ["object-state", ["  - owner: mara-quill"], "artifact", "object-state[0] references missing artifact (unset)"],
@@ -531,33 +548,35 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
         ["knowledge-state", ["  - character: mara-quill"], "knows", "knowledge-state[0] is missing knows"]
       ];
       for (const [list, entry, key, message] of cases) {
-        const found = findingsWith("continuity/state.md", list, [`${list}:`, ...entry], "$.continuity");
+        const found = findingsWith(root, "continuity/state.md", list, [`${list}:`, ...entry], "$.continuity");
         expect(found.schema, `${list} without ${key}`).toEqual([`$.continuity.${list}[0]: missing required ${key}`]);
         expect(found.continuity, `${list} without ${key}`).toContain(`continuity/state.md ${message}`);
         // validate leaves these to story continuity on purpose.
         expect(found.validate, `${list} without ${key}`).toEqual([]);
       }
-      const whole = findingsWith("continuity/state.md", "knowledge-state", ["knowledge-state:", "  - character: mara-quill", "    knows: the tide turns at dusk"], "$.continuity");
+      const whole = findingsWith(root, "continuity/state.md", "knowledge-state", ["knowledge-state:", "  - character: mara-quill", "    knows: the tide turns at dusk"], "$.continuity");
       expect(whole.schema).toEqual([]);
       expect(whole.continuity).toEqual([]);
     });
 
     test("a route's mode is text for both", () => {
+      const root = baseProject();
       const routes = (mode) => ["routes:", "  - to: the-mill", "    hours: 2", `    mode: ${mode}`];
-      const number = findingsWith("worldbuilding/locations/the-mill.md", "routes", routes("3"), "$.worldbuilding.locations[the-mill]");
+      const number = findingsWith(root, "worldbuilding/locations/the-mill.md", "routes", routes("3"), "$.worldbuilding.locations[the-mill]");
       expect(number.schema).toEqual(["$.worldbuilding.locations[the-mill].routes[0].mode: expected string, got integer"]);
       expect(number.validate).toEqual(["worldbuilding/locations/the-mill.md route to the-mill mode must be text: quote it as mode: \"3\""]);
-      const text = findingsWith("worldbuilding/locations/the-mill.md", "routes", routes("ferry"), "$.worldbuilding.locations[the-mill]");
+      const text = findingsWith(root, "worldbuilding/locations/the-mill.md", "routes", routes("ferry"), "$.worldbuilding.locations[the-mill]");
       expect(text.schema).toEqual([]);
       expect(text.validate).toEqual([]);
     });
 
     test("used-in is a list of text for both, and story links checks the chapters", () => {
-      const named = findingsWith("research/lighthouses.md", "used-in", ["used-in:", "  - Chapter One"], "$.research[lighthouses]");
+      const root = baseProject();
+      const named = findingsWith(root, "research/lighthouses.md", "used-in", ["used-in:", "  - Chapter One"], "$.research[lighthouses]");
       expect(named.schema).toEqual([]);
       expect(named.validate).toEqual([]);
       expect(named.links).toEqual(["research/lighthouses.md references chapter Chapter One which must be kebab-case"]);
-      const empty = findingsWith("research/lighthouses.md", "used-in", ["used-in:", "  - \"\""], "$.research[lighthouses]");
+      const empty = findingsWith(root, "research/lighthouses.md", "used-in", ["used-in:", "  - \"\""], "$.research[lighthouses]");
       expect(empty.schema).toEqual(["$.research[lighthouses].used-in[0]: \"\" does not match \\S"]);
       expect(empty.validate).toEqual(["research/lighthouses.md frontmatter field used-in must contain only non-empty strings"]);
     });

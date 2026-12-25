@@ -1,15 +1,22 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { shunnHtml } from "../src/packaging.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, nodeBuilds, readArchiveText, writeMarkdown } from "./helpers.js";
+import { makeTempDir, NODE_ON_PATH, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
+const emptyBook = (language) => reusableFixture("story-breaks-", (cwd) => {
+  createStoryProject({ cwd, title: "Breaks", language, force: false });
+});
+const emptyBooks = { en: emptyBook("en"), ja: emptyBook("ja") };
+
 // A one-chapter book in `language` with `prose` as its chapter text.
 function project(language, prose) {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title: "Breaks", language, force: false });
+  const root = path.join(emptyBooks[language]().copy, "breaks");
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `\n## Chapter Text\n\n${prose}`);
   return root;
 }
@@ -19,18 +26,19 @@ function file(root, options) {
 }
 
 // Every build that turns prose into paragraphs, as text: each archive's
-// entries, and the whole file for the rest.
-function builds(root) {
-  return {
-    epub: readArchiveText(buildBook(root, { format: "epub" }).outFile),
-    docx: readArchiveText(buildBook(root, { format: "docx" }).outFile),
-    shunnDocx: readArchiveText(buildBook(root, { format: "docx", shunn: true }).outFile),
-    shunn: file(root, { format: "shunn" }),
-    html: file(root, { format: "html" }),
-    print: file(root, { format: "print" }),
-    narration: file(root, { format: "narration" }),
-    ink: file(root, { format: "ink" })
+// entries, and the whole file for the rest. `skip` names those not to make.
+function builds(root, skip = []) {
+  const makers = {
+    epub: () => readArchiveText(buildBook(root, { format: "epub" }).outFile),
+    docx: () => readArchiveText(buildBook(root, { format: "docx" }).outFile),
+    shunnDocx: () => readArchiveText(buildBook(root, { format: "docx", shunn: true }).outFile),
+    shunn: () => file(root, { format: "shunn" }),
+    html: () => file(root, { format: "html" }),
+    print: () => file(root, { format: "print" }),
+    narration: () => file(root, { format: "narration" }),
+    ink: () => file(root, { format: "ink" })
   };
+  return Object.fromEntries(Object.entries(makers).filter(([name]) => !skip.includes(name)).map(([name, make]) => [name, make()]));
 }
 
 // The Shunn PDF's HTML source, which `build --format shunn --pdf` renders.
@@ -92,11 +100,10 @@ describe("scene-break lines in builds (#551)", () => {
   });
 
   test("a scene-break line inside a quote ends the quoted paragraph", () => {
-    const expected = builds(project("en", "> A letter.\n>\n> ***\n>\n> Signed.\n"));
-    const output = builds(project("en", "> A letter.\n> ***\n> Signed.\n"));
     // The narration script and ink keep a quote's `>` markers as written.
-    delete output.narration;
-    delete output.ink;
+    const skip = ["narration", "ink"];
+    const expected = builds(project("en", "> A letter.\n>\n> ***\n>\n> Signed.\n"), skip);
+    const output = builds(project("en", "> A letter.\n> ***\n> Signed.\n"), skip);
     for (const [format, text] of Object.entries(output)) {
       expect({ format, same: text === expected[format] }).toEqual({ format, same: true });
     }
@@ -104,12 +111,11 @@ describe("scene-break lines in builds (#551)", () => {
   });
 
   test("a break line in a code fence is code, and the paragraph stays whole", () => {
-    // The dashes build as the same text as any other line would.
-    const prose = (line) => `Before.\n\n\`\`\`\nINCOMING TRANSMISSION\n${line}\nOrigin: unknown\n\`\`\`\n\nAfter.\n`;
-    const output = { ...builds(project("en", prose("----------"))), shunnPdf: shunnPdfHtml("en", prose("----------")) };
-    const expected = { ...builds(project("en", prose("=========="))), shunnPdf: shunnPdfHtml("en", prose("==========")) };
+    const prose = "Before.\n\n```\nINCOMING TRANSMISSION\n----------\nOrigin: unknown\n```\n\nAfter.\n";
+    const output = { ...builds(project("en", prose)), shunnPdf: shunnPdfHtml("en", prose) };
     for (const [format, text] of Object.entries(output)) {
-      expect({ format, same: text.replaceAll("----------", "==========") === expected[format] }).toEqual({ format, same: true });
+      const line = format === "narration" ? "INCOMING TRANSMISSION\n----------\nOrigin: unknown" : "INCOMING TRANSMISSION ---------- Origin: unknown";
+      expect({ format, whole: text.includes(line) }).toEqual({ format, whole: true });
     }
     expect(output.epub).toContain("<p>Before.</p><p>INCOMING TRANSMISSION ---------- Origin: unknown</p><p>After.</p>");
     expect(output.narration).toContain("```\nINCOMING TRANSMISSION\n----------\nOrigin: unknown\n```");
@@ -201,17 +207,20 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
     const original = copy("kirimi-eki-no-wasuremono");
     const wrapped = copy("kirimi-eki-no-wasuremono");
     let wraps = 0;
-    for (const name of ["chapter-01.md", "chapter-02.md", "chapter-03.md"]) {
-      const chapter = path.join(wrapped, "chapters", name);
-      const [head, prose] = fs.readFileSync(chapter, "utf8").split("## Chapter Text");
-      // A break after each 。 that does not end its line or close a quote.
-      const broken = prose.replace(/。(?=[^」\n])/g, () => {
-        wraps += 1;
-        return "。\n";
-      });
-      fs.writeFileSync(chapter, `${head}## Chapter Text${broken}`, "utf8");
+    // One chapter is enough prose, and builds faster than three.
+    for (const root of [original, wrapped]) {
+      fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
+      fs.rmSync(path.join(root, "chapters", "chapter-03.md"));
     }
-    expect(wraps).toBeGreaterThan(20);
+    const chapter = path.join(wrapped, "chapters", "chapter-01.md");
+    const [head, prose] = fs.readFileSync(chapter, "utf8").split("## Chapter Text");
+    // A break after each 。 that does not end its line or close a quote.
+    const broken = prose.replace(/。(?=[^」\n])/g, () => {
+      wraps += 1;
+      return "。\n";
+    });
+    fs.writeFileSync(chapter, `${head}## Chapter Text${broken}`, "utf8");
+    expect(wraps).toBeGreaterThan(10);
     const expected = builds(original);
     const output = builds(wrapped);
     for (const format of ["epub", "docx", "shunnDocx", "shunn", "html", "print", "ink"]) {
@@ -241,8 +250,7 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
       "is dark.",
       ""
     ].join("\n");
-    const output = { ...builds(project("ja", prose)), shunnPdf: shunnPdfHtml("ja", prose) };
-    delete output.narration;
+    const output = { ...builds(project("ja", prose), ["narration"]), shunnPdf: shunnPdfHtml("ja", prose) };
     for (const [format, text] of Object.entries(output)) {
       expect({
         format,
@@ -256,12 +264,11 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
 
   test("a line that ends or starts with emphasis or code keeps its space, so the markup stays apart", () => {
     const prose = "**強調**\n**次**\n\n*彼は*\n*言った*\n\n他说`东京`\n`大阪`很远\n";
-    const output = { ...builds(project("ja", prose)), shunnPdf: shunnPdfHtml("ja", prose) };
+    const output = { ...builds(project("ja", prose), ["narration"]), shunnPdf: shunnPdfHtml("ja", prose) };
     expect(output.epub).toContain("<p><strong>強調</strong> <strong>次</strong></p><p><em>彼は</em> <em>言った</em></p><p>他说东京 大阪很远</p>");
     expect(output.html).toContain("<strong>強調</strong> <strong>次</strong>");
     expect(output.shunn).toContain("**強調** **次**\n\n*彼は* *言った*\n\n他说`东京` `大阪`很远");
     expect(output.ink).toContain("\\**強調** **次**\n\n\\*彼は* *言った*\n\n他说`东京` `大阪`很远");
-    delete output.narration;
     for (const [format, text] of Object.entries(output)) {
       expect({ format, merged: /強調\*\*\*\*次|彼は\*\*言った|东京``大阪/.test(text) }).toEqual({ format, merged: false });
     }
@@ -284,7 +291,7 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
 });
 
 describe("paragraph breaks under Node (#551, #599)", () => {
-  test("bin/story.js and the fallback under node build what Bun builds", async () => {
+  test.skipIf(!NODE_ON_PATH)("the source and the fallback under node build what Bun builds", () => {
     const root = project("ja", [
       "一行目の文。",
       "二行目の文。",
@@ -301,24 +308,24 @@ describe("paragraph breaks under Node (#551, #599)", () => {
       "```",
       ""
     ].join("\n"));
-    const formats = [["epub", "epub"], ["docx", "docx"], ["docx", "docx", "--shunn"], ["shunn", "md"], ["html", "html"], ["print", "html"], ["narration", "md"], ["ink", "ink"]];
     // Bun and Node deflate archives differently, so archives compare by their
-    // entries.
+    // entries. One node process makes every build from src/. The fallback is a
+    // bundle of the same source, so one build of its own is enough.
+    const run = (args) => {
+      const result = spawnSync("node", args, { encoding: "utf8" });
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
+    };
+    const formats = [["epub"], ["docx"], ["docx", true], ["shunn"], ["html"], ["print"], ["narration"], ["ink"]]
+      .map(([format, shunn = false], index) => ({ format, shunn, out: `dist/node-${index}.${format === "epub" || format === "docx" ? format : "txt"}` }));
+    run(["--input-type=module", "-e", `import { buildBook } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "story.js")).href)};
+for (const options of ${JSON.stringify(formats)}) buildBook(${JSON.stringify(root)}, options);`]);
+    run([path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js"), "build", root, "--format", "html", "--out", "dist/fallback.txt"]);
     const text = (file) => (/\.(?:epub|docx)$/.test(file) ? readArchiveText(file) : fs.readFileSync(file, "utf8"));
-    const jobs = [];
-    for (const [format, extension, ...flags] of formats) {
-      const expected = text(buildBook(root, { format, shunn: flags.length > 0, out: `dist/bun-${format}${flags.join("")}.${extension}` }).outFile);
-      for (const cli of [path.join(repoRoot, "bin", "story.js"), path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js")]) {
-        jobs.push({
-          cli, args: ["--format", format, ...flags],
-          name: `node-${jobs.length}-${format}${flags.join("")}.${extension}`,
-          check(out) {
-            expect({ format, flags, cli, same: text(out) === expected }).toEqual({ format, flags, cli, same: true });
-          }
-        });
-      }
+    for (const { format, shunn, out } of [...formats, { format: "html", shunn: false, out: "dist/fallback.txt" }]) {
+      const built = text(path.join(root, out));
+      const expected = text(buildBook(root, { format, shunn, out }).outFile);
+      expect({ out, format, shunn, same: built === expected }).toEqual({ out, format, shunn, same: true });
     }
-    await nodeBuilds(root, jobs);
   });
 });
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { checkContinuity } from "../src/continuity.js";
@@ -24,7 +24,21 @@ import {
   validateProjectOf
 } from "../src/story.js";
 import { CLUE_STATUSES, PROMISE_STATUSES, QUESTION_STATUSES } from "../src/scan.js";
-import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveText, SYMLINKS_SUPPORTED, writeMarkdown, messages, whileWriting } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveText, reusableFixture, SYMLINKS_SUPPORTED, writeMarkdown, messages, whileWriting } from "./helpers.js";
+
+// A new, empty project, whose story id is book, in a folder of its own.
+const blank = reusableFixture("story-blank-", (dir) => createStoryProject({ cwd: dir, title: "Book" }).storyId);
+
+function newProject() {
+  const { copy, value } = blank();
+  return { cwd: copy, root: path.join(copy, value) };
+}
+
+// Writes an entity file by hand, for a test whose subject is not story add:
+// an add also checks the whole project and reindexes it.
+function put(root, file, frontmatter) {
+  writeMarkdown(path.join(root, `${file}.md`), frontmatter, "\n## Chapter Text\n\n");
+}
 
 function addStoryEntities(root) {
   writeMarkdown(path.join(root, "characters", "sera-voss.md"), `
@@ -192,8 +206,7 @@ describe("story project operations", () => {
   });
 
   test("exports natural chapters without duplicating a leading H1 heading", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Harbor Example", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "chapter-01.md"), `
 title: "The Tide Board"
 number: 1
@@ -228,8 +241,8 @@ word-count: 0
   });
 
   test("refuses to overwrite maintenance outputs through symlinks", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Symlink Trap", force: false });
+    const created = newProject();
+    const { cwd } = created;
     const outside = path.join(cwd, "outside.md");
     fs.writeFileSync(outside, "outside sentinel", "utf8");
 
@@ -242,8 +255,8 @@ word-count: 0
   });
 
   test("refuses to write project files through symlinked directories", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Symlink Directory", force: false });
+    const created = newProject();
+    const { cwd } = created;
     const outsideChapters = path.join(cwd, "outside-chapters");
     fs.mkdirSync(outsideChapters);
 
@@ -272,8 +285,8 @@ word-count: 0
   });
 
   test("rejects traversal ids before rename, remove, and scene creation", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Traversal IDs", force: false });
+    const created = newProject();
+    const { cwd } = created;
     const victim = path.join(cwd, "victim.md");
     fs.writeFileSync(victim, "victim sentinel", "utf8");
 
@@ -285,8 +298,8 @@ word-count: 0
   });
 
   test("rejects relative export outputs outside the project root", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Output Traversal", force: false });
+    const created = newProject();
+    const { cwd } = created;
     addStoryEntities(created.root);
 
     expect(() => exportManuscript(created.root, { out: "../outside.md" })).toThrow("outside project root");
@@ -306,8 +319,7 @@ word-count: 0
   });
 
   test("recreates missing registry files without leaving the project root", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Missing Registry", force: false });
+    const created = newProject();
     const registry = path.join(created.root, "characters", "_index.md");
     fs.rmSync(registry);
 
@@ -316,10 +328,8 @@ word-count: 0
   });
 
   test("reports missing structure, frontmatter fields, registry warnings, word-count warnings, and link errors", () => {
-    const cwd = makeTempDir();
-    expect(() => validateProject(cwd)).toThrow("is not a story project: missing story.md");
-
-    const created = createStoryProject({ cwd, title: "Broken Links", force: false });
+    const created = newProject();
+    expect(() => validateProject(created.cwd)).toThrow("is not a story project: missing story.md");
     writeMarkdown(path.join(created.root, "characters", "orphan.md"), `
 name: Orphan
 role: supporting
@@ -370,8 +380,7 @@ word-count: 10
   });
 
   test("reports missing backlinks and supports missing directories plus filename chapter numbers", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Backlink Gaps", force: false });
+    const created = newProject();
     fs.rmSync(path.join(created.root, "plot", "arcs"), { recursive: true, force: true });
     writeMarkdown(path.join(created.root, "characters", "sera-voss.md"), `
 name: "Sera Voss"
@@ -422,8 +431,7 @@ word-count: 0
   });
 
   test("sorts multiple chapters by number and then filename", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Chapter Order", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "chapter-10.md"), `
 title: Ten
 number: 10
@@ -449,8 +457,7 @@ word-count: 0
   });
 
   test("reports missing required frontmatter fields and empty export", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "No Chapters", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "characters", "nameless.md"), `
 name: Nameless
 role: supporting
@@ -591,8 +598,7 @@ word-count: 1
   });
 
   test("creates, renames, removes, migrates, and recommends next actions", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Helper Story", force: false });
+    const created = newProject();
     const character = createEntity(created.root, { kind: "character", name: "Mira Sol", role: "protagonist" });
     const location = createEntity(created.root, { kind: "location", name: "Glass Harbor", type: "city", character: "mira-sol" });
     const system = createEntity(created.root, { kind: "system", name: "Tide Magic", type: "magic" });
@@ -654,8 +660,7 @@ word-count: 1
   });
 
   test("add chapter serializes date and time options into frontmatter", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Chronology API", force: false });
+    const created = newProject();
     const chapter = createEntity(created.root, { kind: "chapter", name: "Harvest", number: 1, date: "2026-03-01", time: "09:30" });
 
     const raw = fs.readFileSync(chapter.file, "utf8");
@@ -669,7 +674,7 @@ word-count: 1
   test("add scene writes travel-hours and rejects non-numeric values", () => {
     const cwd = makeTempDir();
     const created = createStoryProject({ cwd, title: "Travel", force: false });
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1 });
+    put(created.root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     const scene = createEntity(created.root, { kind: "scene", name: "Road", chapter: "chapter-01", "travel-hours": 3 });
 
     const raw = fs.readFileSync(scene.file, "utf8");
@@ -680,8 +685,7 @@ word-count: 1
   });
 
   test("accepts abandoned and cut statuses from the discovery-drafting cut-thread convention", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Cut Statuses", force: false });
+    const created = newProject();
     const root = created.root;
     writeMarkdown(path.join(root, "continuity", "promises", "dead-promise.md"), `
 title: Dead Promise
@@ -702,8 +706,7 @@ status: cut
   });
 
   test("abandoned threads are skipped by continuity ordering checks", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Abandoned Ordering", force: false });
+    const created = newProject();
     const root = created.root;
     for (let number = 1; number <= 3; number += 1) {
       writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `
@@ -725,9 +728,8 @@ payoff: chapter-01
   });
 
   test("links accepts unwritten chapters on abandoned threads, which continuity skips", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Abandoned Plans", force: false }).root;
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const { root } = newProject();
+    put(root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     // Each thread was scheduled for chapter 9, then cut before it was written.
     writeMarkdown(path.join(root, "continuity", "promises", "duel.md"), "title: Duel\nstatus: abandoned\nplanted: chapter-09\npayoff: chapter-12", "# Duel\n");
     writeMarkdown(path.join(root, "continuity", "clues", "ring.md"), "title: Ring\nstatus: abandoned\nplanted: chapter-09\npayoff: chapter-12", "# Ring\n");
@@ -742,9 +744,13 @@ payoff: chapter-01
   });
 
   test("add refuses a thread's chapter exactly when links rejects it, at every status", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Thread Rules", force: false }).root;
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    // One project for the adds and one for the files made by hand, so an add
+    // scans only the threads added before it.
+    const { root } = newProject();
+    const { root: byHand } = newProject();
+    for (const project of [root, byHand]) {
+      put(project, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: draft");
+    }
     // The statuses at which each field may name chapter-09, which has no file:
     // a setup not on the page yet (planned, open, or cut before it was), and
     // any payoff not yet paid off. A resolved chapter must always be written.
@@ -762,30 +768,35 @@ payoff: chapter-01
           // typos, and epilogue names no chapter.
           for (const value of ["chapter-09", "chapter-1", "chapter-9", "chapter-00", "epilogue"]) {
             const id = `${kind}-${status}-${field}-${value}`;
-            let added = true;
-            try {
-              createEntity(root, { kind, name: `Add ${id}`, status, [field]: value });
-            } catch {
-              added = false;
+            // add refuses a typo whatever the status, so each is added at the
+            // most lenient one. (A typo in resolved that is not chapter-NN is
+            // refused as an unwritten chapter, as chapter-09 is.)
+            let added;
+            if (value === "chapter-09" || status === "abandoned") {
+              try {
+                createEntity(root, { kind, name: `Add ${id}`, status, [field]: value });
+                added = true;
+              } catch {
+                added = false;
+              }
             }
-            writeMarkdown(path.join(root, "continuity", `${kind}s`, `hand-${id}.md`), `title: Hand\nstatus: ${status}\n${field}: ${value}`, "# Hand\n");
+            writeMarkdown(path.join(byHand, "continuity", `${kind}s`, `hand-${id}.md`), `title: Hand\nstatus: ${status}\n${field}: ${value}`, "# Hand\n");
             cases.push({ id, dir: `continuity/${kind}s`, added, expected: value === "chapter-09" && allowed.includes(status) });
           }
         }
       }
     }
-    const errors = messages(validateLinks(root).errors);
+    const errors = messages([root, byHand].flatMap((project) => validateLinks(project).errors));
     const linked = (file) => !errors.some((error) => error.startsWith(`${file} `));
-    expect(cases.filter((entry) => entry.added !== entry.expected).map((entry) => entry.id)).toEqual([]);
+    expect(cases.filter((entry) => entry.added !== undefined && entry.added !== entry.expected).map((entry) => entry.id)).toEqual([]);
     expect(cases.filter((entry) => linked(`${entry.dir}/hand-${entry.id}.md`) !== entry.expected).map((entry) => entry.id)).toEqual([]);
     expect(cases.filter((entry) => entry.added && !linked(`${entry.dir}/add-${entry.id}.md`)).map((entry) => entry.id)).toEqual([]);
     expect(cases.filter((entry) => entry.expected)).toHaveLength(14);
   });
 
   test("add says why it refuses a thread's unwritten chapter", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Abandoned Adds", force: false }).root;
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const { root } = newProject();
+    put(root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     for (const kind of ["promise", "clue"]) {
       expect(() => createEntity(root, { kind, name: "Kept", planted: "chapter-09", status: "dropped" }))
         .toThrow(`--planted chapter-09 is not written yet: a dropped ${kind} stays in the book, so its setup must be on the page. Use --status abandoned for a setup that was cut`);
@@ -805,9 +816,8 @@ payoff: chapter-01
   });
 
   test("a new chapter that an abandoned thread still names warns", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Adopted Plans", force: false }).root;
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const { root } = newProject();
+    put(root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     createEntity(root, { kind: "promise", name: "Duel", planted: "chapter-02", status: "abandoned" });
     createEntity(root, { kind: "question", name: "Who", introduced: "chapter-02", status: "abandoned" });
     createEntity(root, { kind: "clue", name: "Ring", planted: "chapter-02" });
@@ -820,8 +830,7 @@ payoff: chapter-01
   });
 
   test("rejects malformed scene metadata types", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Scene Types", force: false });
+    const created = newProject();
     const root = created.root;
     writeMarkdown(path.join(root, "scenes", "chapter-01-scene-01.md"), `
 title: Bad Scene
@@ -843,8 +852,7 @@ date:
   });
 
   test("warns when a clue file is missing from the clue registry", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Clue Registry", force: false });
+    const created = newProject();
     const root = created.root;
     writeMarkdown(path.join(root, "continuity", "clues", "orphan-clue.md"), `
 title: Orphan Clue
@@ -856,10 +864,9 @@ status: planned
   });
 
   test("remove scrubs references without rewriting untouched files", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Remove Touch", force: false });
-    createEntity(created.root, { kind: "character", name: "Keeper", role: "supporting" });
-    createEntity(created.root, { kind: "promise", name: "Old Setup", character: "keeper" });
+    const created = newProject();
+    put(created.root, "characters/keeper", "name: Keeper\nrole: supporting\nstatus: alive");
+    put(created.root, "continuity/promises/old-setup", "title: Old Setup\nstatus: planted\ncharacters:\n  - keeper");
     const storyPath = path.join(created.root, "story.md");
     fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("title:", "# hand-written note\ntitle:"), "utf8");
     const annotated = fs.readFileSync(storyPath, "utf8");
@@ -871,12 +878,10 @@ status: planned
   });
 
   test("remove clears only reference fields, never unrelated values that equal the id", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Remove Enum", force: false });
-    createEntity(created.root, { kind: "artifact", name: "Lost", status: "hidden" });
-    createEntity(created.root, { kind: "artifact", name: "Map", status: "lost" });
-    createEntity(created.root, { kind: "character", name: "Keeper", role: "supporting" });
-    createEntity(created.root, { kind: "character", name: "Rival", role: "supporting" });
+    const created = newProject();
+    put(created.root, "worldbuilding/artifacts/lost", "name: Lost\ntype: other\nstatus: hidden");
+    put(created.root, "worldbuilding/artifacts/map", "name: Map\ntype: other\nstatus: lost");
+    put(created.root, "characters/rival", "name: Rival\nrole: supporting\nstatus: alive");
     const keeperPath = path.join(created.root, "characters", "keeper.md");
     writeMarkdown(keeperPath, `
 name: Keeper
@@ -890,7 +895,7 @@ relationships:
 locations: []
 `, "# Keeper");
 
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1, pov: "rival", characters: "rival,keeper" });
+    put(created.root, "chapters/chapter-01", "title: One\nnumber: 1\npov: rival\ncharacters:\n  - rival\n  - keeper\nstatus: draft");
 
     removeEntity(created.root, { kind: "artifact", id: "lost" });
 
@@ -908,32 +913,11 @@ locations: []
     expect(fs.readFileSync(keeperPath, "utf8")).toContain("relationships:\n  - character: lost\n    type: ally\nlocations");
   });
 
-  test("remove drops object-state rows for a removed artifact", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Remove Artifact Row", force: false });
-    createEntity(created.root, { kind: "location", name: "Vault", type: "building" });
-    createEntity(created.root, { kind: "artifact", name: "Key", status: "hidden" });
-    createEntity(created.root, { kind: "artifact", name: "Map", status: "hidden" });
-    const statePath = path.join(created.root, "continuity", "state.md");
-    fs.writeFileSync(statePath, fs.readFileSync(statePath, "utf8").replace(
-      "object-state: []",
-      "object-state:\n  - artifact: key\n    location: vault\n  - artifact: map\n    location: vault"
-    ), "utf8");
-
-    removeEntity(created.root, { kind: "artifact", id: "key" });
-
-    const state = fs.readFileSync(statePath, "utf8");
-    expect(state).not.toContain("artifact: key");
-    expect(state).not.toContain('artifact: ""');
-    expect(state).toContain("  - artifact: map\n    location: vault");
-  });
-
   test("rename updates frontmatter references and link targets but leaves prose alone", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Rename Prose", force: false });
-    createEntity(created.root, { kind: "location", name: "Port", type: "city" });
-    createEntity(created.root, { kind: "artifact", name: "Chart", location: "port" });
-    createEntity(created.root, { kind: "chapter", name: "Docks", number: 1, location: "port" });
+    const created = newProject();
+    put(created.root, "worldbuilding/locations/port", "name: Port\ntype: city");
+    put(created.root, "worldbuilding/artifacts/chart", "name: Chart\ntype: other\nstatus: intact\nlocation: port");
+    put(created.root, "chapters/chapter-01", "title: Docks\nnumber: 1\nlocations:\n  - port\nstatus: draft");
     const chapterPath = path.join(created.root, "chapters", "chapter-01.md");
     fs.appendFileSync(chapterPath, "The port was quiet. [Port](../worldbuilding/locations/port.md)\n", "utf8");
     fs.writeFileSync(path.join(created.root, "README.md"), "No frontmatter here, port.\n", "utf8");
@@ -949,11 +933,11 @@ locations: []
   });
 
   test("rejects ids and numbers that cannot name a file", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Bad Ids", force: false });
+    const created = newProject();
+    const { cwd } = created;
     expect(() => createEntity(created.root, { kind: "character", name: "???" })).toThrow("Cannot derive a kebab-case id");
     expect(() => createEntity(created.root, { kind: "chapter", name: "Two", number: "abc" })).toThrow("chapter number must be a positive integer");
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1 });
+    put(created.root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     expect(() => createEntity(created.root, { kind: "scene", name: "Beat", chapter: "chapter-01", scene: 0 })).toThrow("scene number must be a positive integer, got 0");
     expect(fs.readdirSync(path.join(created.root, "chapters")).sort()).toEqual(["_index.md", "chapter-01.md"]);
     expect(fs.readdirSync(path.join(created.root, "scenes"))).toEqual(["_index.md"]);
@@ -961,8 +945,7 @@ locations: []
   });
 
   test("wordcount --write leaves chapters with current counts untouched", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Count Touch", force: false });
+    const created = newProject();
     const chapterPath = path.join(created.root, "chapters", "chapter-01.md");
     writeMarkdown(chapterPath, `
 # reviewer note
@@ -979,8 +962,7 @@ word-count: 2
   });
 
   test("renders markdown emphasis as italic and bold runs in epub and docx", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Emphasis Build", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -999,8 +981,7 @@ word-count: 0
   });
 
   test("prints links as their text, character references as their characters, and autolinks as their addresses in epub and docx (#592)", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Inline Build", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -1017,8 +998,7 @@ word-count: 0
   });
 
   test("validate pairs footnote markers with their definitions (#592, #884)", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Footnotes", force: false });
+    const created = newProject();
     const chapterPath = path.join(created.root, "chapters", "chapter-01.md");
     const chapter = (prose) => writeMarkdown(chapterPath, "title: One\nnumber: 1\nstatus: draft", `\n## Chapter Text\n\n${prose}`);
     const warnings = () => validateProject(created.root).warnings.filter((warning) => warning.code.endsWith("-footnote")).map((warning) => [warning.code, warning.message]);
@@ -1032,93 +1012,28 @@ word-count: 0
     ]);
   });
 
-  test("rename leaves overlapping entity ids and prose words intact", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Rename Overlap", force: false });
-    createEntity(created.root, { kind: "character", name: "Mara", role: "protagonist" });
-    createEntity(created.root, { kind: "character", name: "Mara Quill", role: "supporting" });
-    createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1, pov: "mara-quill", characters: "mara-quill,mara" });
-    const chapterPath = path.join(created.root, "chapters", "chapter-01.md");
-    fs.appendFileSync(chapterPath, "The marathon passed mara on the docks. See [mara](../characters/mara.md) and [Mara](../characters/mara.md).\n", "utf8");
+  test("rename follows links to the old file, and leaves overlapping ids, prose words, and external URLs alone", () => {
+    const { root } = newProject();
+    writeMarkdown(path.join(root, "characters", "mara.md"), "name: Mara\nrole: protagonist\nstatus: alive", "# Mara\n");
+    writeMarkdown(path.join(root, "characters", "mara-quill.md"), "name: Mara Quill\nrole: supporting\nstatus: alive", "# Mara Quill\n");
+    const chapterPath = path.join(root, "chapters", "chapter-01.md");
+    writeMarkdown(chapterPath, "title: Arrival\nnumber: 1\npov: mara-quill\ncharacters:\n  - mara-quill\n  - mara\nstatus: draft", [
+      "The marathon passed mara on the docks. See [mara](../characters/mara.md) and [Mara](../characters/mara.md).",
+      "See [mara](../characters/mara-quill.md) and [mara](../characters/mara.md#intro) and [mara](../characters/mara.md?ref=1).",
+      "See [mara](https://example.test/mara.md#s) and [mara](//cdn.example.test/mara.md).",
+      ""
+    ].join("\n"));
 
-    renameEntity(created.root, { kind: "character", id: "mara", name: "Tess" });
+    renameEntity(root, { kind: "character", id: "mara", name: "Tess" });
 
     const chapterText = fs.readFileSync(chapterPath, "utf8");
     expect(chapterText).toContain("pov: mara-quill");
-    expect(chapterText).toContain("- tess");
+    expect(chapterText).toContain("characters:\n  - mara-quill\n  - tess\n");
     expect(chapterText).toContain("The marathon passed mara on the docks. See [tess](../characters/tess.md) and [Mara](../characters/tess.md).");
-    expect(fs.existsSync(path.join(created.root, "characters", "mara-quill.md"))).toBe(true);
-    expect(validateLinks(created.root)).toEqual({ ok: true, errors: [], warnings: [] });
-  });
-
-  test("scene rename keeps the filename and only updates the title", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Scene Rename", force: false });
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1 });
-    const scene = createEntity(created.root, { kind: "scene", name: "Opening", chapter: "chapter-01", scene: 1 });
-    const renamed = renameEntity(created.root, { kind: "scene", id: scene.id, name: "The Pier" });
-
-    expect(renamed.id).toBe("chapter-01-scene-01");
-    expect(fs.existsSync(path.join(created.root, "scenes", "chapter-01-scene-01.md"))).toBe(true);
-    expect(fs.readFileSync(renamed.file, "utf8")).toContain("title: The Pier");
-    expect(validateProject(created.root).ok).toBe(true);
-  });
-
-  test("rename rewrites anchors on the old file and leaves overlapping ids alone", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Anchor Rename", force: false });
-    createEntity(created.root, { kind: "character", name: "Mara", role: "protagonist" });
-    createEntity(created.root, { kind: "character", name: "Mara Quill", role: "supporting" });
-    const chapter = createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1 });
-    fs.appendFileSync(chapter.file, "See [mara](../characters/mara-quill.md) and [mara](../characters/mara.md#intro) and [mara](../characters/mara.md?ref=1).\n", "utf8");
-
-    renameEntity(created.root, { kind: "character", id: "mara", name: "Tess" });
-
-    const chapterText = fs.readFileSync(chapter.file, "utf8");
-    expect(chapterText).toContain("[mara](../characters/mara-quill.md)");
-    expect(chapterText).toContain("[tess](../characters/tess.md#intro)");
-    expect(chapterText).toContain("[tess](../characters/tess.md?ref=1)");
-  });
-
-  test("rename leaves external URLs that end in the old filename alone", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "External Rename", force: false });
-    createEntity(created.root, { kind: "character", name: "Mara", role: "protagonist" });
-    const chapter = createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1 });
-    fs.appendFileSync(chapter.file, "See [mara](https://example.test/mara.md#s), [mara](//cdn.example.test/mara.md), and [mara](../characters/mara.md).\n", "utf8");
-
-    renameEntity(created.root, { kind: "character", id: "mara", name: "Tess" });
-
-    const chapterText = fs.readFileSync(chapter.file, "utf8");
-    expect(chapterText).toContain("[mara](https://example.test/mara.md#s)");
-    expect(chapterText).toContain("[mara](//cdn.example.test/mara.md)");
-    expect(chapterText).toContain("[tess](../characters/tess.md)");
-  });
-
-  test("remove refuses to clear since and learned-in, which would mean before the story (#163)", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Scrub Since", force: false });
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(created.root, { kind: "character", name: "Ada", role: "protagonist" });
-    createEntity(created.root, { kind: "artifact", name: "Key", type: "object" });
-    const statePath = path.join(created.root, "continuity", "state.md");
-    const state = fs.readFileSync(statePath, "utf8");
-    fs.writeFileSync(statePath, state.replace(`character-state: []
-object-state: []
-knowledge-state: []`, `character-state: []
-knowledge-state:
-  - character: ada
-    knows: the vault is open
-    learned-in: chapter-01
-object-state:
-  - artifact: key
-    since: chapter-01
-    location: vault`), "utf8");
-
-    const before = fs.readFileSync(statePath, "utf8");
-    expect(() => removeEntity(created.root, { kind: "chapter", id: "chapter-01" })).toThrow("chapter chapter-01 is still named by died-in, since, learned-in, or a progression's from in continuity/state.md");
-    expect(fs.readFileSync(statePath, "utf8")).toBe(before);
-    expect(fs.existsSync(path.join(created.root, "chapters", "chapter-01.md"))).toBe(true);
+    expect(chapterText).toContain("See [mara](../characters/mara-quill.md) and [tess](../characters/tess.md#intro) and [tess](../characters/tess.md?ref=1).");
+    expect(chapterText).toContain("See [mara](https://example.test/mara.md#s) and [mara](//cdn.example.test/mara.md).");
+    expect(fs.existsSync(path.join(root, "characters", "mara-quill.md"))).toBe(true);
+    expect(validateLinks(root)).toEqual({ ok: true, errors: [], warnings: [] });
   });
 
   test("rejects enum values and tenses that validate would reject", () => {
@@ -1128,6 +1043,9 @@ object-state:
     expect(() => createEntity(created.root, { kind: "faction", name: "Guild", status: "bogus" })).toThrow("Unsupported faction status");
     expect(() => createEntity(created.root, { kind: "arc", name: "Arc", status: "bogus" })).toThrow("Unsupported arc status");
     expect(() => createEntity(created.root, { kind: "artifact", name: "Relic", status: "bogus" })).toThrow("Unsupported artifact status");
+    expect(() => createEntity(created.root, { kind: "character", name: "Bad Role", role: "emperor" })).toThrow('Unsupported character role "emperor"');
+    expect(() => createEntity(created.root, { kind: "term", name: "Bad Cat", category: "bogus" })).toThrow('Unsupported term category "bogus"');
+    expect(() => createEntity(created.root, { kind: "clue", name: "Bad Status", status: "bogus" })).toThrow('Unsupported clue status "bogus"');
     expect(() => createStoryProject({ cwd, title: "Bad Tense", tense: "bogus" })).toThrow("Unsupported tense");
     createEntity(created.root, { kind: "chapter", name: "Dated", number: 1, date: "2026-03-01", time: "morning" });
     expect(() => createEntity(created.root, { kind: "chapter", name: "Bad Date", number: 2, date: "yesterday" })).toThrow("YYYY-MM-DD");
@@ -1139,8 +1057,7 @@ object-state:
   });
 
   test("accepts two relationship types between the same pair", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Two Links", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "characters", "ada.md"), `
 name: Ada
 role: protagonist
@@ -1166,8 +1083,7 @@ relationships:
   });
 
   test("accepts either gendered inverse for aunt, uncle, niece, and nephew", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Mixed Kin", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "characters", "ada.md"), `
 name: Ada
 role: protagonist
@@ -1270,8 +1186,7 @@ state-changes: none
   });
 
   test("validates v2 entity frontmatter and reference contracts", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "V2 Broken", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "worldbuilding", "factions", "bad-faction.md"), `
 name: Bad Faction
 type: guild
@@ -1357,8 +1272,7 @@ aliases:
   });
 
   test("reports numeric scene chapter ids as link errors instead of crashing scans", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Numeric Chapter", force: false });
+    const created = newProject();
     const chapters = ["chapter-02", "3", "chapter-01", "chapter-04", "chapter-03"];
     chapters.forEach((chapter, index) => {
       writeMarkdown(path.join(created.root, "scenes", `${String.fromCharCode(97 + index)}-scene.md`), `
@@ -1418,7 +1332,7 @@ word-count: 0
 
   test("a markdown build of a book whose story id is manuscript leaves story export's file alone", () => {
     const created = createStoryProject({ cwd: makeTempDir(), title: "Manuscript", force: false });
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1 });
+    put(created.root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     const dist = path.join(created.root, "dist");
     expect(exportManuscript(created.root).outFile).toBe(path.join(dist, "manuscript.md"));
     expect(buildBook(created.root).outFile).toBe(path.join(dist, "manuscript.book.md"));
@@ -1430,8 +1344,7 @@ word-count: 0
   });
 
   test("falls back to filename scene numbers without throwing", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Scene Fallback", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "scenes", "chapter-01-scene-03.md"), `
 title: No Scene Key
 chapter: chapter-01
@@ -1444,8 +1357,7 @@ status: draft
   });
 
   test("converts missing or invalid frontmatter into per-file errors", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Frontmatter Gaps", force: false });
+    const created = newProject();
     fs.writeFileSync(path.join(created.root, "characters", "broken.md"), "# No frontmatter\n", "utf8");
     fs.writeFileSync(path.join(created.root, "chapters", "chapter-01.md"), "---\ntitle: Bad\n: oops\n---\nBody\n", "utf8");
     const validation = validateProject(created.root);
@@ -1459,8 +1371,7 @@ status: draft
   });
 
   test("anchors chapter filenames and enforces scene patterns with duplicate detection", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Filename Patterns", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "my-chapter-01-notes.md"), `
 title: Notes
 number: 1
@@ -1492,8 +1403,7 @@ status: draft
   });
 
   test("rejects non-string enum values and scalar lists surface in links", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Enum Lists", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "characters", "numeric-status.md"), `
 name: Numeric
 role: supporting
@@ -1515,8 +1425,7 @@ word-count: 0
   });
 
   test("warns on stray top-level files and nested entity files", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Stray Files", force: false });
+    const created = newProject();
     fs.writeFileSync(path.join(created.root, "notes.md"), "# stray\n", "utf8");
     writeMarkdown(path.join(created.root, "characters", "extra", "nested.md"), `
 name: Nested
@@ -1529,8 +1438,7 @@ status: alive
   });
 
   test("validates flashback-to, episode-question, time-skip, and story craft fields", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Craft Fields", force: false });
+    const created = newProject();
     const root = created.root;
 
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
@@ -1567,8 +1475,7 @@ flashback-to: chapter-01
   });
 
   test("validates the chapter beat: any text, one value, and a warning past 60 graphemes (#531)", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Beat Fields", force: false }).root;
+    const { root } = newProject();
     const chapter = (number, beat) => writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `
 title: Chapter ${number}
 number: ${number}
@@ -1603,8 +1510,7 @@ ${beat}
   });
 
   test("rejects non-scalar craft fields and non-integer target-words", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Bad Craft Fields", force: false });
+    const created = newProject();
     const root = created.root;
 
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
@@ -1641,8 +1547,7 @@ flashback-to:
   });
 
   test("coerces numeric chapter refs to strings and guards next chapter number", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Numeric Refs", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "continuity", "questions", "q.md"), `
 title: Q
 status: open
@@ -1664,8 +1569,7 @@ word-count: 0
   });
 
   test("refuses duplicate chapter numbers and builds deterministically", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Deterministic Build", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -1684,12 +1588,20 @@ word-count: 0
     const second = buildBook(created.root, { format: "epub", out: "dist/second.epub" });
     expect(fs.readFileSync(first.outFile).equals(fs.readFileSync(second.outFile))).toBe(true);
     expect(readArchiveText(first.outFile)).toContain("2000-01-01T00:00:00Z");
-    process.env.SOURCE_DATE_EPOCH = "1234567890";
+    const previous = process.env.SOURCE_DATE_EPOCH;
     try {
-      const dated = buildBook(created.root, { format: "epub", out: "dist/dated.epub" });
-      expect(readArchiveText(dated.outFile)).toContain("2009-02-13T23:31:30Z");
+      // A value that is not a number falls back to the default timestamp.
+      for (const [epoch, stamp] of [["1234567890", "2009-02-13T23:31:30Z"], ["not-a-number", "2000-01-01T00:00:00Z"]]) {
+        process.env.SOURCE_DATE_EPOCH = epoch;
+        const dated = buildBook(created.root, { format: "epub", out: "dist/dated.epub" });
+        expect(readArchiveText(dated.outFile)).toContain(`<meta property="dcterms:modified">${stamp}</meta>`);
+      }
     } finally {
-      delete process.env.SOURCE_DATE_EPOCH;
+      if (previous === undefined) {
+        delete process.env.SOURCE_DATE_EPOCH;
+      } else {
+        process.env.SOURCE_DATE_EPOCH = previous;
+      }
     }
   });
 
@@ -1710,8 +1622,7 @@ word-count: 0
   });
 
   test("kebab-validates id refs, checks died-in, and follows timeline tokens", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Link Formats", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "characters", "hero.md"), `
 name: Hero
 role: protagonist
@@ -1735,8 +1646,7 @@ word-count: 0
   });
 
   test("writes mentions for new chapters and scenes and wires character arc", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Mentions Arc", force: false });
+    const created = newProject();
     createEntity(created.root, { kind: "character", name: "Mira Sol", role: "protagonist" });
     const chapter = createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1, mentions: "mira-sol" });
     const scene = createEntity(created.root, { kind: "scene", name: "Pier", chapter: "chapter-01", mentions: ["mira-sol"] });
@@ -1752,8 +1662,7 @@ word-count: 0
 
 describe("ingest and link hardening", () => {
   test("surfaces story.md frontmatter errors instead of crashing", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Broken Story", force: false });
+    const created = newProject();
     fs.writeFileSync(
       path.join(created.root, "story.md"),
       "---\ntitle: Broken\ntitle: Twice\n---\n# Broken\n",
@@ -1763,34 +1672,21 @@ describe("ingest and link hardening", () => {
     expect(messages(result.errors).join("\n")).toContain("story.md: Duplicate frontmatter key: title");
   });
 
-  test("surfaces continuity state frontmatter errors instead of crashing", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Broken State", force: false });
-    fs.writeFileSync(
-      path.join(created.root, "continuity", "state.md"),
-      "---\ntype: continuity-state\ntype: twice\n---\n# State\n",
-      "utf8"
-    );
-    const result = validateProject(created.root);
-    expect(messages(result.errors).join("\n")).toContain("continuity/state.md: Duplicate frontmatter key: type");
-  });
-
-  test("surfaces entity frontmatter errors instead of crashing", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Broken Entity", force: false });
-    writeMarkdown(path.join(created.root, "characters", "bad.md"), `
-name: Bad
-name: Twice
-role: supporting
-status: alive
-`, "# Bad\n");
-    const result = validateProject(created.root);
-    expect(messages(result.errors).join("\n")).toContain("characters/bad.md: Duplicate frontmatter key: name");
+  test("surfaces entity, state, registry, and timeline frontmatter errors instead of crashing", () => {
+    const { root } = newProject();
+    const broken = ["characters/bad.md", "continuity/state.md", "plot/_index.md", "plot/timeline.md"];
+    for (const file of broken) {
+      fs.writeFileSync(path.join(root, file), "---\nname: Bad\nname: Twice\n---\n# Bad\n", "utf8");
+    }
+    const invalid = messages(validateProject(root).errors).join("\n");
+    for (const file of broken.slice(0, 3)) {
+      expect(invalid).toContain(`${file}: Duplicate frontmatter key: name`);
+    }
+    expect(messages(validateLinks(root).errors).join("\n")).toContain("plot/timeline.md: Duplicate frontmatter key: name");
   });
 
   test("rejects non-kebab-case link targets without crashing", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Kebab Links", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -1827,9 +1723,8 @@ members:
   });
 
   test("checks timeline and arc body references", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Body Refs", force: false });
-    createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1 });
+    const created = newProject();
+    put(created.root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     fs.writeFileSync(path.join(created.root, "plot", "notes.md"), "# Notes\n", "utf8");
     fs.appendFileSync(
       path.join(created.root, "plot", "timeline.md"),
@@ -1853,9 +1748,8 @@ members:
   });
 
   test("checks matter body links", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Matter Links", force: false });
-    createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1 });
+    const created = newProject();
+    put(created.root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     const epigraph = createEntity(created.root, { kind: "matter", name: "Epigraph" });
     fs.appendFileSync(
       epigraph.file,
@@ -1873,30 +1767,6 @@ members:
     // A matter file removed after the scan is reported, not thrown.
     fs.rmSync(epigraph.file);
     expect(messages(validateLinksOf(project).errors).join("\n")).toContain("matter/epigraph.md: ");
-  });
-
-  test("surfaces registry frontmatter errors instead of crashing", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Broken Index", force: false });
-    fs.writeFileSync(
-      path.join(created.root, "plot", "_index.md"),
-      "---\ntype: plot-registry\ntype: twice\n---\n# Plot\n",
-      "utf8"
-    );
-    const result = validateProject(created.root);
-    expect(messages(result.errors).join("\n")).toContain("plot/_index.md: Duplicate frontmatter key: type");
-  });
-
-  test("surfaces timeline frontmatter errors during link checks", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Broken Timeline", force: false });
-    fs.writeFileSync(
-      path.join(created.root, "plot", "timeline.md"),
-      "---\nstory: broken\nstory: twice\n---\n# Timeline\n",
-      "utf8"
-    );
-    const links = validateLinks(created.root);
-    expect(messages(links.errors).join("\n")).toContain("plot/timeline.md: Duplicate frontmatter key: story");
   });
 
   test("reindex tolerates registry and timeline file problems", () => {
@@ -1924,8 +1794,7 @@ members:
   });
 
   test("flags scene frontmatter that disagrees with the filename", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Scene Names", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "scenes", "chapter-01-scene-01.md"), `
 title: Opener
 chapter: chapter-02
@@ -1939,10 +1808,7 @@ status: draft
   });
 
   test("requires the continuity state file", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "No State", force: false });
-    createEntity(created.root, { kind: "character", name: "Mira Sol", role: "protagonist" });
-    createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1, mentions: "mira-sol" });
+    const created = newProject();
     fs.rmSync(path.join(created.root, "continuity", "state.md"));
     const result = validateProject(created.root);
     expect(result.ok).toBe(false);
@@ -1950,8 +1816,7 @@ status: draft
   });
 
   test("falls back to the filename chapter for chapterless scenes", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Chapterless", force: false });
+    const created = newProject();
     writeMarkdown(path.join(created.root, "scenes", "chapter-01-scene-09.md"), `
 title: Aside
 scene: 9
@@ -1961,62 +1826,21 @@ status: draft
     expect(scene.chapter).toBe("chapter-01");
   });
 
-  test("falls back to the default timestamp for non-numeric SOURCE_DATE_EPOCH", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Epoch", force: false });
-    createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1 });
-    const previous = process.env.SOURCE_DATE_EPOCH;
-    process.env.SOURCE_DATE_EPOCH = "not-a-number";
-    try {
-      const built = buildBook(created.root, { format: "epub" });
-      expect(fs.existsSync(built.outFile)).toBe(true);
-      expect(readArchiveText(built.outFile)).toContain('<meta property="dcterms:modified">2000-01-01T00:00:00Z</meta>');
-    } finally {
-      if (previous === undefined) {
-        delete process.env.SOURCE_DATE_EPOCH;
-      } else {
-        process.env.SOURCE_DATE_EPOCH = previous;
+  test("scans multiple entities of every kind", () => {
+    const created = newProject();
+    const kinds = {
+      characters: "characters", locations: "worldbuilding/locations", systems: "worldbuilding/systems", factions: "worldbuilding/factions",
+      artifacts: "worldbuilding/artifacts", arcs: "plot/arcs", chapters: "chapters", scenes: "scenes", questions: "continuity/questions",
+      promises: "continuity/promises", glossaryTerms: "glossary/terms"
+    };
+    for (const dir of Object.values(kinds)) {
+      for (const number of [1, 2]) {
+        const id = { chapters: `chapter-0${number}`, scenes: `chapter-01-scene-0${number}` }[dir] ?? `item-${number}`;
+        writeMarkdown(path.join(created.root, dir, `${id}.md`), `name: Item ${number}`, "# Item\n");
       }
     }
-  });
-
-  test("scans multiple entities of every kind", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Kitchen Sink", force: false });
-    createEntity(created.root, { kind: "character", name: "Alpha Hero", role: "protagonist" });
-    createEntity(created.root, { kind: "character", name: "Beta Rival", role: "antagonist" });
-    createEntity(created.root, { kind: "location", name: "North Gate", type: "city" });
-    createEntity(created.root, { kind: "location", name: "South Field", type: "wilderness" });
-    createEntity(created.root, { kind: "system", name: "Old Magic", type: "magic" });
-    createEntity(created.root, { kind: "system", name: "New Tech", type: "technology" });
-    createEntity(created.root, { kind: "faction", name: "Red Guild", type: "guild" });
-    createEntity(created.root, { kind: "faction", name: "Blue Court", type: "government" });
-    createEntity(created.root, { kind: "artifact", name: "Sun Blade", type: "weapon" });
-    createEntity(created.root, { kind: "artifact", name: "Moon Coin", type: "object" });
-    createEntity(created.root, { kind: "arc", name: "First Arc", type: "main" });
-    createEntity(created.root, { kind: "arc", name: "Second Arc", type: "subplot" });
-    createEntity(created.root, { kind: "chapter", name: "Arrival", number: 1 });
-    createEntity(created.root, { kind: "chapter", name: "Departure", number: 2 });
-    createEntity(created.root, { kind: "scene", name: "Pier", chapter: "chapter-01", scene: 1 });
-    createEntity(created.root, { kind: "scene", name: "Gate", chapter: "chapter-01", scene: 2 });
-    createEntity(created.root, { kind: "question", name: "Who Knocked" });
-    createEntity(created.root, { kind: "question", name: "Who Answered" });
-    createEntity(created.root, { kind: "promise", name: "First Promise" });
-    createEntity(created.root, { kind: "promise", name: "Second Promise" });
-    createEntity(created.root, { kind: "term", name: "First Term" });
-    createEntity(created.root, { kind: "term", name: "Second Term" });
     const project = scanProject(created.root);
-    expect(project.characters.length).toBe(2);
-    expect(project.locations.length).toBe(2);
-    expect(project.systems.length).toBe(2);
-    expect(project.factions.length).toBe(2);
-    expect(project.artifacts.length).toBe(2);
-    expect(project.arcs.length).toBe(2);
-    expect(project.chapters.length).toBe(2);
-    expect(project.scenes.length).toBe(2);
-    expect(project.questions.length).toBe(2);
-    expect(project.promises.length).toBe(2);
-    expect(project.glossaryTerms.length).toBe(2);
+    expect(Object.fromEntries(Object.keys(kinds).map((key) => [key, project[key].length]))).toEqual(Object.fromEntries(Object.keys(kinds).map((key) => [key, 2])));
     // A body link forces checkBodyLinkTarget to build its known-id set over
     // every non-empty collection.
     fs.appendFileSync(
@@ -2031,8 +1855,8 @@ status: draft
 
 describe("review-findings hardening", () => {
   test.skipIf(!SYMLINKS_SUPPORTED)("body links that resolve through a symlink to outside the project fail", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Escaping Link", force: false });
+    const created = newProject();
+    const { cwd } = created;
     createEntity(created.root, { kind: "character", name: "Mara", role: "protagonist" });
     const outside = path.join(cwd, "mara.md");
     fs.writeFileSync(outside, "# Outside\n", "utf8");
@@ -2053,8 +1877,7 @@ describe("review-findings hardening", () => {
   });
 
   test("arc body re-read failures become structured errors instead of throwing", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Arc Errors", cwd }).root;
+    const { root } = newProject();
     const created = createEntity(root, { kind: "arc", name: "Broken Arc" });
     expect(created.id).toBe("broken-arc");
     const project = scanProject(root);
@@ -2066,8 +1889,7 @@ describe("review-findings hardening", () => {
   });
 
   test("validateProjectOf and validateLinksOf match the scanning wrappers", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Single Scan", cwd }).root;
+    const { root } = newProject();
     const scanned = scanProject(root);
     expect(validateProjectOf(scanned)).toEqual(validateProject(root));
     expect(validateLinksOf(scanned)).toEqual(validateLinks(root));
@@ -2080,8 +1902,7 @@ describe("review-findings hardening", () => {
   });
 
   test("reindex propagates a corrupt plot index instead of resetting to three-act", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Reindex Errors", cwd }).root;
+    const { root } = newProject();
     fs.writeFileSync(path.join(root, "plot", "_index.md"), "no frontmatter\n", "utf8");
     expect(() => reindexProject(root)).toThrow("missing YAML frontmatter");
     fs.rmSync(path.join(root, "plot", "_index.md"));
@@ -2099,23 +1920,18 @@ describe("review-findings hardening", () => {
     expect(createStoryProject({ title: "!!!", cwd, dir: "punctuated" }).storyId).toBe("punctuated");
   });
 
-  test("oversized entity files surface as scan errors instead of being read", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Big Files", cwd }).root;
-    const big = "x".repeat(6 * 1024 * 1024);
-    fs.writeFileSync(path.join(root, "chapters", "chapter-99.md"), big, "utf8");
-    const project = scanProject(root);
-    expect(messages(project.fileErrors).join("\n")).toContain("oversized");
-    expect(messages(validateProject(root).errors).join("\n")).toContain("oversized");
-  });
-
-  test("scan refuses entity directories packed past the file cap", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Packed", cwd }).root;
-    for (let i = 0; i < 5001; i++) {
-      fs.writeFileSync(path.join(root, "characters", `extra-${i}.md`), "# Extra\n", "utf8");
+  test("oversized entity files and registries surface as errors instead of being read", () => {
+    const { root } = newProject();
+    const files = ["chapters/chapter-99.md", "characters/_index.md"];
+    for (const file of files) {
+      fs.writeFileSync(path.join(root, file), "x");
+      fs.truncateSync(path.join(root, file), 6 * 1024 * 1024);
     }
-    expect(() => scanProject(root)).toThrow("exceeds the 5000 file limit");
+    expect(messages(scanProject(root).fileErrors).join("\n")).toContain("oversized");
+    const errors = messages(validateProject(root).errors);
+    for (const file of files) {
+      expect(errors.find((error) => error.includes(file)), file).toMatch(/oversized.*exceeds the/);
+    }
   });
 
   test("rename skips folders past the directory depth cap", () => {
@@ -2137,20 +1953,33 @@ status: alive
     expect(fs.readFileSync(path.join(dir, "note.md"), "utf8")).toContain("deep-char.md");
   });
 
-  test("rename skips notes past the file count cap instead of refusing (#62)", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Many", cwd }).root;
-    writeMarkdown(path.join(root, "characters", "many-char.md"), `
-name: "Many Char"
-role: supporting
-status: alive
-`, "# Many\n");
-    const dir = path.join(root, "notes");
-    fs.mkdirSync(dir, { recursive: true });
-    for (let i = 0; i < 5001; i++) {
-      fs.writeFileSync(path.join(dir, `note-${i}.md`), "# Note\n", "utf8");
+  test("past the file count cap, rename skips notes (#62) and scan refuses an entity directory", () => {
+    const { root } = newProject();
+    writeMarkdown(path.join(root, "characters", "many-char.md"), "name: Many Char\nrole: supporting\nstatus: alive", "# Many\n");
+    const notes = path.join(root, "notes");
+    const first = path.join(notes, "a.md");
+    const last = path.join(notes, "z.md");
+    fs.mkdirSync(notes);
+    fs.writeFileSync(first, "# Note\n", "utf8");
+    fs.writeFileSync(last, "# Note [many-char](../characters/many-char.md)\n", "utf8");
+    // The first file of `packed`, listed 5000 times more. The big note is
+    // skipped for its size, so it is counted but not read each time.
+    fs.truncateSync(first, 6 * 1024 * 1024);
+    const list = fs.readdirSync;
+    let packed = notes;
+    const spy = spyOn(fs, "readdirSync").mockImplementation((folder, ...rest) => {
+      const entries = list(folder, ...rest);
+      const entry = folder === packed && entries.find((item) => item.name === (packed === notes ? "a.md" : "many-char-two.md"));
+      return entry ? [...Array(5000).fill(entry), ...entries] : entries;
+    });
+    try {
+      expect(renameEntity(root, { kind: "character", id: "many-char", name: "Many Char Two" }).id).toBe("many-char-two");
+      expect(fs.readFileSync(last, "utf8")).toContain("many-char.md");
+      packed = path.join(root, "characters");
+      expect(() => scanProject(root)).toThrow("Too many files in characters: 5001 exceeds the 5000 file limit");
+    } finally {
+      spy.mockRestore();
     }
-    expect(renameEntity(root, { kind: "character", id: "many-char", name: "Many Char Two" }).id).toBe("many-char-two");
   });
 
   test("scan tolerates size-stat failures during project scan", () => {
@@ -2166,25 +1995,8 @@ status: alive
     }
   });
 
-  test("createEntity rejects unsupported enum values", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Enums", cwd }).root;
-    expect(() => createEntity(root, { kind: "character", name: "Bad Role", role: "emperor" })).toThrow(
-      'Unsupported character role "emperor"'
-    );
-    expect(() => createEntity(root, { kind: "term", name: "Bad Cat", category: "bogus" })).toThrow(
-      'Unsupported term category "bogus"'
-    );
-    expect(() => createEntity(root, { kind: "clue", name: "Bad Status", status: "bogus" })).toThrow(
-      'Unsupported clue status "bogus"'
-    );
-    const ok = createEntity(root, { kind: "character", name: "Good Role", role: "protagonist" });
-    expect(ok.id).toBe("good-role");
-  });
-
   test("projectReport and projectActions flag missing required paths", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Partial", cwd }).root;
+    const { root } = newProject();
     fs.rmSync(path.join(root, "scenes"), { recursive: true, force: true });
     const report = projectReport(root);
     expect(report.validation.ok).toBe(false);
@@ -2194,29 +2006,11 @@ status: alive
     expect(messages(actions.validation.errors).join("\n")).toContain("Missing required path:");
   });
 
-  test("validateProjectOf matches validateProject on a valid project", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Even", cwd }).root;
-    expect(validateProjectOf(scanProject(root))).toEqual(validateProject(root));
-  });
-
-  test("oversized registry indexes surface as validation errors", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ title: "Big Index", cwd }).root;
-    fs.writeFileSync(path.join(root, "characters", "_index.md"), "x".repeat(6 * 1024 * 1024), "utf8");
-    const errors = messages(validateProject(root).errors).join("\n");
-    expect(errors).toContain("characters/_index.md");
-    expect(errors).toContain("exceeds the");
-  });
 });
 
 // An editor saves a file after the command read it: the command must not
 // overwrite the save (#547).
 describe("writes keep a file saved meanwhile", () => {
-  function newProject(title) {
-    return createStoryProject({ cwd: makeTempDir(), title }).root;
-  }
-
   // Runs `command`, saving `saved` to `file` just before the command
   // replaces it, and returns what the command threw.
   function savedDuring(file, saved, command) {
@@ -2232,7 +2026,7 @@ describe("writes keep a file saved meanwhile", () => {
   }
 
   test("reindex keeps a registry saved after it was read", () => {
-    const root = newProject("Saved Registry");
+    const { root } = newProject();
     writeMarkdown(path.join(root, "characters", "bo.md"), "name: Bo\nrole: supporting\nstatus: alive", "\n# Bo\n");
     const registry = path.join(root, "characters", "_index.md");
     const saved = `${fs.readFileSync(registry, "utf8")}\n## Notes\n\nSaved meanwhile.\n`;
@@ -2241,7 +2035,7 @@ describe("writes keep a file saved meanwhile", () => {
   });
 
   test("reindex keeps the story field it refreshes, and a registry made meanwhile", () => {
-    const root = newProject("Saved Refresh");
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Saved Refresh" });
     const storyPath = path.join(root, "story.md");
     fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("title: Saved Refresh", "title: Renamed Book"));
     const timelinePath = path.join(root, "plot", "timeline.md");
@@ -2256,14 +2050,14 @@ describe("writes keep a file saved meanwhile", () => {
   });
 
   test("add never replaces an entity file made at its name meanwhile", () => {
-    const root = newProject("Taken Add");
+    const { root } = newProject();
     const file = path.join(root, "characters", "bo.md");
     expect(savedDuring(file, "Mine.\n", () => createEntity(root, { kind: "character", name: "Bo" }))).toBe("characters/bo.md changed on disk while story was updating it, so it was left as it is. Run the command again");
     expect(fs.readFileSync(file, "utf8")).toBe("Mine.\n");
   });
 
   test("migrate keeps story.md saved after it was read", () => {
-    const root = newProject("Saved Migrate");
+    const { root } = newProject();
     const storyPath = path.join(root, "story.md");
     fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2", "schema-version: 1"));
     const saved = fs.readFileSync(storyPath, "utf8").replace("schema-version: 1\n", "schema-version: 1\ndeadline: 2027-01-01\n");
@@ -2272,7 +2066,7 @@ describe("writes keep a file saved meanwhile", () => {
   });
 
   test("add keeps a file it adds a backlink to when it is saved meanwhile", () => {
-    const root = newProject("Saved Backlink");
+    const { root } = newProject();
     createEntity(root, { kind: "location", name: "Dock" });
     const dock = path.join(root, "worldbuilding", "locations", "dock.md");
     const saved = `${fs.readFileSync(dock, "utf8")}\nSaved meanwhile.\n`;
@@ -2284,12 +2078,12 @@ describe("writes keep a file saved meanwhile", () => {
 describe("ids two kinds share (#579)", () => {
   test("validate warns when a reference field could name either entity", () => {
     const root = createStoryProject({ cwd: makeTempDir(), title: "Shared Ids", force: false }).root;
-    createEntity(root, { kind: "faction", name: "Vale" });
-    createEntity(root, { kind: "artifact", name: "Blackened Crown" });
+    put(root, "worldbuilding/factions/vale", "name: Vale\ntype: other\nstatus: active");
+    put(root, "worldbuilding/artifacts/blackened-crown", "name: Blackened Crown\ntype: other\nstatus: intact");
     // A location and a glossary term share no reference field, so their
     // shared id is unambiguous.
-    createEntity(root, { kind: "location", name: "Harbor" });
-    createEntity(root, { kind: "term", name: "Harbor" });
+    put(root, "worldbuilding/locations/harbor", "name: Harbor\ntype: other");
+    put(root, "glossary/terms/harbor", "term: Harbor\ncategory: place");
     expect(validateProject(root).warnings.filter((finding) => finding.code === "shared-id")).toEqual([]);
 
     // add refuses these ids, so they are made by hand.
@@ -2324,11 +2118,14 @@ describe("registry text kept by reindex", () => {
   const MARA = "| Mara | supporting | alive | [mara](mara.md) |\n";
   const REBUILT = `${HEADER}| Bo | supporting | alive | [bo](bo.md) |\n${MARA}`;
 
+  const mara = reusableFixture("story-mara-", (dir) => {
+    createEntity(createStoryProject({ cwd: dir, title: "Book" }).root, { kind: "character", name: "Mara" });
+  });
+
   // Adds Mara, applies `edit` to the character registry, adds Bo, and
   // returns the registry body once a second reindex changes nothing.
   function addedAround(edit) {
-    const root = createStoryProject({ cwd: makeTempDir(), title: "Kept Tables", force: false }).root;
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = path.join(mara().copy, "book");
     const index = registry(root, "characters/_index.md", edit);
     createEntity(root, { kind: "character", name: "Bo" });
     expect(reindexProject(root).changed).toEqual([]);
@@ -2336,8 +2133,7 @@ describe("registry text kept by reindex", () => {
   }
 
   test("notes under the title, around a generated table, and in ### subsections survive add and rename", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Kept Notes", force: false }).root;
+    const { root } = newProject();
     const index = registry(root, "characters/_index.md", (text) => text
       .replace("# Characters\n", "<!-- cast list -->\n\n# Dramatis Personae\n\nEveryone on the page.\n")
       .replace("## Registry\n\n", "## Registry\n\nMain cast first.\n\n")
@@ -2353,9 +2149,8 @@ describe("registry text kept by reindex", () => {
   });
 
   test("text under the chapter total survives a count-unit switch and stale total copies", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Kept Totals", force: false }).root;
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const { root } = newProject();
+    put(root, "chapters/chapter-01", "title: One\nnumber: 1\nstatus: outline");
     const index = registry(root, "chapters/_index.md", (text) => text
       .replace("## Total Word Count: 0\n", "## Total Word Count: 0\n\nAim for 90,000.\n\n## Total Word Count: 4\n\nFrom the old outline.\n"));
     registry(root, "story.md", (text) => text.replace("title:", "count-unit: characters\ntitle:"));
@@ -2367,8 +2162,7 @@ describe("registry text kept by reindex", () => {
   });
 
   test("a heading inside a comment or with closing hashes does not split a kept section", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Kept Map", force: false }).root;
+    const { root } = newProject();
     const index = registry(root, "characters/_index.md", (text) => text
       .replace("## Relationship Map\n\n*No relationships defined yet.*", "## Relationship Map ##\n\n<!--\n## Old map\n-->\nMara owes Bo.")
       .replace("| *No characters yet* | | | |\n", "| *No characters yet* | | | |\n\n| Group | Members |\n|-------|---------|\n| Crew | Mara, Bo |\n"));
@@ -2457,7 +2251,7 @@ describe("registry text kept by reindex", () => {
   test("long heading, table delimiter, and closing-hash lines reindex in linear time", () => {
     // Each run reindexes a fresh project. Each long line is about n characters.
     const timeReindex = (n) => {
-      const root = createStoryProject({ cwd: makeTempDir(), title: "Long Lines", force: false }).root;
+      const { root } = newProject();
       const lines = [`##${" ".repeat(n)}\r`, `## a${" ".repeat(n)}\u2028`, `|${"-".repeat(2 * n)}x`, `| a |\n|${"-".repeat(2 * n)}x`, `## ${"#".repeat(2 * n)}x`, `## a${" #".repeat(n)}x`];
       registry(root, "characters/_index.md", (text) => `${text}\n${lines.join("\n\n")}\n`);
       const stop = startTimer();

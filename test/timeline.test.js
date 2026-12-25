@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { checkContinuity } from "../src/continuity.js";
 import { formatTimeline } from "../src/timeline.js";
 import { createEntity, createStoryProject, diagramProject, scanProject, storyTimeline } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
@@ -37,8 +37,7 @@ ${fields}
 
 // Chapter 1 happens on day 5; chapter 2 flashes back to day 1; chapter 3 has
 // no scene records and is dated by its own frontmatter; chapter 4 is undated.
-function timelineProject() {
-  const cwd = makeTempDir();
+const copyTimeline = reusableFixture("story-timeline-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Timeline Story", force: false });
   for (const name of ["Mara Quill", "Tom Reed", "Ilya Venn"]) {
     createEntity(root, { kind: "character", name });
@@ -52,7 +51,11 @@ function timelineProject() {
   writeScene(root, "chapter-01", 2, "date: 2024-03-05\ntime: dawn\ncharacters:\n  - tom-reed");
   writeScene(root, "chapter-02", 1, "pov: tom-reed\ndate: 2024-03-01\nflashback-to: the storm\ncharacters:\n  - tom-reed");
   writeScene(root, "chapter-04", 1, "pov: mara-quill");
-  return { root, cwd };
+  return path.basename(root);
+});
+function timelineProject() {
+  const { copy: cwd, value } = copyTimeline();
+  return { root: path.join(cwd, value), cwd };
 }
 
 function pad(number) {
@@ -89,8 +92,7 @@ ${lists}
 
 // Characters ann and bob, locations alpha..delta, artifact ring, and
 // `chapters` drafted chapters with no fields.
-function baseProject(chapters = 5) {
-  const cwd = makeTempDir();
+const copyBase = reusableFixture("story-timeline-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Base", force: false });
   for (const name of ["Ann", "Bob"]) {
     createEntity(root, { kind: "character", name });
@@ -99,6 +101,11 @@ function baseProject(chapters = 5) {
     createEntity(root, { kind: "location", name });
   }
   createEntity(root, { kind: "artifact", name: "Ring" });
+  return path.basename(root);
+});
+function baseProject(chapters = 5) {
+  const { copy, value } = copyBase();
+  const root = path.join(copy, value);
   for (let number = 1; number <= chapters; number += 1) {
     writeBaseChapter(root, number);
   }

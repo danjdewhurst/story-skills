@@ -4,7 +4,7 @@ import path from "node:path";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { runCli } from "../src/cli.js";
 import { buildBook, createStoryProject, scanProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const EPISODE = `The bell rang *twice* and then **stopped**.
 
@@ -20,9 +20,12 @@ violets are blue.
 
 She ran <fast> & far.`;
 
+const emptyBook = reusableFixture("story-posts-", (cwd) => {
+  createStoryProject({ cwd, title: "Serial Book", force: false });
+});
+
 function project(storyFields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Serial Book", force: false });
+  const root = path.join(emptyBook().copy, "serial-book");
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("tense: past\n", `tense: past\n${storyFields}`), "utf8");
   return root;

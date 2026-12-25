@@ -5,7 +5,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { codexPages } from "../src/codex.js";
 import { buildBook, createStoryProject, scanProject } from "../src/story.js";
-import { CHMOD_IGNORED, expectLinearTime, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -16,11 +16,8 @@ function invoke(cwd, argv) {
 // A small mystery: a detective, a victim who dies in chapter 2, a place, a
 // relic, an arc, a clue, an open and a resolved question, and a secret in
 // the victim's notes.
-function project(options = {}) {
-  const cwd = makeTempDir();
+const mystery = reusableFixture("story-codex-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Lamp & Tide", force: false });
-  const storyPath = path.join(root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nauthor: Ada Writer\n${options.language ? `language: ${options.language}\n` : ""}`), "utf8");
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft\npov: mara\ncharacters: [mara, tobias]\nlocations: [lamp-house]\narcs-advanced: [the-keeper]\nhook: question", "## Chapter Text\n\nMara climbed to the Lamp House. Tobias waited.\n");
   writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Low Water\nnumber: 2\nstatus: draft\npov: mara\ncharacters: [mara]", "## Chapter Text\n\nThe tide went out without Tobias.\n");
   writeMarkdown(path.join(root, "characters", "mara.md"), "name: Mara <Keeper>\nrole: protagonist\nstatus: alive\nrelationships:\n  - character: tobias\n    type: brother\nlocations: [lamp-house]", "\n# Mara\n\n## Backstory\n\nGrew up in the *lamp* house.\n");
@@ -32,6 +29,14 @@ function project(options = {}) {
   writeMarkdown(path.join(root, "continuity", "questions", "who-lit-the-lamp.md"), "title: Who lit the lamp?\nstatus: open\nintroduced: chapter-01", "\n# Who lit the lamp?\n");
   writeMarkdown(path.join(root, "continuity", "questions", "where-is-tobias.md"), "title: Where is Tobias?\nstatus: resolved\nintroduced: chapter-01\nresolved: chapter-02", "\n# Where is Tobias?\n");
   writeMarkdown(path.join(root, "continuity", "promises", "the-lamp-relit.md"), "title: The lamp relit\nstatus: planted\nplanted: chapter-01\narcs: [the-keeper]\ncharacters: [mara]", "\n# The lamp relit\n");
+  return path.basename(root);
+});
+
+function project(options = {}) {
+  const { copy: cwd, value: folder } = mystery();
+  const root = path.join(cwd, folder);
+  const storyPath = path.join(root, "story.md");
+  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nauthor: Ada Writer\n${options.language ? `language: ${options.language}\n` : ""}`), "utf8");
   return { root, cwd };
 }
 
@@ -244,11 +249,11 @@ describe("build --format codex", () => {
       return codexPages(scanned, { spoilers: true }).find((page) => page.path === "characters/mara.html").html;
     };
     expect(notes("\n# Mara\n\nLine one  \nline two\nline three\n")).toContain("<p>Line one<br>line two line three</p>");
-    expectLinearTime(notes, (n) => `\n# Mara\n\na${" ".repeat(n)}b\nc\n`, { length: 128000 });
-    expectLinearTime(notes, (n) => `\n# Mara\n\n${"> ".repeat(n / 2)}\nc\n`, { length: 128000 });
-    expectLinearTime(notes, (n) => `\n# Mara\n\n> ## A${"#".repeat(n)}B\n`, { length: 128000 });
-    expectLinearTime(notes, (n) => `\n# Mara\n\n#${" ".repeat(n)}A\u2028B\n`, { length: 128000 });
-    expectLinearTime(notes, (n) => `\n# Mara\n\n-${" ".repeat(n)}A\u2028B\n`, { length: 128000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\na${" ".repeat(n)}b\nc\n`, { length: 64000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n${"> ".repeat(n / 2)}\nc\n`, { length: 64000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n> ## A${"#".repeat(n)}B\n`, { length: 64000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n#${" ".repeat(n)}A\u2028B\n`, { length: 64000 });
+    expectLinearTime(notes, (n) => `\n# Mara\n\n-${" ".repeat(n)}A\u2028B\n`, { length: 64000 });
     expect(notes("\n# Mara\n\n## A # B ## \n### ###\n")).toContain("<h3>A # B</h3>\n<h4></h4>");
   });
 

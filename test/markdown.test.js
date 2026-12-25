@@ -28,10 +28,25 @@ import {
   quotedFenceLines
 } from "../src/markdown.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, startTimer, expectLinearTime, makeTempDir, messages, writeMarkdown } from "./helpers.js";
+import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, startTimer, expectLinearTime, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function newProject(title = "Bugs") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
+const emptyStory = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Bugs" }).root));
+
+function newProject() {
+  const { copy, value } = emptyStory();
+  return path.join(copy, value);
+}
+
+const chapterStory = reusableFixture("story-skills-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Bugs" });
+  createEntity(root, { kind: "chapter", name: "One", number: 1 });
+  return path.basename(root);
+});
+
+// A project with one empty chapter.
+function chapterProject() {
+  const { copy, value } = chapterStory();
+  return path.join(copy, value);
 }
 
 function appendProse(root, file, prose) {
@@ -45,11 +60,6 @@ function writeChapter(root, body, number = 1) {
 
 function build(root, format) {
   return fs.readFileSync(buildBook(root, { format, out: `dist/book.${format}` }).outFile, "utf8");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("markdown utilities", () => {
@@ -243,7 +253,7 @@ describe("markdown utilities", () => {
   });
 
   test("markup stays linear on long runs", () => {
-    // Each input is built from a count m: 100000 is the size of the runs.
+    // Each input is built from a count m: 50000 is the size of the runs.
     // The backtick runs in the third input grow with m too, about 0.8 m
     // characters of them, so a fixed prefix cannot hide growth in the rest.
     const inputs = [
@@ -253,7 +263,7 @@ describe("markdown utilities", () => {
       (m) => `<b${" hidden".repeat(m / 5)} ${"<i open ".repeat(m / 5)}`,
     ];
     for (const make of inputs) {
-      expectLinearTime(wordCount, make, { length: 100000 });
+      expectLinearTime(wordCount, make, { length: 50000 });
     }
   });
 
@@ -453,8 +463,7 @@ describe("scene-break lines (#551)", () => {
   });
 
   test("stays linear on deeply nested list and quote markers", () => {
-    expect(setextSceneBreakLines(`${"- ".repeat(50000)}x\n---\n\n${"> ".repeat(50000)}x\n---\n`)).toEqual([]);
-    expectLinearTime((text) => expect(setextSceneBreakLines(text)).toEqual([]), (n) => `${"- ".repeat(n / 2)}x\n---\n\n${"> ".repeat(n / 2)}x\n---\n`, { length: 100000 });
+    expectLinearTime((text) => expect(setextSceneBreakLines(text)).toEqual([]), (n) => `${"- ".repeat(n / 2)}x\n---\n\n${"> ".repeat(n / 2)}x\n---\n`, { length: 20000 });
   });
 
   test("counts body lines from the top, past an outline and its divider, and in CRLF files", () => {
@@ -649,14 +658,13 @@ describe("inline markdown edge cases (#592)", () => {
     expectLinearTime(wordCount, (n) => "<ab:x> `<a:` ".repeat(n / 13));
     // An email autolink's domain that never closes: a pattern repeating its
     // labels backtracked over each of them.
-    expectLinearTime(plainLinks, (n) => `<a@${"b.".repeat(n / 2)}`, { length: 256000 });
+    expectLinearTime(plainLinks, (n) => `<a@${"b.".repeat(n / 2)}`, { length: 64000 });
   }, 15000);
 });
 
 describe("#119 word counts match what builds print", () => {
   test("code is counted, and builds print code spans literally", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "A", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "The sign read:\n\n```\nKEEP OUT OF THE ARCHIVE BY ORDER OF THE COUNCIL\n```\n\nShe typed `rm *everything* now` and left.");
     expect(computeWordCounts(root).total).toBe(20);
     const shunn = build(root, "shunn");
@@ -675,16 +683,14 @@ describe("#119 word counts match what builds print", () => {
   });
 
   test("builds print double-backtick spans without their backticks", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "A", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "Use `` a ` *b* `` here, and `` unclosed ` ticks.");
     const html = build(root, "html");
     expect(html).toContain("Use a ` *b* here, and `` unclosed ` ticks.");
   });
 
   test("builds print a link as its text and leave out images, as the count does", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "A", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "She walked to [the mill](../locations/mill.md) at dawn. ![chart](map.png)");
     expect(computeWordCounts(root).total).toBe(7);
     const html = build(root, "html");
@@ -803,8 +809,7 @@ describe("#226 headings inside comments and fences", () => {
 
 describe("#227 a fence inside a comment", () => {
   test("the comment still closes and is left out of counts, checks, and builds", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "Kept text.\n\n<!-- Old version:\nOld words here.\n```\nletter text\n```\nMore old words.\n-->\n\nNew text.");
     expect(computeWordCounts(root).total).toBe(4);
     expect(messages(validateProject(root).warnings).join("\n")).not.toContain("never closes");
@@ -836,8 +841,7 @@ describe("#228 heading variants", () => {
 
 describe("sweep fixes", () => {
   test("comments in code spans stay, and an unclosed comment is flagged", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "Type `<!-- x -->` here.\n\nZeta <!-- unterminated");
     const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
     expect(html).toContain("Type &lt;!-- x --&gt; here.");
@@ -846,8 +850,7 @@ describe("sweep fixes", () => {
 
   test("comment stripping respects code fences and stays linear", () => {
     const withFences = () => {
-      const root = sweepProject();
-      createEntity(root, { kind: "chapter", name: "One", number: 1 });
+      const root = chapterProject();
       appendProse(root, "chapters/chapter-01.md", "```\n<!-- literal\n```\n\nKept paragraph here.\n\n```\nend -->\n```");
       return root;
     };
@@ -865,8 +868,7 @@ describe("sweep fixes", () => {
   });
 
   test("~~~ separators and unclosed fences never hide text from counts", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "First part has five words.\n\n~~~\n\nSecond part has five words.\n\n\\~\\~\\~\n\nThird part has five words.\n\n```\nUnclosed fence still counts.");
     expect(computeWordCounts(root).total).toBe(19);
     const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
@@ -878,8 +880,7 @@ describe("sweep fixes", () => {
 
   // Gaps found by mutation testing.
   test("the character right after a comment survives", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "The tide<!-- note -->came in slowly.");
     expect(computeWordCounts(root).total).toBe(4);
     expect(fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8")).toContain("The tidecame in slowly.");

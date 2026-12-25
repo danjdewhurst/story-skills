@@ -80,31 +80,13 @@ describe("GitLab CI template", () => {
     expect(review.artifacts).toEqual({ access: "none" });
   });
 
-  test.skipIf(process.platform === "win32")("a new book passes and gets a report, a broken book stops at check", () => {
-    const { root } = createStoryProject({ cwd: makeTempDir(), title: "New book" });
-    const clean = runJob(checks, root);
+  test.skipIf(process.platform === "win32")("a new book passes and gets a report, in a folder that looks like a flag", () => {
+    const cwd = makeTempDir();
+    createStoryProject({ cwd, dir: "--version", title: "New book" });
+    const clean = runJob(checks, cwd, "--version");
     expect(clean.status, clean.stderr).toBe(0);
     expect(clean.stderr).toContain("Checks passed");
     expect(clean.stdout).toContain("New book");
-
-    const cwd = makeTempDir();
-    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), path.join(cwd, "--help"), { recursive: true });
-    const broken = runJob(checks, cwd, "--help");
-    expect(broken.status).toBe(1);
-    expect(broken.stderr).toContain("Checks failed:");
-    expect(broken.stdout).toBe("");
-  });
-
-  test.skipIf(process.platform === "win32")("a folder that looks like a flag still gets a report and a review copy", () => {
-    const cwd = makeTempDir();
-    const dir = "--version";
-    fs.cpSync(path.join(repo, "examples/the-gull-rock-light"), path.join(cwd, dir), { recursive: true });
-    const checked = runJob(checks, cwd, dir);
-    expect(checked.status, checked.stderr).toBe(0);
-    expect(checked.stdout).toContain("The Gull Rock Light");
-    const built = runJob(review, cwd, dir);
-    expect(built.status, built.stderr).toBe(0);
-    expect(fs.readFileSync(path.join(cwd, review.pages.publish, "index.html"), "utf8")).toContain("The Gull Rock Light");
   });
 
   test.skipIf(process.platform === "win32")("the Code Quality job uploads valid reports, even for a failed check", () => {
@@ -177,7 +159,7 @@ describe("GitLab CI template", () => {
     expect(added.stderr).toContain("nobody");
   });
 
-  test.skipIf(process.platform === "win32")("the series matrix checks each book with its sibling available", () => {
+  test.skipIf(process.platform === "win32")("the series matrix checks a book with its sibling available", () => {
     const { parallel } = guideExample("Check a series on GitLab");
     const dirs = parallel.matrix[0].STORY_DIR;
     expect(dirs).toEqual(["books/the-fall-of-the-citadel", "books/the-last-ember"]);
@@ -186,18 +168,19 @@ describe("GitLab CI template", () => {
     fs.cpSync(path.join(repo, "examples", path.basename(sequel)), path.join(cwd, sequel), { recursive: true });
     const missing = runJob(checks, cwd, sequel);
     expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("Checks failed:");
     expect(missing.stderr).toContain("follows ../the-fall-of-the-citadel is not a story project");
+    // The job stops at the failed check, before the report.
+    expect(missing.stdout).toBe("");
 
     fs.cpSync(path.join(repo, "examples", path.basename(prequel)), path.join(cwd, prequel), { recursive: true });
-    for (const dir of dirs) {
-      const result = runJob(checks, cwd, dir);
-      expect(result.status, result.stderr).toBe(0);
-    }
+    const result = runJob(checks, cwd, sequel);
+    expect(result.status, result.stderr).toBe(0);
   });
 
-  test.skipIf(process.platform === "win32")("builds only the stamped HTML copy from a nested book, without pending matter", () => {
+  test.skipIf(process.platform === "win32")("builds only the stamped HTML copy from a nested book under a flag-like folder, without pending matter", () => {
     const cwd = makeTempDir();
-    const dir = "books/First draft";
+    const dir = "--version/First draft";
     const { root } = createStoryProject({ cwd, dir, title: "Salt" });
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft", "\n## Chapter Text\n\nHer boat sank.\n");
     writeMarkdown(path.join(root, "matter", "epigraph.md"), "title: Epigraph\nplacement: front\npermission: pending", "\nUncleared words.\n");

@@ -6,7 +6,7 @@ import { checkContinuity } from "../src/continuity.js";
 import { usableChecks } from "../src/custom-checks.js";
 import { createStoryProject, projectCheck, projectReport, removeEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -47,12 +47,18 @@ const CHECKS = [
   "    message: is told by Ilse"
 ].join("\n");
 
-function sampleProject(yaml = CHECKS) {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title: "Project Checks", force: false });
+const copyProject = reusableFixture("story-checks-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Project Checks", force: false });
   writeChapter(root, 1, "status: draft\npov: ilse\nhook: question");
   writeChapter(root, 2, "status: draft\npov: mara");
   writeChapter(root, 3, "status: final\npov: mara");
   writeChapter(root, 4, "status: draft\npov: ilse");
+  return path.basename(root);
+});
+
+function sampleProject(yaml = CHECKS) {
+  const { copy, value } = copyProject();
+  const root = path.join(copy, value);
   configure(root, yaml);
   return root;
 }

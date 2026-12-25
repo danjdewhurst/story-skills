@@ -31,19 +31,32 @@ word-count: 0
 // A fake engine: records its name, arguments, and the HTML it was given in
 // $FAKE_PDF_LOG, then writes a tiny PDF where its kind of engine is told to.
 // FAKE_PDF_MODE=fail exits 3 with a message; nopdf exits 0 and writes nothing.
+// It is a shell script, which starts far faster than Bun. PATH holds only the
+// fake engines, so cat goes by its full path. In the log, a unit separator
+// ends the name and each argument, and a record separator ends the call.
 function fakeEngine(dir, name) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, name);
-  fs.writeFileSync(file, `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-const flag = args.find((arg) => arg.startsWith("--print-to-pdf="));
-const out = flag ? flag.slice("--print-to-pdf=".length) : args.includes("-o") ? args[args.indexOf("-o") + 1] : args[1];
-const input = flag ? new URL(args[args.length - 1]) : args[0];
-fs.appendFileSync(process.env.FAKE_PDF_LOG, JSON.stringify({ name: ${JSON.stringify(name)}, args, html: fs.readFileSync(input, "utf8") }) + "\\n");
-if (process.env.FAKE_PDF_MODE === "fail") { process.stderr.write("fake engine: font not found\\n"); process.exit(3); }
-if (process.env.FAKE_PDF_MODE === "crash") { process.stderr.write("[1:2:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!\\n" + Array.from({ length: 12 }, (_, n) => "#" + n + " 0x7f4e18a2a1ca").join("\\n") + "\\n"); process.exit(5); }
-if (process.env.FAKE_PDF_MODE !== "nopdf") { fs.writeFileSync(out, "%PDF-1.7\\n% fake\\n"); }
+  fs.writeFileSync(file, `#!/bin/sh
+in=$1
+out=$2
+[ "$2" = -o ] && out=$3
+for arg; do
+  case $arg in
+    --print-to-pdf=*) out=\${arg#*=} ;;
+    file://*) in=\${arg#file://} ;;
+  esac
+done
+{ printf '%s\\037' '${name}' "$@"; /bin/cat "$in"; printf '\\036'; } >> "$FAKE_PDF_LOG"
+case $FAKE_PDF_MODE in
+  fail) echo "fake engine: font not found" >&2; exit 3 ;;
+  crash)
+    echo "[1:2:FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!" >&2
+    for n in 0 1 2 3 4 5 6 7 8 9 10 11; do echo "#$n 0x7f4e18a2a1ca" >&2; done
+    exit 5 ;;
+  nopdf) ;;
+  *) printf '%%PDF-1.7\\n%% fake\\n' > "$out" ;;
+esac
 `, { mode: 0o755 });
   return file;
 }
@@ -70,7 +83,10 @@ function runWith(env, argv, cwd) {
 }
 
 function readLog(log) {
-  return fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+  return fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\x1e").slice(0, -1).map((call) => {
+    const [name, ...args] = call.split("\x1f");
+    return { name, html: args.pop(), args };
+  }) : [];
 }
 
 describe.skipIf(!posix)("build --pdf with a stub engine", () => {
@@ -326,16 +342,14 @@ describe.skipIf(!posix)("build --pdf with a stub engine", () => {
     // open, then exits after writing a PDF. The helper writes doneFile if it
     // lives to the end, so renderPdf returned without waiting for it only
     // if that file is never written: no wall-clock limit decides. The paths
-    // reach the engine in its environment and the helper as its argument,
-    // so neither script has a path written into it.
-    fs.writeFileSync(file, `#!${process.execPath}
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const helper = spawn(process.execPath, ["-e", "setTimeout(() => require('node:fs').writeFileSync(process.argv[1], 'done', { flag: 'wx' }), 30000)", process.env.HELPER_DONE], { stdio: "inherit" });
-fs.writeFileSync(process.env.HELPER_PID, String(helper.pid), { flag: "wx" });
-helper.unref();
-const out = process.argv.find((arg) => arg.startsWith("--print-to-pdf=")).slice("--print-to-pdf=".length);
-fs.writeFileSync(out, "%PDF-1.7\\n");
+    // reach the engine in its environment, so the script has none in it.
+    fs.writeFileSync(file, `#!/bin/sh
+set -C
+(sleep 30; echo done > "$HELPER_DONE") &
+echo $! > "$HELPER_PID"
+for arg; do
+  case $arg in --print-to-pdf=*) printf '%%PDF-1.7\\n' > "\${arg#*=}" ;; esac
+done
 `, { mode: 0o755 });
     const env = { ...process.env, HELPER_PID: pidFile, HELPER_DONE: doneFile };
     expect(renderPdf("<p>x</p>", { name: "chrome", file }, { env }).subarray(0, 5).toString()).toBe("%PDF-");
@@ -351,11 +365,11 @@ fs.writeFileSync(out, "%PDF-1.7\\n");
     expect(fs.existsSync(doneFile)).toBe(false);
 
     const slow = path.join(dir, "weasyprint");
-    fs.writeFileSync(slow, `#!${process.execPath}\nprocess.stderr.write("loading fonts\\n");\nsetTimeout(() => {}, 10000);\n`, { mode: 0o755 });
+    fs.writeFileSync(slow, "#!/bin/sh\necho 'loading fonts' >&2\nexec sleep 10\n", { mode: 0o755 });
     expect(() => renderPdf("<p>x</p>", { name: "weasyprint", file: slow }, { timeout: 1000 })).toThrow("did not finish within 1 seconds:\nloading fonts");
     // As Windows runs it: taskkill ends the tree (and, missing here, fails
     // harmlessly), and the timeout is still reported.
-    expect(() => renderPdf("<p>x</p>", { name: "weasyprint", file: slow }, { timeout: 500, platform: "win32" })).toThrow("did not finish within 0.5 seconds");
+    expect(() => renderPdf("<p>x</p>", { name: "weasyprint", file: slow }, { timeout: 100, platform: "win32" })).toThrow("did not finish within 0.1 seconds");
   });
 });
 

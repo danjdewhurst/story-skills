@@ -9,8 +9,8 @@ function synopsisRoot() {
 
 describe("synopsis page counts", () => {
   test("rejects pages 0, -1, and 1.5", () => {
+    const root = synopsisRoot();
     for (const pages of [0, -1, 1.5]) {
-      const root = synopsisRoot();
       expect(() => synopsisBook(root, { pages })).toThrow(
         `Unsupported synopsis length: ${pages}. Supported pages: 1, 3`
       );
@@ -19,7 +19,6 @@ describe("synopsis page counts", () => {
 
   test("accepts the string '1' via Number coercion (the CLI passes argv strings)", () => {
     const root = synopsisRoot();
-    expect(() => synopsisBook(root, { pages: "1" })).not.toThrow();
     expect(synopsisBook(root, { pages: "1" }).text).toBe(synopsisBook(root, { pages: 1 }).text);
   });
 });

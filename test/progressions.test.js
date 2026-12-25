@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { chapterChronology, chronologyFrom } from "../src/chronology.js";
@@ -15,7 +16,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function writeChapter(root, number, extra = "") {
   const id = `chapter-${String(number).padStart(2, "0")}`;
@@ -27,18 +28,22 @@ word-count: 2
 ${extra}`, "## Chapter Text\n\nWords here.\n");
 }
 
-function progressionProject({ maraProgressions, extraMara = "" } = {}) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Tides", force: false });
-  for (let number = 1; number <= 4; number += 1) {
-    writeChapter(root, number);
-  }
+function writeMara(root, progressions, extra = "") {
   writeMarkdown(path.join(root, "characters", "mara-finn.md"), `
 name: Mara Finn
 role: protagonist
 status: alive
-${extraMara}progressions:
-${maraProgressions ?? `  - from: chapter-02
+${extra}progressions:
+${progressions}
+`, "# Mara\n");
+}
+
+function buildTides(cwd) {
+  const { root } = createStoryProject({ cwd, title: "Tides", force: false });
+  for (let number = 1; number <= 4; number += 1) {
+    writeChapter(root, number);
+  }
+  writeMara(root, `  - from: chapter-02
     field: status
     value: missing
   - from: chapter-03
@@ -46,8 +51,7 @@ ${maraProgressions ?? `  - from: chapter-02
     value: antagonist
   - from: chapter-03
     field: arc
-    value: the-drowning`}
-`, "# Mara\n");
+    value: the-drowning`);
   writeMarkdown(path.join(root, "plot", "arcs", "the-drowning.md"), `
 name: The Drowning
 type: main
@@ -75,6 +79,25 @@ progressions:
     value: disbanded
 `, "# River Guild\n");
   runCli(["reindex", root], memoryIo(cwd));
+  return { root, cwd };
+}
+
+const tides = reusableFixture("tides-", buildTides);
+
+// One such project, shared by the tests that only read it.
+let shared;
+const sharedProject = () => (shared ??= buildTides(fs.mkdtempSync(path.join(os.tmpdir(), "tides-shared-"))));
+afterAll(() => {
+  if (shared) fs.rmSync(shared.cwd, { recursive: true, force: true });
+});
+
+// `maraProgressions` replaces Mara's changes, which no registry holds.
+function progressionProject({ maraProgressions, extraMara } = {}) {
+  const cwd = tides().copy;
+  const root = path.join(cwd, "tides");
+  if (maraProgressions !== undefined) {
+    writeMara(root, maraProgressions, extraMara);
+  }
   return { root, cwd };
 }
 
@@ -219,7 +242,7 @@ describe("validateProgressions", () => {
 
 describe("progressions in a project", () => {
   test("a valid project passes validate, links, and the schema", () => {
-    const { root } = progressionProject();
+    const { root } = sharedProject();
     expect(messages(validateProject(root).errors)).toEqual([]);
     expect(messages(validateLinks(root).errors)).toEqual([]);
     expect(checkProjectSchema(root)).toEqual([]);
@@ -300,7 +323,7 @@ progressions:
   });
 
   test("entityStateAtChapter resolves each kind at a chapter", () => {
-    const { root } = progressionProject();
+    const { root } = sharedProject();
     expect(entityStateAtChapter(root, "character", "mara-finn", "chapter-01").changes).toEqual([]);
     expect(entityStateAtChapter(root, "characters", "mara-finn", "chapter-03").state).toMatchObject({ status: "missing", role: "antagonist", arc: "the-drowning" });
     expect(entityStateAtChapter(root, "location", "old-mill", "chapter-02").state).toMatchObject({ status: "burned", "controlled-by": "river-guild" });
@@ -309,7 +332,7 @@ progressions:
   });
 
   test("entityStateAtChapter matches entityStateAt on a scanned project", () => {
-    const { root } = progressionProject();
+    const { root } = sharedProject();
     const project = scanProject(root);
     const mara = project.characters.find((character) => character.id === "mara-finn");
     expect(entityStateAt(mara.frontmatter, "chapter-02", chapterChronology(project))).toEqual(entityStateAtChapter(root, "character", "mara-finn", "chapter-02"));
@@ -327,7 +350,7 @@ progressions:
   });
 
   test("story knowledge --at prints the character's state changes", () => {
-    const { root, cwd } = progressionProject();
+    const { root, cwd } = sharedProject();
     const early = invoke(cwd, ["knowledge", "mara-finn", "--at", "chapter-01", "--path", root]);
     expect(early).toEqual({ code: 0, out: "No recorded knowledge for mara-finn at chapter-01\n", err: "" });
     const later = invoke(cwd, ["knowledge", "mara-finn", "--at", "chapter-03", "--path", root]);
@@ -345,7 +368,7 @@ progressions:
 
 describe("progressions with --json and exit codes", () => {
   test("knowledge --json carries the resolved state and changes", () => {
-    const { root, cwd } = progressionProject();
+    const { root, cwd } = sharedProject();
     const result = invoke(cwd, ["knowledge", "mara-finn", "--at", "chapter-02", "--path", root, "--json"]);
     expect(result.err).toBe("");
     expect(result.code).toBe(0);

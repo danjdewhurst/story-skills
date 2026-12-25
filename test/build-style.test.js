@@ -5,17 +5,22 @@ import { runCli } from "../src/cli.js";
 import { printHtml } from "../src/html.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
 import { buildStyle, fontList } from "../src/build-style.js";
-import { makeTempDir, memoryIo, messages, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { memoryIo, messages, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
-// A two-chapter book with a scene break, a dedication, and `extra` lines
-// added to story.md (a build-style block, say).
-function project(extra = "", language = "en") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Lamp Tide", force: false });
-  const storyPath = path.join(root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nauthor: Ada Writer\nlanguage: ${language}\n${extra}`), "utf8");
+const lampTide = reusableFixture("story-style-", (dir) => {
+  const { root } = createStoryProject({ cwd: dir, title: "Lamp Tide", force: false });
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThe lamps came on.\n\nShe waited.\n\n* * *\n\nMorning.\n");
   writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Departure\nnumber: 2\nstatus: draft", "## Chapter Text\n\nGone.\n");
+  return path.basename(root);
+});
+
+// A two-chapter book with a scene break, and `extra` lines added to story.md
+// (a build-style block, say).
+function project(extra = "", language = "en") {
+  const { copy, value } = lampTide();
+  const root = path.join(copy, value);
+  const storyPath = path.join(root, "story.md");
+  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nauthor: Ada Writer\nlanguage: ${language}\n${extra}`), "utf8");
   return root;
 }
 

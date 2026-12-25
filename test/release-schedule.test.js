@@ -6,17 +6,24 @@ import { runCli } from "../src/cli.js";
 import { formatNextRelease, releaseSchedule } from "../src/release-schedule.js";
 import { projectActions } from "../src/report.js";
 import { createStoryProject, projectProgress, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function serialProject(storyFields = "release-every: 7\nrelease-start: 2026-09-04") {
-  const cwd = makeTempDir();
+const copySerial = reusableFixture("story-serial-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Serial Story", force: false });
-  const storyPath = path.join(root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("tense: past\n", `tense: past\nform: serial\n${storyFields}\n`), "utf8");
   writeChapter(root, 1, 100, "");
   writeChapter(root, 2, 100, "");
   writeChapter(root, 3, 0, "");
-  return { root, cwd };
+  return { folder: path.basename(root), story: fs.readFileSync(path.join(root, "story.md"), "utf8") };
+});
+
+// A serial with two drafted chapters and an empty third. setFields() gives
+// story.md other schedule fields in place of the ones it has.
+function serialProject(storyFields = "release-every: 7\nrelease-start: 2026-09-04") {
+  const { copy: cwd, value: { folder, story } } = copySerial();
+  const root = path.join(cwd, folder);
+  const setFields = (fields) => fs.writeFileSync(path.join(root, "story.md"), story.replace("tense: past\n", () => `tense: past\nform: serial\n${fields}\n`), "utf8");
+  setFields(storyFields);
+  return { root, cwd, setFields };
 }
 
 function writeChapter(root, number, words, extra) {
@@ -341,39 +348,41 @@ describe("releaseSchedule", () => {
 
 describe("release schedule in the project", () => {
   test("validate checks the fields, and accepts Gregorian release dates in a calendar book", () => {
-    const { root } = serialProject();
+    const { root, setFields } = serialProject();
     writeChapter(root, 2, 100, "release-date: 2026-09-12");
     expect(messages(validateProject(root).errors)).toEqual([]);
     expect(checkProjectSchema(root)).toEqual([]);
 
-    const half = serialProject("release-every: 7");
-    expect(messages(validateProject(half.root).errors)).toContain("story.md release-every needs release-start too: an episode every release-every days or months from release-start");
-    expect(checkProjectSchema(half.root).join("\n")).toContain("release-start");
-    const other = serialProject("release-start: 2026-09-04");
-    expect(messages(validateProject(other.root).errors)).toContain("story.md release-start needs release-every too: an episode every release-every days or months from release-start");
-    expect(checkProjectSchema(other.root).join("\n")).toContain("release-every");
+    setFields("release-every: 7");
+    expect(messages(validateProject(root).errors)).toContain("story.md release-every needs release-start too: an episode every release-every days or months from release-start");
+    expect(checkProjectSchema(root).join("\n")).toContain("release-start");
+    setFields("release-start: 2026-09-04");
+    expect(messages(validateProject(root).errors)).toContain("story.md release-start needs release-every too: an episode every release-every days or months from release-start");
+    expect(checkProjectSchema(root).join("\n")).toContain("release-every");
 
-    const bad = serialProject("release-every: 0\nrelease-start: 2026-02-30");
-    writeChapter(bad.root, 1, 100, "release-date: 4 Thaw 302 AE");
-    const errors = validateProject(bad.root).errors;
+    setFields("release-every: 0\nrelease-start: 2026-02-30");
+    writeChapter(root, 2, 100, "");
+    writeChapter(root, 1, 100, "release-date: 4 Thaw 302 AE");
+    const errors = validateProject(root).errors;
     expect(messages(errors)).toContain("story.md frontmatter field release-every must be at least 1");
     expect(messages(errors)).toContain("story.md release-start date must be a real YYYY-MM-DD calendar day, got 2026-02-30");
     expect(errors.find((error) => error.message.includes("release-date"))).toMatchObject({ code: "invalid-date", message: "chapters/chapter-01.md release-date date must be a real YYYY-MM-DD calendar day, got 4 Thaw 302 AE" });
     // progress reports the bad fields too, and schedules nothing from them.
-    const progress = projectProgress(bad.root, { date: "2026-09-05" });
+    const progress = projectProgress(root, { date: "2026-09-05" });
     expect(progress.ok).toBe(false);
     expect(messages(progress.errors)).toContain("chapters/chapter-01.md release-date date must be a real YYYY-MM-DD calendar day, got 4 Thaw 302 AE");
     expect(progress.release).toBeNull();
 
-    const calendar = serialProject("release-every: 7\nrelease-start: 2026-09-04\ncalendar:\n  - month: Thaw\n    days: 30\n  - era: Age of Embers\n    abbrev: AE");
-    writeChapter(calendar.root, 1, 100, "date: 3 Thaw 302 AE\nrelease-date: 2026-09-05");
-    expect(messages(validateProject(calendar.root).errors)).toEqual([]);
-    expect(projectProgress(calendar.root, { date: "2026-09-01" }).release.next).toMatchObject({ episode: 1, date: "2026-09-05" });
+    setFields("release-every: 7\nrelease-start: 2026-09-04\ncalendar:\n  - month: Thaw\n    days: 30\n  - era: Age of Embers\n    abbrev: AE");
+    writeChapter(root, 1, 100, "date: 3 Thaw 302 AE\nrelease-date: 2026-09-05");
+    expect(messages(validateProject(root).errors)).toEqual([]);
+    expect(projectProgress(root, { date: "2026-09-01" }).release.next).toMatchObject({ episode: 1, date: "2026-09-05" });
   });
 
   test("validate accepts a monthly cadence and release-warn-days, and the schema agrees", () => {
+    const { root, cwd, setFields } = serialProject();
     for (const fields of ["release-every: 1 month\nrelease-start: 2026-01-31", "release-every: 3 Months\nrelease-start: 2026-01-31\nrelease-warn-days: 0", "release-every: 7\nrelease-start: 2026-09-04\nrelease-warn-days: 10"]) {
-      const { root } = serialProject(fields);
+      setFields(fields);
       expect(messages(validateProject(root).errors)).toEqual([]);
       expect(validateProject(root).warnings.filter((warning) => warning.code === "near-miss-key")).toEqual([]);
       expect(checkProjectSchema(root)).toEqual([]);
@@ -395,18 +404,20 @@ describe("release schedule in the project", () => {
       ["release-every: 7\nrelease-warn-days: soon", "field-not-integer", "story.md frontmatter field release-warn-days must be an integer"]
     ];
     for (const [fields, code, message] of cases) {
-      const { root } = serialProject(`${fields}\nrelease-start: 2026-09-04`);
+      setFields(`${fields}\nrelease-start: 2026-09-04`);
       const errors = validateProject(root).errors;
       expect(errors).toEqual([expect.objectContaining({ code, message })]);
       expect(checkProjectSchema(root)).not.toEqual([]);
       // progress reports the same error, and schedules nothing from a bad cadence.
       expect(messages(projectProgress(root, { date: "2026-09-05" }).errors)).toEqual([message]);
     }
-    expect(projectProgress(serialProject("release-every: 2 weeks\nrelease-start: 2026-09-04").root, { date: "2026-09-05" }).release).toBeNull();
-    expect(checkProjectSchema(serialProject("release-every: 999999 months\nrelease-start: 2026-09-04").root)).toEqual([]);
+    setFields("release-every: 2 weeks\nrelease-start: 2026-09-04");
+    expect(projectProgress(root, { date: "2026-09-05" }).release).toBeNull();
+    setFields("release-every: 999999 months\nrelease-start: 2026-09-04");
+    expect(checkProjectSchema(root)).toEqual([]);
 
     // A month count too long for a number is an error, and next reports it rather than crash.
-    const { root, cwd } = serialProject(`release-every: ${"9".repeat(400)} months\nrelease-start: 2026-09-04`);
+    setFields(`release-every: ${"9".repeat(400)} months\nrelease-start: 2026-09-04`);
     const next = invoke(cwd, ["next", root, "--date", "2026-09-05", "--json"]);
     const json = JSON.parse(next.out);
     expect(validateAgainstSchema(json, resultSchema)).toEqual([]);

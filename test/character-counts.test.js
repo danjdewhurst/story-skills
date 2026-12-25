@@ -21,7 +21,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { characterCountFailures } from "../scripts/check-examples.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -37,11 +37,15 @@ function editStory(root, from, to) {
 // 吾輩は猫である。名前はまだ無い。 is 16 characters, and the dialogue line 16.
 const JAPANESE = "　吾輩は猫である。名前はまだ無い。\n\n「どこで生れたか」と彼は言った。";
 
-function japaneseProject(options = {}) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Cat", language: "ja", ...options });
+const japanese = reusableFixture("story-japanese-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Cat", language: "ja" });
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `# Chapter 1: One\n\n## Chapter Text\n\n${JAPANESE}\n`);
-  return root;
+  return path.basename(root);
+});
+
+function japaneseProject() {
+  const { copy, value } = japanese();
+  return path.join(copy, value);
 }
 
 describe("characterCount", () => {

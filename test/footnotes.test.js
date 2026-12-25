@@ -8,7 +8,7 @@ import { manuscriptParts } from "../src/build.js";
 import { scanProject } from "../src/scan.js";
 import { buildBook, createEntity, createStoryProject, validateProject } from "../src/story.js";
 import { footnoteTexts } from "../src/notes.js";
-import { makeTempDir, memoryIo, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { memoryIo, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const PROSE = [
   "She left.[^lamp] The *door*[^Lamp] shut.[^2] Not [^none] or `[^code]`.",
@@ -25,9 +25,11 @@ const PROSE = [
   "Morning."
 ].join("\n");
 
+const blank = reusableFixture("story-notes-", (dir) => path.basename(createStoryProject({ cwd: dir, title: "Lamp Notes", force: false }).root));
+
 function project(prose = PROSE, second = "Again.[^a]\n\n[^a]: Chapter two's own note.") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Lamp Notes", force: false });
+  const { copy, value } = blank();
+  const root = path.join(copy, value);
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Night\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${prose}\n`);
   writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Day\nnumber: 2\nstatus: draft", `## Chapter Text\n\n${second}\n`);
   return root;
@@ -111,23 +113,7 @@ describe("footnotes in builds", () => {
     expect(characterCount("A.[^1]\n\n[^1]: Note.")).toBe(2);
   });
 
-  test("story apply reads back a build with footnotes and changes nothing", () => {
-    const root = project();
-    const dir = path.dirname(root);
-    const out = path.join(dir, "sent.docx");
-    const run = (...argv) => {
-      const io = memoryIo(dir);
-      const code = runCli(argv, io);
-      return { code, stdout: io.output(), stderr: io.error() };
-    };
-    expect(run("build", path.basename(root), "--format", "docx", "--out", out).code).toBe(0);
-    const before = fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8");
-    const result = run("apply", out, "--path", path.basename(root));
-    expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
-    expect(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).toBe(before);
-  });
-
-  test("story apply writes an edit in a chapter with footnotes", () => {
+  test("story apply reads back a build with footnotes unchanged, and writes an edit in a chapter with them", () => {
     const root = project();
     const dir = path.dirname(root);
     const out = path.join(dir, "sent.docx");
@@ -142,6 +128,8 @@ describe("footnotes in builds", () => {
     writeZip(edited, sent.map((entry) => (entry.name === "word/document.xml" ? { ...entry, content: entry.content.toString("utf8").replace(">Morning.<", ">Morning came.<") } : entry)));
     const chapterPath = path.join(root, "chapters", "chapter-01.md");
     const before = fs.readFileSync(chapterPath, "utf8");
+    expect(run("apply", out, "--path", path.basename(root)).stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
+    expect(fs.readFileSync(chapterPath, "utf8")).toBe(before);
     const result = run("apply", edited, "--path", path.basename(root));
     expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
     expect(fs.readFileSync(chapterPath, "utf8")).toBe(before.replace("\nMorning.\n", "\nMorning came.\n"));

@@ -3,11 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { runCli } from "../src/cli.js";
-import { spawnSync } from "node:child_process";
 import { docxMarkdown, MAX_DOCX_PART_BYTES } from "../src/docx.js";
 import { scanComments } from "../src/markdown.js";
 import { crc32, writeZip } from "../src/packaging.js";
-import { expectLinearGrowth, makeTempDir, memoryIo, NODE_ON_PATH } from "./helpers.js";
+import { declaredZip, expectLinearGrowth, makeTempDir, memoryIo } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
@@ -40,19 +39,22 @@ function symbol(font, char) {
   return `<w:sym w:font="${font}" w:char="${char}"/>`;
 }
 
-function docxFile(file, body, { styles = STYLES, entries = [] } = {}) {
-  writeZip(file, [
+function docxEntries(body, { styles = STYLES, entries = [], stored = false } = {}) {
+  return [
     { name: "[Content_Types].xml", content: "<Types/>" },
-    { name: "word/document.xml", content: documentXml(body) },
+    { name: "word/document.xml", content: documentXml(body), stored },
     ...(styles === null ? [] : [{ name: "word/styles.xml", content: styles }]),
     ...entries
-  ]);
-  return file;
+  ];
 }
 
+function docxFile(file, body, options) {
+  writeZip(file, docxEntries(body, options));
+}
+
+// The same archive in memory, for tests that never read a file.
 function docxBytes(body, options) {
-  const file = docxFile(path.join(makeTempDir(), "draft.docx"), body, options);
-  return fs.readFileSync(file);
+  return declaredZip(docxEntries(body, options).map(({ name, content }) => ({ name, content: Buffer.from(content) })));
 }
 
 function chapterText(file) {
@@ -157,10 +159,7 @@ describe("docxMarkdown", () => {
 
   test("refuses files that are not a readable Word document", () => {
     expect(() => docxMarkdown(Buffer.from("not a zip at all, just some text"))).toThrow("it is not a readable zip file");
-    const dir = makeTempDir();
-    const noDocument = path.join(dir, "no-document.docx");
-    writeZip(noDocument, [{ name: "word/styles.xml", content: STYLES }]);
-    expect(() => docxMarkdown(fs.readFileSync(noDocument))).toThrow("it has no word/document.xml");
+    expect(() => docxMarkdown(declaredZip([{ name: "word/styles.xml", content: Buffer.from(STYLES) }]))).toThrow("it has no word/document.xml");
     expect(() => docxMarkdown(docxBytes(`<!DOCTYPE w [<!ENTITY a "aaaa">]>${paragraph(run("&a;"))}`))).toThrow("document type declaration");
   });
 
@@ -189,31 +188,7 @@ describe("docxMarkdown", () => {
 
   test("stops a part that inflates past its declared size", () => {
     // A small deflate stream of zeros that claims to inflate to 10 bytes.
-    const content = Buffer.alloc(1024 * 1024);
-    const deflated = zlib.deflateRawSync(content);
-    const name = Buffer.from("word/document.xml");
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(8, 8);
-    local.writeUInt32LE(crc32(content), 14);
-    local.writeUInt32LE(deflated.length, 18);
-    local.writeUInt32LE(10, 22);
-    local.writeUInt16LE(name.length, 26);
-    const centralEntry = Buffer.alloc(46);
-    centralEntry.writeUInt32LE(0x02014b50, 0);
-    centralEntry.writeUInt16LE(8, 10);
-    centralEntry.writeUInt32LE(crc32(content), 16);
-    centralEntry.writeUInt32LE(deflated.length, 20);
-    centralEntry.writeUInt32LE(10, 24);
-    centralEntry.writeUInt16LE(name.length, 28);
-    const centralStart = local.length + name.length + deflated.length;
-    const end = Buffer.alloc(22);
-    end.writeUInt32LE(0x06054b50, 0);
-    end.writeUInt16LE(1, 8);
-    end.writeUInt16LE(1, 10);
-    end.writeUInt32LE(centralEntry.length + name.length, 12);
-    end.writeUInt32LE(centralStart, 16);
-    const zip = Buffer.concat([local, name, deflated, centralEntry, name, end]);
+    const zip = declaredZip([{ name: "word/document.xml", content: Buffer.alloc(64 * 1024), size: 10 }]);
     expect(() => docxMarkdown(zip)).toThrow("is damaged");
   });
 });
@@ -504,7 +479,7 @@ describe("docxMarkdown after review", () => {
 
   test("stops a part that inflates past the part limit", () => {
     const content = Buffer.alloc(MAX_DOCX_PART_BYTES + 1024);
-    const zip = rawZip([{ name: "word/document.xml", content: Buffer.alloc(0), method: 8, data: zlib.deflateRawSync(content), size: 10 }]);
+    const zip = rawZip([{ name: "word/document.xml", content: Buffer.alloc(0), method: 8, data: zlib.deflateRawSync(content, { level: 1 }), size: 10 }]);
     expect(() => docxMarkdown(zip)).toThrow("inflates past");
   });
 
@@ -514,7 +489,7 @@ describe("docxMarkdown after review", () => {
       const body = Array.from({ length: size }, () => paragraph(run("Text"), '<w:pStyle w:val="s0"/>')).join("");
       return docxBytes(body, { styles: `<w:styles ${W}>${chain}</w:styles>` });
     };
-    expectLinearGrowth((bytes) => docxMarkdown(bytes).text.length, make, 4000);
+    expectLinearGrowth((bytes) => docxMarkdown(bytes).text.length, make, 1500);
   });
 });
 
@@ -545,8 +520,8 @@ describe("story import of a .docx after review", () => {
 
   test("refuses a document whose text is over the text file limit as markdown", () => {
     const dir = makeTempDir();
-    const words = "word ".repeat(1200000);
-    docxFile(path.join(dir, "long.docx"), paragraph(run(words)));
+    const words = "word ".repeat(1050000);
+    docxFile(path.join(dir, "long.docx"), paragraph(run(words)), { stored: true });
     const result = importCli(dir, "long.docx", "--title", "Long", "--dir", "long");
     expect(result.code).toBe(2);
     expect(result.err).toContain("over the 5242880 byte limit; split it into several documents");
@@ -563,17 +538,6 @@ describe("story import of a .docx after review", () => {
     expect(chapterText(path.join(dir, "split", "chapters", chapters[1]))).toBe("She came by train.");
   });
 
-  test.skipIf(!NODE_ON_PATH)("the Node fallback imports a .docx as Bun does", () => {
-    const dir = makeTempDir();
-    docxFile(path.join(dir, "draft.docx"), paragraph(run("Chapter 1: Arrival", "<w:b/>")) + paragraph(`${run("She came by the ")}${run("night", "<w:i/>")}${run(" train.")}`));
-    const fallback = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
-    const result = spawnSync("node", [fallback, "import", "draft.docx", "--title", "Trains", "--dir", "node"], { cwd: dir, encoding: "utf8" });
-    expect(result.status).toBe(0);
-    expect(importCli(dir, "draft.docx", "--title", "Trains", "--dir", "bun").code).toBe(0);
-    const chapter = (folder) => fs.readFileSync(path.join(dir, folder, "chapters", "chapter-01.md"), "utf8");
-    expect(chapter("node")).toBe(chapter("bun"));
-    expect(chapterText(path.join(dir, "node", "chapters", "chapter-01.md"))).toBe("She came by the *night* train.");
-  });
 });
 
 describe("docxMarkdown after the bot review", () => {

@@ -5,14 +5,17 @@ import { fileURLToPath } from "node:url";
 import { runCli } from "../src/cli.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { createStoryProject, migrateProject, projectActions, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const examplesRoot = path.join(repoRoot, "examples");
 
-function newProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const emptyBook = reusableFixture("story-migrate-", (cwd) => {
+  createStoryProject({ cwd, title: "Bugs", force: false });
+});
+
+function newProject() {
+  return path.join(emptyBook().copy, "bugs");
 }
 
 function copyExample(name) {
@@ -29,11 +32,6 @@ function invoke(cwd, argv) {
   const io = memoryIo(cwd);
   const code = runCli(argv, io);
   return { code, out: io.output(), err: io.error() };
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("#57 migrate creates plot/timeline.md", () => {
@@ -75,7 +73,7 @@ describe("#75 migrate on a broken or newer story.md", () => {
 
 describe("project structure", () => {
   test("migrate restores every folder init creates when it upgrades an older schema", () => {
-    const root = sweepProject();
+    const root = newProject();
     const story = path.join(root, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("schema-version: 2", "schema-version: 1"));
     for (const dir of ["worldbuilding/locations", "worldbuilding/systems", "plot/arcs"]) {
@@ -89,7 +87,7 @@ describe("project structure", () => {
 
   test("migrate leaves a current project's missing empty folders alone, as doctor --fix does", () => {
     // A git clone of a project has none of the empty folders init made.
-    const root = sweepProject();
+    const root = newProject();
     for (const dir of ["worldbuilding/locations", "worldbuilding/systems", "plot/arcs", "glossary/terms"]) {
       fs.rmSync(path.join(root, dir), { recursive: true });
     }
@@ -102,7 +100,7 @@ describe("project structure", () => {
 
 describe("sweep fixes", () => {
   test("a missing registry points to story migrate, and abandoned stories get no draft suggestion", () => {
-    const root = sweepProject();
+    const root = newProject();
     fs.rmSync(path.join(root, "continuity", "clues"), { recursive: true });
     expect(messages(validateProject(root).errors)).toContain("Missing required path: continuity/clues/_index.md (story migrate adds missing registries)");
     migrateProject(root);

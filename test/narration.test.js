@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatRuntime, narrationScript } from "../src/narration.js";
 import { buildBook, createEntity, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function project() {
   const cwd = makeTempDir();
@@ -24,11 +24,13 @@ function project() {
   return root;
 }
 
+const tales = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Tales", force: false }).root));
+
 // A collection or anthology (#520): one chapter per story, each with its
 // own `author` (a name, a list, or null for none).
 function collection(storyFields, authors) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Tales", force: false });
+  const { copy, value } = tales();
+  const root = path.join(copy, value);
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${storyFields}`), "utf8");
   authors.forEach((names, index) => {

@@ -5,14 +5,17 @@ import { chapterChronology } from "../src/chronology.js";
 import { buildContext } from "../src/context.js";
 import { characterLifeline } from "../src/deaths.js";
 import { checkProjectContinuity, createStoryProject, entityStateAtChapter, knowledgeAtChapter, scanProject, validateProject } from "../src/story.js";
-import { makeTempDir, writeMarkdown } from "./helpers.js";
+import { reusableFixture, writeMarkdown } from "./helpers.js";
 
 // Path-sensitive continuity for branching books (#358): a death, fact, or
 // change on one branch does not reach its sibling branches.
 
-function project(title) {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const emptyBook = reusableFixture("story-branches-", (cwd) => {
+  createStoryProject({ cwd, title: "Branches", force: false });
+});
+
+function project() {
+  return path.join(emptyBook().copy, "branches");
 }
 
 function id(number) {
@@ -78,15 +81,18 @@ ${changes}
 }
 
 // Chapter 1 offers a fight (2) or a flight (3); both lead on to 4.
-function diamond() {
-  const root = project("Diamond");
+const diamondBook = reusableFixture("story-diamond-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Diamond", force: false });
   character(root, "mara-finn");
   character(root, "jonas-reed", "died-in: chapter-02");
   chapter(root, 1, { links: [2, 3], cast: ["jonas-reed"] });
   chapter(root, 2, { links: [4], cast: ["jonas-reed"] });
   chapter(root, 3, { links: [4], cast: ["jonas-reed"] });
   chapter(root, 4, { cast: [] });
-  return root;
+});
+
+function diamond() {
+  return path.join(diamondBook().copy, "diamond");
 }
 
 describe("path-sensitive continuity", () => {
@@ -105,7 +111,7 @@ describe("path-sensitive continuity", () => {
   });
 
   test("a revival on one branch does not bring the character back on the other", () => {
-    const root = project("Revival");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", "died-in: chapter-02\nrevived-in: chapter-03");
     chapter(root, 1, { links: [2] });
@@ -120,7 +126,7 @@ describe("path-sensitive continuity", () => {
   });
 
   test("chapters compare along the choices, not by number", () => {
-    const root = project("Out of order");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", "died-in: chapter-03");
     chapter(root, 1, { links: [3] });
@@ -132,7 +138,7 @@ describe("path-sensitive continuity", () => {
   });
 
   test("dates still order two chapters on one path", () => {
-    const root = project("Flashback");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", "died-in: chapter-02");
     chapter(root, 1, { links: [2] });
@@ -160,7 +166,7 @@ describe("path-sensitive continuity", () => {
   });
 
   test("chapters in one loop fall back to number order", () => {
-    const root = project("Loop");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", "died-in: chapter-02");
     chapter(root, 1, { links: [2], cast: ["jonas-reed"] });
@@ -172,7 +178,7 @@ describe("path-sensitive continuity", () => {
   });
 
   test("a linear book keeps reading every chapter as one path", () => {
-    const root = project("Linear");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", "died-in: chapter-02");
     chapter(root, 1, { cast: ["jonas-reed"] });
@@ -273,7 +279,7 @@ characters:
   });
 
   test("story context follows the choices, not the numbers, for continuity/state.md", () => {
-    const root = project("Out of order state");
+    const root = project();
     character(root, "mara-finn");
     chapter(root, 1, { links: [3] });
     chapter(root, 2, {});
@@ -342,7 +348,7 @@ state-changes:
   });
 
   test("a chapter no path reaches compares by number", () => {
-    const root = project("Unreached");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", "died-in: chapter-02");
     chapter(root, 1, { links: [2] });
@@ -428,7 +434,7 @@ state-changes:
   });
 
   test("progressions apply in path order when the path runs against chapter numbers", () => {
-    const root = project("Path order");
+    const root = project();
     character(root, "mara-finn", `progressions:
   - from: chapter-02
     field: location
@@ -450,7 +456,7 @@ state-changes:
   });
 
   test("a revival on another branch does not excuse a status change while dead", () => {
-    const root = project("Revival conflict");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed", `died-in: chapter-02
 revived-in: chapter-03
@@ -473,7 +479,7 @@ progressions:
   });
 
   test("dated progressions on one path apply in story time", () => {
-    const root = project("Dated progressions");
+    const root = project();
     character(root, "mara-finn", `progressions:
   - from: chapter-03
     field: location
@@ -489,7 +495,7 @@ progressions:
   });
 
   test("an object change in a chapter no path reaches is superseded in number order", () => {
-    const root = project("Unreached object");
+    const root = project();
     character(root, "mara-finn");
     character(root, "jonas-reed");
     brassKey(root);
@@ -517,7 +523,7 @@ progressions:
   test("a second death read after the revival, though numbered before it", () => {
     // The path is 01, 04, 02: Jonas dies in 01, comes back in 04, and dies
     // again in 02, so deceased is right at the end and died-in stays on 01.
-    const root = project("Second death");
+    const root = project();
     character(root, "mara-finn");
     writeMarkdown(path.join(root, "characters", "jonas-reed.md"), `
 name: jonas-reed

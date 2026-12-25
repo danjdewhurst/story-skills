@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { readBookFrontmatter, seriesLinks } from "../src/series.js";
-import { compiledStory, gitEnv, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
+import { gitEnv, makeTempDir, memoryIo, reusableFixture, treeDiff, treeSnapshot } from "./helpers.js";
 
 // Replays the command samples in the docs that a replay comment marks, so a
 // change to what the CLI prints, or to its exit code, fails here until the
@@ -224,28 +225,41 @@ function commandLine(line, cwd, home) {
   return [storyBin, ...args];
 }
 
-const replayBin = compiledStory();
-
-// Replay every published command with its real working directory, stdin
-// at EOF and isolated git config. One file keeps both streams in order.
-async function run(argv, cwd, home) {
-  const capture = path.join(home, "output.txt");
-  const empty = path.join(home, "git-empty");
-  const fd = fs.openSync(capture, "w");
+// Runs one sample command from commandLine in its working directory, with
+// stdin at EOF and both streams in one buffer, in the order they are written.
+// A story command runs in this process, unless `child` is true.
+function run(argv, cwd, home, { child = false } = {}) {
+  let output;
   let status;
-  try {
-    status = await Bun.spawn([process.execPath, ...argv], { cwd, stdio: ["ignore", fd, fd], env: gitEnv({}, empty) }).exited;
-  } finally {
-    fs.closeSync(fd);
+  if (child || argv[0] !== storyBin) {
+    // One file keeps both streams in order, as a terminal does.
+    const capture = path.join(home, "output.txt");
+    const fd = fs.openSync(capture, "w");
+    try {
+      ({ status } = spawnSync(process.execPath, argv, { cwd, stdio: ["ignore", fd, fd], env: gitEnv() }));
+    } finally {
+      fs.closeSync(fd);
+    }
+    output = fs.readFileSync(capture, "utf8");
+    fs.rmSync(capture);
+  } else {
+    const io = Object.assign(memoryIo(cwd), { readStdin: () => Buffer.alloc(0) });
+    io.stderr = io.stdout;
+    const previous = process.cwd();
+    // A hint may name a path from process.cwd().
+    process.chdir(cwd);
+    try {
+      status = runCli(argv.slice(1), io);
+    } finally {
+      process.chdir(previous);
+    }
+    output = io.output();
   }
-  const output = fs.readFileSync(capture, "utf8").split(home).join("~");
-  fs.rmSync(capture);
-  return { output, status };
+  return { output: output.split(home).join("~"), status };
 }
 
 // A story command for a setup, which must succeed.
 function setupStory(cwd, ...args) {
-  // Only our fixed fixture builders bypass the executable.
   const io = memoryIo(cwd);
   const status = runCli(args, io);
   if (status !== 0) {
@@ -262,6 +276,14 @@ function edit(file, from, to) {
   }
   fs.writeFileSync(file, text.replace(from, to));
 }
+
+// The Salt Road after the renames, which most of its setups start from.
+const saltRoad = reusableFixture("story-salt-road-", (stories) => {
+  SETUPS["salt-road-added"](null, stories);
+  const root = path.join(stories, "the-salt-road");
+  setupStory(root, "rename", "character", "ilse-marrow", "Ilse Varrow");
+  setupStory(root, "rename", "chapter", "chapter-01", "Slack Water");
+});
 
 // The setups a marker names with setup=<name>, which build in ~/stories the
 // project state the page describes before its sample, with the commands and
@@ -321,10 +343,7 @@ const SETUPS = {
   // cli-reference.md: The Salt Road after the renames, the one-chapter
   // project most of the page's Salt Road samples use.
   "salt-road": (home, stories) => {
-    SETUPS["salt-road-added"](home, stories);
-    const root = path.join(stories, "the-salt-road");
-    setupStory(root, "rename", "character", "ilse-marrow", "Ilse Varrow");
-    setupStory(root, "rename", "chapter", "chapter-01", "Slack Water");
+    fs.cpSync(saltRoad().copy, stories, { recursive: true });
   },
   // cli-reference.md continuity: a saltmere location 30 hours from the
   // harbour, and a second scene that puts Ilse there the same evening.
@@ -468,6 +487,30 @@ function trimmed(text) {
 
 const all = markdownFiles().flatMap((file) => samples(file).map((sample) => ({ ...sample, file })));
 
+// Many samples start from the same setup in the same folder. Build each once,
+// with the examples any of its samples needs, and copy it for each sample.
+const setupHomes = new Map();
+for (const { setup, folder } of all.filter((sample) => sample.setup !== undefined)) {
+  const key = `${setup} ${folder}`;
+  if (!setupHomes.has(key)) {
+    const steps = all.filter((sample) => sample.setup === setup && sample.folder === folder).flatMap((sample) => sample.steps);
+    setupHomes.set(key, reusableFixture("story-doc-samples-", (dir) => {
+      const { home, copy, cwd } = scratchHome(folder, steps, fs.realpathSync(dir));
+      SETUPS[setup](home, copy);
+      return { copy: path.relative(home, copy), cwd: path.relative(home, cwd) };
+    }));
+  }
+}
+
+function sampleHome({ setup, folder, steps }) {
+  if (setup === undefined) {
+    return scratchHome(folder, steps);
+  }
+  const fixture = setupHomes.get(`${setup} ${folder}`)();
+  const home = fs.realpathSync(fixture.copy);
+  return { home, copy: path.join(home, fixture.value.copy), cwd: path.join(home, fixture.value.cwd) };
+}
+
 describe("doc sample markers", () => {
   test("each file marks the samples MARKED pins", () => {
     const counts = {};
@@ -523,45 +566,22 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
     expect(fs.statSync(path.join(examples, file)).ino).not.toBe(fs.statSync(path.join(second.copy, file)).ino);
   });
 
-  // Limit child processes even when Bun schedules every test concurrently.
-  let available = Math.min(6, os.availableParallelism());
-  const waiting = [];
-  function testReplay(title, folder, steps, check) {
-    test.concurrent(title, async () => {
-      if (available > 0) available -= 1;
-      else await new Promise((resolve) => waiting.push(resolve));
-      // afterEach removes all makeTempDir paths, including other active tests.
-      let home;
-      try {
-        home = fs.mkdtempSync(path.join(os.tmpdir(), "story-doc-samples-"));
-        fs.writeFileSync(path.join(home, "git-empty"), "");
-        await check(scratchHome(folder, steps, fs.realpathSync(home)));
-      } finally {
-        if (waiting.length) waiting.shift()();
-        else available += 1;
-        if (home) fs.rmSync(home, { recursive: true, force: true });
+  test("a real process prints and exits as the replay in this process does", () => {
+    const { home, cwd } = scratchHome("the-last-ember");
+    for (const args of [["series", "."], ["validate", "chapters"], ["prose", "-"]]) {
+      const replayed = run([storyBin, ...args], cwd, home);
+      expect({ args, ...run([storyBin, ...args], cwd, home, { child: true }) }).toEqual({ args, ...replayed });
+      if (args[1] === "chapters") {
+        expect(replayed.status).toBe(3);
+        expect(replayed.output).toContain("project root looks like .");
       }
-    });
-  }
-
-  testReplay("the source and bytecode agree on success and failure", "the-last-ember", [], async ({ home, cwd }) => {
-    for (const args of [["validate", "."], ["validate", "chapters"], ["prose", "-"], ["lsp", "--stdio"]]) {
-      expect(await run([replayBin(), ...args], cwd, home)).toEqual(await run([storyBin, ...args], cwd, home));
     }
-  });
-
-  testReplay("a missing-project hint uses the sample directory", "the-last-ember", [], async ({ home, cwd }) => {
-    const result = await run([storyBin, "validate", "chapters"], cwd, home);
-    expect(result.status).toBe(3);
-    expect(result.output).toContain("project root looks like .");
   });
 
   for (const sample of all) {
     const shown = sample.steps.flatMap((step) => step.commands).join("; ");
-    testReplay(`${sample.where} ${shown}`, sample.folder, sample.steps, async ({ home, copy, cwd }) => {
-      if (sample.setup !== undefined) {
-        SETUPS[sample.setup](home, copy);
-      }
+    test(`${sample.where} ${shown}`, () => {
+      const { home, copy, cwd } = sampleHome(sample);
       expect(fs.existsSync(cwd)).toBe(true);
       let index = 0;
       for (const step of sample.steps) {
@@ -569,8 +589,7 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
         for (const command of step.commands) {
           const argv = commandLine(command, cwd, home);
           const before = sample.exit(index) === 0 ? null : treeSnapshot(copy);
-          const args = argv[0] === storyBin ? [replayBin(), ...argv.slice(1)] : argv;
-          const result = await run(args, cwd, home);
+          const result = run(argv, cwd, home);
           output += result.output;
           expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });
           // A refused command writes nothing.

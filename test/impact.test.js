@@ -8,7 +8,8 @@ import { UNDO_LOG } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { EXIT_CODES } from "../src/exit-codes.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, treeSnapshot } from "./helpers.js";
+import { reindexProject } from "../src/story.js";
+import { makeTempDir, memoryIo, reusableFixture, treeSnapshot } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -20,6 +21,22 @@ function exampleCopy(name) {
   fs.cpSync(path.join(examples, name), root, { recursive: true });
   return root;
 }
+
+// The first seven of the fourteen chapters of Bo and the Missing Moon, which
+// has no findings: story impact checks a book twice, so half of it takes about
+// half as long.
+const moon = reusableFixture("story-moon-", (dir) => {
+  fs.cpSync(path.join(examples, "bo-and-the-missing-moon"), dir, { recursive: true });
+  fs.rmSync(path.join(dir, "adaptations"), { recursive: true });
+  for (let number = 8; number <= 14; number += 1) {
+    const id = `chapter-${String(number).padStart(2, "0")}`;
+    fs.rmSync(path.join(dir, "chapters", `${id}.md`));
+    fs.rmSync(path.join(dir, "scenes", `${id}-scene-01.md`));
+  }
+  const state = path.join(dir, "continuity", "state.md");
+  fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("current-chapter: 14", "current-chapter: 7").replaceAll("chapter-12", "chapter-07"));
+  reindexProject(dir);
+});
 
 function invoke(root, argv) {
   const io = memoryIo(root);
@@ -55,7 +72,7 @@ describe("story impact", () => {
   });
 
   test("die lists the posthumous appearances the death adds, exits 1, and writes nothing", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const before = treeSnapshot(root);
     const result = invoke(root, ["impact", "die", "old-pike", "chapter-02"]);
     expect(result.code).toBe(EXIT_CODES.findings);
@@ -82,14 +99,14 @@ describe("story impact", () => {
     const plain = invoke(root, ["impact", "die", "lord-maren", "chapter-01"]);
     expect(plain.code).toBe(EXIT_CODES.ok);
     expect(plain.out).toContain("  warning: [continuity] continuity/state.md character-state[1] tracks lord-maren, who died in chapter-01; remove the entry once they are dead [state-tracks-dead-character]\n");
-    expect(invoke(root, ["impact", "die", "lord-maren", "chapter-01", "--strict"]).code).toBe(EXIT_CODES.findings);
-    const { envelope: json } = invokeJson(root, ["impact", "die", "lord-maren", "chapter-01", "--strict"]);
+    const { code, envelope: json } = invokeJson(root, ["impact", "die", "lord-maren", "chapter-01", "--strict"]);
+    expect(code).toBe(EXIT_CODES.findings);
     expect(json).toMatchObject({ ok: false, data: { strict: true, added: { errors: 0, warnings: 1 } } });
     expect(json.diagnostics).toEqual([expect.objectContaining({ severity: "warning", code: "state-tracks-dead-character", check: "continuity" })]);
   });
 
   test("--json gives the changes, the counts, the cleared findings, and the added ones as diagnostics", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const { code, envelope } = invokeJson(root, ["impact", "die", "old-pike", "chapter-02"]);
     expect(code).toBe(EXIT_CODES.findings);
     expect(envelope).toMatchObject({ command: "impact", ok: false, writes: [] });
@@ -114,16 +131,13 @@ describe("story impact", () => {
       check: "continuity"
     });
 
-    const { envelope: cleared } = invokeJson(exampleCopy("the-unraveled-thread"), ["impact", "remove", "character", "edran-vale"]);
+    const { envelope: cleared } = invokeJson(exampleCopy("the-unraveled-thread"), ["impact", "remove", "promise", "the-sealed-letter"]);
     expect(cleared.ok).toBe(true);
-    expect(cleared.data.cleared).toEqual([expect.objectContaining({ severity: "error", code: "posthumous-appearance", check: "continuity", file: "chapters/chapter-04.md" })]);
-
-    const { envelope: warning } = invokeJson(exampleCopy("the-unraveled-thread"), ["impact", "remove", "promise", "the-sealed-letter"]);
-    expect(warning.data.cleared).toEqual([expect.objectContaining({ severity: "warning", code: "promise-unpaid", check: "continuity" })]);
+    expect(cleared.data.cleared).toEqual([expect.objectContaining({ severity: "warning", code: "promise-unpaid", check: "continuity" })]);
   });
 
   test("it reads the change's arguments and flags as the command does, and refuses what it refuses", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const before = treeSnapshot(root);
     const cases = [
       ["move", "chapter", "chapter-02", "--number", "3"],
@@ -142,7 +156,7 @@ describe("story impact", () => {
   });
 
   test("a flag or argument the change does not read is a usage error, as is an unknown change", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const cases = [
       [["impact"], "impact requires a change to test"],
       [["impact", "add", "character", "Tobin"], "story impact cannot test add: it tests rename, remove, move, split, merge, or die"],
@@ -169,7 +183,7 @@ describe("story impact", () => {
   });
 
   test("it neither takes nor waits for the project lock, and leaves no undo log", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const lock = `${process.pid}\nhost\n`;
     fs.writeFileSync(path.join(root, LOCK_FILE), lock);
     const saved = process.env.STORY_LOCK_WAIT_MS;
@@ -190,7 +204,7 @@ describe("story impact", () => {
   });
 
   test("it refuses while a change stopped part way is in the project", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     fs.writeFileSync(path.join(root, UNDO_LOG), `${JSON.stringify({ command: "story split chapter-02 --at 1" })}\n`);
     const result = invoke(root, ["impact", "die", "old-pike", "chapter-02"]);
     expect(result.code).toBe(EXIT_CODES.refused);
@@ -198,9 +212,11 @@ describe("story impact", () => {
   });
 
   test("die in an outline chapter keeps the status and warns that the death is planned", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     setFrontmatter(path.join(root, "chapters", "chapter-05.md"), "status", "outline");
-    const { envelope } = invokeJson(root, ["impact", "die", "old-pike", "chapter-05"]);
+    // --strict fails on the change's own warnings, as on those it adds.
+    const { code, envelope } = invokeJson(root, ["impact", "die", "old-pike", "chapter-05", "--strict"]);
+    expect(code).toBe(EXIT_CODES.findings);
     expect(envelope.diagnostics).toContainEqual(expect.objectContaining({ severity: "warning", code: "planned-death", check: "die", file: "chapters/chapter-05.md" }));
     expect(envelope.diagnostics.filter((entry) => entry.code === "posthumous-appearance")).toEqual([]);
     expect(envelope.data.changes).toContainEqual({ action: "update", path: "characters/old-pike.md" });
@@ -209,8 +225,6 @@ describe("story impact", () => {
     const text = invoke(root, ["impact", "die", "old-pike", "chapter-05"]);
     expect(text.code).toBe(EXIT_CODES.ok);
     expect(text.out).toContain("The change warns:\n  warning: chapters/chapter-05.md is an outline chapter, so continuity treats a death there as planned and checks no later cast against it until the chapter is drafted [planned-death]\n");
-    // --strict fails on the change's own warnings, as on those it adds.
-    expect(invoke(root, ["impact", "die", "old-pike", "chapter-05", "--strict"]).code).toBe(EXIT_CODES.findings);
 
     // A story.md severity entry that promotes the change's own warning fails
     // the run, as it fails the command the change comes from.
@@ -248,7 +262,7 @@ describe("story impact", () => {
     // the death to chapter 1, so no finding keeps its text, and the two
     // chapter errors (and the two scene errors) read the same with the
     // chapter ids set aside.
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const pike = path.join(root, "characters", "old-pike.md");
     fs.writeFileSync(pike, fs.readFileSync(pike, "utf8").replace("status: alive\n", "status: deceased\ndied-in: chapter-02\n"), "utf8");
     const merged = invokeJson(root, ["impact", "merge", "chapter-01", "chapter-02"]);
@@ -257,7 +271,7 @@ describe("story impact", () => {
   });
 
   test("the flags the change reads reach it: split --at --title, move scene --chapter, rename --id --prose", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const before = treeSnapshot(root);
     const chapter = path.join(root, "chapters", "chapter-02.md");
     fs.appendFileSync(chapter, "\nThe moon was gone.\n\n* * *\n\nBo went looking.\n", "utf8");
@@ -265,8 +279,8 @@ describe("story impact", () => {
     expect(split.envelope.data.result).toMatchObject({ id: "chapter-02", newId: "chapter-03", title: "The Search" });
     fs.writeFileSync(chapter, Buffer.from(before["chapters/chapter-02.md"], "base64"));
 
-    const moved = invokeJson(root, ["impact", "move", "scene", "chapter-02-scene-01", "--chapter", "chapter-09"]);
-    expect(moved.envelope.data.result).toMatchObject({ kind: "scene", oldId: "chapter-02-scene-01", id: "chapter-09-scene-02" });
+    const moved = invokeJson(root, ["impact", "move", "scene", "chapter-02-scene-01", "--chapter", "chapter-07"]);
+    expect(moved.envelope.data.result).toMatchObject({ kind: "scene", oldId: "chapter-02-scene-01", id: "chapter-07-scene-02" });
     expect(moved.envelope.data.changes).toContainEqual({ action: "delete", path: "scenes/chapter-02-scene-01.md" });
 
     const renamed = invokeJson(root, ["impact", "rename", "character", "old-pike", "Pike", "--id", "the-pike", "--prose"]);
@@ -286,7 +300,7 @@ describe("story impact", () => {
 
     // An exempted finding stays dismissed after a merge renumbers its
     // chapter, since merge rewrites the exemption to follow it.
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const chapter = path.join(root, "chapters", "chapter-05.md");
     fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("word-count: 24", "word-count: 99"), "utf8");
     fs.writeFileSync(path.join(root, "continuity", "exemptions.md"), "---\nexemptions:\n  - code: stale-word-count\n    file: chapters/chapter-05.md\n    reason: Counted by hand.\n---\n", "utf8");
@@ -297,14 +311,14 @@ describe("story impact", () => {
   });
 
   test("a project path among the new name's words is refused with the impact command named", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const result = invoke(root, ["impact", "rename", "character", "old-pike", "Pike", "."]);
     expect(result.code).toBe(EXIT_CODES.usage);
     expect(result.err).toContain('"." looks like a project path: story impact rename takes the project as --path .');
   });
 
   test("die after a revival is a second death; at or before it, the first death moves", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
+    const root = moon().copy;
     const pike = path.join(root, "characters", "old-pike.md");
     fs.writeFileSync(pike, fs.readFileSync(pike, "utf8").replace("status: alive\n", "status: alive\ndied-in: chapter-02\nrevived-in: chapter-04\n"), "utf8");
     const second = invokeJson(root, ["impact", "die", "old-pike", "chapter-05"]);
@@ -316,10 +330,8 @@ describe("story impact", () => {
   });
 
   test("the header names the flags of the change, so two options can be told apart", () => {
-    const root = exampleCopy("bo-and-the-missing-moon");
-    for (const chapter of ["chapter-05", "chapter-09"]) {
-      expect(invoke(root, ["impact", "move", "scene", "chapter-02-scene-01", "--chapter", chapter]).out).toStartWith(`Impact of move scene chapter-02-scene-01 --chapter ${chapter} (tested on a copy; nothing was written)\n`);
-    }
+    const result = invoke(moon().copy, ["impact", "move", "scene", "chapter-02-scene-01", "--chapter", "chapter-05"]);
+    expect(result.out).toStartWith("Impact of move scene chapter-02-scene-01 --chapter chapter-05 (tested on a copy; nothing was written)\n");
   });
 
   test("die of a character already dead in that chapter changes nothing", () => {

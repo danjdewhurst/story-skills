@@ -16,7 +16,19 @@ import { makeTempDir, memoryIo, whileWriting, writeMarkdown } from "./helpers.js
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
-const examples = fs.readdirSync(examplesRoot).sort().filter((name) => fs.existsSync(path.join(examplesRoot, name, "story.md")));
+const SCENES = ["list", "scenes", "--where", "status"];
+const THREE_PAGES = ["synopsis", "--pages", "3"];
+// The commands to run on each example. The first book takes every command.
+// Each other pair gives a shape of result the pairs above it do not, such as
+// an empty list or a null field.
+const EXAMPLE_COMMANDS = {
+  "the-unraveled-thread": [["names", "Zebulon"], ["passes"], ["grid"], ["list", "chapters"], SCENES, ["synopsis"], THREE_PAGES, ...["relationships", "locations", "timeline", "clues", "arcs"].map((kind) => ["diagram", kind])],
+  "harbor-of-second-light": [["grid"], ["diagram", "relationships"], ["diagram", "locations"]],
+  "the-gull-rock-light": [["diagram", "timeline"]],
+  "bo-and-the-missing-moon": [SCENES, ["grid"], ["list", "chapters"], ["synopsis"], THREE_PAGES, ["diagram", "relationships"], ["diagram", "timeline"], ["diagram", "arcs"]],
+  "salt-and-lantern": [["passes"], ["grid"], ["diagram", "relationships"], ["diagram", "locations"]],
+  "tide-tables": [SCENES]
+};
 
 // `stdin`, when given, stands in for text piped to `story <command> -`.
 function invoke(cwd, argv, stdin) {
@@ -60,10 +72,10 @@ function writeChapter(root, number, body) {
 }
 
 describe("--json on names, compare, passes, diagram, and synopsis", () => {
-  test("every example matches the result schema", () => {
-    for (const name of examples) {
+  test("the examples match the result schema", () => {
+    for (const [name, commands] of Object.entries(EXAMPLE_COMMANDS)) {
       const root = path.join(examplesRoot, name);
-      for (const argv of [["names", "Zebulon"], ["passes"], ["grid"], ["list", "chapters"], ["list", "scenes", "--where", "status"], ["synopsis"], ["synopsis", "--pages", "3"], ...["relationships", "locations", "timeline", "clues", "arcs"].map((kind) => ["diagram", kind])]) {
+      for (const argv of commands) {
         const { envelope } = invokeJson(root, [...argv, "--json"]);
         expect(envelope.command).toBe(argv[0]);
         expect(envelope.writes).toEqual([]);

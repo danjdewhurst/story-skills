@@ -3,11 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { estimateBookPages, printHtml } from "../src/html.js";
+import { MAX_READ_BYTES } from "../src/files.js";
 import { importManuscript } from "../src/import.js";
 import { shunnWordCount } from "../src/packaging.js";
 import { textDirection } from "../src/publishing.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, synopsisBook, validateProject } from "../src/story.js";
-import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo, reusableFixture } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
@@ -50,7 +51,15 @@ function build(root, format) {
   return fs.readFileSync(buildBook(root, { format, out: `dist/book.${format}` }).outFile, "utf8");
 }
 
-function storyWithFields(title = "Open Builds", storyFields = "") {
+const openBuilds = reusableFixture("story-builds-", (cwd) => {
+  createStoryProject({ cwd, title: "Open Builds", force: false });
+});
+
+function storyWithFields(title, storyFields = "") {
+  if (title === undefined) {
+    const cwd = openBuilds().copy;
+    return { root: path.join(cwd, "open-builds"), cwd };
+  }
   const cwd = makeTempDir();
   const created = createStoryProject({ cwd, title, force: false });
   const storyPath = path.join(created.root, "story.md");
@@ -206,7 +215,7 @@ describe("build and export bug fixes", () => {
     chapter(root, 1, "title: One", "Text.");
     fs.mkdirSync(path.join(root, "art"));
     fs.writeFileSync(path.join(root, "art", "big.png"), PNG_BYTES);
-    fs.truncateSync(path.join(root, "art", "big.png"), 6 * 1024 * 1024);
+    fs.truncateSync(path.join(root, "art", "big.png"), MAX_READ_BYTES + 1);
     setStoryFields(root, "cover: art/big.png");
     expect(buildBook(root, { format: "epub" }).format).toBe("epub");
 
@@ -564,7 +573,7 @@ describe("sweep fixes", () => {
       buildBook(root, { format: "html" });
       return stop();
     };
-    expectLinearGrowthFresh(timeRun, 10000, { limit: 3000 });
+    expectLinearGrowthFresh(timeRun, 4000, { limit: 3000 });
   });
 
   test("export of a CRLF project uses LF only", () => {

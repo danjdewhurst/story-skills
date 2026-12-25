@@ -7,7 +7,7 @@ import { runCli } from "../src/cli.js";
 import { parseClockTime, parseStoryDate, storyDateError, storyTimeError } from "../src/continuity.js";
 import { checkProjectContinuity, createStoryProject, scanProject, storyTimeline, validateProject } from "../src/story.js";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
@@ -247,8 +247,7 @@ describe("custom calendar dates (#407)", () => {
   });
 });
 
-function calendarProject() {
-  const cwd = makeTempDir();
+const emberClock = reusableFixture("ember-clock-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Ember Clock", force: false });
   const storyPath = path.join(root, "story.md");
   const story = fs.readFileSync(storyPath, "utf8");
@@ -272,8 +271,8 @@ status: draft
 word-count: 0
 `, "## Chapter Text\n\nWords here.\n");
   }
-  return root;
-}
+});
+const calendarProject = () => path.join(emberClock().copy, "ember-clock");
 
 function writeScene(root, chapter, frontmatter) {
   writeMarkdown(path.join(root, "scenes", `chapter-0${chapter}-scene-01.md`), `

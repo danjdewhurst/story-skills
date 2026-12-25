@@ -60,40 +60,23 @@ function sweepProject(title = "Sweep") {
 }
 
 describe("shunn manuscript format", () => {
-  test("writes markdown to the default .shunn.md dist path", () => {
+  test("writes a title page and page-broken chapters to the default .shunn.md dist path", () => {
     const { root } = shunnProject();
     const result = buildBook(root, { format: "shunn" });
 
     expect(result.format).toBe("shunn");
     expect(result.chapters).toBe(2);
     expect(result.outFile).toBe(path.join(root, "dist", "shunn-story.shunn.md"));
-    expect(fs.existsSync(result.outFile)).toBe(true);
-  });
+    const text = fs.readFileSync(result.outFile, "utf8");
 
-  test("renders the title page with author, word count, and contact", () => {
-    const { root } = shunnProject();
-    const { outFile } = buildBook(root, { format: "shunn" });
-    const text = fs.readFileSync(outFile, "utf8");
-
+    // The title page has the author, word count, and contact.
     expect(text).toContain("Shunn Story\nby\nTest Author");
     expect(text).toContain("Approximately 11 words");
     expect(text).toContain("Jane Doe\njane@example.com");
-  });
-
-  test("puts a literal form feed before each chapter heading", () => {
-    const { root } = shunnProject();
-    const { outFile } = buildBook(root, { format: "shunn" });
-    const text = fs.readFileSync(outFile, "utf8");
-
+    // A literal form feed comes before each chapter heading.
     expect(text).toContain("\f\n# Chapter 1\n");
     expect(text).toContain("\f\n# Chapter 2\n");
-  });
-
-  test("separates prose paragraphs with blank lines", () => {
-    const { root } = shunnProject();
-    const { outFile } = buildBook(root, { format: "shunn" });
-    const text = fs.readFileSync(outFile, "utf8");
-
+    // Blank lines separate prose paragraphs.
     expect(text).toContain("Alpha **beta** gamma.\n\nDelta *epsilon*.");
     expect(text).toContain("Zeta eta theta iota.\n\nKappa lambda.");
   });

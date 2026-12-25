@@ -6,15 +6,21 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { MAX_STDIN_BYTES, decodeUtf8, readStdin, stdinText } from "../src/stdin.js";
 import { createStoryProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const BIN = path.resolve(import.meta.dir, "..", "bin", "story.js");
 
-// runCli in process, with `stdin` standing in for piped input.
+// runCli in process, with `stdin` standing in for piped input. Like a pipe, it
+// can be read once.
 function invoke(cwd, argv, stdin) {
   const io = memoryIo(cwd);
   if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
+    let unread = Buffer.from(stdin);
+    io.readStdin = () => {
+      const bytes = unread;
+      unread = Buffer.alloc(0);
+      return bytes;
+    };
   }
   const code = runCli(argv, io);
   return { code, out: io.output(), err: io.error() };
@@ -35,13 +41,17 @@ ${extra}
 `, `# ${name}\n`);
 }
 
-function passageProject() {
-  const cwd = makeTempDir();
+const passageStory = reusableFixture("story-skills-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Piped", force: false });
   writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\nwatch-words:\n  - suddenly", "# Style Sheet\n");
   writeCharacter(root, "mara-quill", "Mara Quill", "voice-avoid:\n  - okay");
   writeCharacter(root, "tom-reed", "Tom Reed");
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function passageProject() {
+  const { copy: cwd, value } = passageStory();
+  return { root: path.join(cwd, value), cwd };
 }
 
 const PASSAGE = "Suddenly the door opened. \"Okay, come in,\" Mara said. Tom waited by the stove.\n";
@@ -204,6 +214,8 @@ describe("story prose -", () => {
     expect(invoke(cwd, ["prose", "-", "extra"], PASSAGE).err).toContain("Unexpected argument for story prose [path|-]: extra");
   });
 
+  // Every command takes stdin through one function, so one of them on a real
+  // pipe covers them all.
   test("reads a real pipe", () => {
     const { root } = passageProject();
     const result = spawnStory(root, ["prose", "-"], PASSAGE);
@@ -236,13 +248,6 @@ describe("story voices -", () => {
     const outside = invoke(elsewhere, ["voices", "-"], PASSAGE);
     expect(outside.code).toBe(3);
     expect(outside.err).toContain("is not a story project: missing story.md");
-  });
-
-  test("reads a real pipe", () => {
-    const { root } = passageProject();
-    const result = spawnStory(root, ["voices", "-"], PASSAGE);
-    expect(result.code).toBe(0);
-    expect(result.out).toContain("mara-quill: 1 line, 3 words");
   });
 });
 
@@ -285,12 +290,5 @@ describe("story import -", () => {
     const result = invoke(cwd, ["import", "./-", "--title", "Dash File"]);
     expect(result.code).toBe(0);
     expect(fs.readFileSync(path.join(cwd, "dash-file", "story.md"), "utf8")).toContain("Imported from -.");
-  });
-
-  test("reads a real pipe", () => {
-    const cwd = makeTempDir();
-    const result = spawnStory(cwd, ["import", "-", "--title", "Real Pipe"], "# Chapter 1\n\nFirst.\n\n# Chapter 2\n\nSecond.\n");
-    expect(result.code).toBe(0);
-    expect(result.out).toContain("Imported 2 chapters (2 words)");
   });
 });

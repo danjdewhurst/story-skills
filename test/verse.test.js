@@ -15,7 +15,7 @@ import {
 } from "../src/story.js";
 import { formatPacing } from "../src/pacing.js";
 import { formatProgress } from "../src/progress.js";
-import { makeTempDir, memoryIo, messages, readArchiveText, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const POEM = "The water goes out\nlike a held breath,\\\nand the mud *shines*.\n\nGulls write their names\non the wet sand\nand the sea erases them.";
 
@@ -25,10 +25,15 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
+// An empty book of each form a test asks for (none when null).
+const books = new Map([null, "poetry-collection", "novel"].map((form) => [form, reusableFixture("story-verse-", (cwd) =>
+  path.basename(createStoryProject({ cwd, title: "Salt Hours", ...(form === null ? {} : { form }) }).root))]));
+
 // A project of `form` (none when null) with each of `chapters` as
 // { fields, body }, numbered from 1.
 function project(form, chapters) {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title: "Salt Hours", force: false, ...(form === null ? {} : { form }) });
+  const { copy, value } = books.get(form)();
+  const root = path.join(copy, value);
   chapters.forEach(({ fields = "", body }, index) => {
     const number = index + 1;
     writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Poem ${number}\nnumber: ${number}\nstatus: draft\n${fields}`, `\n## Chapter Text\n\n${body}\n`);
@@ -154,7 +159,6 @@ describe("poetry collections and verse chapters", () => {
     const counts = computeWordCounts(root);
     expect(counts.chapters.map((chapter) => chapter.lineCount)).toEqual([6, undefined]);
     expect(counts.lines).toBe(6);
-    expect(computeWordCounts(project(null, [{ body: "Prose." }])).lines).toBeUndefined();
 
     const cli = invoke(root, ["wordcount", root]);
     expect(cli.code).toBe(0);
@@ -163,6 +167,7 @@ describe("poetry collections and verse chapters", () => {
     expect(json.data.chapters.map((chapter) => chapter.lineCount)).toEqual([6, undefined]);
     expect(json.data.lines).toBe(6);
     const prosePlain = project(null, [{ body: "Prose." }]);
+    expect(computeWordCounts(prosePlain).lines).toBeUndefined();
     expect(JSON.parse(invoke(prosePlain, ["wordcount", prosePlain, "--json"]).out).data).not.toHaveProperty("lines");
 
     // A book counted in characters gives characters and lines.
@@ -179,7 +184,7 @@ describe("poetry collections and verse chapters", () => {
     const progress = projectProgress(root, { date: "2026-01-05" });
     expect(progress).toMatchObject({ words: 27, lines: 6, verseChapters: 1 });
     expect(formatProgress(progress)).toContain("Progress: 27 words (no target-words in story.md)\nLines: 6 in 1 verse chapter\n");
-    const prose = projectProgress(project(null, [{ body: "Prose." }]), { date: "2026-01-05" });
+    const prose = projectProgress(prosePlain, { date: "2026-01-05" });
     expect(prose).toMatchObject({ lines: null, verseChapters: 0 });
     expect(formatProgress(prose)).not.toContain("Lines:");
   });

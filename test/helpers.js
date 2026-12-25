@@ -26,6 +26,12 @@ export const READONLY_IGNORED = process.getuid?.() === 0;
 // so it leaves room for a loaded CI runner.
 const HANG_LIMIT_MS = 20000;
 
+// Whether this run repeats, on another system, checks that the Linux CI job
+// already makes and that no system can change: how work grows with input
+// size, and the random cases of a property test. macOS and Windows runners
+// skip those, and a developer's own machine never does.
+export const REPEATS_LINUX_CI = Boolean(process.env.CI) && process.platform !== "linux";
+
 // Whether a `node` command is on PATH. Tests that run the Node build look it
 // up there, because process.execPath is Bun under `bun test`. Tests that need
 // it skip when it is false.
@@ -464,6 +470,18 @@ export function startTimer() {
   };
 }
 
+function sampleTime(task) {
+  const elapsed = startTimer();
+  task();
+  return elapsed();
+}
+
+// One run on the larger input, for a system where REPEATS_LINUX_CI leaves the
+// growth to Linux: it still checks that the run ends.
+function runOnce(task, limit) {
+  expect(sampleTime(task).wall).toBeLessThan(limit);
+}
+
 function fastestTime(task, wallLimit = Infinity) {
   let work = Infinity;
   let wall = Infinity;
@@ -482,6 +500,19 @@ function fastestTime(task, wallLimit = Infinity) {
   return { work, wall };
 }
 
+// Whether one sample settles a comparison: half the time the full checks
+// allow, so a run anywhere near a bound gets every sample. A run quicker than
+// the slack alone needs no control.
+function clearlyWithin(sample, runControl, factor) {
+  if (sample.work < 12 && sample.wall < 50) {
+    return true;
+  }
+  const control = sampleTime(runControl);
+  return sample.work < factor * control.work + 12
+    && sample.wall < factor * control.wall + 50
+    && sample.wall < HANG_LIMIT_MS;
+}
+
 // Asserts that `run` takes about linear time in the length of its input,
 // with no wall-clock limit: one input of `length` characters is timed
 // against `pieces` inputs of length / pieces characters each, the same
@@ -492,17 +523,28 @@ function fastestTime(task, wallLimit = Infinity) {
 // slows one of the two more than the other, and the bound still fails
 // a quadratic run. The long run must also take less than HANG_LIMIT_MS, a
 // backstop for a run that never ends. `make(n)` builds an input of about n
-// characters. The slack covers timer noise when both are quick.
+// characters. The slack covers timer noise when both are quick. One sample of
+// each settles a run well inside the bounds. The long input goes first, so
+// it, not the control, pays for a cold start.
 export function expectLinearTime(run, make, { length = 32000, pieces = 16 } = {}) {
   const short = make(length / pieces);
   const long = make(length);
-  const shortTime = fastestTime(() => {
+  const runLong = () => run(long);
+  if (REPEATS_LINUX_CI) {
+    runOnce(runLong, HANG_LIMIT_MS);
+    return;
+  }
+  const runShort = () => {
     for (let piece = 0; piece < pieces; piece += 1) {
       run(short);
     }
-  });
+  };
+  if (clearlyWithin(sampleTime(runLong), runShort, 4)) {
+    return;
+  }
+  const shortTime = fastestTime(runShort);
   const wallLimit = 12 * shortTime.wall + 100;
-  const longTime = fastestTime(() => run(long), wallLimit);
+  const longTime = fastestTime(runLong, wallLimit);
   expect(longTime.work).toBeLessThan(8 * shortTime.work + 25);
   expect(longTime.wall).toBeLessThan(wallLimit);
   expect(longTime.wall).toBeLessThan(HANG_LIMIT_MS);
@@ -526,8 +568,12 @@ export function expectLinearGrowth(run, make, size, { limit = 2000 } = {}) {
   expectLinearGrowthFresh((count) => {
     const input = inputs.get(count);
     const elapsed = startTimer();
-    result = run(input);
-    return elapsed();
+    const output = run(input);
+    const sample = elapsed();
+    if (count === size) {
+      result = output;
+    }
+    return sample;
   }, size, { limit });
   return result;
 }
@@ -543,8 +589,32 @@ export function expectLinearGrowth(run, make, size, { limit = 2000 } = {}) {
 // input, and a quadratic one sixteen times. The bound is eight times, so a
 // loaded runner does not fail a linear run, and a quadratic one still fails.
 // The larger run must also take less than `limit` milliseconds, as a backstop
-// for a run that never ends.
+// for a run that never ends. One round settles a run well inside the bounds.
+// It takes the largest size first, so that run pays for a cold start.
 export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS } = {}) {
+  const checked = (count) => {
+    const sample = timeRun(count);
+    if (!Number.isFinite(sample?.work) || !Number.isFinite(sample?.wall)) {
+      throw new TypeError("timeRun must return a startTimer() sample with numeric work and wall times");
+    }
+    return sample;
+  };
+  const first = checked(size);
+  if (REPEATS_LINUX_CI) {
+    expect(first.wall).toBeLessThan(HANG_LIMIT_MS);
+    return;
+  }
+  if (first.wall < limit) {
+    if (first.work < 12 && first.wall < 50) {
+      return;
+    }
+    const quarter = checked(size / 4);
+    const base = checked(0);
+    if (first.work - base.work < 6 * Math.max(quarter.work - base.work, 0) + 12
+      && first.wall - base.wall < 7 * Math.max(quarter.wall - base.wall, 0) + 50) {
+      return;
+    }
+  }
   const sizes = [0, size / 4, size];
   const best = sizes.map(() => ({ wall: Infinity, work: Infinity }));
   const [fixed, small, large] = best;
@@ -556,10 +626,7 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const walls = [];
       for (const [index, count] of sizes.entries()) {
-        const sample = timeRun(count);
-        if (!Number.isFinite(sample?.work) || !Number.isFinite(sample?.wall)) {
-          throw new TypeError("timeRun must return a startTimer() sample with numeric work and wall times");
-        }
+        const sample = checked(count);
         best[index].work = Math.min(best[index].work, sample.work);
         best[index].wall = Math.min(best[index].wall, sample.wall);
         walls.push(sample.wall);
@@ -587,9 +654,18 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
 // linear scan of `input` takes about four times as long, and up to 13 times
 // on a loaded Windows runner.
 export function expectComparableTime(run, input, control) {
-  const controlTime = fastestTime(() => run(control));
+  const runInput = () => run(input);
+  if (REPEATS_LINUX_CI) {
+    runOnce(runInput, HANG_LIMIT_MS);
+    return;
+  }
+  const runControl = () => run(control);
+  if (clearlyWithin(sampleTime(runInput), runControl, 8)) {
+    return;
+  }
+  const controlTime = fastestTime(runControl);
   const wallLimit = 16 * controlTime.wall + 100;
-  const inputTime = fastestTime(() => run(input), wallLimit);
+  const inputTime = fastestTime(runInput, wallLimit);
   expect(inputTime.work).toBeLessThan(16 * controlTime.work + 25);
   expect(inputTime.wall).toBeLessThan(wallLimit);
   expect(inputTime.wall).toBeLessThan(HANG_LIMIT_MS);

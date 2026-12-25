@@ -7,7 +7,7 @@ import { estimatePages, printHtml } from "../src/html.js";
 import { htmlBook, inlineHtml } from "../src/packaging.js";
 import { findCommand } from "../src/pdf.js";
 import { buildBook, createEntity, createStoryProject } from "../src/story.js";
-import { backtickRuns, expectLinearTime, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { backtickRuns, expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -15,8 +15,7 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function project() {
-  const cwd = makeTempDir();
+const lampBook = reusableFixture("story-html-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Lamp & Tide", force: false });
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", "schema-version: 2\nauthor: Ada \"Q\" Writer\nlanguage: en-GB\ncopyright: © 2026 Ada Writer\n"), "utf8");
@@ -26,7 +25,12 @@ function project() {
   fs.appendFileSync(path.join(root, "matter", "dedication.md"), "\nFor the keepers.\n");
   createEntity(root, { kind: "matter", name: "Afterword", placement: "back" });
   fs.appendFileSync(path.join(root, "matter", "afterword.md"), "\nThanks.\n");
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function project() {
+  const { copy, value } = lampBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 describe("html and print builds", () => {
@@ -188,10 +192,12 @@ describe("html and print builds", () => {
   });
 
   test("backtick runs of many lengths build in linear time (#587)", () => {
-    const html = (body) => htmlBook({ title: "T", meta: { authors: [], language: "en", labels: {} }, front: [], back: [], chapters: [{ key: "ch01", heading: "One", body }] }).parts[0].paragraphs.map((paragraph) => paragraph.html);
-    expect(html("```x `y` *z* `` *w*")).toEqual(["```x y <em>z</em> `` <em>w</em>"]);
+    const paragraphs = (body) => htmlBook({ title: "T", meta: { authors: [], language: "en", labels: {} }, front: [], back: [], chapters: [{ key: "ch01", heading: "One", body }] }).parts[0].paragraphs;
+    expect(paragraphs("```x `y` *z* `` *w*").map((paragraph) => paragraph.html)).toEqual(["```x y <em>z</em> `` <em>w</em>"]);
     // Each run that nothing closed once read to the end of the paragraph.
-    expectLinearTime(html, backtickRuns, { length: 512000, pieces: 256 });
+    // inlineHtml makes that search without the rest of a book's build, whose
+    // own linear cost would hide it.
+    expectLinearTime(inlineHtml, backtickRuns, { length: 512000, pieces: 256 });
   });
 });
 

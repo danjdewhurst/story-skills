@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { checkProjectContinuity, createEntity, createStoryProject, mentionsReport } from "../src/story.js";
 import { auditMentions, formatMentions } from "../src/mentions.js";
 import { scanProject } from "../src/scan.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -20,8 +20,7 @@ function chapter(root, number, frontmatter, text, { outline = "" } = {}) {
   return id;
 }
 
-function mentionsProject() {
-  const cwd = makeTempDir();
+const named = reusableFixture("story-mentions-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Mentions", force: false });
   writeMarkdown(path.join(root, "characters", "edran-vale.md"), "name: Captain Edran Vale\nrole: supporting\nstatus: alive\naliases:\n  - The Grey Man", "# Edran\n");
   writeMarkdown(path.join(root, "characters", "rose-hale.md"), "name: Rose\nrole: protagonist\nstatus: alive", "# Rose\n");
@@ -29,7 +28,12 @@ function mentionsProject() {
   createEntity(root, { kind: "location", name: "Vale" });
   createEntity(root, { kind: "location", name: "The Hollow" });
   createEntity(root, { kind: "artifact", name: "Brass Key" });
-  return root;
+  return path.basename(root);
+});
+
+function mentionsProject() {
+  const { copy, value } = named();
+  return path.join(copy, value);
 }
 
 describe("story mentions <kind> <id>", () => {

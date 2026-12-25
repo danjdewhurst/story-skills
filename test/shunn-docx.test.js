@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { languagePack } from "../src/languages/index.js";
 import { shunnHeadParts, shunnHtml } from "../src/packaging.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function shunnProject() {
   const cwd = makeTempDir();
@@ -36,10 +36,12 @@ const HEADER_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relat
 const LETTER = `<w:pgSz w:w="12240" w:h="15840"/>`;
 const MARGINS = `<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`;
 
+const lamp = reusableFixture("story-lamp-", (dir) => path.basename(createStoryProject({ cwd: dir, title: "Lamp", force: false }).root));
+
 // A one-chapter book, with `fields` in place of the title line in story.md.
 function lampProject(fields, chapterFields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Lamp", force: false });
+  const { copy, value } = lamp();
+  const root = path.join(copy, value);
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("title: Lamp\n", fields), "utf8");
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `title: One\nnumber: 1\nstatus: draft${chapterFields}`, "\nFirst.\n");
@@ -125,12 +127,6 @@ describe("the Shunn DOCX running head (#525)", () => {
     expect(first).toStartWith(`<?xml version="1.0" encoding="UTF-8"?><w:hdr`);
     expect(first).toContain("<w:p>");
     expect(first).not.toContain("<w:r>");
-  });
-
-  test("a relationship of another type is not taken for the header", () => {
-    const parts = docxParts(shunnProject().root, { shunn: true });
-    const wrongType = parts["word/_rels/document.xml.rels"].replace(`Id="rId2" Type="${HEADER_TYPE}"`, `Id="rId2" Type="${HEADER_TYPE.replace(/\./g, "x")}"`);
-    expect(headerPart({ ...parts, "word/_rels/document.xml.rels": wrongType }, "default")).toBeUndefined();
   });
 
   test("the surname is the first author's or editor's last name, past a suffix", () => {

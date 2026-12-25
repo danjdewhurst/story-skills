@@ -110,10 +110,32 @@ const copyBook = reusableFixture("story-split-", (cwd) => {
   return path.basename(root);
 });
 
-function book() {
-  const { copy, value } = copyBook();
+function copied(make) {
+  const { copy, value } = make();
   return path.join(copy, value);
 }
+
+function book() {
+  return copied(copyBook);
+}
+
+// The first two or three chapters of book(), with no scene, clue, or hook:
+// enough for how a split or merge treats the text of a chapter, which then
+// has no other chapter or scene to renumber.
+const [copyTwo, copyThree] = [2, 3].map((count) => reusableFixture("story-short-", (cwd) => {
+  const root = createStoryProject({ cwd, title: "Short Book" }).root;
+  createEntity(root, { kind: "character", name: "Mara Quill" });
+  [["One", "Mara woke.\n"], ["Two", CHAPTER_TWO], ["Three", "The ferry crossed.\n"]].slice(0, count).forEach(([name, text], index) => {
+    createEntity(root, { kind: "chapter", name, status: "draft", characters: ["mara-quill"] });
+    setProse(root, `chapter-0${index + 1}`, text);
+  });
+  const state = path.join(root, "continuity", "state.md");
+  fs.writeFileSync(state, read(root, "continuity", "state.md").replace(/current-chapter: \d+/, "current-chapter: 2"), "utf8");
+  runCli(["wordcount", "--write", "--path", root], memoryIo(root));
+  return path.basename(root);
+}));
+const twoChapters = () => copied(copyTwo);
+const threeChapters = () => copied(copyThree);
 
 describe("story split", () => {
   test("splits at a scene break, renumbers the chapters after it, and moves the later scenes", () => {
@@ -174,7 +196,7 @@ describe("story split", () => {
   });
 
   test("an exact line wins over lines that only contain the marker", () => {
-    const root = book();
+    const root = twoChapters();
     setProse(root, "chapter-02", "The tide was out, and the tide was turning.\n\nThe tide was out\n\nThe end.\n");
     splitChapter(root, { id: "chapter-02", at: "The tide was out" });
     expect(prose(root, "chapter-03")).toBe("The tide was out\n\nThe end.");
@@ -203,14 +225,14 @@ describe("story split", () => {
   });
 
   test("markers and scene breaks inside comments and code fences do not count", () => {
-    const root = book();
+    const root = twoChapters();
     setProse(root, "chapter-02", "Mara walked.\n\n<!--\n* * *\nhidden line\n-->\n\n```\n* * *\n```\n\nThe end.\n");
     expect(() => splitChapter(root, { id: "chapter-02", at: "1" })).toThrow("has no scene breaks");
     expect(() => splitChapter(root, { id: "chapter-02", at: "hidden line" })).toThrow("matches no line");
   });
 
   test("keeps comments and code fences around the scene break it splits at", () => {
-    const root = book();
+    const root = twoChapters();
     setProse(root, "chapter-02", "Mara walked.\n\n<!-- before -->\n\n<!-- left --> * * * <!-- right\nwrapped -->\n\n```\nA letter.\n```\n\nThe end.\n");
     splitChapter(root, { id: "chapter-02", at: "1" });
     expect(read(root, "chapters", "chapter-02.md")).toEndWith("Mara walked.\n\n<!-- before -->\n\n<!-- left -->\n");
@@ -218,7 +240,7 @@ describe("story split", () => {
   });
 
   test("a comment that ends on the first line of the second half goes with it", () => {
-    const root = book();
+    const root = twoChapters();
     setProse(root, "chapter-02", "Mara walked. <!-- note to self\n\nends here --> The boat came.\n");
     splitChapter(root, { id: "chapter-02", at: "The boat" });
     expect(read(root, "chapters", "chapter-02.md")).toEndWith("## Chapter Text\n\nMara walked.\n");
@@ -226,7 +248,7 @@ describe("story split", () => {
   });
 
   test("splits at a scene-break line with text right above and below it, as builds read one", () => {
-    const root = book();
+    const root = twoChapters();
     setProse(root, "chapter-02", "Mara walked to the quay.\n*  *  *\nThe boat was late.\n    ---\nIt came.\n```\n---\n```\n");
     splitChapter(root, { id: "chapter-02", at: "1" });
     expect(prose(root, "chapter-02")).toBe("Mara walked to the quay.");
@@ -268,29 +290,24 @@ describe("story split", () => {
   test("refuses to renumber a chapter onto an id that references already name, so a later merge cannot carry them back (#578)", () => {
     const root = book();
     createEntity(root, { kind: "promise", name: "The Return", planted: "chapter-01", payoff: "chapter-05" });
+    createEntity(root, { kind: "promise", name: "The Landing", planted: "chapter-01", payoff: "chapter-04" });
     const before = snapshot(root);
-    expect(() => splitChapter(root, { id: "chapter-02", at: "1" })).toThrow("continuity/promises/the-return.md names chapter-05, which has no file yet, and this split would renumber chapter-04 to chapter-05, so it would point at that chapter. Point it at the chapter it means first: chapter-04 if it belongs there (the split then carries it to chapter-05), or chapter-06 for the chapter after it; nothing was changed");
     const failed = invoke(root, ["split", "chapter-02", "--at", "1"]);
     expect(failed.code).toBe(4);
-    expect(failed.err).toContain("names chapter-05, which has no file yet");
+    expect(failed.err).toContain("continuity/promises/the-return.md names chapter-05, which has no file yet, and this split would renumber chapter-04 to chapter-05, so it would point at that chapter. Point it at the chapter it means first: chapter-04 if it belongs there (the split then carries it to chapter-05), or chapter-06 for the chapter after it; nothing was changed");
     expect(snapshot(root)).toEqual(before);
 
     // Pointed at the chapter after chapter-04, the payoff stays put through
-    // the split and a merge that undoes it.
+    // the split and a merge that undoes it. One pointed at chapter-04 itself
+    // follows that chapter there and back.
     const promise = path.join(root, "continuity", "promises", "the-return.md");
     fs.writeFileSync(promise, read(root, "continuity", "promises", "the-return.md").replace("payoff: chapter-05", "payoff: chapter-06"), "utf8");
+    const payoffs = () => ["the-return", "the-landing"].map((id) => data(root, "continuity", "promises", `${id}.md`).payoff);
     expect(codes(splitChapter(root, { id: "chapter-02", at: "1" }))).not.toContain("adopted-references");
-    expect(data(root, "continuity", "promises", "the-return.md").payoff).toBe("chapter-06");
-    mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
-    expect(data(root, "continuity", "promises", "the-return.md").payoff).toBe("chapter-06");
-
-    // Pointed at chapter-04 itself, it follows that chapter there and back.
-    fs.writeFileSync(promise, read(root, "continuity", "promises", "the-return.md").replace("payoff: chapter-06", "payoff: chapter-04"), "utf8");
-    splitChapter(root, { id: "chapter-02", at: "1" });
-    expect(data(root, "continuity", "promises", "the-return.md").payoff).toBe("chapter-05");
+    expect(payoffs()).toEqual(["chapter-06", "chapter-05"]);
     expect(data(root, "chapters", "chapter-05.md").title).toBe("Four");
     mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
-    expect(data(root, "continuity", "promises", "the-return.md").payoff).toBe("chapter-04");
+    expect(payoffs()).toEqual(["chapter-06", "chapter-04"]);
     expect(data(root, "chapters", "chapter-04.md").title).toBe("Four");
   });
 
@@ -305,21 +322,21 @@ describe("story split", () => {
 
     // A planned scene id under the number is no reference to the chapter:
     // the renumbering warns about it, naming the split.
-    const scene = book();
-    fs.appendFileSync(path.join(scene, "plot", "timeline.md"), "\n- chapter-05-scene-01: planned\n");
+    const scene = threeChapters();
+    fs.appendFileSync(path.join(scene, "plot", "timeline.md"), "\n- chapter-04-scene-01: planned\n");
     const result = splitChapter(scene, { id: "chapter-02", at: "1" });
     expect(result.warnings.filter((warning) => warning.code === "adopted-references").map((warning) => warning.message)).toEqual([
-      "chapter-05 was already referenced before this split, and those references now point at the moved chapter: plot/timeline.md. Check them"
+      "chapter-04 was already referenced before this split, and those references now point at the moved chapter: plot/timeline.md. Check them"
     ]);
 
     // A registry still listing a chapter deleted by hand is rebuilt, not
     // refused.
-    const stale = book();
-    createEntity(stale, { kind: "chapter", name: "Five" });
-    fs.rmSync(path.join(stale, "chapters", "chapter-05.md"));
-    expect(read(stale, "chapters", "_index.md")).toContain("chapter-05.md");
+    const stale = threeChapters();
+    createEntity(stale, { kind: "chapter", name: "Four" });
+    fs.rmSync(path.join(stale, "chapters", "chapter-04.md"));
+    expect(read(stale, "chapters", "_index.md")).toContain("chapter-04.md");
     expect(splitChapter(stale, { id: "chapter-02", at: "1" }).newId).toBe("chapter-03");
-    expect(data(stale, "chapters", "chapter-05.md").title).toBe("Four");
+    expect(data(stale, "chapters", "chapter-04.md").title).toBe("Three");
   });
 
   test("names split in the adopted-references warning of a scene it moves (#537)", () => {
@@ -335,16 +352,16 @@ describe("story split", () => {
   });
 
   test("leaves the chapters after a numbering gap alone", () => {
-    const root = book();
+    const root = threeChapters();
     createEntity(root, { kind: "chapter", name: "Ten", number: 10 });
     const result = splitChapter(root, { id: "chapter-02", at: "1" });
-    expect(result.renumbered).toBe(2);
+    expect(result.renumbered).toBe(1);
     expect(fs.existsSync(path.join(root, "chapters", "chapter-10.md"))).toBe(true);
     expect(fs.existsSync(path.join(root, "chapters", "chapter-11.md"))).toBe(false);
   });
 
   test("keeps a CRLF chapter CRLF", () => {
-    const root = book();
+    const root = twoChapters();
     const file = path.join(root, "chapters", "chapter-02.md");
     fs.writeFileSync(file, read(root, "chapters", "chapter-02.md").replace(/\r?\n/g, "\r\n"), "utf8");
     splitChapter(root, { id: "chapter-02", at: "1" });
@@ -401,7 +418,7 @@ describe("story split", () => {
 
   test.skipIf(READONLY_IGNORED)("allows a read-only filter on the chapter that keeps its ID", () => {
     for (const operation of ["split", "merge"]) {
-      const root = book();
+      const root = threeChapters();
       setFields(root, "story.md", "queries:\n  - name: kept\n    kind: scenes\n    where: [chapter=chapter-02]\n");
       fs.chmodSync(path.join(root, "story.md"), 0o444);
       const before = read(root, "story.md");
@@ -431,7 +448,7 @@ describe("story split", () => {
   });
 
   test("the new chapter only mentions a character who died in the split chapter, and keeps an unnumbered heading", () => {
-    const root = book();
+    const root = twoChapters();
     const mara = path.join(root, "characters", "mara-quill.md");
     fs.writeFileSync(mara, read(root, "characters", "mara-quill.md").replace(/\nstatus: \w+/, "\nstatus: deceased\ndied-in: chapter-02"), "utf8");
     const chapterTwo = path.join(root, "chapters", "chapter-02.md");
@@ -466,7 +483,7 @@ describe("story split", () => {
   });
 
   test("works without a trailing newline or continuity/state.md", () => {
-    const root = book();
+    const root = threeChapters();
     setProse(root, "chapter-02", "Mara walked.\n\n* * *\n\nThe end.");
     fs.rmSync(path.join(root, "continuity", "state.md"));
     splitChapter(root, { id: "chapter-02", at: "1" });
@@ -506,9 +523,9 @@ describe("story merge", () => {
   });
 
   test("keeps the first chapter's value for a field both set and warns", () => {
-    const root = book();
+    const root = threeChapters();
     createEntity(root, { kind: "character", name: "Ilse Marrow" });
-    setFields(root, path.join("chapters", "chapter-02.md"), "");
+    setFields(root, path.join("chapters", "chapter-02.md"), "hook: reversal\n");
     const second = path.join(root, "chapters", "chapter-02.md");
     fs.writeFileSync(second, read(root, "chapters", "chapter-02.md").replace("pov: \"\"", "pov: mara-quill"), "utf8");
     const third = path.join(root, "chapters", "chapter-03.md");
@@ -524,25 +541,25 @@ describe("story merge", () => {
   });
 
   test("never takes numbered from the second chapter, and warns when the two differ (#578)", () => {
-    const root = book();
+    const root = threeChapters();
     setFields(root, path.join("chapters", "chapter-03.md"), "numbered: false\n");
     const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
     expect(data(root, "chapters", "chapter-02.md").numbered).toBeUndefined();
     expect(result.warnings.map((warning) => warning.message)).toContain("chapter-03 is unnumbered (numbered: false) but chapter-02 is not: the merged chapter-02 stays numbered. Set numbered: false on it if it should not be");
 
-    const prologue = book();
+    const prologue = threeChapters();
     setFields(prologue, path.join("chapters", "chapter-02.md"), "numbered: false\n");
     const kept = mergeChapters(prologue, { id: "chapter-02", next: "chapter-03" });
     expect(data(prologue, "chapters", "chapter-02.md").numbered).toBe(false);
     expect(kept.warnings.map((warning) => warning.message)).toContain("chapter-02 is unnumbered (numbered: false) but chapter-03 is not: the merged chapter-02 stays unnumbered. Remove numbered: false from it if it should be numbered");
 
-    const both = book();
+    const both = threeChapters();
     setFields(both, path.join("chapters", "chapter-02.md"), "numbered: true\n");
     expect(mergeChapters(both, { id: "chapter-02", next: "chapter-03" }).warnings.map((warning) => warning.message).join("\n")).not.toContain("numbered");
   });
 
   test("keeps the second chapter's text above its heading and comments after its notes (#578)", () => {
-    const root = book();
+    const root = threeChapters();
     const third = path.join(root, "chapters", "chapter-03.md");
     fs.writeFileSync(third, read(root, "chapters", "chapter-03.md")
       .replace("\n# Chapter 3: Three\n", "\n<!-- KEEP-ME -->\nA note above the heading.\n# Chapter 3: Three\n")
@@ -556,7 +573,7 @@ describe("story merge", () => {
   });
 
   test("keeps a comment on the last beat of either chapter on its line, and never puts beats inside one (#578)", () => {
-    const root = book();
+    const root = threeChapters();
     const second = path.join(root, "chapters", "chapter-02.md");
     const third = path.join(root, "chapters", "chapter-03.md");
     fs.writeFileSync(second, read(root, "chapters", "chapter-02.md").replace("3. Turn or decision\n", "3. Turn or decision <!-- two -->\n"), "utf8");
@@ -564,7 +581,7 @@ describe("story merge", () => {
     mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
     expect(read(root, "chapters", "chapter-02.md")).toContain("## Outline\n\n1. Opening beat\n2. Escalation\n3. Turn or decision <!-- two -->\n1. Opening beat\n2. Escalation\n3. Turn or decision <!-- three -->\n\n---\n\n## Chapter Text\n");
 
-    const open = book();
+    const open = threeChapters();
     const kept = path.join(open, "chapters", "chapter-02.md");
     fs.writeFileSync(kept, read(open, "chapters", "chapter-02.md").replace("3. Turn or decision\n", "3. Turn or decision <!-- TODO:\nrework this\n-->\n"), "utf8");
     mergeChapters(open, { id: "chapter-02", next: "chapter-03" });
@@ -573,7 +590,7 @@ describe("story merge", () => {
 
   test("takes only the second chapter's own heading for its heading (#578)", () => {
     // No chapter heading, and a level-1 heading inside the outline.
-    const root = book();
+    const root = threeChapters();
     const third = path.join(root, "chapters", "chapter-03.md");
     fs.writeFileSync(third, read(root, "chapters", "chapter-03.md").replace("# Chapter 3: Three\n\n", "").replace("3. Turn or decision\n", "3. Turn or decision\n\n# Ideas\n\n- a ferry strike\n"), "utf8");
     mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
@@ -601,21 +618,21 @@ describe("story merge", () => {
   });
 
   test("keeps the later of two progressions that now start in the same chapter", () => {
-    const root = book();
+    const root = threeChapters();
     const mara = path.join(root, "characters", "mara-quill.md");
-    fs.writeFileSync(mara, read(root, "characters", "mara-quill.md").replace("\n---\n", "\nprogressions:\n  - from: chapter-02\n    field: occupation\n    value: clerk\n  - from: chapter-03\n    field: occupation\n    value: ferry hand\n  - from: chapter-04\n    field: occupation\n    value: pilot\n---\n"), "utf8");
+    fs.writeFileSync(mara, read(root, "characters", "mara-quill.md").replace("\n---\n", "\nprogressions:\n  - from: chapter-01\n    field: occupation\n    value: clerk\n  - from: chapter-02\n    field: occupation\n    value: ferry hand\n  - from: chapter-03\n    field: occupation\n    value: pilot\n---\n"), "utf8");
     expect(errors(root)).toEqual([]);
-    const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    const result = mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
     expect(codes(result)).toContain("merge-conflicts");
     expect(data(root, "characters", "mara-quill.md").progressions).toEqual([
-      { from: "chapter-02", field: "occupation", value: "ferry hand" },
-      { from: "chapter-03", field: "occupation", value: "pilot" }
+      { from: "chapter-01", field: "occupation", value: "ferry hand" },
+      { from: "chapter-02", field: "occupation", value: "pilot" }
     ]);
     expect(errors(root)).toEqual([]);
   });
 
   test("moves current-chapter off the merged chapter", () => {
-    const root = book();
+    const root = twoChapters();
     mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
     expect(data(root, "continuity", "state.md")["current-chapter"]).toBe(1);
   });
@@ -636,7 +653,7 @@ describe("story merge", () => {
   const passMessages = (result) => result.warnings.map((warning) => warning.message).filter((message) => message.startsWith("revision pass"));
 
   test("keeps one entry for a revision pass both chapters list, and never calls the merged text reviewed", () => {
-    const root = book();
+    const root = threeChapters();
     for (const [chapter, flag, pass] of [
       ["chapter-02", "--done", "line"], ["chapter-03", "--done", "line"],
       ["chapter-02", "--done", "copyedit"], ["chapter-03", "--start", "copyedit"],
@@ -666,7 +683,7 @@ describe("story merge", () => {
   });
 
   test("reopens a done revision pass that has no reviewed-hash, and leaves malformed entries for validate", () => {
-    const root = book();
+    const root = threeChapters();
     setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: done\n  - pass: proof\n  - pass: theme\n    status: done\n  - loose\n  - pass: pacing\n    status: started\n");
     setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: done\n  - pass: proof\n    status: in-progress\n  - pass: theme\n  - pass: pacing\n    status: in-progress\n");
     const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
@@ -683,7 +700,7 @@ describe("story merge", () => {
   });
 
   test("keeps a merged revision pass's own fields, whatever they are called", () => {
-    const root = book();
+    const root = threeChapters();
     setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n");
     setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n    toString: kept\n    __proto__: kept as well\n");
     const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
@@ -694,7 +711,7 @@ describe("story merge", () => {
   });
 
   test("refuses a merge whose joined text an unclosed comment would hide, and names the chapter to fix", () => {
-    const root = book();
+    const root = threeChapters();
     setProse(root, "chapter-02", "The bell rang twice. <!-- check the time\n\nNobody came to the door.\n");
     setProse(root, "chapter-03", "The ferry crossed.\n\n<!-- tone -->\n\nIt was late.\n");
     const before = snapshot(root);
@@ -704,7 +721,7 @@ describe("story merge", () => {
     expect(snapshot(root)).toEqual(before);
 
     // The second chapter's notes go above the first chapter's prose.
-    const other = book();
+    const other = threeChapters();
     setProse(other, "chapter-02", "Mara woke. <!-- tone -->\n");
     setProse(other, "chapter-03", "The ferry crossed.\n");
     const third = path.join(other, "chapters", "chapter-03.md");
@@ -713,12 +730,12 @@ describe("story merge", () => {
   });
 
   test("a merge counts the comments it joins, and copies a scene break without the comment beside it", () => {
-    const root = book();
+    const root = threeChapters();
     setProse(root, "chapter-02", "<!-- check\n\n* * *\n\nDusk.\n--> Mara woke. <!-- check\n");
     setProse(root, "chapter-03", "Dusk.\n--> The ferry crossed.\n");
     expect(() => mergeChapters(root, { id: "chapter-02", next: "chapter-03" })).toThrow("Cannot merge: chapters/chapter-02.md opens an HTML comment");
 
-    const other = book();
+    const other = threeChapters();
     setProse(other, "chapter-02", "Mara woke.\n\n* * * <!-- leave\nthis here -->\n\nNoon.\n");
     setProse(other, "chapter-03", "Dusk.\n\n<!-- tone -->\n\nNight.\n");
     mergeChapters(other, { id: "chapter-02", next: "chapter-03" });
@@ -726,7 +743,7 @@ describe("story merge", () => {
   });
 
   test("a merged revision pass keeps the writer's own fields, and names the ones that differ", () => {
-    const root = book();
+    const root = threeChapters();
     setFields(root, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: in-progress\n    editor: Ada\n");
     setFields(root, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: pending\n    editor: Bo\n    note: Check final page\n");
     const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
@@ -734,7 +751,7 @@ describe("story merge", () => {
     expect(result.warnings.map((warning) => warning.message)).toContainEqual(expect.stringContaining("chapter-03 set editor \"Bo\" of revision pass line, which the merged chapter-02 does not take"));
 
     // A field left blank is not set, as in the chapter's own fields.
-    const blank = book();
+    const blank = threeChapters();
     setFields(blank, path.join("chapters", "chapter-02.md"), "revision-passes:\n  - pass: line\n    status: pending\n    note:\n    editor: Ada\n");
     setFields(blank, path.join("chapters", "chapter-03.md"), "revision-passes:\n  - pass: line\n    status: pending\n    note: Check final page\n    editor:\n");
     expect(mergeChapters(blank, { id: "chapter-02", next: "chapter-03" }).warnings.filter((warning) => warning.message.includes("revision pass"))).toEqual([]);
@@ -748,7 +765,7 @@ describe("story merge", () => {
       // A fence the join closes shows a comment again, but hides nothing.
       ["Mara woke. <!-- check\n\n```\n", "<!-- tone\n\nThe ferry crossed.\n\n```\n", "Mara woke. <!-- check\n\n```\n\n* * *\n\n<!-- tone\n\nThe ferry crossed.\n\n```"]
     ]) {
-      const root = book();
+      const root = threeChapters();
       setProse(root, "chapter-02", first);
       setProse(root, "chapter-03", second);
       mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
@@ -833,9 +850,9 @@ function unreachable(root) {
 }
 
 describe("style-sheet samples (split, merge, move, remove)", () => {
-  // The book with `entries` as its style sheet's samples.
+  // The three chapters with `entries` as the style sheet's samples.
   function sampled(...entries) {
-    const root = book();
+    const root = threeChapters();
     writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\ndialect: unspecified\nsamples:\n${entries.map((entry) => `  - ${entry}\n`).join("")}`, "# Style Sheet\n");
     return root;
   }
@@ -852,10 +869,10 @@ describe("style-sheet samples (split, merge, move, remove)", () => {
   });
 
   test("a move leaves an absolute entry, and drops one that is listed already", () => {
-    const root = book();
-    const absolute = path.join(root, "chapters", "chapter-04.md");
-    writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\nsamples:\n  - ${JSON.stringify(absolute)}\n  - chapters/chapter-04.md\n  - ./chapters/chapter-04.md`, "# Style Sheet\n");
-    expect(invoke(root, ["move", "chapter", "chapter-04", "--number", "6"]).code).toBe(0);
+    const root = threeChapters();
+    const absolute = path.join(root, "chapters", "chapter-03.md");
+    writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\nsamples:\n  - ${JSON.stringify(absolute)}\n  - chapters/chapter-03.md\n  - ./chapters/chapter-03.md`, "# Style Sheet\n");
+    expect(invoke(root, ["move", "chapter", "chapter-03", "--number", "6"]).code).toBe(0);
     expect(samples(root)).toEqual([absolute, "chapters/chapter-06.md"]);
   });
 
@@ -868,9 +885,9 @@ describe("style-sheet samples (split, merge, move, remove)", () => {
   });
 
   test("a merge lists the merged chapter once, and warns when only one of the two was listed", () => {
-    const both = sampled("chapters/chapter-01.md", "chapters/chapter-02.md", "chapters/chapter-04.md");
+    const both = sampled("chapters/chapter-01.md", "chapters/chapter-02.md", "chapters/chapter-03.md");
     expect(told(mergeChapters(both, { id: "chapter-01", next: "chapter-02" }))).toEqual([]);
-    expect(samples(both)).toEqual(["chapters/chapter-01.md", "chapters/chapter-03.md"]);
+    expect(samples(both)).toEqual(["chapters/chapter-01.md", "chapters/chapter-02.md"]);
 
     const message = (listed, other) => `style-sheet.md samples listed ${listed} but not ${other}, and now lists the merged chapter-01, with the text of both: take it out if ${other}'s text should not be a sample`;
     const second = sampled("chapters/chapter-02.md");
@@ -882,21 +899,21 @@ describe("style-sheet samples (split, merge, move, remove)", () => {
   });
 
   test("remove leaves a listed chapter's entry and says so", () => {
-    const root = sampled("chapters/chapter-04.md");
-    const result = invoke(root, ["remove", "chapter", "chapter-04"]);
+    const root = sampled("chapters/chapter-03.md");
+    const result = invoke(root, ["remove", "chapter", "chapter-03"]);
     expect(result.code).toBe(0);
-    expect(result.err).toBe("warning: style-sheet.md samples still lists chapter-04, which remove does not change: delete the entry, or list another chapter [leftover-references]\n");
-    expect(samples(root)).toEqual(["chapters/chapter-04.md"]);
+    expect(result.err).toBe("warning: style-sheet.md samples still lists chapter-03, which remove does not change: delete the entry, or list another chapter [leftover-references]\n");
+    expect(samples(root)).toEqual(["chapters/chapter-03.md"]);
   });
 
   test("move warns and split refuses when a chapter would take over an entry a removed one left", () => {
-    const root = sampled("chapters/chapter-05.md");
+    const root = sampled("chapters/chapter-04.md");
     const refused = invoke(root, ["split", "chapter-02", "--at", "1"]);
     expect(refused.code).toBe(4);
-    expect(refused.err).toContain("style-sheet.md names chapter-05, which has no file yet");
-    const moved = invoke(root, ["move", "chapter", "chapter-04", "--number", "5"]);
+    expect(refused.err).toContain("style-sheet.md names chapter-04, which has no file yet");
+    const moved = invoke(root, ["move", "chapter", "chapter-03", "--number", "4"]);
     expect(moved.code).toBe(0);
-    expect(moved.err).toContain("chapter-05 was already referenced before this move, and those references now point at the moved chapter: style-sheet.md. Check them");
+    expect(moved.err).toContain("chapter-04 was already referenced before this move, and those references now point at the moved chapter: style-sheet.md. Check them");
   });
 
   test("--dry-run lists the style sheet and writes nothing", () => {
@@ -961,7 +978,7 @@ describe("split and merge in a branching book", () => {
   });
 
   test("lists a draft choice the renumbering rewrites, and adds no choice to a book whose only choices are drafts (#535)", () => {
-    const root = book();
+    const root = threeChapters();
     setFields(root, path.join("chapters", "chapter-01.md"), "choices:\n  - to: chapter-03\n");
     const result = splitChapter(root, { id: "chapter-02", at: "1" });
     expect(result.choiceAdded).toBeNull();
@@ -971,7 +988,8 @@ describe("split and merge in a branching book", () => {
   });
 
   test("an empty choices list is no choices, and the split fills it", () => {
-    const root = branching();
+    const root = threeChapters();
+    setChoices(root, { "chapter-01": [["Take the ferry", "chapter-02"], ["Walk the coast", "chapter-03"]] });
     setFields(root, path.join("chapters", "chapter-02.md"), "choices: []\n");
     splitChapter(root, { id: "chapter-02", at: "1" });
     expect(data(root, "chapters", "chapter-02.md").choices).toEqual([{ text: "Continue", to: "chapter-03" }]);
@@ -1012,14 +1030,16 @@ describe("split and merge in a branching book", () => {
 
   test("a malformed choices field counts as choices, and a control character in it is not printed (#535)", () => {
     const chapter = path.join("chapters", "chapter-04.md");
+    const root = branching();
+    const plain = read(root, chapter);
     for (const field of ["choices:\n", "choices: \"\"\n", "choices: Go home\n", "choices: null\n"]) {
-      const root = branching();
+      fs.writeFileSync(path.join(root, chapter), plain);
       setFields(root, chapter, field);
       const before = snapshot(root);
       expect(() => splitChapter(root, { id: "chapter-04", at: "They" })).toThrow("would change the passage they end: chapters/chapter-04.md choices[0]. Restructure");
       expect(snapshot(root)).toEqual(before);
     }
-    const root = branching();
+    fs.writeFileSync(path.join(root, chapter), plain);
     setFields(root, chapter, "choices:\n  - to: \"chapter-01\\u001b[2J\"\n");
     const before = snapshot(root);
     const failed = invoke(root, ["merge", "chapter-03", "chapter-04", "--dry-run"]);
@@ -1075,36 +1095,29 @@ describe("split and merge in a branching book", () => {
   });
 
   test("names the choices that block a split in time linear in the size of the book (#535)", () => {
-    // Chapters 1 to 59 each have 50 choices scheduled for chapter-61, the
-    // id a split of chapter 60 would give its new chapter.
+    // Chapters 1 to 11 each have 270 choices scheduled for chapter-13, the
+    // id a split of chapter 12 would give its new chapter.
     const root = createStoryProject({ cwd: makeTempDir(), title: "Wide Book" }).root;
-    const choices = `choices:\n${Array.from({ length: 50 }, () => "  - text: Go on\n    to: chapter-61").join("\n")}`;
-    for (let number = 1; number <= 60; number += 1) {
+    const choices = `choices:\n${Array.from({ length: 270 }, () => "  - text: Go on\n    to: chapter-13").join("\n")}`;
+    for (let number = 1; number <= 12; number += 1) {
       const id = `chapter-${String(number).padStart(2, "0")}`;
-      writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: Part ${number}\nnumber: ${number}\nstatus: draft${number < 60 ? `\n${choices}` : ""}`, `\n# Chapter ${number}: Part ${number}\n\n## Chapter Text\n\nFirst.\n\nSecond.\n`);
+      writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: Part ${number}\nnumber: ${number}\nstatus: draft${number < 12 ? `\n${choices}` : ""}`, `\n# Chapter ${number}: Part ${number}\n\n## Chapter Text\n\nFirst.\n\nSecond.\n`);
     }
     const started = performance.now();
-    expect(() => splitChapter(root, { id: "chapter-60", at: "Second." })).toThrow("chapters/chapter-01.md choices[0], chapters/chapter-01.md choices[1], chapters/chapter-01.md choices[2], chapters/chapter-01.md choices[3], chapters/chapter-01.md choices[4], chapters/chapter-01.md choices[5], chapters/chapter-01.md choices[6], chapters/chapter-01.md choices[7], chapters/chapter-01.md choices[8], chapters/chapter-01.md choices[9], and 2940 more name chapter-61");
+    expect(() => splitChapter(root, { id: "chapter-12", at: "Second." })).toThrow("chapters/chapter-01.md choices[0], chapters/chapter-01.md choices[1], chapters/chapter-01.md choices[2], chapters/chapter-01.md choices[3], chapters/chapter-01.md choices[4], chapters/chapter-01.md choices[5], chapters/chapter-01.md choices[6], chapters/chapter-01.md choices[7], chapters/chapter-01.md choices[8], chapters/chapter-01.md choices[9], and 2960 more name chapter-13");
     // A backstop for a run that never ends. It leaves room for a loaded CI
     // runner: locally this takes a few milliseconds.
     expect(performance.now() - started).toBeLessThan(10000);
   });
 
-  test("the output lists the choices a split or merge adds or points elsewhere, and so does --dry-run (#535)", () => {
+  test("a split --json, a merge, and its --dry-run list the choices they add or point elsewhere (#535)", () => {
     const root = branching();
-    const before = snapshot(root);
-    const preview = invoke(root, ["split", "chapter-02", "--at", "1", "--dry-run"]);
-    expect(preview.code).toBe(0);
-    expect(preview.out).toStartWith("Would give chapters/chapter-02.md a choice to chapter-03, the rest of chapter-02: Continue\nWould point chapters/chapter-01.md choices[1] at chapter-04, not chapter-03\nWould point chapters/chapter-04.md choices[0] at chapter-05, not chapter-04\nupdate  ");
-    expect(preview.out).toContain("update  chapters/chapter-01.md\n");
-    const json = JSON.parse(invoke(root, ["split", "chapter-02", "--at", "1", "--dry-run", "--json"]).out);
+    // the-gull-rock-light below checks the text of a split and its preview.
+    const split = invoke(root, ["split", "chapter-02", "--at", "1", "--json"]);
+    expect(split.code).toBe(0);
+    const json = JSON.parse(split.out);
     expect(json.data.choiceAdded).toEqual({ file: "chapters/chapter-02.md", index: 0, text: "Continue", to: "chapter-03" });
     expect(json.data.choicesRetargeted.map((choice) => `${choice.file} ${choice.from} ${choice.to}`)).toEqual(["chapters/chapter-01.md chapter-03 chapter-04", "chapters/chapter-04.md chapter-04 chapter-05"]);
-    expect(snapshot(root)).toEqual(before);
-
-    const split = invoke(root, ["split", "chapter-02", "--at", "1"]);
-    expect(split.code).toBe(0);
-    expect(split.out).toEndWith(" (moved 1 scene, renumbered 2 chapters)\nGave chapters/chapter-02.md a choice to chapter-03, the rest of chapter-02: Continue\nPointed chapters/chapter-01.md choices[1] at chapter-04, not chapter-03\nPointed chapters/chapter-04.md choices[0] at chapter-05, not chapter-04\n");
 
     // The first half's new choice is all that keeps the merge back.
     fs.writeFileSync(path.join(root, "chapters", "chapter-02.md"), read(root, "chapters", "chapter-02.md").replace(/choices:\n  - text: Continue\n    to: chapter-03\n/, ""), "utf8");
@@ -1143,19 +1156,15 @@ describe("split and merge on the examples", () => {
     expect(unreachable(root)).toEqual([]);
   });
 
-  const names = fs.readdirSync(examplesRoot).filter((name) => fs.existsSync(path.join(examplesRoot, name, "chapters", "chapter-02.md")));
-
-  for (const name of names) {
+  // One with errors on purpose, and a valid one with a scene break of its
+  // own in the two chapters.
+  for (const name of ["the-unraveled-thread", "the-left-luggage-office"]) {
     test(`${name}: merging chapters 1 and 2 and splitting them again keeps the prose and adds no errors`, () => {
       const root = path.join(makeTempDir(), name);
       fs.cpSync(path.join(examplesRoot, name), root, { recursive: true });
       const baseline = errors(root).length;
       const firstProse = prose(root, "chapter-01");
       const secondProse = prose(root, "chapter-02");
-      if (fs.readdirSync(path.join(root, "chapters")).some((file) => /^choices:/m.test(read(root, "chapters", file)))) {
-        expect(() => mergeChapters(root, { id: "chapter-01", next: "chapter-02" })).toThrow("works on a branching book only when the chapters it merges have no choices");
-        return;
-      }
       const chapters = fs.readdirSync(path.join(root, "chapters")).length;
 
       mergeChapters(root, { id: "chapter-01", next: "chapter-02" });

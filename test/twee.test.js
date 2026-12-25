@@ -6,13 +6,15 @@ import { parseFrontmatter } from "../src/frontmatter.js";
 import { buildBook, createStoryProject, moveEntity, removeEntity, validateLinks, validateProject } from "../src/story.js";
 import { derivedIfid, isIfid, tweeSource } from "../src/twee.js";
 import { SCHEMA_PATH, buildSchemaDocument, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
 
-function project(title = "Gull Rock") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const emptyBook = reusableFixture("story-twee-", (cwd) => path.basename(createStoryProject({ cwd, title: "Gull Rock" }).root));
+
+function project() {
+  const { copy, value } = emptyBook();
+  return path.join(copy, value);
 }
 
 function chapter(root, number, prose, extra = "") {
@@ -87,11 +89,11 @@ describe("twee build", () => {
   });
 
   test("links a book with no choices in reading order, derives its IFID, and rebuilds byte for byte", () => {
-    const root = project("Plain Line");
+    const root = project();
     chapter(root, 1, "One.");
     chapter(root, 2, "Two.");
     const result = buildBook(root, { format: "twee" });
-    const ifid = derivedIfid("plain-line");
+    const ifid = derivedIfid("gull-rock");
     expect(messages(result.warnings)).toEqual([`story.md has no ifid, so the build derived ${ifid} from the story id; add ifid: ${ifid} to story.md to keep it if the title changes`]);
     const first = read(result.outFile);
     expect(first).toContain(`"ifid": "${ifid}"`);

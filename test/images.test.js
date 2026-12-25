@@ -8,7 +8,7 @@ import { imageSize, proseImage, proseImageBytes } from "../src/scan-cover.js";
 import { scanProject } from "../src/scan.js";
 import { proseImages, wordCount } from "../src/markdown.js";
 import { buildBook, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // A real PNG of `width` by `height` pixels, so its signature and IHDR
 // chunk are what a reader checks.
@@ -43,12 +43,17 @@ const PROSE = [
   "He waved."
 ].join("\n");
 
-function project(prose = PROSE) {
-  const cwd = makeTempDir();
+const illustrated = reusableFixture("story-images-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Bo and the Moon", force: false });
   fs.mkdirSync(path.join(root, "art"));
   fs.writeFileSync(path.join(root, "art", "page-1.png"), png(192, 96));
   fs.writeFileSync(path.join(root, "art", "moon.png"), png(20, 20));
+  return path.basename(root);
+});
+
+function project(prose = PROSE) {
+  const { copy, value } = illustrated();
+  const root = path.join(copy, value);
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Night\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${prose}\n`);
   return root;
 }

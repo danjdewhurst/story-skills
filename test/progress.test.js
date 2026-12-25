@@ -7,11 +7,13 @@ import { checkProjectSchema } from "../scripts/check-schema.js";
 import { runCli } from "../src/cli.js";
 import { computeProgress, formatPercent, formatProgress, historyWeeks, localDate } from "../src/progress.js";
 import { createStoryProject, formatProjectReport, projectProgress, projectReport, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages, whileWriting } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages, whileWriting } from "./helpers.js";
+
+const starterProject = reusableFixture("story-progress-", (cwd) => createStoryProject({ cwd, title: "Progress Story", force: false }));
 
 function progressProject(storyFields = "target-words: 1000\ndeadline: 2026-10-01") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Progress Story", force: false });
+  const cwd = starterProject().copy;
+  const root = path.join(cwd, "progress-story");
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("tense: past\n", `tense: past\n${storyFields}\n`), "utf8");
   writeChapter(root, 1, 100, "target-words: 400");
@@ -132,10 +134,11 @@ describe("story progress", () => {
     expect(messages(result.errors).join("\n")).toContain("progress.md:");
   });
 
-  test("defaults the date to the local day, not the UTC day", () => {
+  test("the default date and localDate are the local day, not the UTC day", () => {
     // This machine runs in UTC. Each instant falls on a different day in its
     // zone than in UTC, so a default taken from the UTC day fails a child.
-    // Each child fixes the clock, so the expected day is a literal.
+    // Each child fixes the clock, so the expected day is a literal, and also
+    // reads localDate just either side of midnight.
     const cases = [
       { zone: "Pacific/Kiritimati", instant: Date.UTC(2026, 9, 6, 12, 0), day: "2026-10-07" },
       { zone: "America/Los_Angeles", instant: Date.UTC(2026, 9, 7, 3, 0), day: "2026-10-06" }
@@ -158,27 +161,16 @@ describe("story progress", () => {
           }
         };
         const story = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "story.js")).href)});
-        console.log(JSON.stringify(story.projectProgress(${JSON.stringify(root)}, { log: true }).logged.date));
+        const { localDate } = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "progress.js")).href)});
+        console.log(JSON.stringify([
+          story.projectProgress(${JSON.stringify(root)}, { log: true }).logged.date,
+          localDate(new Date(2026, 9, 7, 0, 30)),
+          localDate(new Date(2026, 9, 6, 23, 59, 59, 999))
+        ]));
       `;
       const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", env: { ...process.env, TZ: zone }, timeout: 20000 });
       expect({ zone, status: result.status, stderr: result.stderr }).toEqual({ zone, status: 0, stderr: "" });
-      expect({ zone, date: JSON.parse(result.stdout) }).toEqual({ zone, date: day });
-    }
-  });
-
-  test("localDate reads the local calendar day, just either side of midnight", () => {
-    // A child sets TZ, since this machine runs in UTC, where a UTC reading
-    // would pass. Kiritimati is ahead of UTC and Los Angeles is behind it.
-    const script = `
-      // story.js first, as the test run loads it: progress.js alone meets an import cycle.
-      await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "story.js")).href)});
-      const { localDate } = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "progress.js")).href)});
-      console.log(JSON.stringify([localDate(new Date(2026, 9, 7, 0, 30)), localDate(new Date(2026, 9, 6, 23, 59, 59, 999))]));
-    `;
-    for (const zone of ["Pacific/Kiritimati", "America/Los_Angeles"]) {
-      const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", env: { ...process.env, TZ: zone }, timeout: 20000 });
-      expect({ zone, status: result.status, stderr: result.stderr }).toEqual({ zone, status: 0, stderr: "" });
-      expect({ zone, days: JSON.parse(result.stdout) }).toEqual({ zone, days: ["2026-10-07", "2026-10-06"] });
+      expect({ zone, days: JSON.parse(result.stdout) }).toEqual({ zone, days: [day, "2026-10-07", "2026-10-06"] });
     }
   });
 

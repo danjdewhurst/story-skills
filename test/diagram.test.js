@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { DIAGRAM_KINDS } from "../src/diagram.js";
-import { createEntity, createStoryProject, diagramProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { buildDiagram, DIAGRAM_KINDS } from "../src/diagram.js";
+import { createEntity, createStoryProject, diagramProject, scanProject } from "../src/story.js";
+import { makeTempDir, memoryIo, REPEATS_LINUX_CI, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -22,8 +22,7 @@ ${relationships.map(([character, type]) => `  - character: ${character}\n    typ
 `, `# ${name}\n`);
 }
 
-function diagramFixture() {
-  const cwd = makeTempDir();
+const graphBook = reusableFixture("story-diagram-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Graph: Book", force: false });
   writeCharacter(root, "ada", "Ada \"The Elder\"", "deceased", [["ben", "parent"], ["cy", "rival"]]);
   writeCharacter(root, "ben", "Ben", "alive", [["ada", "child"], ["cy", "sibling"]]);
@@ -75,7 +74,12 @@ arcs-advanced:
   writeMarkdown(path.join(root, "continuity", "clues", "ash.md"), "title: Ash\nstatus: paid-off\nplanted: chapter-01\npayoff: chapter-03", "# Ash\n");
   writeMarkdown(path.join(root, "continuity", "clues", "glove.md"), "title: Glove\nstatus: planted\nplanted: chapter-02\nred-herring: true", "# Glove\n");
   writeMarkdown(path.join(root, "continuity", "clues", "cut.md"), "title: Cut\nstatus: dropped\nplanted: chapter-01", "# Cut\n");
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function diagramFixture() {
+  const { copy, value } = graphBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 function pad(number) {
@@ -142,9 +146,12 @@ function sweepProject(title = "Sweep") {
 }
 
 describe("story diagram", () => {
+  // Scanned once for the tests that only draw from it.
+  let scanned;
+  const graph = () => (scanned ??= scanProject(diagramFixture().root));
+
   test("relationships draws one edge per pair, family edges heavy, and marks the dead", () => {
-    const { root } = diagramFixture();
-    expect(diagramProject(root, { kind: "relationships" }).text).toBe(`flowchart LR
+    expect(buildDiagram(graph(), "relationships").text).toBe(`flowchart LR
   ada["Ada #quot;The Elder#quot;"]
   ben["Ben"]
   cy["Cy #124; Twin"]
@@ -157,8 +164,7 @@ describe("story diagram", () => {
   });
 
   test("locations draws a route declared once as a line and a route declared both ways as two arrows", () => {
-    const { root } = diagramFixture();
-    expect(diagramProject(root, { kind: "locations" }).text).toBe(`flowchart LR
+    expect(buildDiagram(graph(), "locations").text).toBe(`flowchart LR
   fort["Fort"]
   inn["Inn"]
   port["Port<br/>Coast"]
@@ -169,8 +175,7 @@ describe("story diagram", () => {
   });
 
   test("timeline groups dated entries by day and escapes colons", () => {
-    const { root } = diagramFixture();
-    expect(diagramProject(root, { kind: "timeline" }).text).toBe(`timeline
+    expect(buildDiagram(graph(), "timeline").text).toBe(`timeline
   title Graph∶ Book
   section 2024-01-01
     09∶30 : Part 2 (told in chapter 2)
@@ -180,8 +185,7 @@ describe("story diagram", () => {
   });
 
   test("clues links plant to reveal, dots red herrings, and skips dropped clues", () => {
-    const { root } = diagramFixture();
-    const text = diagramProject(root, { kind: "clues" }).text;
+    const text = buildDiagram(graph(), "clues").text;
     expect(text).toContain("  chapter_01 ~~~ chapter_02\n");
     expect(text).toContain("  chapter_01 -->|\"Ash\"| chapter_03\n");
     expect(text).toContain("  chapter_02 -.->|\"Glove (red herring)\"| clue__unrevealed((\"not yet revealed\"))\n");
@@ -190,8 +194,7 @@ describe("story diagram", () => {
   });
 
   test("arcs joins each arc to the chapters and scenes that advance it", () => {
-    const { root } = diagramFixture();
-    const text = diagramProject(root, { kind: "arcs" }).text;
+    const text = buildDiagram(graph(), "arcs").text;
     expect(text).toContain("  arc__main_line([\"Main Line\"])\n");
     expect(text).toContain("  arc__main_line --> chapter_01\n");
     expect(text).toContain("  arc__main_line --> chapter_02\n");
@@ -343,10 +346,13 @@ describe("story diagram", () => {
   });
 
   for (const example of examples) {
-    test(`${example} diagrams match their golden files`, () => {
+    // One example is enough off Linux: the others differ only in their prose
+    // and ids, which no system reads differently.
+    test.skipIf(REPEATS_LINUX_CI && example !== "the-last-ember")(`${example} diagrams match their golden files`, () => {
+      const project = scanProject(path.join(examplesDir, example));
       for (const kind of DIAGRAM_KINDS) {
         const golden = fs.readFileSync(path.join(goldenDir, example, `${kind}.mmd`), "utf8");
-        expect(`${kind}:\n${diagramProject(path.join(examplesDir, example), { kind }).text}`).toBe(`${kind}:\n${golden}`);
+        expect(`${kind}:\n${buildDiagram(project, kind).text}`).toBe(`${kind}:\n${golden}`);
       }
     });
   }

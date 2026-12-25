@@ -3,10 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkContinuity } from "../src/continuity.js";
 import { createStoryProject, scanProject, validateLinks, validateProject } from "../src/story.js";
-import { makeTempDir, writeMarkdown, messages } from "./helpers.js";
+import { messages, REPEATS_LINUX_CI, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function baseProject(chapters) {
-  const cwd = makeTempDir();
+// Projects of one, two, and three chapters, each built once and copied.
+const baseProjects = [1, 2, 3].map((chapters) => reusableFixture("story-custody-", (cwd) => {
   const created = createStoryProject({ cwd, title: "Custody And Clock", force: false });
   const root = created.root;
   for (let number = 1; number <= chapters; number += 1) {
@@ -25,7 +25,12 @@ status: destroyed
 
   const statePath = path.join(root, "continuity", "state.md");
   fs.writeFileSync(statePath, fs.readFileSync(statePath, "utf8").replace("current-chapter: 0", `current-chapter: ${chapters}`), "utf8");
-  return root;
+  return path.basename(root);
+}));
+
+function baseProject(chapters) {
+  const { copy, value } = baseProjects[chapters - 1]();
+  return path.join(copy, value);
 }
 
 function writeScene(root, chapterNumber, sceneNumber, frontmatter) {
@@ -43,6 +48,10 @@ function setObjectState(root, yaml) {
   const raw = fs.readFileSync(statePath, "utf8");
   fs.writeFileSync(statePath, raw.replace("object-state: []", `object-state:\n${yaml}`), "utf8");
 }
+
+// The order of events and the loss of props are rules on parsed fields, so no
+// system changes them. macOS and Windows CI run one describe of the three.
+const describeRules = describe.skipIf(REPEATS_LINUX_CI);
 
 describe("prop custody", () => {
   test("flags scenes that use a destroyed artifact after its since chapter", () => {
@@ -181,7 +190,7 @@ state-changes:
   });
 });
 
-describe("clock and time", () => {
+describeRules("clock and time", () => {
   test("warns on scene timestamps that run backward", () => {
     const root = baseProject(1);
     writeScene(root, 1, 1, `
@@ -296,17 +305,6 @@ time: "10:00"
     expect(result).toEqual({ ok: true, errors: [], warnings: [], dismissed: [] });
   });
 
-  test("warns on malformed dates and times without crashing", () => {
-    const root = baseProject(1);
-    writeScene(root, 1, 1, `
-date: not-a-date
-time: "10:00"
-`);
-    const result = checkContinuity(scanProject(root));
-    expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-01.md has malformed date "not-a-date"`);
-    expect(result.ok).toBe(true);
-  });
-
   test("warns on malformed times and impossible calendar dates", () => {
     const root = baseProject(1);
     writeScene(root, 1, 1, `
@@ -333,6 +331,14 @@ time: "25:00"
 date: 2026-01-07
 time: "10:75"
 `);
+    writeScene(root, 1, 7, `
+date: 2026-01-08
+time: noon
+`);
+    writeScene(root, 1, 8, `
+date: not-a-date
+time: "10:00"
+`);
 
     const result = checkContinuity(scanProject(root));
     expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-02.md has malformed date "2026-02-30"`);
@@ -340,22 +346,9 @@ time: "10:75"
     expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-04.md has malformed date "2026-01-32"`);
     expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-05.md has malformed time "25:00"`);
     expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-06.md has malformed time "10:75"`);
+    expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-07.md has malformed time "noon"`);
+    expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-08.md has malformed date "not-a-date"`);
     expect(result.ok).toBe(true);
-  });
-
-  test("warns on malformed scene times", () => {
-    const root = baseProject(1);
-    writeScene(root, 1, 1, `
-date: 2026-01-05
-time: "10:00"
-`);
-    writeScene(root, 1, 2, `
-date: 2026-01-06
-time: noon
-`);
-
-    const result = checkContinuity(scanProject(root));
-    expect(messages(result.warnings)).toContain(`scenes/chapter-01-scene-02.md has malformed time "noon"`);
   });
 
   test("warns on negative travel-hours", () => {
@@ -459,7 +452,7 @@ time: "10:00"
   });
 });
 
-describe("validate checks story dates", () => {
+describeRules("validate checks story dates", () => {
   const setChapterDate = (root, number, date) => {
     const chapterPath = path.join(root, "chapters", `chapter-0${number}.md`);
     fs.writeFileSync(chapterPath, fs.readFileSync(chapterPath, "utf8").replace("word-count: 0", `word-count: 0\ndate: ${date}`), "utf8");
@@ -499,7 +492,7 @@ describe("validate checks story dates", () => {
   });
 });
 
-describe("low-year dates and outline chapters", () => {
+describeRules("low-year dates and outline chapters", () => {
   test("accepts dates with years 0000-0099 and orders them", () => {
     const root = baseProject(1);
     writeScene(root, 1, 1, `

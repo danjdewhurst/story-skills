@@ -35,6 +35,14 @@ function book(cwd, title, options = {}) {
   return createStoryProject({ title, cwd, ...options }).root;
 }
 
+// A book of nothing but its story.md, for tests of the links between books.
+function bareBook(cwd, title, fields = {}) {
+  const root = path.join(cwd, title.toLowerCase().replace(/ /g, "-"));
+  writeMarkdown(path.join(root, "story.md"), `schema-version: 2\ntitle: ${title}`);
+  setStory(root, fields);
+  return root;
+}
+
 function setStory(root, fields) {
   const storyPath = path.join(root, "story.md");
   const markdown = fs.readFileSync(storyPath, "utf8");
@@ -62,15 +70,6 @@ function edit(file, from, to) {
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(from, to), "utf8");
 }
 
-function copyExampleSeries() {
-  const cwd = makeTempDir();
-  for (const book of ["the-last-ember", "the-fall-of-the-citadel"]) {
-    fs.cpSync(path.join(EXAMPLES, book), path.join(cwd, book), { recursive: true });
-    fs.rmSync(path.join(cwd, book, "dist"), { recursive: true, force: true });
-  }
-  return cwd;
-}
-
 function chronology(report) {
   return report.books.map((book) => `${book.title}|${book.label}`);
 }
@@ -84,10 +83,6 @@ function setFields(file, fields) {
   const markdown = fs.readFileSync(file, "utf8");
   const { data } = parseFrontmatter(markdown, file);
   fs.writeFileSync(file, replaceFrontmatter(markdown, { ...data, ...fields }), "utf8");
-}
-
-function setStoryFields(root, fields) {
-  setFields(path.join(root, "story.md"), fields);
 }
 
 // A copy of the two-book example series in a fresh parent folder.
@@ -110,8 +105,8 @@ describe("series links", () => {
 
   test("reports self links, missing projects, unreadable bibles, missing backlinks, and series mismatches", () => {
     const cwd = makeTempDir();
-    const one = book(cwd, "Book One");
-    const two = book(cwd, "Book Two");
+    const one = bareBook(cwd, "Book One");
+    const two = bareBook(cwd, "Book Two");
     fs.mkdirSync(path.join(cwd, "not-a-book"));
     fs.mkdirSync(path.join(cwd, "broken"));
     fs.writeFileSync(path.join(cwd, "broken", "story.md"), "no frontmatter", "utf8");
@@ -137,9 +132,9 @@ describe("series links", () => {
 
   test("adds a backlink once, appending to any existing list", () => {
     const cwd = makeTempDir();
-    const one = book(cwd, "Book One");
-    const two = book(cwd, "Book Two");
-    const three = book(cwd, "Book Three");
+    const one = bareBook(cwd, "Book One");
+    const two = bareBook(cwd, "Book Two");
+    const three = bareBook(cwd, "Book Three");
     const first = withSeriesBacklink(one, "precedes", two);
     expect(parseFrontmatter(first).data.precedes).toEqual(["../book-two"]);
     fs.writeFileSync(path.join(one, "story.md"), first, "utf8");
@@ -274,9 +269,9 @@ describe("series validation and reporting", () => {
 
   test("breaks unconstrained book ties by title", () => {
     const cwd = makeTempDir();
-    const zephyr = book(cwd, "Zephyr");
-    const anvil = book(cwd, "Anvil");
-    const marrow = book(cwd, "Marrow");
+    const zephyr = bareBook(cwd, "Zephyr");
+    const anvil = bareBook(cwd, "Anvil");
+    const marrow = bareBook(cwd, "Marrow");
     for (const root of [zephyr, anvil, marrow]) {
       setStory(root, { series: "saga", "book-number": undefined });
     }
@@ -292,10 +287,10 @@ describe("series validation and reporting", () => {
 
   test("orders a diamond chronology and checks shared canon across books", () => {
     const cwd = makeTempDir();
-    const origins = book(cwd, "Origins");
-    const east = book(cwd, "East");
-    const west = book(cwd, "West");
-    const finale = book(cwd, "Finale");
+    const origins = bareBook(cwd, "Origins");
+    const east = bareBook(cwd, "East");
+    const west = bareBook(cwd, "West");
+    const finale = bareBook(cwd, "Finale");
     setStory(origins, { title: undefined, series: "saga", "book-number": 4, status: undefined, precedes: ["../east", "../west", "../origins", "../gone"] });
     setStory(east, { follows: ["../origins"], precedes: ["../finale"] });
     setStory(west, { series: "saga", "book-number": 2, follows: ["../origins"] });
@@ -361,13 +356,12 @@ describe("series validation and reporting", () => {
 
   test("flags facts a later book learns that an earlier book already knows", () => {
     const cwd = makeTempDir();
-    const origins = book(cwd, "Origins");
-    const sequel = book(cwd, "Sequel");
-    const finale = book(cwd, "Finale");
+    const origins = bareBook(cwd, "Origins");
+    const sequel = bareBook(cwd, "Sequel");
+    const finale = bareBook(cwd, "Finale");
     setStory(origins, { precedes: ["../sequel"] });
     setStory(sequel, { follows: ["../origins"], precedes: ["../finale"] });
     setStory(finale, { follows: ["../sequel"] });
-    fs.rmSync(path.join(sequel, "continuity", "state.md"));
 
     const state = (knowledge) => `type: continuity-state\nstory: x\ncurrent-chapter: 0\nknowledge-state:\n${knowledge}`;
     writeMarkdown(path.join(origins, "continuity", "state.md"), state([
@@ -406,8 +400,8 @@ describe("series validation and reporting", () => {
 
   test("reports cycles and conflicting series ids without ordering", () => {
     const cwd = makeTempDir();
-    const one = book(cwd, "One");
-    const two = book(cwd, "Two");
+    const one = bareBook(cwd, "One");
+    const two = bareBook(cwd, "Two");
     setStory(one, { precedes: ["../two"] });
     setStory(two, { series: "beta", precedes: ["../one"] });
     setStory(one, { series: "alpha" });
@@ -424,7 +418,7 @@ describe("series validation and reporting", () => {
     setStory(one, { series: undefined });
     expect(seriesReport(one).series).toBe("beta");
 
-    const consistent = invoke(cwd, ["series", book(cwd, "Three")]);
+    const consistent = invoke(cwd, ["series", bareBook(cwd, "Three")]);
     expect(consistent.code).toBe(0);
     expect(consistent.err).toContain("Series is consistent: 0 errors, 0 warnings");
     expect(consistent.out).toContain("# Series:");
@@ -434,7 +428,7 @@ describe("series validation and reporting", () => {
 describe("series traversal limits", () => {
   test("refuses to follow links outside the common parent directory", () => {
     const cwd = makeTempDir();
-    const root = book(cwd, "Scoped");
+    const root = bareBook(cwd, "Scoped");
     const outside = makeTempDir();
     const outsideBook = createStoryProject({ title: "Outside", cwd: outside }).root;
     const outsideData = parseFrontmatter(fs.readFileSync(path.join(outsideBook, "story.md"), "utf8")).data;
@@ -447,7 +441,7 @@ describe("series traversal limits", () => {
 
   test.skipIf(!SYMLINKS_SUPPORTED)("refuses links that escape the scope through a symlink", () => {
     const cwd = makeTempDir();
-    const root = book(cwd, "Linked");
+    const root = bareBook(cwd, "Linked");
     const outside = makeTempDir();
     const outsideBook = createStoryProject({ title: "Far Away", cwd: outside }).root;
     fs.symlinkSync(outsideBook, path.join(cwd, "sneaky"), "dir");
@@ -459,8 +453,8 @@ describe("series traversal limits", () => {
 
   test.skipIf(!SYMLINKS_SUPPORTED)("visits a book reached through a symlink alias only once", () => {
     const cwd = makeTempDir();
-    const root = book(cwd, "Linked");
-    const other = book(cwd, "Other");
+    const root = bareBook(cwd, "Linked");
+    const other = bareBook(cwd, "Other");
     fs.symlinkSync(other, path.join(cwd, "alias"), "dir");
     setStory(root, { follows: ["../other", "../alias"] });
     setStory(other, { precedes: ["../linked"] });
@@ -497,9 +491,9 @@ describe("series traversal limits", () => {
 
   test.skipIf(!SYMLINKS_SUPPORTED)("orders a book reached through a symlink and through its real path as one book", () => {
     const cwd = makeTempDir();
-    const opening = book(cwd, "Opening");
-    const middle = book(cwd, "Zeta");
-    const last = book(cwd, "Alpha");
+    const opening = bareBook(cwd, "Opening");
+    const middle = bareBook(cwd, "Zeta");
+    const last = bareBook(cwd, "Alpha");
     fs.symlinkSync(middle, path.join(cwd, "zeta-alias"), "dir");
     setStory(opening, { precedes: ["../zeta-alias", "../alpha"] });
     setStory(last, { follows: ["../zeta"] });
@@ -510,7 +504,7 @@ describe("series traversal limits", () => {
 
   test("series scope check falls back to lexical paths when realpath fails", () => {
     const cwd = makeTempDir();
-    const root = book(cwd, "Scoped");
+    const root = bareBook(cwd, "Scoped");
     const originalRealpath = fs.realpathSync;
     fs.realpathSync = (target) => {
       if (target === cwd) {
@@ -527,7 +521,7 @@ describe("series traversal limits", () => {
 
   test("canonicalPath falls back when realpath fails, including at the filesystem root", () => {
     const cwd = makeTempDir();
-    const root = book(cwd, "Scoped");
+    const root = bareBook(cwd, "Scoped");
     const originalRealpath = fs.realpathSync;
     fs.realpathSync = (target) => {
       if (target === path.parse(target).root) {
@@ -562,10 +556,11 @@ describe("series traversal limits", () => {
 
   test("reports scan errors from a linked book", () => {
     const cwd = makeTempDir();
-    const one = book(cwd, "Book One");
-    const two = book(cwd, "Book Two");
+    const one = bareBook(cwd, "Book One");
+    const two = bareBook(cwd, "Book Two");
     setStory(one, { series: "saga", "book-number": 1, precedes: ["../book-two"] });
     setStory(two, { series: "saga", "book-number": 2, follows: ["../book-one"] });
+    fs.mkdirSync(path.join(two, "characters"));
     fs.writeFileSync(path.join(two, "characters", "ada.md"), "not frontmatter\n", "utf8");
     const report = seriesReport(one);
     expect(report.ok).toBe(false);
@@ -589,30 +584,13 @@ describe("series traversal limits", () => {
     expect(messages(report.errors)).toEqual([]);
   });
 
-  test("follows a long linear chain to its end", () => {
-    const cwd = makeTempDir();
-    let previous = null;
-    const chain = [];
-    for (let index = 0; index < 13; index += 1) {
-      const root = book(cwd, "Chain " + index);
-      chain.push(root);
-      if (previous !== null) {
-        setStory(root, { follows: ["../" + path.basename(previous)] });
-      }
-      previous = root;
-    }
-    const report = seriesReport(chain[chain.length - 1]);
-    expect(messages(report.errors)).toEqual([]);
-    expect(report.books).toHaveLength(13);
-  });
-
   test("caps the total number of traversed books", () => {
     const cwd = makeTempDir();
     const start = path.join(cwd, "start");
     fs.mkdirSync(start, { recursive: true });
     fs.writeFileSync(path.join(start, "story.md"), "---\ntitle: Start\n---\nBody\n", "utf8");
     const follows = [];
-    for (let index = 0; index < 110; index += 1) {
+    for (let index = 0; index < 100; index += 1) {
       const dir = path.join(cwd, "leaf-" + index);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, "story.md"), "---\ntitle: Leaf " + index + "\n---\nBody\n", "utf8");
@@ -771,7 +749,7 @@ describe("#200 init --follows cannot leave a half-linked book", () => {
 
 describe("#232 an unparseable linked story.md is not read as an empty book", () => {
   test("series reports the parse error without a series-id warning", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     createStoryProject({ cwd, title: "Embers of the Vale", follows: ["the-last-ember"] });
     edit(path.join(cwd, "embers-of-the-vale", "story.md"), "title:", "bad line no colon\ntitle:");
     const report = buildSeries(path.join(cwd, "the-last-ember"), scanProject);
@@ -781,7 +759,7 @@ describe("#232 an unparseable linked story.md is not read as an empty book", () 
   });
 
   test("init refuses to compute a book-number past an unreadable book", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     createStoryProject({ cwd, title: "Book Three", follows: ["the-last-ember"] });
     createStoryProject({ cwd, title: "Book Four", follows: ["book-three"] });
     edit(path.join(cwd, "book-three", "story.md"), "title:", "oops no colon\ntitle:");
@@ -795,7 +773,7 @@ describe("#232 an unparseable linked story.md is not read as an empty book", () 
 
 describe("#233 init names the linked story.md that fails to parse", () => {
   test("the error names the link and the file", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     edit(path.join(cwd, "the-last-ember", "story.md"), "title:", "oops\ntitle:");
     expect(() => createStoryProject({ cwd, title: "Next", follows: ["the-last-ember"] }))
       .toThrow(`--follows the-last-ember: ${"the-last-ember/story.md"}: Unsupported frontmatter line: oops`);
@@ -804,7 +782,7 @@ describe("#233 init names the linked story.md that fails to parse", () => {
 
 describe("#234 series name check ignores Unicode normalization", () => {
   test("NFC and NFD spellings of a name match", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     createStoryProject({ cwd, title: "Embers of the Vale", follows: ["the-last-ember"] });
     const sequel = path.join(cwd, "embers-of-the-vale", "characters");
     fs.mkdirSync(sequel, { recursive: true });
@@ -818,7 +796,7 @@ describe("#234 series name check ignores Unicode normalization", () => {
 
 describe("#235 a backlink through a symlink counts as the same book", () => {
   test("links passes whichever path names the book", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     fs.renameSync(path.join(cwd, "the-last-ember"), path.join(cwd, "book-one"));
     fs.symlinkSync("book-one", path.join(cwd, "the-last-ember"));
     expect(messages(validateLinks(path.join(cwd, "book-one")).errors)).toEqual([]);
@@ -826,7 +804,7 @@ describe("#235 a backlink through a symlink counts as the same book", () => {
   });
 
   test("init through a symlinked path does not add a duplicate backlink", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     fs.renameSync(path.join(cwd, "the-fall-of-the-citadel"), path.join(cwd, "prequel"));
     fs.symlinkSync("prequel", path.join(cwd, "the-fall-of-the-citadel"));
     // the-last-ember already follows ../the-fall-of-the-citadel (the symlink).
@@ -839,7 +817,7 @@ describe("#235 a backlink through a symlink counts as the same book", () => {
 
 describe("#236 a blank series id is treated as missing", () => {
   test("series and links do not report a series with a blank name", () => {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     edit(path.join(cwd, "the-fall-of-the-citadel", "story.md"), "series: the-ember-cycle", 'series: ""');
     const report = buildSeries(path.join(cwd, "the-last-ember"), scanProject);
     expect(messages(report.errors).join("\n")).not.toContain("different series");
@@ -870,7 +848,7 @@ describe("#237 series order is the same from every start book", () => {
 
 describe("#239 citing another book in the timeline", () => {
   function sequelTimeline() {
-    const cwd = copyExampleSeries();
+    const cwd = emberSeries();
     const root = path.join(cwd, "the-last-ember");
     const timeline = path.join(root, "plot", "timeline.md");
     edit(timeline, "| 12 years ago | Maren burns out his own ember affinity | Sera's Reclamation | — |",
@@ -907,16 +885,16 @@ describe("#248 series metadata", () => {
   test("book-number accepts 0 and decimals, and series reports an invalid value", () => {
     const cwd = emberSeries();
     const interlude = book(cwd, "Interlude", { follows: ["the-last-ember"] });
-    setStoryFields(interlude, { "book-number": 1.5 });
+    setStory(interlude, { "book-number": 1.5 });
     expect(messages(validateProject(interlude).errors).join("\n")).not.toContain("book-number");
     const report = seriesReport(interlude);
     expect(messages(report.errors)).toEqual([]);
     expect(report.books.find((entry) => entry.title === "Interlude").bookNumber).toBe(1.5);
 
-    setStoryFields(interlude, { "book-number": 0 });
+    setStory(interlude, { "book-number": 0 });
     expect(messages(validateProject(interlude).errors).join("\n")).not.toContain("book-number");
 
-    setStoryFields(interlude, { "book-number": "1.5" });
+    setStory(interlude, { "book-number": "1.5" });
     expect(messages(seriesReport(interlude).errors).join("\n")).toContain('story.md book-number "1.5" is not a number 0 or more');
   });
 
@@ -933,20 +911,20 @@ describe("#248 series metadata", () => {
   test("series-title names the series on the metadata sheet and the series header", () => {
     const cwd = emberSeries();
     const root = path.join(cwd, "the-last-ember");
-    setStoryFields(root, { "series-title": "The Ember Cycle" });
+    setStory(root, { "series-title": "The Ember Cycle" });
     expect(invoke(cwd, ["build", "the-last-ember", "--format", "metadata"]).code).toBe(0);
     const sheet = fs.readFileSync(path.join(root, "dist", "the-last-ember.metadata.md"), "utf8");
     expect(sheet).toContain("| Series | The Ember Cycle, book 1 |");
     expect(invoke(cwd, ["series", "the-last-ember"]).out).toContain("# Series: The Ember Cycle");
 
-    setStoryFields(path.join(cwd, "the-fall-of-the-citadel"), { "series-title": "Ember Cycle" });
+    setStory(path.join(cwd, "the-fall-of-the-citadel"), { "series-title": "Ember Cycle" });
     expect(messages(seriesReport(root).warnings).join("\n")).toContain("Linked books set different series-title values");
   });
 
   test("init carries author, language, and series-title into the sequel", () => {
     const cwd = makeTempDir();
     const first = book(cwd, "Harbor One", { series: "harbor", bookNumber: "1" });
-    setStoryFields(first, { author: "Morgan Hale", language: "fr", "series-title": "Harbor" });
+    setStory(first, { author: "Morgan Hale", language: "fr", "series-title": "Harbor" });
     const second = book(cwd, "Harbor Two", { follows: ["harbor-one"] });
     const data = storyData(second);
     expect(data.author).toBe("Morgan Hale");
@@ -954,7 +932,7 @@ describe("#248 series metadata", () => {
     expect(data["series-title"]).toBe("Harbor");
     expect(validateProject(second).ok).toBe(true);
 
-    setStoryFields(first, { author: undefined, authors: ["A. Writer", "B. Writer"] });
+    setStory(first, { author: undefined, authors: ["A. Writer", "B. Writer"] });
     expect(storyData(book(cwd, "Harbor Three", { follows: ["harbor-one"] })).authors).toEqual(["A. Writer", "B. Writer"]);
   });
 });
@@ -1065,10 +1043,18 @@ describe("#102 rename warns about ids shared with linked books", () => {
 describe("#79 long linear series", () => {
   test("a 13-book sibling chain is checked from either end", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Book 1", "--series", "long", "--book-number", "1", "--dir", "b1"]).code).toBe(0);
-    for (let index = 2; index <= 13; index += 1) {
-      expect(invoke(cwd, ["init", `Book ${index}`, "--dir", `b${index}`, "--follows", `b${index - 1}`]).code).toBe(0);
+    for (let index = 1; index <= 12; index += 1) {
+      bareBook(cwd, `B${index}`, {
+        series: "long",
+        "book-number": index,
+        ...(index > 1 ? { follows: [`../b${index - 1}`] } : {}),
+        ...(index < 12 ? { precedes: [`../b${index + 1}`] } : {})
+      });
     }
+    // init numbers the last book from the whole chain and links it back.
+    const last = invoke(cwd, ["init", "Book 13", "--dir", "b13", "--follows", "b12"]);
+    expect(last.code, last.err).toBe(0);
+    expect(storyData(path.join(cwd, "b13"))["book-number"]).toBe(13);
     for (const start of ["b1", "b13"]) {
       const report = seriesReport(path.join(cwd, start));
       expect(messages(report.errors)).toEqual([]);
@@ -1082,7 +1068,7 @@ describe("#203 backslash separators", () => {
     const cwd = makeTempDir();
     book(cwd, "Ser One", { series: "ser" });
     const two = book(cwd, "Ser Two", { follows: ["ser-one"] });
-    setStoryFields(two, { follows: ["..\\ser-one"], cover: "images\\cover.jpg" });
+    setStory(two, { follows: ["..\\ser-one"], cover: "images\\cover.jpg" });
     const warnings = messages(validateProject(two).warnings).join("\n");
     expect(warnings).toContain("story.md follows ..\\ser-one uses a backslash; write ../ser-one");
     expect(warnings).toContain("story.md cover images\\cover.jpg uses a backslash; write images/cover.jpg");

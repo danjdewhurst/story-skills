@@ -7,11 +7,12 @@ import { BUILD_EXTENSIONS, EXPORT_FILE, MANUSCRIPT_BUILD_FILE, PDF_EXTENSIONS, S
 import { CONFIG_REPAIR_COMMANDS, runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { OPTIONS, documentedOptions } from "../src/options.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
+import { makeTempDir, memoryIo, REPEATS_LINUX_CI, reusableFixture } from "./helpers.js";
 
 // docs/cli-reference.md, and the CLI facts docs/automation.md repeats, are
 // written by hand, so these tests keep their command and option lists in
-// step with the registries the CLI is generated from.
+// step with the registries the CLI is generated from. No operating system
+// changes either, so in CI the whole file runs in the Linux job alone.
 const docsDir = path.join(import.meta.dir, "..", "docs");
 const readDoc = (name) => fs.readFileSync(path.join(docsDir, name), "utf8");
 const reference = readDoc("cli-reference.md");
@@ -133,8 +134,10 @@ function readers(name) {
   return users;
 }
 
+let optionRows;
 function optionIndex() {
-  return section("## Option index").split("\n").filter((line) => line.startsWith("| `-")).map(cells);
+  optionRows ??= section("## Option index").split("\n").filter((line) => line.startsWith("| `-")).map(cells);
+  return optionRows;
 }
 
 function optionRow(name) {
@@ -227,6 +230,19 @@ function runArgs(clean) {
   };
 }
 
+// A project ready for each run, and the arguments the runs need, with the
+// Word build and the translation source made once for the file.
+const cleanFixture = reusableFixture("story-cli-reference-", (dir) => {
+  const root = path.join(dir, "the-last-ember");
+  fs.cpSync(path.join(import.meta.dir, "..", "examples", "the-last-ember"), root, { recursive: true });
+  runArgs(root);
+});
+
+function cleanProject() {
+  const root = path.join(cleanFixture().copy, "the-last-ember");
+  return { root, args: runArgs(root) };
+}
+
 // Runs the command a run name starts with on the project at `root`.
 function runStory(root, name, args, extra = []) {
   const command = COMMANDS.find((entry) => entry.name === name.split(" ")[0]);
@@ -244,7 +260,7 @@ function anchor(heading) {
   return heading.toLowerCase().replace(/[^a-z0-9 -]/g, "").replaceAll(" ", "-");
 }
 
-describe("docs/cli-reference.md", () => {
+describe.skipIf(REPEATS_LINUX_CI)("docs/cli-reference.md", () => {
   test("the command summary lists every command, with its usage and section, and no others", () => {
     const rows = [...section("## Command summary").matchAll(/\[`([^`]+)`\]\(#([^)]+)\)/g)];
     const usages = rows.map((match) => unescapeCell(match[1]));
@@ -443,7 +459,7 @@ describe("docs/cli-reference.md", () => {
   });
 });
 
-describe("docs/automation.md and the CLI reference", () => {
+describe.skipIf(REPEATS_LINUX_CI)("docs/automation.md and the CLI reference", () => {
   // The exit code tables say which commands still run with invalid
   // cli-defaults or severity in story.md.
   test("both exit code tables name the commands that run with an invalid cli-defaults or severity", () => {
@@ -479,8 +495,7 @@ describe("docs/automation.md and the CLI reference", () => {
   // list; one that prints a report on stdout and the summary on stderr, in
   // the report list.
   test("the output stream lists match what each command prints", () => {
-    const root = exampleCopy();
-    const args = runArgs(root);
+    const { root, args } = cleanProject();
     const runs = [...readOnly, ...Object.keys(args).filter((name) => name.includes(" "))];
     const streams = { stderr: [], report: [] };
     const results = {};
@@ -500,7 +515,7 @@ describe("docs/automation.md and the CLI reference", () => {
   });
 
   test("the exit 1 table's claims about a file that fails to parse hold", () => {
-    const args = runArgs(exampleCopy());
+    const { args } = cleanProject();
     const broken = exampleCopy((root) => fs.writeFileSync(path.join(root, "characters", "zz-broken.md"), "---\nname: A\nname: B\n---\n"));
     const exits = (name, root = broken) => ({ name, code: runStory(root, name, args).code });
     const row = (start) => exitOneRows().find((entry) => entry.when.startsWith(start)).commands;
@@ -524,8 +539,7 @@ describe("docs/automation.md and the CLI reference", () => {
   });
 
   test("the --dry-run notes name the commands that refuse it where they would write nothing", () => {
-    const root = exampleCopy();
-    const args = runArgs(root);
+    const { root, args } = cleanProject();
     const refused = readOnly.filter((name) => commandsReading("dry-run").includes(name)).filter((name) => {
       const { code, err } = runStory(root, name, args, ["--dry-run"]);
       return code === 2 && err.includes("--dry-run");
@@ -542,7 +556,7 @@ describe("docs/automation.md and the CLI reference", () => {
   });
 });
 
-describe("exit 1 for prose, voices, pacing, and clues in the docs", () => {
+describe.skipIf(REPEATS_LINUX_CI)("exit 1 for prose, voices, pacing, and clues in the docs", () => {
   // Each place that says when these commands exit 1 names both causes in the
   // same words: a file the command reads that fails to read or parse, and a
   // story.md severity entry that promotes one of its warnings to an error.

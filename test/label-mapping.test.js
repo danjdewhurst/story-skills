@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { formatLabelMapping, mapLabels } from "../src/compare.js";
 import { openingWords, paragraphLabels, reviewHtml } from "../src/html.js";
 import { buildBook, compareProject, createEntity, createStoryProject } from "../src/story.js";
-import { expectLinearTime, git, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { expectLinearTime, git, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -25,6 +25,20 @@ function project(dir = makeTempDir()) {
   writeChapter(root, 1, `The bell was ringing under the reef.\n\n${REEF}\n\n---\n\n${LATER}\n\nShe surfaced.`);
   writeChapter(root, 2, "Dock Six was quiet.");
   return root;
+}
+
+// The project in book/, committed and tagged round-1.
+const roundOne = reusableFixture("story-labels-", (repo) => {
+  project(repo);
+  git(repo, "init", "-q", "--template=");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "round one");
+  git(repo, "tag", "round-1");
+});
+
+function committedProject() {
+  const repo = roundOne().copy;
+  return { repo, root: path.join(repo, "book") };
 }
 
 // The old text in `old/` and the revised text in `book/`, side by side.
@@ -90,52 +104,37 @@ describe("story compare --anchor", () => {
   });
 
   test("maps labels from a git ref without touching the repository", () => {
-    const repo = makeTempDir();
-    const root = project(repo);
-    git(repo, "init", "-q");
-    git(repo, "add", "-A");
-    git(repo, "commit", "-qm", "round one");
-    git(repo, "tag", "beta-round-1");
-    const before = git(repo, "status", "--porcelain");
+    const { repo, root } = committedProject();
     writeChapter(root, 1, `A new opening line.\n\nThe bell was ringing under the reef.\n\n${REEF}\n\n---\n\n${LATER}\n\nShe surfaced.`);
 
-    const result = invoke(repo, ["compare", root, "--ref", "beta-round-1", "--anchor", "ch01-p3", "--anchor", "ch02-p1", "--anchor", "ch01-p9"]);
+    const result = invoke(repo, ["compare", root, "--ref", "round-1", "--anchor", "ch01-p3", "--anchor", "ch02-p1", "--anchor", "ch01-p9"]);
     expect(result.code).toBe(0);
     expect(result.out).toBe([
       "ch01-p3 -> ch01-p4 (text unchanged)",
       "ch02-p1 -> ch02-p1 (text unchanged)",
-      "ch01-p9: no such label in git ref beta-round-1",
+      "ch01-p9: no such label in git ref round-1",
       ""
     ].join("\n"));
-    expect(before).toBe("");
     expect(git(repo, "status", "--porcelain")).toBe(" M book/chapters/chapter-01.md\n");
-    expect(git(repo, "tag")).toBe("beta-round-1\n");
+    expect(git(repo, "tag")).toBe("round-1\n");
     expect(() => compareProject(root, { ref: "no-such-tag", anchors: ["ch01-p1"] })).toThrow("Unknown git ref: no-such-tag");
   });
 
   test("tree entries with a backslash or colon are skipped, never written outside the temp folder", () => {
-    const repo = makeTempDir();
-    const root = project(repo);
+    const { repo, root } = committedProject();
     fs.writeFileSync(path.join(root, "..\\escape.md"), "x\n");
     fs.writeFileSync(path.join(root, "c:odd.md"), "x\n");
-    git(repo, "init", "-q");
     git(repo, "add", "-A");
-    git(repo, "commit", "-qm", "round one");
+    git(repo, "commit", "-qm", "odd names");
     const result = invoke(repo, ["compare", root, "--ref", "HEAD", "--anchor", "ch02-p1"]);
     expect(result.out).toBe("ch02-p1 -> ch02-p1 (text unchanged)\n");
   });
 
   test("a ref where the project folder has no story.md is an error naming the ref", () => {
-    const repo = makeTempDir();
-    fs.mkdirSync(path.join(repo, "book"));
-    fs.writeFileSync(path.join(repo, "book", "notes.txt"), "early\n");
-    git(repo, "init", "-q");
-    git(repo, "add", "-A");
+    const { repo, root } = committedProject();
+    git(repo, "rm", "-q", "--cached", "book/story.md");
     git(repo, "commit", "-qm", "before the book");
-    git(repo, "tag", "early");
-    fs.rmSync(path.join(repo, "book"), { recursive: true });
-    const root = project(repo);
-    expect(() => compareProject(root, { ref: "early", anchors: ["ch01-p1"] })).toThrow("No story project (story.md) in git ref early");
+    expect(() => compareProject(root, { ref: "HEAD", anchors: ["ch01-p1"] })).toThrow("No story project (story.md) in git ref HEAD");
   });
 
   test("an unnumbered chapter's label maps by its title key", () => {
@@ -275,11 +274,7 @@ describe("build --format html --note-url", () => {
     const skill = fs.readFileSync(path.join(import.meta.dir, "../skills/feedback-triage/references/review-copy.md"), "utf8");
     const urls = [...skill.matchAll(/--note-url '([^']+\/-\/[^']+)'/g)].map((match) => match[1]);
     expect(urls.map((url) => new URL(url).pathname.split("/-/").at(-1)).sort()).toEqual(["issues/new", "work_items/new"]);
-    const root = project();
-    git(root, "init", "-q");
-    git(root, "add", "-A");
-    git(root, "commit", "-qm", "round one");
-    git(root, "tag", "feedback-round-1");
+    const { root } = committedProject();
     const firstNote = (noteUrl) => {
       const ref = git(root, "rev-parse", "--short=8", "HEAD").trim();
       const stamp = `2026-12-13 ${ref}`;
@@ -298,7 +293,6 @@ describe("build --format html --note-url", () => {
     const current = (ref) => compareProject(root, { ref, anchors: ["ch01-p1"] }).anchors[0].to;
     expect(current(first)).toBe("ch01-p3");
     expect(current(second)).toBe("ch01-p2");
-    expect(current("feedback-round-1")).toBe("ch01-p3");
   });
 
   test("GitLab quotes are literal, and a route inside a query or fragment does not change a custom form", () => {

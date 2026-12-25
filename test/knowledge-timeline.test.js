@@ -6,7 +6,7 @@ import { characterStateAt, formatContext } from "../src/context.js";
 import { runCli } from "../src/cli.js";
 import { checkProjectContinuity, createStoryProject, draftingContext, knowledgeAtChapter, scanProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -14,8 +14,7 @@ const MILL = "character-knowledge, learned in chapter-02; not yet shown to the r
 
 // Chapter 1 is dated 2034 and chapter 2 is dated 2020. Ada learns "the mill
 // burned" in chapter 2, so at the prologue she knows it and the reader does not.
-function dualTimelineProject() {
-  const cwd = makeTempDir();
+const dualTimelineBook = reusableFixture("story-knowledge-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Dual Timeline", force: false });
 
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
@@ -65,8 +64,11 @@ status: alive
     knows: the city is gone
     learned-in: chapter-01`
   ), "utf8");
+});
 
-  return { root, cwd };
+function dualTimelineProject() {
+  const cwd = dualTimelineBook().copy;
+  return { root: path.join(cwd, "dual-timeline"), cwd };
 }
 
 function invoke(cwd, argv) {

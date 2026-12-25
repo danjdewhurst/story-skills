@@ -3,13 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkProjectSchema } from "../scripts/check-schema.js";
 import { runCli } from "../src/cli.js";
+import { coverImage } from "../src/scan-cover.js";
 import { buildBook, compareProject, createEntity, createStoryProject, exportManuscript, removeEntity, renameEntity, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, readArchiveEntries, readArchiveText, writeMarkdown, messages } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, memoryIo, readArchiveEntries, readArchiveText, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
-function matterProject() {
-  const cwd = makeTempDir();
+const matterBook = reusableFixture("story-matter-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Matter Story", force: false });
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: Opening
@@ -17,7 +17,11 @@ number: 1
 status: draft
 word-count: 2
 `, "## Chapter Text\n\nChapter prose.\n");
-  return { root, cwd };
+});
+
+function matterProject() {
+  const cwd = matterBook().copy;
+  return { root: path.join(cwd, "matter-story"), cwd };
 }
 
 function writeMatter(root, id, frontmatter, body) {
@@ -42,11 +46,6 @@ function withBookMatter(root) {
   writeMatter(root, "author-note", "title: Author's Note\nplacement: back\norder: 2", "# Author's Note\n\nThe harbor is invented.\n");
   writeMatter(root, "acknowledgments", "title: Acknowledgments\nplacement: back\norder: 1", "Thanks to *everyone*.\n");
   writeMatter(root, "unwritten", "title: Unwritten\nplacement: back\norder: 3", "# Unwritten\n\n");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("story add matter", () => {
@@ -240,10 +239,9 @@ describe("matter validation", () => {
     expect(result.code).toBe(3);
     expect(result.err).toContain(message);
     // C0 and C1 controls, DEL, and the bidirectional marks and controls.
-    const storyPath = path.join(root, "story.md");
     for (const code of ["0001", "001f", "007f", "0080", "0085", "009f", "061c", "200e", "200f", "202a", "202e", "2066", "2069"]) {
-      fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(/^cover:.*$/m, `cover: "a\\u${code}.png"`), "utf8");
-      expect(messages(validateProject(root).errors)).toContain(`story.md cover "a\\u${code}.png" must not contain control characters`);
+      const cover = `a${String.fromCharCode(Number.parseInt(code, 16))}.png`;
+      expect(() => coverImage({ root, story: { data: { cover } } })).toThrow(`story.md cover "a\\u${code}.png" must not contain control characters`);
     }
   });
 
@@ -598,7 +596,7 @@ describe("[TODO markers on matter pages (#557)", () => {
 
 describe("sweep fixes", () => {
   test("add matter --heading=false makes a page without a title", () => {
-    const root = sweepProject();
+    const { root } = matterProject();
     const result = invoke(path.dirname(root), ["add", "matter", "Dedication", "--heading=false", "--path", root]);
     expect(result.code).toBe(0);
     expect(fs.readFileSync(path.join(root, "matter", "dedication.md"), "utf8")).toContain("heading: false");

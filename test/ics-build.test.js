@@ -5,13 +5,15 @@ import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-sche
 import { runCli } from "../src/cli.js";
 import { ICS_LINE_OCTETS, escapeText, foldLine } from "../src/ics.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
+const calendarBook = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Calendar Book", force: false }).root));
+
 function project(storyFields, chapters = []) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Calendar Book", force: false });
+  const { copy: cwd, value } = calendarBook();
+  const root = path.join(cwd, value);
   const storyPath = path.join(root, "story.md");
   // A status in storyFields replaces the template's.
   const story = fs.readFileSync(storyPath, "utf8").replace(/status: planning\n/, (line) => (/^status:/m.test(storyFields) ? "" : line));

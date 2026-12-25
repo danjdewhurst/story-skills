@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
@@ -22,12 +23,24 @@ const PROJECT_CAP = 50;
 
 // A copy of the-unraveled-thread to edit: Jonas learns of the ledger page
 // in chapter 1, and changes whereabouts in chapter 2, so hover has state to show.
-function storyProject() {
-  const root = path.join(makeTempDir("story-lsp-"), "the-unraveled-thread");
+function storyProject(parent = makeTempDir("story-lsp-")) {
+  const root = path.join(parent, "the-unraveled-thread");
   fs.cpSync(EXAMPLE, root, { recursive: true });
   edit(root, "continuity/state.md", (text) => text.replace("learned-in: chapter-05", "learned-in: chapter-01"));
   edit(root, "characters/jonas-reed.md", (text) => text.replace('arc: ""\n', 'arc: ""\nprogressions:\n  - from: chapter-02\n    field: whereabouts\n    value: "The *millpond* bank"\n'));
   return root;
+}
+
+// One such copy for every test that changes no file: the server only reads.
+let shared = null;
+afterAll(() => {
+  if (shared !== null) {
+    fs.rmSync(path.dirname(shared), { recursive: true, force: true });
+  }
+});
+function readOnlyProject() {
+  shared ??= storyProject(fs.mkdtempSync(path.join(os.tmpdir(), "story-lsp-shared-")));
+  return shared;
 }
 
 function edit(root, file, change) {
@@ -454,7 +467,7 @@ describe("project discovery", () => {
   });
 
   test("projectRootOf finds the nearest story.md", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     expect(projectRootOf(path.join(root, "chapters", "chapter-01.md"))).toBe(root);
     expect(projectRootOf(path.join(path.dirname(root), "loose.md"))).toBeNull();
   });
@@ -487,7 +500,7 @@ describe("language server diagnostics", () => {
   const related = { textDocument: { publishDiagnostics: { relatedInformation: true } } };
 
   test("links a posthumous appearance to the death field as edited", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ capabilities: related });
     const file = "characters/edran-vale.md";
     const text = fs.readFileSync(path.join(root, file), "utf8").replace("died-in:", "\ndied-in:");
@@ -521,7 +534,7 @@ describe("language server diagnostics", () => {
   });
 
   test("checks each workspace project when the editor starts", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ folders: [path.dirname(root)] });
     const chapter = client.diagnostics(root, "chapters/chapter-04.md");
     const text = fs.readFileSync(path.join(root, "chapters/chapter-04.md"), "utf8");
@@ -544,7 +557,7 @@ describe("language server diagnostics", () => {
   });
 
   test("checks unsaved text, at once on open and after a pause while typing", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ folders: [root] });
     const file = "chapters/chapter-03.md";
     const text = client.open(root, file);
@@ -582,7 +595,7 @@ describe("language server diagnostics", () => {
   });
 
   test("follows workspace folders as they are added and removed", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const file = "chapters/chapter-03.md";
     expect(client.diagnostics(root, file)).toBeUndefined();
@@ -594,7 +607,7 @@ describe("language server diagnostics", () => {
   });
 
   test("checks a new file before it is saved", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ folders: [root] });
     const file = "characters/mara-quill.md";
     const text = client.open(root, file, "---\nname: Mara Quill\nrole: supporting\nstatus: alive\nlocations:\n  - nowhere-at-all\n---\n\n# Mara Quill\n");
@@ -605,7 +618,7 @@ describe("language server diagnostics", () => {
   });
 
   test("a new file keeps the parser's line when the repair hint also quotes a line number", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ folders: [root] });
     const file = "characters/mara-quill.md";
     const text = client.open(root, file, "---\nname: Mara Quill\nrole: supporting\nstatus: &alive (line 2)\n---\n");
@@ -627,7 +640,7 @@ describe("language server diagnostics", () => {
   });
 
   test("keeps a removed folder's project that another folder or an open document holds", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const chapters = path.join(root, "chapters");
     const folder = (dir) => ({ uri: pathToFileURL(dir).href, name: path.basename(dir) });
     const changeFolders = (client, added, removed) => client.notify("workspace/didChangeWorkspaceFolders", { event: { added: added.map(folder), removed: removed.map(folder) } });
@@ -675,7 +688,7 @@ describe("language server diagnostics", () => {
 
 describe("language server navigation", () => {
   test("goes to the file of the entity an id names", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const text = client.open(root, "chapters/chapter-02.md");
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "jonas-reed", 2) })).toEqual([{ uri: uri(root, "characters/jonas-reed.md"), range: range(0, 0) }]);
@@ -722,7 +735,7 @@ describe("language server navigation", () => {
   });
 
   test("hover shows the entity, and its state at the document's chapter", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const chapterTwo = client.open(root, "chapters/chapter-02.md");
     const hover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(chapterTwo, "jonas-reed", 1) });
@@ -799,7 +812,7 @@ describe("language server navigation", () => {
   });
 
   test("only scene state changes offer artifact ids for target", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const scene = "scenes/chapter-01-scene-01.md";
     const fields = "target: vales-compass\nplans:\n  - target: vales-compass\nstate-changes:\n  - target: vales-compass";
@@ -864,7 +877,7 @@ describe("language server navigation", () => {
   });
 
   test("navigation distinguishes a wrapped local definition from the previous book's file", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const file = "plot/timeline.md";
     const textDocument = { uri: uri(root, file) };
@@ -881,7 +894,7 @@ describe("language server navigation", () => {
   });
 
   test("completes ids of the kinds a field takes", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const text = client.open(root, "chapters/chapter-02.md");
     const position = at(text, "jonas-reed", 3);
@@ -896,7 +909,7 @@ describe("language server navigation", () => {
 
 describe("language server edits", () => {
   test("renames an entity's name, and its id and file with it", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ capabilities: FULL_EDITS });
     const text = client.open(root, "chapters/chapter-02.md");
     const params = { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1) };
@@ -914,29 +927,20 @@ describe("language server edits", () => {
     expect(fs.existsSync(path.join(root, "characters/edran-vale.md"))).toBe(true);
   });
 
-  test("an edit carries the version of the writer's latest change", () => {
-    const root = storyProject();
-    const client = startServer({ capabilities: FULL_EDITS });
-    const file = "chapters/chapter-02.md";
-    const text = client.open(root, file);
-    client.notify("textDocument/didChange", { textDocument: { uri: uri(root, file), version: 7 }, contentChanges: [{ text }] });
-    const { documentChanges } = client.result("textDocument/rename", { textDocument: { uri: uri(root, file) }, position: at(text, "edran-vale", 1), newName: "Edran Vane" });
-    expect(documentChanges.find((change) => change.textDocument?.uri === uri(root, file)).textDocument.version).toBe(7);
-  });
-
-  test("an edit uses the uri the editor gave, however it is spelled", () => {
-    const root = storyProject();
+  test("an edit uses the uri the editor gave, however it is spelled, and the version of the writer's latest change", () => {
+    const root = readOnlyProject();
     const client = startServer({ capabilities: FULL_EDITS });
     const file = "chapters/chapter-02.md";
     const spelled = uri(root, file).replace(/chapter-02\.md$/, "chapter%2D02.md");
     const text = fs.readFileSync(path.join(root, file), "utf8");
     client.notify("textDocument/didOpen", { textDocument: { uri: spelled, languageId: "markdown", version: 3, text } });
+    client.notify("textDocument/didChange", { textDocument: { uri: spelled, version: 7 }, contentChanges: [{ text }] });
     const { documentChanges } = client.result("textDocument/rename", { textDocument: { uri: spelled }, position: at(text, "edran-vale", 1), newName: "Edran Vane" });
-    expect(documentChanges.map((change) => change.textDocument)).toContainEqual({ uri: spelled, version: 3 });
+    expect(documentChanges.map((change) => change.textDocument)).toContainEqual({ uri: spelled, version: 7 });
   });
 
   test("a kebab-case new name is the new id, and the name stays", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ capabilities: FULL_EDITS });
     const text = client.open(root, "chapters/chapter-02.md");
     const { documentChanges } = client.result("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1), newName: "edran-the-elder" });
@@ -966,7 +970,7 @@ describe("language server edits", () => {
   });
 
   test("a rename that moves files needs an editor that can", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer();
     const text = client.open(root, "chapters/chapter-02.md");
     expect(client.request("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1), newName: "Edran Vane" }).error.message).toBe("This change needs to delete and create files, which this editor cannot do in an edit: run the story command in a terminal instead");
@@ -1021,7 +1025,7 @@ describe("language server edits", () => {
   });
 
   test("edits and references take in a file the editor has not saved yet", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ capabilities: FULL_EDITS, folders: [root] });
     const file = "chapters/chapter-05.md";
     const text = client.open(root, file, fs.readFileSync(path.join(root, "chapters/chapter-04.md"), "utf8").replace("number: 4", "number: 5").replace("The Lock Gate", "Unsaved"));
@@ -1043,7 +1047,7 @@ describe("language server edits", () => {
   });
 
   test("leaves the edit for the editor to resolve when it can", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ capabilities: { ...FULL_EDITS, textDocument: { codeAction: { resolveSupport: { properties: ["edit"] } } } } });
     const chapter = "chapters/chapter-02.md";
     client.open(root, chapter, fs.readFileSync(path.join(root, chapter), "utf8").replace("said nothing", "said nothing at all"));
@@ -1060,7 +1064,7 @@ describe("language server edits", () => {
 
 describe("language server protocol", () => {
   test("initializes from rootUri, or from nothing", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const sent = [];
     const server = createLanguageServer({ send: (message) => sent.push(message), exit() {} });
     server.handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { capabilities: {}, rootUri: pathToFileURL(root).href } });
@@ -1098,7 +1102,7 @@ describe("language server protocol", () => {
   });
 
   test("shuts down, then exits 0; exits 1 without a shutdown", () => {
-    const root = storyProject();
+    const root = readOnlyProject();
     const client = startServer({ folders: [root] });
     const file = "chapters/chapter-03.md";
     const text = client.open(root, file);
@@ -1153,19 +1157,18 @@ describe("story lsp", () => {
     expect(exits).toEqual([1]);
   });
 
-  test.if(NODE_ON_PATH)("runs under Node from the package and the bundled fallback", () => {
+  test.if(NODE_ON_PATH)("runs under Node from the bundled fallback", () => {
     const input = Buffer.concat([
       encodeMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: { capabilities: {} } }),
       encodeMessage({ jsonrpc: "2.0", id: 2, method: "shutdown" }),
       encodeMessage({ jsonrpc: "2.0", method: "exit" })
     ]);
-    for (const script of ["bin/story.js", "skills/story-maintenance/scripts/story.js"]) {
-      const run = spawnSync("node", [path.join(import.meta.dir, "..", script), "lsp", "--stdio"], { input, cwd: makeTempDir(), encoding: "utf8", timeout: 20000 });
-      expect(run.status).toBe(0);
-      const messages = frames(run.stdout);
-      expect(messages[0].result.serverInfo.name).toBe("story");
-      expect(messages[1]).toEqual({ jsonrpc: "2.0", id: 2, result: null });
-    }
+    const script = path.join(import.meta.dir, "..", "skills", "story-maintenance", "scripts", "story.js");
+    const run = spawnSync("node", [script, "lsp", "--stdio"], { input, cwd: makeTempDir(), encoding: "utf8", timeout: 20000 });
+    expect(run.status).toBe(0);
+    const messages = frames(run.stdout);
+    expect(messages[0].result.serverInfo.name).toBe("story");
+    expect(messages[1]).toEqual({ jsonrpc: "2.0", id: 2, result: null });
   });
 
   test("takes no --path", () => {

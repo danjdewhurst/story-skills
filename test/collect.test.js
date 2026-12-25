@@ -8,7 +8,7 @@ import { createStoryProject, validateLinks, validateProject } from "../src/story
 import { UNDO_LOG, contentHash } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { SYMLINKS_SUPPORTED, makeTempDir, memoryIo, treeSnapshot, writeMarkdown } from "./helpers.js";
+import { SYMLINKS_SUPPORTED, makeTempDir, memoryIo, reusableFixture, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 // story collect (#885): a collection's story.md `stories` names its story
 // projects, and collect rewrites the collection's chapters from them.
@@ -33,8 +33,7 @@ function setStories(root, stories) {
 
 // Two stories beside a collection that names them: Low Tide by the
 // collection's own author, Salt by another writer in two chapters.
-function shelf() {
-  const parent = makeTempDir();
+function buildShelf(parent) {
   const lowTide = project(parent, "low-tide", "Low Tide", "author: Ada Writer\n");
   chapter(lowTide, 1, "Low Tide", "The tide went out. <!-- check tide tables -->");
   const salt = project(parent, "salt", "Salt", "author: Ben Other\n");
@@ -42,8 +41,19 @@ function shelf() {
   chapter(salt, 2, "Evening", "The pans were dry.");
   const collection = project(parent, "collection", "Salt and Lantern", "author: Ada Writer\n");
   setStories(collection, ["../low-tide", "../salt"]);
-  return { parent, lowTide, salt, collection };
+  return collection;
 }
+
+const shelfFixture = reusableFixture("collect-shelf-", (parent) => {
+  buildShelf(parent);
+});
+// The same shelf after one run of story collect.
+const collectedFixture = reusableFixture("collect-done-", (parent) => {
+  expect(run(buildShelf(parent)).code).toBe(0);
+});
+const shelfAt = ({ copy }) => ({ parent: copy, lowTide: path.join(copy, "low-tide"), salt: path.join(copy, "salt"), collection: path.join(copy, "collection") });
+const shelf = () => shelfAt(shelfFixture());
+const collectedShelf = () => shelfAt(collectedFixture());
 
 function run(root, ...args) {
   const io = memoryIo(root);
@@ -94,6 +104,7 @@ describe("story collect (#885)", () => {
     expect(fs.readFileSync(path.join(collection, "chapters", "_index.md"), "utf8")).toContain("| 2 | Salt |");
     expect(validateProject(collection).errors).toEqual([]);
     expect(validateLinks(collection).errors).toEqual([]);
+    expect(fs.existsSync(path.join(collection, UNDO_LOG))).toBe(false);
   });
 
   test("keeps the footnotes of a story's chapters apart", () => {
@@ -106,8 +117,7 @@ describe("story collect (#885)", () => {
   });
 
   test.skipIf(process.platform === "win32")("refuses a chapter file name the undo log cannot record before writing anything", () => {
-    const { collection, lowTide } = shelf();
-    expect(run(collection).code).toBe(0);
+    const { collection, lowTide } = collectedShelf();
     fs.renameSync(path.join(collection, "chapters", "chapter-02.md"), path.join(collection, "chapters", "chapter\\02.md"));
     chapter(lowTide, 1, "Low Tide", "The tide came in.");
     const before = treeSnapshot(collection);
@@ -140,8 +150,7 @@ describe("story collect (#885)", () => {
   });
 
   test("reports which stories changed since the last run", () => {
-    const { salt, collection } = shelf();
-    run(collection);
+    const { salt, collection } = collectedShelf();
     expect(run(collection).out).toBe('Collected 2 stories: no story changed since the last run\n- ../low-tide: chapter-01 "Low Tide" (unchanged)\n- ../salt: chapter-02 "Salt" (unchanged)\n');
     chapter(salt, 2, "Evening", "The pans were dry at last.");
     const result = run(collection, "--json");
@@ -183,8 +192,7 @@ describe("story collect (#885)", () => {
   });
 
   test("moves a story with the list and removes the chapter of a story taken out", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     setStories(collection, ["../salt"]);
     const result = run(collection);
     expect(result.code).toBe(0);
@@ -197,8 +205,7 @@ describe("story collect (#885)", () => {
   });
 
   test("keeps the fields of a collected chapter it does not own", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("status: draft", "status: final"), "utf8");
     setStories(collection, ["../salt", "../low-tide"]);
@@ -207,8 +214,7 @@ describe("story collect (#885)", () => {
   });
 
   test("refuses to replace an edit made in the collection, unless --force", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-02.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("Ruth raked", "Ruth swept"), "utf8");
     const before = treeSnapshot(collection);
@@ -234,9 +240,7 @@ describe("story collect (#885)", () => {
   });
 
   test("story.md without stories is an error", () => {
-    const parent = makeTempDir();
-    const root = project(parent, "book", "Book");
-    const result = run(root);
+    const result = run(shelf().lowTide);
     expect(result.code).toBe(3);
     expect(result.err).toContain("story.md has no stories list");
   });
@@ -302,8 +306,7 @@ describe("story collect (#885)", () => {
   });
 
   test("a second run with nothing changed writes nothing, also for a story by another writer", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const before = treeSnapshot(collection);
     const json = JSON.parse(run(collection, "--json").out);
     expect(json.data.changes).toEqual([]);
@@ -312,8 +315,7 @@ describe("story collect (#885)", () => {
   });
 
   test("keeps a collected chapter's frontmatter text, comments and all", () => {
-    const { salt, collection } = shelf();
-    run(collection);
+    const { salt, collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-02.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("status: draft", "status: final # checked").replace('pov: ""', "pov: ruth").replace("characters: []", "characters: [ruth]"), "utf8");
     chapter(salt, 2, "Evening", "The pans were dry at last.");
@@ -327,8 +329,7 @@ describe("story collect (#885)", () => {
   });
 
   test("refuses to drop text added above ## Chapter Text in a collected chapter", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("## Chapter Text", "## Outline\n\n- Editor note: keep\n\n## Chapter Text"), "utf8");
     const result = run(collection);
@@ -337,8 +338,7 @@ describe("story collect (#885)", () => {
   });
 
   test("refuses to drop an edited chapter of a story taken out of the list; --force saves a snapshot first", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("The tide went out.", "The tide went far out."), "utf8");
     setStories(collection, ["../salt"]);
@@ -355,8 +355,7 @@ describe("story collect (#885)", () => {
   });
 
   test("a story whose folder is renamed keeps its chapter and the fields set on it", () => {
-    const { parent, collection } = shelf();
-    run(collection);
+    const { parent, collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-02.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("status: draft", "status: final"), "utf8");
     fs.renameSync(path.join(parent, "salt"), path.join(parent, "salt-works"));
@@ -389,8 +388,7 @@ describe("story collect (#885)", () => {
   });
 
   test("refuses to move or remove a collected chapter that scenes or other records name", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     writeMarkdown(path.join(collection, "characters", "ruth.md"), "id: ruth\nname: Ruth\nrole: supporting\nstatus: deceased\ndied-in: chapter-02", "# Ruth\n");
     writeMarkdown(path.join(collection, "scenes", "chapter-01-scene-01.md"), "title: The Flats\nchapter: chapter-01\nscene: 1\nstatus: draft", "# The Flats\n");
     setStories(collection, ["../salt", "../low-tide"]);
@@ -429,8 +427,7 @@ describe("story collect (#885)", () => {
   });
 
   test("a second chapter collected from the same story is removed", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     fs.copyFileSync(path.join(collection, "chapters", "chapter-02.md"), path.join(collection, "chapters", "chapter-03.md"));
     const file = path.join(collection, "chapters", "chapter-03.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("number: 2", "number: 3").replace("# Chapter 2: Salt", "# Chapter 3: Salt"), "utf8");
@@ -453,8 +450,7 @@ describe("story collect (#885)", () => {
   });
 
   test("numbered: false on a collected chapter is not an edit, and a CRLF chapter is left as it is", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const first = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(first, fs.readFileSync(first, "utf8").replace("number: 1\n", "number: 1\nnumbered: false\n").replace("# Chapter 1: Low Tide", "# Low Tide"), "utf8");
     const second = path.join(collection, "chapters", "chapter-02.md");
@@ -467,8 +463,7 @@ describe("story collect (#885)", () => {
   });
 
   test("--force names the restore command with the collection's path from where collect ran", () => {
-    const { parent, collection } = shelf();
-    run(collection);
+    const { parent, collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("The tide went out.", "The tide went far out."), "utf8");
     const io = memoryIo(parent);
@@ -477,9 +472,7 @@ describe("story collect (#885)", () => {
   });
 
   test("story links passes a project with no stories list", () => {
-    const parent = makeTempDir();
-    const root = project(parent, "book", "Book");
-    expect(validateLinks(root).errors).toEqual([]);
+    expect(validateLinks(shelf().lowTide).errors).toEqual([]);
   });
 
   test("a stories value that is not a list of folders is refused", () => {
@@ -492,8 +485,7 @@ describe("story collect (#885)", () => {
   });
 
   test("--force --dry-run names the snapshot the real run would save, after the ones already saved, and writes nothing", () => {
-    const { collection } = shelf();
-    run(collection);
+    const { collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-01.md");
     const edit = (text) => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/The tide went[^.]*\./, text), "utf8");
     edit("The tide went far out.");
@@ -515,11 +507,5 @@ describe("story collect (#885)", () => {
     expect(result.code).toBe(4);
     expect(result.err).toContain("another story command is changing story ../low-tide");
     expect(treeSnapshot(collection)).toEqual(before);
-  });
-
-  test("leaves no undo log after a run", () => {
-    const { collection } = shelf();
-    expect(run(collection).code).toBe(0);
-    expect(fs.existsSync(path.join(collection, UNDO_LOG))).toBe(false);
   });
 });

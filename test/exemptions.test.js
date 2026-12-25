@@ -4,10 +4,9 @@ import path from "node:path";
 import { checkContinuity } from "../src/continuity.js";
 import { checkProjectContinuity, createEntity, createStoryProject, moveEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
 import { runCli } from "../src/cli.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
-function exemptionProject() {
-  const cwd = makeTempDir();
+const exemptionBook = reusableFixture("story-exemptions-", (cwd) => {
   const created = createStoryProject({ cwd, title: "Exemptions", force: false });
   const root = created.root;
 
@@ -36,7 +35,12 @@ word-count: 0
 
   const statePath = path.join(root, "continuity", "state.md");
   fs.writeFileSync(statePath, fs.readFileSync(statePath, "utf8").replace("current-chapter: 0", "current-chapter: 2"), "utf8");
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function exemptionProject() {
+  const { copy, value } = exemptionBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 function writeExemptions(root, entries) {
@@ -53,17 +57,19 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function newProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const newBook = reusableFixture("story-exemptions-new-", (cwd) => path.basename(createStoryProject({ cwd, title: "Safety", force: false }).root));
+
+function newProject() {
+  const { copy, value } = newBook();
+  return path.join(copy, value);
 }
 
 function editFile(file, edit) {
   fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")), "utf8");
 }
 
-function posthumousProject() {
-  const root = newProject();
+const posthumousBook = reusableFixture("story-posthumous-", (cwd) => {
+  const root = createStoryProject({ cwd, title: "Bugs", force: false }).root;
   for (const name of ["Ann", "Joann"]) {
     createEntity(root, { kind: "character", name });
   }
@@ -76,22 +82,16 @@ function posthumousProject() {
     editFile(path.join(root, "characters", `${id}.md`), (text) => text.replace("status: alive", "status: deceased\ndied-in: chapter-01"));
   }
   editFile(path.join(root, "chapters", "chapter-03.md"), (text) => text.replace("characters: []", "characters:\n  - ann\n  - joann"));
-  return root;
+  return path.basename(root);
+});
+
+function posthumousProject() {
+  const { copy, value } = posthumousBook();
+  return path.join(copy, value);
 }
 
 function writeExemptionLog(root, entries) {
   writeMarkdown(path.join(root, "continuity", "exemptions.md"), `type: exemption-log\nexemptions:\n${entries}`);
-}
-
-function initProject() {
-  const cwd = makeTempDir();
-  expect(invoke(cwd, ["init", "Safety", "--dir", "p"]).code).toBe(0);
-  return path.join(cwd, "p");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("continuity exemptions", () => {
@@ -100,6 +100,8 @@ describe("continuity exemptions", () => {
     const before = checkContinuity(scanProject(root));
     expect(before.ok).toBe(false);
     expect(before.errors).toHaveLength(1);
+    // With no exemptions file, nothing is dismissed.
+    expect(before.dismissed).toEqual([]);
 
     writeExemptions(root, [{ pattern: "edran-vale", reason: "Flashback approved by editor" }]);
     const after = checkContinuity(scanProject(root));
@@ -140,12 +142,15 @@ planted: chapter-01
   });
 
   test("keeps non-matching findings and reports ok false", () => {
-    const { root } = exemptionProject();
+    const { root, cwd } = exemptionProject();
     writeExemptions(root, [{ pattern: "something-else-entirely", reason: "Not applicable" }]);
     const result = checkContinuity(scanProject(root));
     expect(result.ok).toBe(false);
     expect(result.errors).toHaveLength(1);
     expect(result.dismissed).toEqual([]);
+    const cli = invoke(cwd, ["continuity", root]);
+    expect(cli.code).toBe(1);
+    expect(cli.err).toContain("Continuity check failed: 1 errors, 0 warnings, 0 dismissed");
   });
 
   test("whitespace-only exemption patterns cannot dismiss findings", () => {
@@ -162,6 +167,7 @@ planted: chapter-01
 
   test("validate rejects blanket exemption patterns shorter than 4 characters", () => {
     const { root } = exemptionProject();
+    expect(messages(validateProject(root).errors)).toEqual([]);
     writeExemptions(root, [{ pattern: "ch", reason: "Too generic" }]);
     const errors = messages(validateProject(root).errors);
     expect(errors).toContain("continuity/exemptions.md exemptions[0] pattern must be at least 4 characters to avoid blanket exemptions");
@@ -178,14 +184,6 @@ planted: chapter-01
     expect(result.err).toContain("No continuity errors in recorded data: 0 errors, 0 warnings, 1 dismissed");
     expect(result.err).toContain("dismissed: ");
     expect(result.err).toContain("(exemption: Flashback approved by editor)");
-  });
-
-  test("cli still fails when an error is not dismissed", () => {
-    const { root, cwd } = exemptionProject();
-    writeExemptions(root, [{ pattern: "something-else-entirely", reason: "Not applicable" }]);
-    const result = invoke(cwd, ["continuity", root]);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain("Continuity check failed: 1 errors, 0 warnings, 0 dismissed");
   });
 
   test("cli ignores sub-minimum exemption patterns at runtime", () => {
@@ -228,19 +226,13 @@ planted: chapter-01
     expect(result.err).toContain("(exemption: Payoff lands in the sequel)");
   });
 
-  test("missing exemptions file changes nothing", () => {
-    const { root } = exemptionProject();
-    const result = checkContinuity(scanProject(root));
-    expect(result.dismissed).toEqual([]);
-    expect(result.ok).toBe(false);
-  });
-
-  test("malformed exemptions file is ignored by continuity", () => {
+  test("malformed exemptions file is ignored by continuity and reported by validate", () => {
     const { root } = exemptionProject();
     fs.writeFileSync(path.join(root, "continuity", "exemptions.md"), "not: [valid\n", "utf8");
     const result = checkContinuity(scanProject(root));
     expect(result.ok).toBe(false);
     expect(result.dismissed).toEqual([]);
+    expect(messages(validateProject(root).errors)[0]).toContain("continuity/exemptions.md");
   });
 
   test("validate rejects invalid exemption logs", () => {
@@ -290,27 +282,6 @@ exemptions:
     expect(errors).toContain("continuity/exemptions.md exemptions[0] sets none of pattern, code, file, chapter: set at least one to say which findings it dismisses");
     expect(errors).toContain("continuity/exemptions.md exemptions[1] is missing a non-empty reason");
   });
-
-  test("validate accepts a well-formed exemption log", () => {
-    const { root } = exemptionProject();
-    writeExemptions(root, [{ pattern: "edran-vale", reason: "Flashback approved by editor" }]);
-    const result = validateProject(root);
-    expect(messages(result.errors)).toEqual([]);
-  });
-
-  test("validate passes when no exemption log exists", () => {
-    const { root } = exemptionProject();
-    const result = validateProject(root);
-    expect(messages(result.errors)).toEqual([]);
-  });
-
-  test("validate reports unreadable exemption logs without crashing", () => {
-    const { root } = exemptionProject();
-    fs.writeFileSync(path.join(root, "continuity", "exemptions.md"), "not: [valid\n", "utf8");
-    const result = validateProject(root);
-    expect(result.errors.length).toBeGreaterThan(0);
-    expect(messages(result.errors)[0]).toContain("continuity/exemptions.md");
-  });
 });
 
 describe("#162 exemptions", () => {
@@ -348,7 +319,7 @@ describe("#162 exemptions", () => {
 
 describe("exemption patterns follow rename and move (#104)", () => {
   test("a renumbered chapter keeps its dismissal, and a renamed character's id follows", () => {
-    const root = initProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Ann" });
     createEntity(root, { kind: "character", name: "Bo" });
     createEntity(root, { kind: "chapter", name: "One", pov: "ann" });
@@ -375,7 +346,7 @@ describe("exemption patterns follow rename and move (#104)", () => {
   });
 
   test("a moved scene's id follows in patterns", () => {
-    const root = initProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One" });
     createEntity(root, { kind: "chapter", name: "Two" });
     createEntity(root, { kind: "scene", name: "S", chapter: "chapter-01" });
@@ -388,7 +359,7 @@ describe("exemption patterns follow rename and move (#104)", () => {
 
 describe("exemption files rename cannot follow", () => {
   function projectWithExemptions(text) {
-    const root = initProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Ann" });
     fs.writeFileSync(path.join(root, "continuity", "exemptions.md"), text);
     return root;
@@ -412,7 +383,7 @@ describe("exemption files rename cannot follow", () => {
 
 describe("sweep fixes", () => {
   test("exemption patterns match paths written with either separator", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1, status: "draft" });
     createEntity(root, { kind: "promise", name: "Oath", planted: "chapter-01", status: "planned" });
     writeMarkdown(path.join(root, "continuity", "exemptions.md"), "type: exemption-log\nexemptions:\n  - pattern: \"continuity\\\\promises\\\\oath.md records planted\"\n    reason: written on Windows");
@@ -421,7 +392,7 @@ describe("sweep fixes", () => {
   });
 
   test("continuity reports a refused exemptions file instead of dropping it", () => {
-    const root = sweepProject();
+    const root = newProject();
     const outside = path.join(makeTempDir(), "exemptions.md");
     fs.writeFileSync(outside, "---\ntype: exemption-log\nexemptions: []\n---\n");
     fs.symlinkSync(outside, path.join(root, "continuity", "exemptions.md"));
@@ -431,7 +402,7 @@ describe("sweep fixes", () => {
   });
 
   test("malformed exemption entries give one error each and never crash", () => {
-    const root = sweepProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "continuity", "exemptions.md"), "type: exemption-log\nexemptions:\n  - just-a-string\n  - ~");
     const errors = messages(validateProject(root).errors).filter((error) => error.includes("exemptions"));
     expect(errors.filter((error) => error.includes("must be a mapping"))).toHaveLength(2);

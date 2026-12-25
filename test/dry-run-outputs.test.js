@@ -38,16 +38,16 @@ function invoke(cwd, argv, stdin) {
 function invokeJson(cwd, argv, stdin) {
   const result = invoke(cwd, argv, stdin);
   const envelope = JSON.parse(result.out);
-  expect(validateAgainstSchema(envelope, schema)).toEqual([]);
+  expect(validateAgainstSchema(envelope, schema), argv.join(" ")).toEqual([]);
   return { ...result, envelope };
 }
 
 // The changes a text preview lists, as { action, path } entries.
-function previewChanges(out, command) {
+function previewChanges(out, command, label) {
   const lines = out.split("\n");
   const summary = lines.findIndex((line) => line.startsWith(`Dry run: story ${command} would make `));
-  expect(summary).toBeGreaterThanOrEqual(0);
-  expect(lines[summary]).toEndWith("; nothing was written");
+  expect(summary, label).toBeGreaterThanOrEqual(0);
+  expect(lines[summary], label).toEndWith("; nothing was written");
   return lines.slice(0, summary)
     .filter((line) => /^(create|update|delete|mkdir) /.test(line))
     .map((line) => ({ action: line.slice(0, 7).trim(), path: line.slice(8) }));
@@ -65,34 +65,36 @@ function underParent(changes, base, parent) {
 // command, and checks the preview listed exactly what it changed. A rebuild
 // rewrites a page with the same bytes, which the tree comparison cannot
 // see, so `rewrites` lets an update of a file the run left byte-identical
-// through. Returns both runs.
-function expectTextParity({ parent, cwd, base, argv, command = argv[0], rewrites = false }) {
-  const before = treeSnapshot(parent);
+// through. `before` is the tree when the caller has just read it. Returns
+// both runs and the tree the real one left.
+function expectTextParity({ parent, cwd, base, argv, command = argv[0], rewrites = false, before = treeSnapshot(parent) }) {
+  const label = argv.join(" ");
   const preview = invoke(cwd, [...argv, "--dry-run"]);
-  expect(preview.code).toBe(0);
-  expect(treeSnapshot(parent)).toEqual(before);
-  const planned = previewChanges(preview.out, command);
-  expect(planned.length).toBeGreaterThan(0);
+  expect(preview.code, label).toBe(0);
+  expect(treeSnapshot(parent), label).toEqual(before);
+  const planned = previewChanges(preview.out, command, label);
+  expect(planned.length, label).toBeGreaterThan(0);
 
   const real = invoke(cwd, argv);
-  expect(real.code).toBe(0);
+  expect(real.code, label).toBe(0);
   const after = treeSnapshot(parent);
   const listed = underParent(planned, base, parent)
     .filter((change) => !(rewrites && change.action === "update" && before[change.path] === after[change.path]));
-  expect(listed).toEqual(treeDiff(before, after));
-  expect(preview.err).toBe(real.err);
-  return { preview, real, planned };
+  expect(listed, label).toEqual(treeDiff(before, after));
+  expect(preview.err, label).toBe(real.err);
+  return { preview, real, planned, after };
 }
 
 const BUILD_FORMATS = ["markdown", "epub", "docx", "shunn", "html", "print", "narration", "metadata", "fountain", "codex", "post"];
 
 describe("--dry-run for builds and exports", () => {
-  for (const format of BUILD_FORMATS) {
-    test(`build --format ${format} --dry-run lists what the build writes and writes nothing`, () => {
-      const { parent, root } = copyExample();
-      expectTextParity({ parent, cwd: root, base: root, argv: ["build", "--format", format], command: "build" });
-    });
-  }
+  test("build --dry-run lists what the build writes in every format and writes nothing", () => {
+    const { parent, root } = copyExample();
+    let before;
+    for (const format of BUILD_FORMATS) {
+      before = expectTextParity({ parent, cwd: root, base: root, argv: ["build", "--format", format], before }).after;
+    }
+  });
 
   test("a rebuild previews updates, and the codex the stale pages it deletes", () => {
     const { parent, root } = copyExample();
@@ -443,35 +445,36 @@ describe("--dry-run --json for builds, exports, init, and import", () => {
   // are what it changed, and its writes are the files it created or updated.
   // Neither prints anything on stderr.
   function expectJsonParity({ parent, cwd, base, argv, stdin, code = 0 }) {
+    const label = argv.join(" ");
     const before = treeSnapshot(parent);
     const preview = invokeJson(cwd, [...argv, "--dry-run", "--json"], stdin);
-    expect(preview.code).toBe(code);
-    expect(preview.err).toBe("");
-    expect(treeSnapshot(parent)).toEqual(before);
-    expect(preview.envelope).toMatchObject({ command: argv[0], ok: code === 0, writes: [] });
-    expect(preview.envelope.data.dryRun).toBe(true);
-    expect(preview.envelope.data.changes.length).toBeGreaterThan(0);
+    expect(preview.code, label).toBe(code);
+    expect(preview.err, label).toBe("");
+    expect(treeSnapshot(parent), label).toEqual(before);
+    expect(preview.envelope, label).toMatchObject({ command: argv[0], ok: code === 0, writes: [] });
+    expect(preview.envelope.data.dryRun, label).toBe(true);
+    expect(preview.envelope.data.changes.length, label).toBeGreaterThan(0);
 
     const real = invokeJson(cwd, [...argv, "--json"], stdin);
-    expect(real.code).toBe(code);
-    expect(real.err).toBe("");
-    expect(underParent(real.envelope.data.changes, base, parent)).toEqual(treeDiff(before, treeSnapshot(parent)));
-    expect(preview.envelope.data).toEqual({ ...real.envelope.data, dryRun: true });
-    expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
-    expect(real.envelope.writes).toEqual(real.envelope.data.changes
+    expect(real.code, label).toBe(code);
+    expect(real.err, label).toBe("");
+    expect(underParent(real.envelope.data.changes, base, parent), label).toEqual(treeDiff(before, treeSnapshot(parent)));
+    expect(preview.envelope.data, label).toEqual({ ...real.envelope.data, dryRun: true });
+    expect(preview.envelope.diagnostics, label).toEqual(real.envelope.diagnostics);
+    expect(real.envelope.writes, label).toEqual(real.envelope.data.changes
       .filter((change) => change.action === "create" || change.action === "update")
       .map((change) => path.resolve(base, change.path)));
     return real.envelope;
   }
 
-  for (const format of ["epub", "twee", "codex"]) {
-    test(`build --format ${format}`, () => {
-      const { parent, root } = copyExample();
+  test("build to one file, with a warning, and to a folder of pages", () => {
+    const { parent, root } = copyExample();
+    for (const format of ["epub", "twee", "codex"]) {
       const { data, diagnostics } = expectJsonParity({ parent, cwd: root, base: root, argv: ["build", "--format", format] });
       expect(data.format).toBe(format);
-      expect(diagnostics.map((entry) => entry.code)).toEqual(format === "twee" ? ["derived-ifid"] : []);
-    });
-  }
+      expect(diagnostics.map((entry) => entry.code), format).toEqual(format === "twee" ? ["derived-ifid"] : []);
+    }
+  });
 
   test("build with a warning story.md severity promotes: ok false and exit 1 in both", () => {
     const { parent, root } = copyExample();

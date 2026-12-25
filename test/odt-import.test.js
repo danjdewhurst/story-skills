@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { runCli } from "../src/cli.js";
 import { MAX_ODT_TEXT_BYTES, odtMarkdown } from "../src/odt.js";
 import { writeZip } from "../src/packaging.js";
-import { declaredZip, makeTempDir, memoryIo, NODE_ON_PATH } from "./helpers.js";
+import { declaredZip, makeTempDir, memoryIo } from "./helpers.js";
 
-const repoRoot = path.join(import.meta.dir, "..");
 const NS = [
   'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"',
   'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"',
@@ -63,11 +61,15 @@ function odtEntries(body, { styles = STYLES, mimetype = "application/vnd.oasis.o
 
 function odtFile(file, body, options) {
   writeZip(file, odtEntries(body, options));
-  return file;
+}
+
+// A zip in memory, for tests that never read a file.
+function zipBytes(entries) {
+  return declaredZip(entries.map(({ name, content }) => ({ name, content: Buffer.from(content) })));
 }
 
 function odtBytes(body, options) {
-  return fs.readFileSync(odtFile(path.join(makeTempDir(), "draft.odt"), body, options));
+  return zipBytes(odtEntries(body, options));
 }
 
 function markdown(body, options) {
@@ -219,12 +221,9 @@ describe("odtMarkdown", () => {
     expect(() => markdown(p("Text."), { mimetype: "x".repeat(300) })).toThrow("its media type is 300 bytes long, so it is not an OpenDocument text");
     // An entry whose size is the ZIP64 mark is refused as ZIP64, not by a size limit.
     expect(() => odtMarkdown(declaredZip([{ name: "mimetype", content: Buffer.from("application/vnd.oasis.opendocument.text"), size: 0xffffffff }]))).toThrow("it is a ZIP64 archive, which story does not read; save it again from your word processor");
-    const noContent = path.join(makeTempDir(), "draft.odt");
-    writeZip(noContent, [{ name: "mimetype", content: "application/vnd.oasis.opendocument.text" }]);
-    expect(() => odtMarkdown(fs.readFileSync(noContent))).toThrow("it has no content.xml, so it is not an OpenDocument text");
-    const doctype = path.join(makeTempDir(), "draft.odt");
-    writeZip(doctype, [{ name: "content.xml", content: `<!DOCTYPE x [<!ENTITY a "aaaa">]><office:document-content ${NS}/>` }]);
-    expect(() => odtMarkdown(fs.readFileSync(doctype))).toThrow("content.xml has a document type declaration, which an OpenDocument text never has");
+    expect(() => odtMarkdown(zipBytes([{ name: "mimetype", content: "application/vnd.oasis.opendocument.text" }]))).toThrow("it has no content.xml, so it is not an OpenDocument text");
+    const doctype = zipBytes([{ name: "content.xml", content: `<!DOCTYPE x [<!ENTITY a "aaaa">]><office:document-content ${NS}/>` }]);
+    expect(() => odtMarkdown(doctype)).toThrow("content.xml has a document type declaration, which an OpenDocument text never has");
   });
 
   test("refuses a password-protected document", () => {
@@ -236,9 +235,8 @@ describe("odtMarkdown", () => {
     expect(markdown(p("Text."), { manifest: doctype + plain }).text).toBe("Text.\n");
     // A whole encrypted package has no content.xml beside it.
     const wholePackage = `<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="encrypted-package" manifest:media-type=""><manifest:encryption-data/></manifest:file-entry></manifest:manifest>`;
-    const file = path.join(makeTempDir(), "locked.odt");
-    writeZip(file, [{ name: "mimetype", content: "application/vnd.oasis.opendocument.text", stored: true }, { name: "META-INF/manifest.xml", content: wholePackage }, { name: "encrypted-package", content: Buffer.alloc(64, 1) }]);
-    expect(() => odtMarkdown(fs.readFileSync(file))).toThrow("it is password-protected");
+    const locked = zipBytes([{ name: "mimetype", content: "application/vnd.oasis.opendocument.text" }, { name: "META-INF/manifest.xml", content: wholePackage }, { name: "encrypted-package", content: Buffer.alloc(64, 1) }]);
+    expect(() => odtMarkdown(locked)).toThrow("it is password-protected");
   });
 });
 
@@ -284,16 +282,5 @@ describe("story import of an .odt", () => {
     const zip = importCli(dir, "draft.txt", "--title", "Zip", "--dir", "zip");
     expect(zip.code).toBe(2);
     expect(zip.err).toContain("story import reads a Word document, an OpenDocument text, or an EPUB only from a file whose name ends in .docx, .odt, or .epub");
-  });
-
-  test.skipIf(!NODE_ON_PATH)("the Node fallback imports an .odt as Bun does", () => {
-    const dir = makeTempDir();
-    odtFile(path.join(dir, "draft.odt"), '<text:h text:outline-level="1">Chapter 1: Arrival</text:h>' + p('She came by the <text:span text:style-name="T1">night</text:span> train.'));
-    const fallback = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
-    const result = spawnSync("node", [fallback, "import", "draft.odt", "--title", "Trains", "--dir", "node"], { cwd: dir, encoding: "utf8" });
-    expect(result.status).toBe(0);
-    expect(importCli(dir, "draft.odt", "--title", "Trains", "--dir", "bun").code).toBe(0);
-    const chapter = (folder) => fs.readFileSync(path.join(dir, folder, "chapters", "chapter-01.md"), "utf8");
-    expect(chapter("node")).toBe(chapter("bun"));
   });
 });

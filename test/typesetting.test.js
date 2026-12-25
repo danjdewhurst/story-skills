@@ -3,18 +3,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
 import { languageScript, supportsVertical, typesetting, writtenTag } from "../src/typesetting.js";
-import { makeTempDir, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
-// A two-chapter book in `language`, with optional extra story.md lines.
-function book(language, extra = "") {
-  const cwd = makeTempDir();
+// A two-chapter book, and its story.md.
+const lamp = reusableFixture("story-typesetting-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Lamp" });
-  const storyPath = path.join(root, "story.md");
-  const fields = `${language === null ? "" : `language: ${language}\n`}${extra}`;
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nauthor: Ada\n${fields}`), "utf8");
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "\nFirst **bold** and *soft*.\n\n> A letter.\n\n* * *\n\nAfter.\n");
   writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Two\nnumber: 2\nstatus: draft", "\nSecond.\n");
-  return root;
+  return { name: path.basename(root), story: fs.readFileSync(path.join(root, "story.md"), "utf8") };
+});
+
+// Returns a function that puts the book in `language`, with optional extra
+// story.md lines, and gives its root. Each call replaces the last language.
+function newBook() {
+  const { copy, value } = lamp();
+  const root = path.join(copy, value.name);
+  return (language, extra = "") => {
+    const fields = `${language === null ? "" : `language: ${language}\n`}${extra}`;
+    fs.writeFileSync(path.join(root, "story.md"), value.story.replace("schema-version: 2\n", `schema-version: 2\nauthor: Ada\n${fields}`), "utf8");
+    return root;
+  };
 }
 
 function text(root, format, options = {}) {
@@ -148,6 +156,7 @@ describe("script-aware typesetting", () => {
   });
 
   test("a print interior in an uncased script drops small caps, the raised initial, and italic heads", () => {
+    const book = newBook();
     const english = text(book("en-GB"), "print");
     expect(english).toContain("font: 11pt/1.4 Georgia, \"Iowan Old Style\", \"Palatino Linotype\", serif;");
     expect(english).toContain("font-variant: small-caps; letter-spacing: 0.05em;");
@@ -180,11 +189,13 @@ describe("script-aware typesetting", () => {
   });
 
   test("the review copy names fonts for the book's script", () => {
+    const book = newBook();
     expect(text(book(null), "html")).toContain('font: 1.1rem/1.65 Georgia, "Iowan Old Style", "Palatino Linotype", serif; }');
     expect(text(book("he"), "html")).toContain(`font: 1.1rem/1.65 ${typesetting("he").fonts.body}; }`);
   });
 
   test("writing-mode: vertical sets HTML and print in columns that turn right to left", () => {
+    const book = newBook();
     const root = book("ja", "writing-mode: vertical\n");
     const print = text(root, "print");
     expect(print).toContain("html { writing-mode: vertical-rl; }");
@@ -207,6 +218,7 @@ describe("script-aware typesetting", () => {
   });
 
   test("EPUB carries a stylesheet only for a non-Latin script or vertical text", () => {
+    const book = newBook();
     const english = archive(book("en"), "epub");
     expect(Object.keys(english)).not.toContain("OEBPS/style.css");
     expect(english["OEBPS/chapter-01.xhtml"]).not.toContain("<link");
@@ -231,6 +243,7 @@ describe("script-aware typesetting", () => {
   });
 
   test("DOCX leaves the default language alone and names any other", () => {
+    const book = newBook();
     const english = archive(book(null), "docx");
     expect(english["word/styles.xml"]).toContain('<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>');
     expect(english["word/styles.xml"]).not.toContain("<w:lang");
@@ -254,6 +267,7 @@ describe("script-aware typesetting", () => {
   });
 
   test("DOCX sets East Asian fonts and language, and vertical text, for Japanese", () => {
+    const book = newBook();
     const japanese = archive(book("ja", "writing-mode: vertical\n"), "docx");
     const styles = japanese["word/styles.xml"];
     expect(styles).toContain('<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="MS Mincho" w:cs="Times New Roman" w:hint="eastAsia"/>');
@@ -267,6 +281,7 @@ describe("script-aware typesetting", () => {
   });
 
   test("DOCX marks a right-to-left book's paragraphs, runs, and section", () => {
+    const book = newBook();
     const root = book("ar");
     const docx = archive(root, "docx");
     const document = docx["word/document.xml"];
@@ -299,6 +314,7 @@ describe("script-aware typesetting", () => {
   });
 
   test("validate allows writing-mode: vertical only for a language set vertically", () => {
+    const book = newBook();
     const codes = (root) => validateProject(root).errors.map((error) => error.code);
     expect(codes(book("ja", "writing-mode: vertical\n"))).toEqual([]);
     expect(codes(book("zh-Hant", "writing-mode: vertical\n"))).toEqual([]);

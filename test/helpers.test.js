@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { compiledStory, canUseSharedMemory, startTimer, SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectLinearGrowthFresh } from "./helpers.js";
+import { compiledStory, canUseSharedMemory, startTimer, SLEEPER_SCRIPT, git, gitEnv, makeTempDir, processRunning, reusableFixture, expectComparableTime, expectLinearGrowth, expectLinearGrowthFresh, expectLinearTime, REPEATS_LINUX_CI } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
@@ -188,7 +188,8 @@ describe("reusable fixtures", () => {
   });
 });
 
-test("growth compares work but the absolute limit still checks elapsed time", () => {
+// The rest of a macOS or Windows CI run leaves growth to the Linux job.
+test.skipIf(REPEATS_LINUX_CI)("growth compares work but the absolute limit still checks elapsed time", () => {
   const measure = (size) => ({ work: size, wall: size * 100 });
   expect(() => expectLinearGrowthFresh(() => 1, 100)).toThrow("startTimer");
   expect(() => expectLinearGrowthFresh((size) => ({ work: size, wall: size ** 2 }), 100)).toThrow();
@@ -197,14 +198,40 @@ test("growth compares work but the absolute limit still checks elapsed time", ()
   expect(() => expectLinearGrowthFresh((size) => ({ work: size ** 2, wall: size ** 2 }), 100)).toThrow();
 });
 
-test("growth pairs each elapsed time with its own control", () => {
-  let round = -1;
+test.skipIf(REPEATS_LINUX_CI)("growth pairs each elapsed time with its own control", () => {
+  const calls = [];
   expectLinearGrowthFresh((size) => {
-    if (size === 0) round += 1;
-    // Only the first round has an unusually fast control.
-    const wall = round === 0 && size === 25 ? 1 : size * 10;
+    calls.push(size);
+    // The settling round and the first full round have an unusually fast control.
+    const wall = calls.length <= 6 && size === 25 ? 1 : size * 10;
     return { work: size, wall };
   }, 100, { limit: 2000 });
+  expect(calls).toEqual([100, 25, 0, ...Array.from({ length: 3 }, () => [0, 25, 100]).flat()]);
+});
+
+test.skipIf(REPEATS_LINUX_CI)("one round settles growth well inside the bounds, and no more", () => {
+  const calls = [];
+  expectLinearGrowthFresh((size) => {
+    calls.push(size);
+    return { work: size, wall: size };
+  }, 1000);
+  expect(calls).toEqual([1000, 250, 0]);
+});
+
+test("growth returns what the largest run gave", () => {
+  expect(expectLinearGrowth((n) => n, (n) => n, 100)).toBe(100);
+  // Slow enough to need the smaller runs too.
+  expect(expectLinearGrowth((n) => { Bun.sleepSync(20 + n / 2); return n; }, (n) => n, 100)).toBe(100);
+});
+
+test.skipIf(REPEATS_LINUX_CI)("the timing checks still fail quadratic work", () => {
+  // Spends CPU time that grows with the square of the length.
+  const quadratic = (text) => {
+    const elapsed = startTimer();
+    while (elapsed().work < 100 * (text.length / 16000) ** 2);
+  };
+  expect(() => expectLinearTime(quadratic, (n) => "a".repeat(n), { length: 16000 })).toThrow();
+  expect(() => expectComparableTime((text) => text.startsWith("a") && quadratic(text), "a".repeat(16000), "b".repeat(16000))).toThrow();
 });
 
 test("the temp probe respects the environment, capacity and executable mounts", () => {

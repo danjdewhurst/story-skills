@@ -50,14 +50,7 @@ ai-disclosure: No AI was used.`);
     expect(messages(validateProject(root).errors)).toEqual([]);
   });
 
-  test("#737 the description limit counts code points, so an emoji is one character", () => {
-    const root = project(`description: ${"\u{1F600}".repeat(2001)}`);
-    const text = fs.readFileSync(buildBook(root, { format: "metadata" }).outFile, "utf8");
-    expect(text).toContain("| Description | 2001 characters (limit 4000) |");
-    expect(text).toContain("- [x] Description under 4000 characters (`description`)");
-  });
-
-  test("#737 a description of exactly 4000 characters meets the limit, and 4001 misses it", () => {
+  test("#737 the description limit counts code points: 4000 emoji meet it, and 4001 miss it", () => {
     const atLimit = fs.readFileSync(buildBook(project(`description: ${"\u{1F600}".repeat(4000)}`), { format: "metadata" }).outFile, "utf8");
     expect(atLimit).toContain("| Description | 4000 characters (limit 4000) |");
     expect(atLimit).toContain("- [x] Description under 4000 characters (`description`)");

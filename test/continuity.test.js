@@ -18,7 +18,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { formatTimeline } from "../src/timeline.js";
-import { expectLinearTime, makeTempDir, writeMarkdown, messages, memoryIo } from "./helpers.js";
+import { expectLinearTime, makeTempDir, reusableFixture, writeMarkdown, messages, memoryIo } from "./helpers.js";
 
 function writeChapter(root, number, frontmatter) {
   writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), `
@@ -68,11 +68,9 @@ function addRoutes(root, location, routes) {
   fs.writeFileSync(file, text.replace(/^---\n/, `---\nroutes:\n${routes.trim().split("\n").map((line) => `  ${line}`).join("\n")}\n`), "utf8");
 }
 
-// Characters ann and bob, locations alpha..delta, artifact ring, and
-// `chapters` drafted chapters with no fields.
-function baseProject(chapters = 5) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Base", force: false });
+// Characters ann and bob, locations alpha..delta, and artifact ring.
+const castBook = reusableFixture("story-continuity-cast-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Base" });
   for (const name of ["Ann", "Bob"]) {
     createEntity(root, { kind: "character", name });
   }
@@ -80,6 +78,13 @@ function baseProject(chapters = 5) {
     createEntity(root, { kind: "location", name });
   }
   createEntity(root, { kind: "artifact", name: "Ring" });
+  return path.basename(root);
+});
+
+// The cast book with `chapters` drafted chapters that have no fields.
+function baseProject(chapters = 5) {
+  const { copy, value } = castBook();
+  const root = path.join(copy, value);
   for (let number = 1; number <= chapters; number += 1) {
     writeBaseChapter(root, number);
   }
@@ -91,9 +96,11 @@ function continuity(root) {
   return checkContinuity(scanProject(root));
 }
 
-function newProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const emptyBook = reusableFixture("story-continuity-", (cwd) => path.basename(createStoryProject({ cwd, title: "Bugs" }).root));
+
+function newProject() {
+  const { copy, value } = emptyBook();
+  return path.join(copy, value);
 }
 
 const EXAMPLES = path.resolve(import.meta.dir, "..", "examples");
@@ -113,25 +120,14 @@ function setStatus(file, status) {
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: .*$/m, `status: ${status}`), "utf8");
 }
 
-// Characters ann and bob, locations alpha..delta, and drafted chapters
-// that cast both of them.
+// The cast book with drafted chapters that cast both characters.
 function castProject(chapters = 5) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Base", force: false });
-  for (const name of ["Ann", "Bob"]) {
-    createEntity(root, { kind: "character", name });
-  }
-  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
-    createEntity(root, { kind: "location", name });
-  }
+  const { copy, value } = castBook();
+  const root = path.join(copy, value);
   for (let number = 1; number <= chapters; number += 1) {
     writeBaseChapter(root, number, "characters:\n  - ann\n  - bob");
   }
-  writeMarkdown(path.join(root, "continuity", "state.md"), `
-type: continuity-state
-story: base
-current-chapter: ${chapters}
-`, "# Continuity State\n");
+  writeState(root, "", chapters);
   return root;
 }
 
@@ -139,16 +135,9 @@ function sighting(location, time = "\"10:00\"") {
   return `date: 2024-05-01\ntime: ${time}\nlocation: ${location}\ncharacters:\n  - ann`;
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
 describe("continuity checks", () => {
   test("flags dead characters, cast mismatches, and numbering gaps", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Deaths", force: false });
-    const root = created.root;
+    const root = newProject();
 
     writeMarkdown(path.join(root, "characters", "edran-vale.md"), `
 name: Edran Vale
@@ -315,9 +304,7 @@ current-chapter: 0
   });
 
   test("flags promise, question, completion, and durable state contradictions", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Promises", force: false });
-    const root = created.root;
+    const root = newProject();
     fs.writeFileSync(
       path.join(root, "story.md"),
       fs.readFileSync(path.join(root, "story.md"), "utf8").replace("status: planning", "status: complete"),
@@ -465,31 +452,28 @@ object-state:
   });
 
   test("passes clean projects and skips missing continuity state", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Clean", force: false });
+    const root = newProject();
 
-    const clean = checkContinuity(scanProject(created.root));
+    const clean = checkContinuity(scanProject(root));
     expect(clean).toEqual({ ok: true, errors: [], warnings: [], dismissed: [] });
 
-    writeMarkdown(path.join(created.root, "characters", "lone-scribe.md"), `
+    writeMarkdown(path.join(root, "characters", "lone-scribe.md"), `
 name: Lone Scribe
 role: protagonist
 status: alive
 `, "# Scribe\n");
     // A hand-written file is missing from the registry until reindex, and
     // that validate warning is an action of its own.
-    expect(formatActionReport(projectActions(created.root))).toContain("Review validation warnings");
-    reindexProject(created.root);
-    expect(formatActionReport(projectActions(created.root))).toContain("Project is mechanically healthy");
+    expect(formatActionReport(projectActions(root))).toContain("Review validation warnings");
+    reindexProject(root);
+    expect(formatActionReport(projectActions(root))).toContain("Project is mechanically healthy");
 
-    fs.rmSync(path.join(created.root, "continuity", "state.md"));
-    expect(checkContinuity(scanProject(created.root)).ok).toBe(true);
+    fs.rmSync(path.join(root, "continuity", "state.md"));
+    expect(checkContinuity(scanProject(root)).ok).toBe(true);
   });
 
   test("warns when a scene location is missing from a chapter with no locations", () => {
-    const cwd = makeTempDir();
-    const created = createStoryProject({ cwd, title: "Empty Locations", force: false });
-    const root = created.root;
+    const root = newProject();
 
     writeMarkdown(path.join(root, "worldbuilding", "locations", "old-mill.md"), `
 name: Old Mill
@@ -512,8 +496,7 @@ state-changes: []
   });
 
   test("checks knowledge fact ids are kebab-case and unique per character", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "Facts" }).root;
+    const root = newProject();
     for (const id of ["ana-roe", "ben-roe"]) {
       writeMarkdown(path.join(root, "characters", `${id}.md`), `name: ${id}\nrole: supporting\nstatus: alive`, "# Character\n");
     }
@@ -990,7 +973,7 @@ describe("#224 chapter numbering that starts after 1", () => {
   test("continuity warns when chapters before the first are missing", () => {
     const root = newProject();
     for (const number of [3, 4, 6]) {
-      createEntity(root, { kind: "chapter", name: `C${number}`, number });
+      writeBaseChapter(root, number);
     }
     const warnings = messages(checkProjectContinuity(root).warnings);
     expect(warnings).toContain("Chapter numbering starts at 3, not 1");
@@ -999,7 +982,7 @@ describe("#224 chapter numbering that starts after 1", () => {
 
   test("a book starting at chapter 1 gets no start warning", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
+    writeBaseChapter(root, 1);
     expect(messages(checkProjectContinuity(root).warnings).filter((warning) => warning.includes("starts at"))).toEqual([]);
   });
 });
@@ -1530,7 +1513,7 @@ describe("planned and payoff warnings read the named chapter's own status (#164)
 });
 
 describe("continuity help lists every check (#168)", () => {
-  test("names the checks its help text lists", () => {
+  test("names the checks its help text lists, and numbering and open promises by code", () => {
     const io = memoryIo(makeTempDir());
     runCli(["continuity", "--help"], io);
     const help = (io.output() + io.error()).replace(/\s+/g, " ");
@@ -1538,12 +1521,6 @@ describe("continuity help lists every check (#168)", () => {
     for (const phrase of ["deaths", "casts and cut characters", "promises", "questions", "clues", "prop custody", "clock and travel time", "location routes", "durable state"]) {
       expect(help).toContain(phrase);
     }
-  });
-
-  test("names the chapter numbering and open promise checks by code", () => {
-    const io = memoryIo(makeTempDir());
-    runCli(["continuity", "--help"], io);
-    const help = (io.output() + io.error()).replace(/\s+/g, " ");
     for (const code of ["chapter-numbering-start", "chapter-numbering-gap", "complete-with-open-promise"]) {
       expect(help).toContain(code);
     }
@@ -1552,8 +1529,8 @@ describe("continuity help lists every check (#168)", () => {
 
 describe("continuity ledger", () => {
   test("planned status with a drafted planted chapter warns for clues and promises alike", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1, status: "draft" });
+    const root = newProject();
+    writeBaseChapter(root, 1);
     createEntity(root, { kind: "clue", name: "Locket", planted: "chapter-01", status: "planned" });
     createEntity(root, { kind: "promise", name: "Duel", planted: "chapter-01", status: "planned" });
     createEntity(root, { kind: "clue", name: "Ring", planted: "chapter-03", status: "planned" });
@@ -1566,35 +1543,34 @@ describe("continuity ledger", () => {
 
 describe("sweep fixes", () => {
   test("a character who died before the story is flagged in a cast", () => {
-    const root = sweepProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "characters", "tam.md"), "name: Tam\nrole: minor\nstatus: deceased");
-    createEntity(root, { kind: "chapter", name: "One", number: 1, pov: "tam" });
+    writeBaseChapter(root, 1, "pov: tam\ncharacters:\n  - tam");
     expect(messages(checkProjectContinuity(root).warnings)).toContain("chapters/chapter-01.md lists tam, who died before the story (deceased with no died-in); move appearances to mentions");
   });
 
   test("a chapter pov that none of its scenes share is flagged", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "character", name: "Tam" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1, pov: "mara", character: "tam" });
-    createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", pov: "tam" });
-    expect(messages(checkProjectContinuity(root).warnings)).toContain("chapters/chapter-01.md has POV mara but its scenes are told by tam");
+    const root = castProject(1);
+    writeBaseChapter(root, 1, "pov: ann\ncharacters:\n  - ann\n  - bob");
+    writeBaseScene(root, 1, 1, "pov: bob\ncharacters:\n  - bob");
+    expect(messages(continuity(root).warnings)).toContain("chapters/chapter-01.md has POV ann but its scenes are told by bob");
   });
 
   test("a payoff chapter that has passed warns at once", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1, status: "draft" });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2, status: "draft" });
+    const root = newProject();
+    writeBaseChapter(root, 1);
+    writeBaseChapter(root, 2);
     createEntity(root, { kind: "clue", name: "Herring", planted: "chapter-01", payoff: "chapter-02", "red-herring": true });
     expect(messages(checkProjectContinuity(root).warnings)).toContain("continuity/clues/herring.md payoff chapter chapter-02 has passed and status is still planted");
   });
 
   test("artifact mentions at or before since, and mentions of pre-story losses, are fine", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "artifact", name: "Blade" });
-    createEntity(root, { kind: "artifact", name: "Crown" });
+    const root = newProject();
+    for (const id of ["blade", "crown"]) {
+      writeMarkdown(path.join(root, "worldbuilding", "artifacts", `${id}.md`), `name: ${id}\ntype: object\nstatus: active`, `# ${id}\n`);
+    }
     for (const number of [1, 2, 3]) {
-      createEntity(root, { kind: "chapter", name: `C${number}`, number, mention: ["blade", "crown"] });
+      writeBaseChapter(root, number, "mentions:\n  - blade\n  - crown");
     }
     const state = path.join(root, "continuity", "state.md");
     fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("object-state: []", "object-state:\n  - artifact: blade\n    status: destroyed\n    since: chapter-02\n  - artifact: crown\n    status: lost"));
@@ -1602,9 +1578,9 @@ describe("sweep fixes", () => {
   });
 
   test("correctly ordered promises and clues give no errors", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2 });
+    const root = newProject();
+    writeBaseChapter(root, 1, "", "outline");
+    writeBaseChapter(root, 2, "", "outline");
     createEntity(root, { kind: "promise", name: "Oath", planted: "chapter-01", payoff: "chapter-02" });
     createEntity(root, { kind: "clue", name: "Ring", planted: "chapter-01", payoff: "chapter-02" });
     expect(messages(checkProjectContinuity(root).errors)).toEqual([]);
@@ -1613,7 +1589,7 @@ describe("sweep fixes", () => {
 
 describe("theme-craft motif rows raise no finding", () => {
   test("a planted motif with no payoff changes no check, in the ledger or an arc's Foreshadowing table", () => {
-    const root = newProject("Salt");
+    const root = newProject();
     createEntity(root, { kind: "arc", name: "Main", type: "main" });
     const reports = () => {
       const project = validateProject(root);

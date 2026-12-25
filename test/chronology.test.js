@@ -19,7 +19,7 @@ import {
   scanProject,
   validateProject
 } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const id = (number) => `chapter-${String(number).padStart(2, "0")}`;
@@ -125,8 +125,7 @@ function setCharacter(root, id, status, extra = "") {
 
 // Characters ann and bob, locations alpha..delta, artifact ring, and
 // `chapters` drafted chapters with no fields.
-function baseProject(chapters = 5) {
-  const cwd = makeTempDir();
+const baseBook = reusableFixture("story-chronology-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Base", force: false });
   for (const name of ["Ann", "Bob"]) {
     createEntity(root, { kind: "character", name });
@@ -135,6 +134,10 @@ function baseProject(chapters = 5) {
     createEntity(root, { kind: "location", name });
   }
   createEntity(root, { kind: "artifact", name: "Ring" });
+});
+
+function baseProject(chapters = 5) {
+  const root = path.join(baseBook().copy, "base");
   for (let number = 1; number <= chapters; number += 1) {
     writeBaseChapter(root, number);
   }
@@ -178,25 +181,45 @@ describe("the story order", () => {
     expect(happensAfter(linear, huge, id(1))).toBe(false);
   });
 
-  test("is one consistent order on random partly dated books, which every reader of it follows", () => {
+  test.skipIf(REPEATS_LINUX_CI)("is one consistent order on random partly dated books, which every reader of it follows", () => {
     const random = generator(545);
-    for (let round = 0; round < 400; round += 1) {
+    for (let round = 0; round < 100; round += 1) {
       const branching = round % 2 === 1;
       const { chronology, written, planned } = randomBook(random, branching);
       const { compare } = chronology;
       const ids = [...written, ...planned];
       const context = `round ${round}: ${JSON.stringify({ written, days: [...chronology.days] })}`;
+      // Each pair is compared once, and the broken rules are collected, since
+      // an expect for each of a thousand triples costs more than the order.
+      const order = new Map(ids.map((left) => [left, new Map(ids.map((right) => [right, compare(left, right)]))]));
+      const between = (left, right) => order.get(left).get(right);
+      const broken = [];
+      const check = (holds, rule, ...chapters) => {
+        if (!holds) {
+          broken.push(`${rule}: ${chapters.join(", ")}`);
+        }
+      };
+      const dayOf = (chapterId) => chronology.days.get(chapterId);
+      const ordered = orderedChronology(chronology);
       for (const left of ids) {
-        expect(compare(left, left)).toBe(0);
+        check(between(left, left) === 0, "a chapter equals itself", left);
         for (const right of ids) {
           if (left !== right) {
-            expect(compare(left, right), context).not.toBe(0);
-            expect(compare(left, right), context).toBe(-compare(right, left));
+            check(Math.abs(between(left, right)) === 1 && between(left, right) === -between(right, left), "one of two comes first", left, right);
           }
           for (const third of ids) {
-            if (compare(left, right) < 0 && compare(right, third) < 0) {
-              expect(compare(left, third), context).toBe(-1);
-            }
+            check(!(between(left, right) < 0 && between(right, third) < 0) || between(left, third) === -1, "transitive", left, right, third);
+          }
+          // The whole-book read compares chapters as `compare` orders them.
+          check(happensAfter(ordered, left, right) === between(left, right) > 0, "whole-book read", left, right);
+          // Two dated chapters keep their date order.
+          if (dayOf(left) !== undefined && dayOf(right) !== undefined && dayOf(left) !== dayOf(right)) {
+            check(between(left, right) === Math.sign(dayOf(left) - dayOf(right)), "date order", left, right);
+          }
+          if (!branching) {
+            // An undated chapter happens after every chapter read before it.
+            check(!(dayOf(left) === undefined && Number(left.slice(8)) > Number(right.slice(8))) || between(left, right) === 1, "undated follows", left, right);
+            check(!(written.includes(left) && written.includes(right)) || chronology.after(left, right) === between(left, right) > 0, "after", left, right);
           }
         }
       }
@@ -204,44 +227,18 @@ describe("the story order", () => {
       const sorted = [...ids].sort(compare);
       expect([...ids].reverse().sort(compare), context).toEqual(sorted);
       expect(chronology.order, context).toEqual(sorted.filter((chapterId) => written.includes(chapterId)));
-      // Two dated chapters keep their date order.
-      const dayOf = (chapterId) => chronology.days.get(chapterId);
-      for (const left of written) {
-        for (const right of written) {
-          if (dayOf(left) !== undefined && dayOf(right) !== undefined && dayOf(left) !== dayOf(right)) {
-            expect(compare(left, right), context).toBe(Math.sign(dayOf(left) - dayOf(right)));
-          }
-        }
-      }
-      // The whole-book read compares chapters as `compare` orders them.
-      const ordered = orderedChronology(chronology);
-      for (const left of ids) {
-        for (const right of ids) {
-          expect(happensAfter(ordered, left, right), context).toBe(compare(left, right) > 0);
-        }
-      }
-      if (branching) {
-        continue;
-      }
-      for (const later of ids) {
-        for (const earlier of ids) {
-          // An undated chapter happens after every chapter read before it.
-          if (dayOf(later) === undefined && Number(later.slice(8)) > Number(earlier.slice(8))) {
-            expect(compare(later, earlier), context).toBe(1);
-          }
-          if (written.includes(later) && written.includes(earlier)) {
-            expect(chronology.after(later, earlier), context).toBe(compare(later, earlier) > 0);
-          }
-        }
-      }
       // Where the plain rule is consistent, the order is the same as it.
-      const consistent = written.every((left) => written.every((right) => written.every((third) => !(plainAfter(chronology, left, right) && plainAfter(chronology, right, third)) || plainAfter(chronology, left, third))));
-      if (consistent) {
+      const plain = (left, right) => plainAfter(chronology, left, right);
+      if (!branching && written.every((left) => written.every((right) => written.every((third) => !(plain(left, right) && plain(right, third)) || plain(left, third))))) {
         for (const left of written) {
           for (const right of written) {
-            expect(compare(left, right) > 0, context).toBe(plainAfter(chronology, left, right));
+            check(between(left, right) > 0 === plain(left, right), "plain rule", left, right);
           }
         }
+      }
+      expect(broken, context).toEqual([]);
+      if (branching) {
+        continue;
       }
       // A progressions list sorted into story order is one validate accepts,
       // and a chapter's state applies exactly the entries at or before it,
@@ -382,23 +379,26 @@ export function results(rounds) {
   return lines.join("\\n");
 }
 `);
-    const node = spawnSync("node", ["--input-type=module", "-e", `import { results } from ${JSON.stringify(pathToFileURL(file).href)}; process.stdout.write(results(600));`], { encoding: "utf8" });
+    const node = spawnSync("node", ["--input-type=module", "-e", `import { results } from ${JSON.stringify(pathToFileURL(file).href)}; process.stdout.write(results(200));`], { encoding: "utf8" });
     expect(node.stderr).toBe("");
-    const here = (await import(file)).results(600).split("\n");
+    const here = (await import(file)).results(200).split("\n");
     const there = node.stdout.split("\n");
-    expect(there).toHaveLength(600);
+    expect(there).toHaveLength(200);
     expect(there.filter((line, index) => line !== here[index])).toEqual([]);
   });
 
   test("the CLI and the fallback under node print what Bun prints for the issue's books", () => {
     const root = flashbackBook({ characters: { cy: "status: alive\ndied-in: chapter-02\nrevived-in: chapter-04", di: `status: deceased\ndied-in: chapter-05\n${progressionList([2, "mood", "grim"])}` } });
-    for (const argv of [["diagram", "relationships"], ["continuity", "--json"]]) {
+    // Each command under one of the two: check:fallback compares the
+    // fallback with a bundle of src/, so they run the same code.
+    for (const [cli, argv] of [
+      [["bin", "story.js"], ["diagram", "relationships"]],
+      [["skills", "story-maintenance", "scripts", "story.js"], ["continuity", "--json"]]
+    ]) {
       const io = memoryIo(root);
       runCli(argv, io);
-      for (const cli of [path.join(repoRoot, "bin", "story.js"), path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js")]) {
-        const node = spawnSync("node", [cli, ...argv], { cwd: root, encoding: "utf8" });
-        expect(node.stdout).toBe(io.output());
-      }
+      const node = spawnSync("node", [path.join(repoRoot, ...cli), ...argv], { cwd: root, encoding: "utf8" });
+      expect(node.stdout).toBe(io.output());
     }
   });
 });

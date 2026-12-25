@@ -24,6 +24,17 @@ function build(root, format, options = {}) {
   return format === "epub" || format === "docx" ? readArchiveText(outFile) : fs.readFileSync(outFile, "utf8");
 }
 
+// Validates one project with different story.md fields each time.
+function storyFieldsValidator() {
+  const root = project("Fields");
+  const storyPath = path.join(root, "story.md");
+  const story = fs.readFileSync(storyPath, "utf8");
+  return (fields) => {
+    fs.writeFileSync(storyPath, story.replace("title: Fields\n", `title: Fields\n${fields}`), "utf8");
+    return validateProject(root).errors;
+  };
+}
+
 const codes = (findings) => findings.map((finding) => finding.code);
 
 const SAMPLES = [1, 2, 9, 10, 11, 12, 19, 20, 21, 99, 100, 101, 110, 111, 999, 1000, 1001, 1010, 10000, 10001, 10100, 11000, 100000, 1010000, 100000001];
@@ -86,8 +97,9 @@ describe("chapter numerals", () => {
       nqo: "nkoo", "nqo-Nkoo": "nkoo", mni: "beng", "mni-Beng": "beng", "mni-Mtei": "mtei", prs: "arabext", "prs-AF": "arabext",
       "az-IR": "arabext", "az-Arab": "arabext", az: null, "uz-AF": "arabext", "uz-Arab": "arabext", uz: null
     });
+    const validate = storyFieldsValidator();
     for (const language of ["nqo", "mni", "prs", "az-IR"]) {
-      expect({ language, codes: codes(validateProject(project(`Book ${language}`, `language: ${language}\nchapter-numerals: native\n`)).errors) }).toEqual({ language, codes: [] });
+      expect({ language, codes: codes(validate(`language: ${language}\nchapter-numerals: native\n`)) }).toEqual({ language, codes: [] });
     }
     expect(chapterNumerals({ language: "ja" })).toBe("latn");
     expect(chapterNumerals({ language: "ja", "chapter-numerals": "western" })).toBe("latn");
@@ -170,13 +182,14 @@ describe("chapter numerals", () => {
   });
 
   test("validate rejects other values and native for a language without numerals of its own", () => {
-    const english = validateProject(project("English", "chapter-numerals: native\n"));
-    expect(codes(english.errors)).toContain("unsupported-chapter-numerals");
-    expect(messages(english.errors)).toContain("story.md chapter-numerals native needs a language with its own numerals, such as ja, zh, ar, fa, hi, or th; en prints 0-9, so builds ignore it");
-    expect(codes(validateProject(project("Korean", "language: ko\nchapter-numerals: native\n")).errors)).toContain("unsupported-chapter-numerals");
-    expect(codes(validateProject(project("Kanji", "language: ja\nchapter-numerals: kanji\n")).errors)).toContain("unsupported-value");
-    expect(codes(validateProject(project("List", "language: ja\nchapter-numerals:\n  - native\n")).errors)).toContain("field-not-scalar");
-    expect(validateProject(project("Western", "chapter-numerals: western\n")).errors).toEqual([]);
+    const validate = storyFieldsValidator();
+    const english = validate("chapter-numerals: native\n");
+    expect(codes(english)).toContain("unsupported-chapter-numerals");
+    expect(messages(english)).toContain("story.md chapter-numerals native needs a language with its own numerals, such as ja, zh, ar, fa, hi, or th; en prints 0-9, so builds ignore it");
+    expect(codes(validate("language: ko\nchapter-numerals: native\n"))).toContain("unsupported-chapter-numerals");
+    expect(codes(validate("language: ja\nchapter-numerals: kanji\n"))).toContain("unsupported-value");
+    expect(codes(validate("language: ja\nchapter-numerals:\n  - native\n"))).toContain("field-not-scalar");
+    expect(validate("chapter-numerals: western\n")).toEqual([]);
 
     // Builds ignore the unsupported setting.
     const root = project("Ignored", "chapter-numerals: native\n");

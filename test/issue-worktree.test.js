@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitEnv, makeTempDir } from "./helpers.js";
+import { gitEnv, reusableFixture } from "./helpers.js";
 
 const SCRIPT = path.resolve(import.meta.dir, "..", "scripts", "issue-worktree.sh");
 const TEMP_PREFIX = "issue-worktree-";
@@ -27,19 +27,26 @@ function gitStatus(cwd, ...args) {
   return spawnSync("git", args, { cwd: inTemp(cwd), encoding: "utf8", env: gitEnv() }).status;
 }
 
-// A shared checkout at <temp>/<checkout>, cloned from a bare origin whose
-// main branch has one commit.
-function sharedCheckout(checkout, root = makeTempDir(TEMP_PREFIX)) {
-  const seed = path.join(root, "seed");
-  if (!fs.existsSync(seed)) {
-    fs.mkdirSync(seed);
-    git(seed, "init", "--quiet");
-    git(seed, "commit", "--allow-empty", "--quiet", "-m", "start");
-    git(root, "clone", "--quiet", "--bare", seed, "origin.git");
-  }
+// A bare origin whose main branch has one commit, and a clone of it.
+const clonedOrigin = reusableFixture(TEMP_PREFIX, (dir) => {
+  const seed = path.join(dir, "seed");
+  fs.mkdirSync(seed);
+  git(seed, "init", "--quiet", "--template=");
+  git(seed, "commit", "--allow-empty", "--quiet", "-m", "start");
+  git(dir, "clone", "--quiet", "--template=", "--bare", seed, "origin.git");
+  git(dir, "clone", "--quiet", "--template=", path.join(dir, "origin.git"), "clone");
+  git(path.join(dir, "clone"), "remote", "set-url", "origin", "ORIGIN");
+});
+
+// A shared checkout at <root>/<checkout>, cloned from an origin of its own.
+function sharedCheckout(checkout, into) {
+  const { copy } = clonedOrigin();
+  const root = into ?? copy;
   const shared = path.join(root, checkout);
   fs.mkdirSync(path.dirname(shared), { recursive: true });
-  git(root, "clone", "--quiet", path.join(root, "origin.git"), shared);
+  fs.renameSync(path.join(copy, "clone"), shared);
+  const config = path.join(shared, ".git", "config");
+  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace("url = ORIGIN", () => `url = ${path.join(copy, "origin.git")}`));
   return { root, shared };
 }
 
@@ -68,30 +75,56 @@ function worktree(shared, args, env) {
 
 const PAPERCLIP = path.join("instance", "projects", "proj-1", "story-skills");
 
+// The worktree the script would make for an issue, on a new branch, made with
+// one git command for a test about what the script does next.
+function provisioned(root, shared, issue, branch) {
+  const folder = path.join(root, "instance", "workspaces", "agent-1", "worktrees", `story-skills-${issue}`);
+  git(shared, "worktree", "add", "--quiet", "-b", branch, folder);
+  return folder;
+}
+
 // The script is tooling for the Linux and macOS hosts automated agents run
 // on; Git Bash on Windows would see the temp paths in another form.
 describe.skipIf(process.platform === "win32")("scripts/issue-worktree.sh (#572)", () => {
-  test("puts the worktree in the instance's workspaces folder, and a rerun returns it", () => {
+  test("puts the worktree in the instance's workspaces folder, and a rerun returns it only for its own branch and checkout", () => {
     const { root, shared } = sharedCheckout(PAPERCLIP);
-    const first = worktree(shared, [".", "FOR-1", "fix/1-thing"]);
+    const args = [".", "FOR-1", "fix/1-thing"];
+    const first = worktree(shared, args);
     expect(first).toBe(path.join(root, "instance", "workspaces", "agent-1", "worktrees", "story-skills-FOR-1"));
     expect(git(first, "symbolic-ref", "--short", "HEAD")).toBe("fix/1-thing");
-    expect(run(shared, [".", "FOR-1", "fix/1-thing"])).toMatchObject({ status: 0, out: first });
+    expect(run(shared, args)).toMatchObject({ status: 0, out: first });
     expect(git(shared, "status", "--porcelain")).toBe("");
+
+    // Leaving the branch out asks for the default, work/for-1.
+    for (const other of [[".", "FOR-1", "fix/1-second"], [".", "FOR-1"]]) {
+      const rerun = run(shared, other);
+      expect(rerun.status, other.join(" ")).toBe(1);
+      expect(rerun.out).toBe("");
+      expect(rerun.err).toContain("already holds branch 'fix/1-thing'");
+    }
+    expect(git(shared, "branch", "--list", "fix/1-second", "work/for-1")).toBe("");
+
+    // Another checkout of the same name shares the worktree folder.
+    const { shared: twin } = sharedCheckout(path.join("instance", "projects", "proj-2", "story-skills"), root);
+    const foreign = run(twin, args);
+    expect(foreign.status).toBe(1);
+    expect(foreign.out).toBe("");
+    expect(foreign.err).toContain(`${first} is not a worktree of ${twin}`);
+
+    git(first, "checkout", "--quiet", "--detach");
+    const detached = run(shared, args);
+    expect(detached.status).toBe(1);
+    expect(detached.out).toBe("");
+    expect(detached.err).toContain("has a detached HEAD, not branch 'fix/1-thing'");
   });
 
-  test("a checkout under Projects/ keeps its worktrees outside the checkout, and a rerun with the default branch returns it", () => {
-    const { root, shared } = sharedCheckout(path.join("home", "Projects", "story-skills"));
-    const first = worktree(shared, [".", "FOR-2"]);
-    expect(first).toBe(path.join(root, "home", "workspaces", "agent-1", "worktrees", "story-skills-FOR-2"));
-    expect(git(first, "symbolic-ref", "--short", "HEAD")).toBe("work/for-2");
-    expect(run(shared, [".", "FOR-2"])).toMatchObject({ status: 0, out: first });
-    expect(git(shared, "status", "--porcelain")).toBe("");
-  });
-
-  test("the last projects folder counts, in any letter case", () => {
+  test("the last projects folder counts, in any letter case, and a rerun with the default branch returns the worktree", () => {
     const { root, shared } = sharedCheckout(path.join("projects", "instance", "PROJECTS", "proj-1", "story-skills"));
-    expect(worktree(shared, [".", "FOR-3"])).toBe(path.join(root, "projects", "instance", "workspaces", "agent-1", "worktrees", "story-skills-FOR-3"));
+    const first = worktree(shared, [".", "FOR-3"]);
+    expect(first).toBe(path.join(root, "projects", "instance", "workspaces", "agent-1", "worktrees", "story-skills-FOR-3"));
+    expect(git(first, "symbolic-ref", "--short", "HEAD")).toBe("work/for-3");
+    expect(run(shared, [".", "FOR-3"])).toMatchObject({ status: 0, out: first });
+    expect(git(shared, "status", "--porcelain")).toBe("");
   });
 
   test("a checkout reached through a symlink keeps that path, and is still guarded", () => {
@@ -131,14 +164,12 @@ describe.skipIf(process.platform === "win32")("scripts/issue-worktree.sh (#572)"
     fs.writeFileSync(path.join(home, ".gitconfig"), `[core]\n\thooksPath = ${hooks}\n[init]\n\tdefaultBranch = trunk\n`);
     const startup = path.join(home, "startup.sh");
     fs.writeFileSync(startup, `touch "${marker}"\n`);
-    const made = worktree(shared, [".", "FOR-11"], { HOME: home, XDG_CONFIG_HOME: home });
-    expect(git(made, "symbolic-ref", "--short", "HEAD")).toBe("work/for-11");
-    expect(fs.existsSync(marker)).toBe(false);
     const saved = { BASH_ENV: process.env.BASH_ENV, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
     process.env.BASH_ENV = startup;
     process.env.GIT_CONFIG_GLOBAL = path.join(home, ".gitconfig");
     try {
-      worktree(shared, [".", "FOR-12"]);
+      const made = worktree(shared, [".", "FOR-12"], { HOME: home, XDG_CONFIG_HOME: home });
+      expect(git(made, "symbolic-ref", "--short", "HEAD")).toBe("work/for-12");
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];
@@ -148,17 +179,12 @@ describe.skipIf(process.platform === "win32")("scripts/issue-worktree.sh (#572)"
     expect(fs.existsSync(marker)).toBe(false);
   });
 
-  test("a relative ISSUE_WORKTREE_ROOT is taken from the current folder", () => {
+  test("a relative ISSUE_WORKTREE_ROOT is taken from the current folder, and may start with the checkout's name", () => {
     const { root, shared } = sharedCheckout(PAPERCLIP);
-    const result = run(shared, [".", "FOR-7"], { ISSUE_WORKTREE_ROOT: "worktrees" }, root);
+    const result = run(shared, [".", "FOR-7"], { ISSUE_WORKTREE_ROOT: `${PAPERCLIP}-worktrees` }, root);
     expect(result.status, result.err).toBe(0);
-    expect(result.out).toBe(path.join(root, "worktrees", "agent-1", "story-skills-FOR-7"));
+    expect(result.out).toBe(path.join(`${shared}-worktrees`, "agent-1", "story-skills-FOR-7"));
     expect(git(result.out, "symbolic-ref", "--short", "HEAD")).toBe("work/for-7");
-  });
-
-  test("accepts a sibling folder whose name starts with the checkout's", () => {
-    const { shared } = sharedCheckout(PAPERCLIP);
-    expect(worktree(shared, [".", "FOR-8"], { ISSUE_WORKTREE_ROOT: `${shared}-worktrees` })).toBe(path.join(`${shared}-worktrees`, "agent-1", "story-skills-FOR-8"));
   });
 
   test("refuses a worktree path inside the checkout however it gets there", () => {
@@ -192,37 +218,14 @@ describe.skipIf(process.platform === "win32")("scripts/issue-worktree.sh (#572)"
     expect(git(shared, "branch", "--list", "work/*")).toBe("");
   });
 
-  test("a rerun that asks for another branch fails instead of returning the old worktree", () => {
-    const { shared } = sharedCheckout(PAPERCLIP);
-    worktree(shared, [".", "FOR-10", "fix/10-first"]);
-    // Leaving the branch out asks for the default, work/for-10.
-    for (const args of [[".", "FOR-10", "fix/10-second"], [".", "FOR-10"]]) {
-      const rerun = run(shared, args);
-      expect(rerun.status, args.join(" ")).toBe(1);
-      expect(rerun.out).toBe("");
-      expect(rerun.err).toContain("already holds branch 'fix/10-first'");
-    }
-    expect(git(shared, "branch", "--list", "fix/10-second", "work/for-10")).toBe("");
-  });
-
-  test("a rerun does not hand over another checkout's worktree of the same name", () => {
-    const { root, shared } = sharedCheckout(PAPERCLIP);
-    const { shared: other } = sharedCheckout(path.join("instance", "projects", "proj-2", "story-skills"), root);
-    const made = worktree(shared, [".", "FOR-11"]);
-    const rerun = run(other, [".", "FOR-11"]);
-    expect(rerun.status).toBe(1);
-    expect(rerun.out).toBe("");
-    expect(rerun.err).toContain(`${made} is not a worktree of ${other}`);
-  });
-
   test("a worktree stopped in a rebase still holds the branch being rebased", () => {
-    const { shared } = sharedCheckout(PAPERCLIP);
-    const merge = worktree(shared, [".", "FOR-12", "fix/12-merge"]);
+    const { root, shared } = sharedCheckout(PAPERCLIP);
+    const merge = provisioned(root, shared, "FOR-12", "fix/12-merge");
     git(merge, "commit", "--allow-empty", "--quiet", "-m", "work");
     expect(gitStatus(merge, "rebase", "--exec", "false", "HEAD~1")).not.toBe(0);
 
     // The apply backend stops only on a conflict.
-    const apply = worktree(shared, [".", "FOR-13", "fix/13-apply"]);
+    const apply = provisioned(root, shared, "FOR-13", "fix/13-apply");
     fs.writeFileSync(path.join(apply, "notes.txt"), "branch\n");
     git(apply, "add", "notes.txt");
     git(apply, "commit", "--quiet", "-m", "branch notes");
@@ -241,19 +244,9 @@ describe.skipIf(process.platform === "win32")("scripts/issue-worktree.sh (#572)"
     }
   });
 
-  test("a worktree with a detached HEAD is not handed back", () => {
-    const { shared } = sharedCheckout(PAPERCLIP);
-    const made = worktree(shared, [".", "FOR-14", "fix/14-detached"]);
-    git(made, "checkout", "--quiet", "--detach");
-    const rerun = run(shared, [".", "FOR-14", "fix/14-detached"]);
-    expect(rerun.status).toBe(1);
-    expect(rerun.out).toBe("");
-    expect(rerun.err).toContain("has a detached HEAD, not branch 'fix/14-detached'");
-  });
-
   test("a branch name with regex characters is matched literally (#685)", () => {
-    const { shared } = sharedCheckout(PAPERCLIP);
-    worktree(shared, [".", "FOR-15", "feat/aXb"]);
+    const { root, shared } = sharedCheckout(PAPERCLIP);
+    provisioned(root, shared, "FOR-15", "feat/aXb");
     // The dot is not a wildcard, so feat/a.b is free even though feat/aXb is taken.
     const second = worktree(shared, [".", "FOR-16", "feat/a.b"]);
     expect(git(second, "symbolic-ref", "--short", "HEAD")).toBe("feat/a.b");
@@ -264,42 +257,30 @@ describe.skipIf(process.platform === "win32")("scripts/issue-worktree.sh (#572)"
 
   test("a worktree whose folder is moved away keeps its registration (#686)", () => {
     const { root, shared } = sharedCheckout(PAPERCLIP);
-    const away = worktree(shared, [".", "FOR-18", "fix/18-away"]);
-    // What an unmounted ISSUE_WORKTREE_ROOT does to a worktree's folder.
-    const parked = path.join(root, "unmounted-18");
-    fs.renameSync(away, parked);
-    expect(worktree(shared, [".", "FOR-19", "fix/19-other"])).toBeTruthy();
-    fs.renameSync(parked, away);
-    expect(git(away, "symbolic-ref", "--short", "HEAD")).toBe("fix/18-away");
-    expect(git(away, "status", "--porcelain")).toBe("");
-  });
-
-  test("a rerun stops when this issue's folder is missing, so a moved folder keeps its git folder (#686)", () => {
-    const { root, shared } = sharedCheckout(PAPERCLIP);
-    const made = worktree(shared, [".", "FOR-21", "fix/21-moved"]);
+    const args = [".", "FOR-21", "fix/21-moved"];
+    const made = provisioned(root, shared, "FOR-21", "fix/21-moved");
     fs.writeFileSync(path.join(made, "wip.txt"), "unsaved\n");
-    // What an unmounted ISSUE_WORKTREE_ROOT does to the folder of this issue.
+    // What an unmounted ISSUE_WORKTREE_ROOT does to a worktree's folder.
     const parked = path.join(root, "unmounted-21");
     fs.renameSync(made, parked);
-    const rerun = run(shared, [".", "FOR-21", "fix/21-moved"]);
-    expect(rerun.status).toBe(1);
-    expect(rerun.err).toContain(`${made} is registered as a worktree of ${shared}, but its folder is missing`);
-    // Nothing is made at the path, so the moved folder still has its own git folder.
+    // A rerun for the same issue stops, so the moved folder keeps its git folder.
+    const moved = run(shared, args);
+    expect(moved.status).toBe(1);
+    expect(moved.err).toContain(`${made} is registered as a worktree of ${shared}, but its folder is missing`);
     expect(fs.existsSync(made)).toBe(false);
+    // A worktree for another issue leaves the registration alone.
+    worktree(shared, [".", "FOR-19", "fix/19-other"]);
     fs.renameSync(parked, made);
     expect(git(made, "symbolic-ref", "--short", "HEAD")).toBe("fix/21-moved");
     expect(git(made, "status", "--porcelain")).toBe("?? wip.txt");
-  });
 
-  test("a rerun after a deleted folder works once the stale registration is removed (#686)", () => {
-    const { shared } = sharedCheckout(PAPERCLIP);
-    const made = worktree(shared, [".", "FOR-20", "fix/20-deleted"]);
+    // After a deleted folder, a rerun works once the stale registration is removed.
     fs.rmSync(made, { recursive: true, force: true });
-    const rerun = run(shared, [".", "FOR-20", "fix/20-deleted"]);
-    expect(rerun.status).toBe(1);
-    expect(rerun.err).toContain(`git -C ${shared} worktree remove --force ${made}`);
+    const deleted = run(shared, args);
+    expect(deleted.status).toBe(1);
+    expect(deleted.err).toContain(`git -C ${shared} worktree remove --force ${made}`);
     git(shared, "worktree", "remove", "--force", made);
-    expect(run(shared, [".", "FOR-20", "fix/20-deleted"])).toMatchObject({ status: 0, out: made });
-    expect(git(made, "symbolic-ref", "--short", "HEAD")).toBe("fix/20-deleted");
+    expect(run(shared, args)).toMatchObject({ status: 0, out: made });
+    expect(git(made, "symbolic-ref", "--short", "HEAD")).toBe("fix/21-moved");
   });
 });

@@ -13,7 +13,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { expectLinearGrowthFresh, startTimer, makeTempDir, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowthFresh, reusableFixture, startTimer, writeMarkdown, messages } from "./helpers.js";
 
 function writeLocation(root, id, routes) {
   writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `
@@ -33,9 +33,8 @@ ${fields}
 `, "# Scene\n");
 }
 
-function routeProject() {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Roads", force: false });
+const routeBook = reusableFixture("story-routes-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Roads" });
   createEntity(root, { kind: "character", name: "Mara" });
   createEntity(root, { kind: "character", name: "Tom" });
   for (const number of [1, 2]) {
@@ -51,7 +50,12 @@ status: draft
   writeLocation(root, "mill", "routes:\n  - to: keep\n    hours: 10");
   writeLocation(root, "keep", "routes:\n  - to: mill\n    hours: 20");
   writeLocation(root, "tower", "");
-  return root;
+  return path.basename(root);
+});
+
+function routeProject() {
+  const { copy, value } = routeBook();
+  return path.join(copy, value);
 }
 
 function pad(number) {
@@ -77,58 +81,50 @@ ${fields}
 `, "# Scene\n");
 }
 
-function writeState(root, lists, currentChapter = 5) {
-  writeMarkdown(path.join(root, "continuity", "state.md"), `
-type: continuity-state
-story: base
-current-chapter: ${currentChapter}
-${lists}
-`, "# Continuity State\n");
-}
-
 function addRoutes(root, location, routes) {
   const file = path.join(root, "worldbuilding", "locations", `${location}.md`);
   const text = fs.readFileSync(file, "utf8");
   fs.writeFileSync(file, text.replace(/^---\n/, `---\nroutes:\n${routes.trim().split("\n").map((line) => `  ${line}`).join("\n")}\n`), "utf8");
 }
 
-// Characters ann and bob, locations alpha..delta, artifact ring, and
-// `chapters` drafted chapters with no fields.
-function baseProject(chapters = 5) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Base", force: false });
+// Characters ann and bob, locations alpha..delta, and one drafted chapter
+// with no fields.
+const baseBook = reusableFixture("story-routes-base-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Base" });
   for (const name of ["Ann", "Bob"]) {
     createEntity(root, { kind: "character", name });
   }
   for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
     createEntity(root, { kind: "location", name });
   }
-  createEntity(root, { kind: "artifact", name: "Ring" });
-  for (let number = 1; number <= chapters; number += 1) {
-    writeBaseChapter(root, number);
-  }
-  writeState(root, "character-state: []\nobject-state: []\nknowledge-state: []", chapters);
-  return root;
+  writeBaseChapter(root, 1);
+  return path.basename(root);
+});
+
+function baseProject() {
+  const { copy, value } = baseBook();
+  return path.join(copy, value);
 }
 
 function continuity(root) {
   return checkContinuity(scanProject(root));
 }
 
-function reviewProject(fields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Fixes", force: false });
-  if (fields !== "") {
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${fields}\n`), "utf8");
-  }
-  writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
-  return { root, cwd };
+// One character, mara, and one drafted chapter.
+const maraBook = reusableFixture("story-routes-mara-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Sweep" });
+  createEntity(root, { kind: "character", name: "Mara" });
+  writeBaseChapter(root, 1);
+  return path.basename(root);
+});
+
+function maraProject() {
+  const { copy, value } = maraBook();
+  return path.join(copy, value);
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
+function maraScene(root, scene, location, date, time) {
+  writeBaseScene(root, 1, scene, `location: ${location}\ncharacters:\n  - mara\ndate: ${date}\ntime: "${time}"`);
 }
 
 describe("location routes", () => {
@@ -250,7 +246,7 @@ strand: "1990"
 
 describe("routes", () => {
   test("diagram draws only the routes the travel check uses, and validate warns on duplicates (#160)", () => {
-    const root = baseProject(1);
+    const root = baseProject();
     addRoutes(root, "alpha", "- to: beta\n  hours: 2\n- to: beta\n  hours: 1.5");
     addRoutes(root, "beta", "- to: gamma\n  hours: 0\n- to: delta\n  hours: -1");
     const edges = diagramProject(root, { kind: "locations" }).text.split("\n").filter((line) => line.includes("---") || line.includes("-->"));
@@ -261,7 +257,7 @@ describe("routes", () => {
   });
 
   test("the chapter POV travels with scenes that have no POV of their own (#165)", () => {
-    const root = baseProject(1);
+    const root = baseProject();
     addRoutes(root, "alpha", "- to: beta\n  hours: 5");
     writeBaseChapter(root, 1, "pov: ann\ncharacters:\n  - ann\nlocations:\n  - alpha\n  - beta");
     writeBaseScene(root, 1, 1, "date: 2024-05-01\ntime: \"10:00\"\nlocation: alpha");
@@ -272,7 +268,7 @@ describe("routes", () => {
   });
 
   test("a narrator who is only in mentions does not travel", () => {
-    const root = baseProject(1);
+    const root = baseProject();
     addRoutes(root, "alpha", "- to: beta\n  hours: 5");
     const scenes = (fields) => {
       writeBaseScene(root, 1, 1, `date: 2024-05-01\ntime: "10:00"\nlocation: alpha\n${fields}`);
@@ -302,7 +298,7 @@ describe("routes", () => {
   });
 
   test("decimal route legs that exactly fit the gap are not an error (#166)", () => {
-    const root = baseProject(1);
+    const root = baseProject();
     addRoutes(root, "alpha", "- to: beta\n  hours: 0.1");
     addRoutes(root, "beta", "- to: gamma\n  hours: 0.2");
     writeBaseChapter(root, 1, "characters:\n  - ann\nlocations:\n  - alpha\n  - gamma");
@@ -316,8 +312,7 @@ describe("routes", () => {
 
 describe("review fixes", () => {
   test("routes to undeclared places never join the travel graph", () => {
-    const { root } = reviewProject();
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = maraProject();
     writeMarkdown(path.join(root, "worldbuilding", "locations", "harbor.md"), "name: Harbor\ntype: town\nroutes:\n  - to: typo\n    hours: 10", "# H\n");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "mill.md"), "name: Mill\ntype: mill\nroutes:\n  - to: typo\n    hours: 10", "# M\n");
     for (const [scene, location, time] of [[1, "harbor", "08:00"], [2, "mill", "09:00"]]) {
@@ -327,8 +322,7 @@ describe("review fixes", () => {
   });
 
   test("travel checks compare every earlier sighting and read scene times at their widest", () => {
-    const { root } = reviewProject();
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = maraProject();
     writeMarkdown(path.join(root, "worldbuilding", "locations", "x.md"), "name: X\ntype: town\nroutes:\n  - to: y\n    hours: 10\n  - to: z\n    hours: 30", "# X\n");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "y.md"), "name: Y\ntype: town", "# Y\n");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "z.md"), "name: Z\ntype: town", "# Z\n");
@@ -360,13 +354,11 @@ describe("review fixes", () => {
 
 describe("reports and views", () => {
   test("route errors round the gap down and the route up", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = maraProject();
     writeMarkdown(path.join(root, "worldbuilding", "locations", "a.md"), "name: A\ntype: city\nroutes:\n  - to: b\n    hours: 11");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "b.md"), "name: B\ntype: city\nroutes:\n  - to: a\n    hours: 11");
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "scene", name: "S1", chapter: "chapter-01", character: "mara", location: "a", date: "2024-01-01", time: "00:00" });
-    createEntity(root, { kind: "scene", name: "S2", chapter: "chapter-01", character: "mara", location: "b", date: "2024-01-01", time: "10:59" });
+    maraScene(root, 1, "a", "2024-01-01", "00:00");
+    maraScene(root, 2, "b", "2024-01-01", "10:59");
     const error = messages(checkProjectContinuity(root).errors).find((entry) => entry.includes("fastest route"));
     expect(error).toContain("10.9h after");
     expect(error).toContain("takes 11h");
@@ -375,52 +367,48 @@ describe("reports and views", () => {
 
 describe("sweep fixes", () => {
   test("continuity route checks stay fast with a busy character and a big map", () => {
-    // Each run checks a fresh project: a 60-place map, and `count` scenes of one character on it.
+    const root = maraProject();
+    for (let index = 0; index < 60; index += 1) {
+      writeLocation(root, `loc-${index}`, index < 59 ? `routes:\n  - to: loc-${index + 1}\n    hours: 1` : "");
+    }
+    maraScene(root, 1, "loc-0", "2024-01-01", "00:00");
+    const project = scanProject(root);
+    const [first] = project.scenes;
+    // The 60-place map with `count` scenes of one character on it, an hour
+    // apart. Only the check is timed, so the scenes need no files.
     const timeRun = (count) => {
-      const root = sweepProject();
-      createEntity(root, { kind: "character", name: "Mara" });
-      for (let index = 0; index < 60; index += 1) {
-        const routes = index < 59 ? `\nroutes:\n  - to: loc-${index + 1}\n    hours: 1` : "";
-        writeMarkdown(path.join(root, "worldbuilding", "locations", `loc-${index}.md`), `name: Loc ${index}\ntype: city${routes}`);
-      }
-      createEntity(root, { kind: "chapter", name: "One", number: 1 });
-      const scenes = path.join(root, "scenes");
-      for (let index = 0; index < count; index += 1) {
-        const day = String(1 + Math.floor(index / 24)).padStart(2, "0");
-        const hour = String(index % 24).padStart(2, "0");
-        writeMarkdown(path.join(scenes, `chapter-01-scene-${String(index + 1).padStart(3, "0")}.md`), `title: S${index}\nchapter: chapter-01\nscene: ${index + 1}\nstatus: draft\nlocation: loc-${index % 60}\ncharacters:\n  - mara\ndate: 2024-01-${day}\ntime: "${hour}:00"`);
-      }
+      const scenes = Array.from({ length: count }, (_, index) => {
+        const at = new Date(Date.UTC(2024, 0, 1, index)).toISOString();
+        return { ...first, location: `loc-${index % 60}`, date: at.slice(0, 10), time: at.slice(11, 16) };
+      });
       const stop = startTimer();
-      checkProjectContinuity(root);
+      checkContinuity({ ...project, scenes });
       return stop();
     };
-    expectLinearGrowthFresh(timeRun, 600, { limit: 4000 });
+    // A shortest-path search for every pair of scenes takes over a second.
+    expectLinearGrowthFresh(timeRun, 1800, { limit: 500 });
   });
 
   test("route checks find the shortest path through a branching map", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = maraProject();
     const routes = { a: [["b", 5], ["c", 1], ["e", 3], ["f", 9], ["g", 4]], b: [["d", 1]], c: [["b", 1], ["d", 7], ["f", 2]], d: [], e: [["d", 2]], f: [["d", 6]], g: [["d", 8]] };
     for (const [id, edges] of Object.entries(routes)) {
       const list = edges.length === 0 ? "" : `\nroutes:\n${edges.map(([to, hours]) => `  - to: ${to}\n    hours: ${hours}`).join("\n")}`;
       writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `name: ${id.toUpperCase()}\ntype: city${list}`);
     }
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "scene", name: "S1", chapter: "chapter-01", character: "mara", location: "a", date: "2024-01-01", time: "00:00" });
-    createEntity(root, { kind: "scene", name: "S2", chapter: "chapter-01", character: "mara", location: "d", date: "2024-01-01", time: "02:00" });
+    maraScene(root, 1, "a", "2024-01-01", "00:00");
+    maraScene(root, 2, "d", "2024-01-01", "02:00");
     const error = messages(checkProjectContinuity(root).errors).find((entry) => entry.includes("fastest route"));
     expect(error).toContain("takes 3h");
   });
 
   test("a wide-window sighting in between never hides a travel conflict", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = maraProject();
     writeMarkdown(path.join(root, "worldbuilding", "locations", "x.md"), "name: X\ntype: city\nroutes:\n  - to: y\n    hours: 1.6");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "y.md"), "name: Y\ntype: city");
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "scene", name: "E", chapter: "chapter-01", character: "mara", location: "x", date: "2024-01-01", time: "19:00" });
-    createEntity(root, { kind: "scene", name: "M", chapter: "chapter-01", character: "mara", location: "y", date: "2024-01-01", time: "night" });
-    createEntity(root, { kind: "scene", name: "C", chapter: "chapter-01", character: "mara", location: "y", date: "2024-01-01", time: "20:30" });
+    maraScene(root, 1, "x", "2024-01-01", "19:00");
+    maraScene(root, 2, "y", "2024-01-01", "night");
+    maraScene(root, 3, "y", "2024-01-01", "20:30");
     expect(messages(checkProjectContinuity(root).errors)).toContain("scenes/chapter-01-scene-03.md puts mara at y 1.5h after scenes/chapter-01-scene-01.md at x, but the fastest route takes 1.6h");
   });
 });
