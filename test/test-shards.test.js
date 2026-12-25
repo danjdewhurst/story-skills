@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { makeTempDir } from "./helpers.js";
+import { makeTempDir, SYMLINKS_SUPPORTED } from "./helpers.js";
 import {
   DEFAULT_WEIGHT_SECONDS,
+  FILE_WEIGHT_SECONDS,
   WINDOWS_FILE_WEIGHT_SECONDS,
   auditAssignment,
   main,
@@ -31,26 +32,43 @@ function capture(argv) {
 // with the reporter or the platform the way console output does. A key may
 // use either slash; a file outside test/ keeps its path, so the audit
 // reports it.
-function shardFilesFromTimings(document) {
+function shardFilesFromTimings(document, root = repoRoot) {
   return Object.keys(document.files).map((key) => {
-    const relative = path.relative(repoRoot, path.resolve(repoRoot, key.replaceAll("\\", "/"))).split(path.sep).join("/");
+    const relative = path.relative(root, path.resolve(root, key.replaceAll("\\", "/"))).split(path.sep).join("/");
     return relative.startsWith("test/") && !relative.slice("test/".length).includes("/") ? relative.slice("test/".length) : relative;
   });
 }
 
-// The timings bun writes for one shard. `--test-name-pattern '^$'` loads
-// each file and runs nothing, which is enough to read the assignment. Each
-// shard gets its own copy of the timings, since bun rewrites the file it
-// reads. A file that makes a temp dir as it loads never reaches the afterEach
-// that would remove it, so the child's temp dir is one this test removes.
-function bunShardTimings(shard, shards, timingsPath) {
+// What decides the split in this repository: the package script, bunfig.toml
+// (its preload is empty here), the link from plugins/ back to the root, and
+// every test file by name. The files are empty, since bun assigns a file to a
+// shard by its name and weight, and loading the real ones for each shard costs
+// far more than the split does.
+function shardRepo(files) {
+  const root = fs.realpathSync(makeTempDir("shards-repo-"));
+  fs.copyFileSync(path.join(repoRoot, "package.json"), path.join(root, "package.json"));
+  fs.copyFileSync(path.join(repoRoot, "bunfig.toml"), path.join(root, "bunfig.toml"));
+  fs.mkdirSync(path.join(root, "test"));
+  fs.writeFileSync(path.join(root, "test", "setup.js"), "");
+  for (const file of files) {
+    fs.writeFileSync(path.join(root, "test", file), "");
+  }
+  if (SYMLINKS_SUPPORTED) {
+    fs.mkdirSync(path.join(root, "plugins"));
+    fs.symlinkSync("..", path.join(root, "plugins", "story-skills"), "dir");
+  }
+  return root;
+}
+
+// The timings bun writes for one shard. Each shard gets its own copy of the
+// timings, since bun rewrites the file it reads.
+function bunShardTimings(root, shard, shards, timingsPath) {
   const shardTimings = path.join(path.dirname(timingsPath), `shard-${shard}.json`);
   fs.copyFileSync(timingsPath, shardTimings);
-  const tmp = makeTempDir("shards-child-");
   const result = spawnSync(
     process.execPath,
-    ["run", "test", "--", `--shard=${shard}/${shards}`, `--timings=${shardTimings}`, "--update-timings", "--test-name-pattern", "^$", "--pass-with-no-tests"],
-    { encoding: "utf8", cwd: repoRoot, env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } }
+    ["run", "test", "--", `--shard=${shard}/${shards}`, `--timings=${shardTimings}`, "--update-timings", "--pass-with-no-tests"],
+    { encoding: "utf8", cwd: root }
   );
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
   return JSON.parse(fs.readFileSync(shardTimings, "utf8"));
@@ -66,8 +84,9 @@ describe("test shards", () => {
       expect(document.files[`test/${file}`], file).toBeNumber();
       expect(document.files[`test\\${file}`], file).toBe(document.files[`test/${file}`]);
     }
-    expect(document.files["test/split-merge.test.js"]).toBe(20500);
-    expect(document.files["test\\split-merge.test.js"]).toBe(20500);
+    const [weighted, seconds] = Object.entries(FILE_WEIGHT_SECONDS)[0];
+    expect(document.files[`test/${weighted}`]).toBe(Math.round(seconds * 1000));
+    expect(document.files[`test\\${weighted}`]).toBe(Math.round(seconds * 1000));
     expect(document.files["test/helpers.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
 
     const dir = makeTempDir("shards-");
@@ -117,24 +136,24 @@ describe("test shards", () => {
     ]);
   });
 
-  test.each([2, 4])("bun --shard across %i jobs runs every test file exactly once", (count) => {
+  test("bun --shard across the four Windows jobs runs every test file exactly once", () => {
+    const count = 4;
     const timingsPath = path.join(makeTempDir("shards-timings-"), "timings.json");
-    const written = capture(["--write-timings", timingsPath, ...(count === 4 ? ["--windows"] : [])]);
+    const written = capture(["--write-timings", timingsPath, "--windows"]);
     expect(written.code).toBe(0);
     const weights = JSON.parse(fs.readFileSync(timingsPath, "utf8")).files;
     const keys = Object.keys(weights);
-    if (count === 4) {
-      expect(weights["test/validate-schema-property.test.js"]).toBe(WINDOWS_FILE_WEIGHT_SECONDS["validate-schema-property.test.js"] * 1000);
-      expect(weights["test\\doc-samples.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
-    }
+    expect(weights["test/validate-schema-property.test.js"]).toBe(Math.round(WINDOWS_FILE_WEIGHT_SECONDS["validate-schema-property.test.js"] * 1000));
+    expect(weights["test\\doc-samples.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
     const files = testFiles(testDir);
-    const runs = Array.from({ length: count }, (_, i) => bunShardTimings(i + 1, count, timingsPath));
+    const root = shardRepo(files);
+    const runs = Array.from({ length: count }, (_, i) => bunShardTimings(root, i + 1, count, timingsPath));
     // Bun names each file the way the timings file does, so it finds the
     // weights. With no weights, it would split the files evenly by count.
     for (const run of runs) {
       expect(Object.keys(run.files).filter((key) => !keys.includes(key))).toEqual([]);
     }
-    const shards = runs.map(shardFilesFromTimings);
+    const shards = runs.map((run) => shardFilesFromTimings(run, root));
     for (const shard of shards) {
       expect(shard.length).toBeGreaterThan(0);
       expect(new Set(shard).size).toBe(shard.length);
@@ -142,8 +161,7 @@ describe("test shards", () => {
     expect(auditAssignment(files, shards)).toEqual([]);
     const loads = shards.map((shard) => shard.reduce((sum, file) => sum + weights[`test/${file}`], 0));
     const total = loads.reduce((sum, load) => sum + load, 0);
-    // Cap the heaviest shard at 62.5% of a two-way split or 35% of four.
-    expect(Math.max(...loads)).toBeLessThan(total * (count === 2 ? 0.625 : 0.35));
+    expect(Math.max(...loads)).toBeLessThan(total * 0.35);
   });
 
   test("the CLI writes timings for every test file", () => {

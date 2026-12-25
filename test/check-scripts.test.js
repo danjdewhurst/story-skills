@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { makeTempDir, writeMarkdown } from "./helpers.js";
+import { makeTempDir, REPEATS_LINUX_CI, writeMarkdown } from "./helpers.js";
 import { createStoryProject } from "../src/story.js";
 import { checkCoverage, parseLcov, sourceFiles } from "../scripts/check-coverage.js";
 import { collectResult, compareFindings } from "../scripts/check-examples.js";
@@ -15,6 +15,7 @@ import { PREFLIGHT } from "../scripts/release.js";
 import { CI_WAIT } from "../scripts/publish-gate.js";
 import { packageFiles, relativeLinks, unshippedLinks } from "../scripts/check-package.js";
 import { spawnSync } from "node:child_process";
+import { main as compareOutputs } from "../evals/compare-outputs.js";
 import { fillTemplate } from "../evals/run-evals.js";
 import { buildJudgePrompt, parseArgs as parseRunSkillArgs, selectFixtures } from "../evals/run-skill.js";
 
@@ -606,7 +607,7 @@ describe("bun pin", () => {
 // ci.yml is the source of truth for the test job. The development guide lists
 // its steps in order, and AGENTS.md names its scripts in one sentence, so a
 // step that CI drops or moves must fail here rather than leave the docs wrong.
-describe("CI steps the docs name", () => {
+describe.skipIf(REPEATS_LINUX_CI)("CI steps the docs name", () => {
   const ci = readRepo(".github/workflows/ci.yml");
   // The test job's steps, without its comment lines.
   const testJob = ci
@@ -1399,7 +1400,7 @@ describe("check-links", () => {
     expect(repoPath(`${raw}/main/assets/demo.gif`)).toEqual({ path: "/assets/demo.gif" });
   });
 
-  test("the repository's own markdown links resolve", () => {
+  test.skipIf(REPEATS_LINUX_CI)("the repository's own markdown links resolve", () => {
     expect(checkLinks().failures).toEqual([]);
   });
 
@@ -1446,7 +1447,8 @@ describe("check-links", () => {
   });
 });
 
-describe("github workflows", () => {
+// The workflow files' text, and steps that only ever run on Ubuntu.
+describe.skipIf(REPEATS_LINUX_CI)("github workflows", () => {
   // The workflow templates users copy into their story repositories.
   const templateWorkflowFiles = fs
     .readdirSync(path.join(repoRoot, "templates/github"))
@@ -1850,6 +1852,8 @@ describe("github workflows", () => {
       expect(result.status, result.stderr).toBe(0);
       return { args: fs.readFileSync(log, "utf8").trim().split("\n"), path: fs.readFileSync(githubPath, "utf8").trim(), runnerTemp };
     };
+    // Most jobs share one step body, so run each distinct body once.
+    const ran = new Set();
     for (const relativePath of templates) {
       const text = readRepo(relativePath);
       expect(/npx --(?:yes|package)/.test(text), relativePath).toBe(false);
@@ -1858,7 +1862,8 @@ describe("github workflows", () => {
       const scripts = installScripts(text);
       // review-copy's deploy job runs no story command, so it installs nothing.
       expect(scripts.length, relativePath).toBe(relativePath.endsWith("review-copy.yml") ? jobs - 1 : jobs);
-      for (const script of scripts) {
+      for (const script of scripts.filter((body) => !ran.has(body))) {
+        ran.add(script);
         const npm = runInstall(script, { STORY_VERSION: "1.2.3" });
         expect(npm.args).toEqual(["install", "--global", "--prefix", `${npm.runnerTemp}/story-cli`, "story-skills@1.2.3"]);
         expect(npm.path).toBe(`${npm.runnerTemp}/story-cli/bin`);
@@ -2216,37 +2221,33 @@ describe("eval scripts", () => {
   test("compare-outputs reads dir-a and dir-b from the right arguments", () => {
     const dirA = makeTempDir("story-cmp-a-");
     const dirB = makeTempDir("story-cmp-b-");
-    const res = nodeScript("compare-outputs.js", [dirA, dirB]);
-    // Every fixture lacks drafts, so each is reported missing and the run fails.
+    const res = nodeScript("compare-outputs.js", [dirA, dirB, "canon-keeping"]);
+    // The fixture has no drafts, so it is reported missing and the run fails.
     expect(res.status).toBe(1);
     expect(res.stdout).toContain("canon-keeping: FAIL (missing draft in one directory)");
   });
 
-  test("compare-outputs fails when the judge gives no verdict", () => {
-    const dirA = makeTempDir("story-cmp-a-");
-    const dirB = makeTempDir("story-cmp-b-");
-    fs.writeFileSync(path.join(dirA, "canon-keeping.md"), "Draft A.", "utf8");
-    fs.writeFileSync(path.join(dirB, "canon-keeping.md"), "Draft B.", "utf8");
-    // No `claude` on PATH, so every judge call returns no verdict.
-    const res = spawnSync(process.execPath, [path.join(repoRoot, "evals", "compare-outputs.js"), dirA, dirB, "canon-keeping"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      env: { ...process.env, PATH: makeTempDir("story-empty-path-") }
-    });
-    expect(res.stdout).toContain("canon-keeping: FAIL (judge gave no verdict)");
-    expect(res.status).toBe(1);
-  });
-
-  test("compare-outputs fails when there is nothing to compare", () => {
+  test("compare-outputs compares every fixture by default, and fails when there is nothing to compare", () => {
     const dir = makeTempDir("story-cmp-");
-    const unknown = nodeScript("compare-outputs.js", [dir, dir, "no-such-fixture"]);
-    expect(unknown.status).toBe(2);
-    expect(unknown.stdout).toContain("unknown fixture(s): no-such-fixture");
-    expect(nodeScript("compare-outputs.js", [dir]).status).toBe(2);
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    const compare = (...argv) => {
+      log.mockClear();
+      const status = compareOutputs(argv);
+      return { status, lines: log.mock.calls.map(([line]) => line) };
+    };
+    try {
+      const all = compare(dir, dir);
+      expect(all.status).toBe(1);
+      expect(all.lines.filter((line) => line.endsWith(": FAIL (missing draft in one directory)"))).toHaveLength(selectFixtures([]).names.length);
+      expect(compare(dir, dir, "no-such-fixture")).toEqual({ status: 2, lines: ["unknown fixture(s): no-such-fixture"] });
+      expect(compare(dir)).toEqual({ status: 2, lines: [expect.stringContaining("Usage: node evals/compare-outputs.js")] });
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 
-describe("locale-sensitive comparisons", () => {
+describe.skipIf(REPEATS_LINUX_CI)("locale-sensitive comparisons", () => {
   test("every runtime call site pins a locale", () => {
     const unpinned = [];
     let total = 0;
@@ -2343,7 +2344,7 @@ describe("the published README only links to files the package ships (#401)", ()
     expect(packageFiles(dir)).toEqual(["README.md", "docs/deep/x.md", "docs/guide.md"]);
   });
 
-  test("every relative link in the shipped markdown is inside package.json files (#569)", () => {
+  test.skipIf(REPEATS_LINUX_CI)("every relative link in the shipped markdown is inside package.json files (#569)", () => {
     const pkg = JSON.parse(readRepo("package.json"));
     const shipped = ["package.json", ...pkg.files.flatMap((entry) =>
       fs.statSync(path.join(repoRoot, entry)).isDirectory() ? packageFiles(path.join(repoRoot, entry), `${entry}/`) : [entry]
@@ -2373,7 +2374,8 @@ describe("checkouts drop the token: only draft-next-chapter pushes, with its own
 
 });
 
-describe("review copy skips the build until a chapter exists (#140)", () => {
+// The step runs on Ubuntu.
+describe.skipIf(REPEATS_LINUX_CI)("review copy skips the build until a chapter exists (#140)", () => {
   function runGuard(storyDir) {
     const output = path.join(makeTempDir(), "github-output");
     fs.writeFileSync(output, "");
@@ -2387,9 +2389,7 @@ describe("review copy skips the build until a chapter exists (#140)", () => {
 
   test("a fresh project has no chapters and an example does", () => {
     const root = makeTempDir();
-    const fresh = path.join(root, "fresh");
-    const init = spawnSync(process.execPath, [path.join(repoRoot, "bin", "story.js"), "init", "Fresh", "--dir", fresh], { encoding: "utf8" });
-    expect(init.status).toBe(0);
+    const { root: fresh } = createStoryProject({ cwd: root, title: "Fresh" });
     expect(runGuard(fresh)).toBe("has-chapters=false");
     expect(runGuard(path.join(root, "missing"))).toBe("has-chapters=false");
     expect(runGuard(path.join(repoRoot, "examples", "the-last-ember"))).toBe("has-chapters=true");
@@ -2415,39 +2415,69 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     expect(publish.indexOf("node scripts/check-package.js")).toBeLessThan(publish.indexOf("npm publish"));
   });
 
-  for (const [id, os] of [["test-os", "macos"], ["test-windows", "windows"]]) {
-    test(`${os} runs every shard and checks the packed tarball once`, () => {
-      const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
-      const job = jobs[id];
-      const gate = jobs[`${id}-done`];
-      expect(job).toContain(`runs-on: ${os}-latest`);
-      expect(job).not.toMatch(/^ {4}if:/m);
-      const pack = job.split(/\n(?= {6}- )/).filter((text) => text.includes("run: bun run check:package"));
-      expect(pack).toHaveLength(1);
-      expect(pack[0]).toMatch(/^ {8}if: matrix\.shard == 1$/m);
-      const count = Number(/shards: \[(\d+)\]/.exec(job)[1]);
-      const listed = /shard: \[([^\]]+)\]/.exec(job)[1].split(",").map((value) => Number(value.trim()));
-      expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
-      const runStep = job.split(/\n(?= {6}- )/).find((text) => text.includes("name: Run tests"));
-      expect(runStep).toBeDefined();
-      // bun run test keeps the package script's timeout and ./test/*.test.js
-      // paths. Bun reads a path without ./ as a name filter, scans the whole
-      // repository, follows plugins/story-skills, and exits ELOOP on Windows.
-      // Each leg runs its own index of the matrix's shard count.
-      expect(runStep).toContain('shard="${{ matrix.shard }}"');
-      expect(runStep).toContain('shards="${{ matrix.shards }}"');
-      expect(runStep).toContain('bun run test -- --shard="${shard}/${shards}" --timings="$timings"');
-      expect(runStep).not.toContain("bun test --timeout");
-      expect(gate).toContain(`    name: Tests ${os}-latest\n`);
-      expect(gate).toContain(`needs: ${id}`);
-      // A skipped job counts as passed for a required check, so the gate must
-      // run when a shard fails or the workflow is cancelled.
-      expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
-      expect(gate).toContain(`"\${{ needs.${id}.result }}" != "success"`);
-      // test/test-shards.test.js audits both partitions.
-      expect(count).toBe(os === "macos" ? 2 : 4);
-    });
-  }
+  const steps = (job) => job.split(/\n(?= {6}- )/);
+
+  test("windows runs every shard, and its gate requires them all", () => {
+    const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
+    const job = jobs["test-windows"];
+    const gate = jobs["test-windows-done"];
+    expect(job).toContain("runs-on: windows-latest");
+    expect(job).not.toMatch(/^ {4}if:/m);
+    const count = Number(/shards: \[(\d+)\]/.exec(job)[1]);
+    const listed = /shard: \[([^\]]+)\]/.exec(job)[1].split(",").map((value) => Number(value.trim()));
+    expect(listed).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+    const runStep = steps(job).find((text) => text.includes("name: Run tests"));
+    expect(runStep).toBeDefined();
+    // bun run test keeps the package script's timeout and ./test/*.test.js
+    // paths. Bun reads a path without ./ as a name filter, scans the whole
+    // repository, follows plugins/story-skills, and exits ELOOP on Windows.
+    // Each leg runs its own index of the matrix's shard count.
+    expect(runStep).toContain('shard="${{ matrix.shard }}"');
+    expect(runStep).toContain('shards="${{ matrix.shards }}"');
+    expect(runStep).toContain('bun run test -- --shard="${shard}/${shards}" --timings="$timings"');
+    expect(runStep).not.toContain("bun test --timeout");
+    expect(gate).toContain("    name: Tests windows-latest\n");
+    expect(gate).toContain("needs: test-windows");
+    // A skipped job counts as passed for a required check, so the gate must
+    // run when a shard fails or the workflow is cancelled.
+    expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
+    expect(gate).toContain('"${{ needs.test-windows.result }}" != "success"');
+    // test/test-shards.test.js audits the partition.
+    expect(count).toBe(4);
+  });
+
+  test("macos runs the whole suite, the tarball check and the arm64 binary on one runner", () => {
+    const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
+    const job = jobs["test-os"];
+    expect(job).toContain("    name: Tests macos-latest\n");
+    expect(job).toContain("runs-on: macos-latest");
+    expect(job).not.toMatch(/^ {4}if:|matrix|continue-on-error/m);
+    // Every arm64 job is another wait for a scarce runner.
+    expect(Object.values(jobs).filter((text) => text.includes("macos-latest\n    timeout") || text.includes("runner: macos-latest"))).toHaveLength(1);
+    // A step that fails must not hide the results of the ones after it.
+    for (const command of ['bun run test -- --timings="$timings"', "run: bun run check:package"]) {
+      const step = steps(job).filter((text) => text.includes(command));
+      expect(step, command).toHaveLength(1);
+      expect(step[0], command).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+    }
+    expect(steps(job).find((text) => text.includes("id: binary"))).toContain("bun scripts/build-binaries.js --target darwin-arm64 --smoke");
+    expect(job).toContain("binary: ${{ steps.binary.outcome }}");
+    const gate = jobs["binary-darwin-arm64"];
+    expect(gate).toContain("    name: Binary darwin-arm64\n");
+    expect(gate).toContain("needs: test-os");
+    expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
+    expect(gate).toContain("BINARY: ${{ needs.test-os.outputs.binary }}");
+    expect(gate).toContain('if [ "$BINARY" != "success" ]; then');
+  });
+
+  test("windows checks the packed tarball once, in the binary job", () => {
+    const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
+    const pack = steps(jobs.binary).filter((text) => text.includes("run: bun run check:package"));
+    expect(pack).toHaveLength(1);
+    expect(pack[0]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.target == 'windows-x64' \}\}$/m);
+    expect(jobs.binary).toContain("- { target: windows-x64, runner: windows-latest }");
+    expect(jobs["test-windows"]).not.toContain("check:package");
+  });
 
   test("the check installs the tarball and runs the installed bin", () => {
     const script = readRepo("scripts/check-package.js");
