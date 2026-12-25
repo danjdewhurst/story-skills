@@ -339,10 +339,7 @@ done
     for (const file of [".github/workflows/ci.yml", ".github/workflows/publish.yml"]) {
       const workflow = readRepo(file);
       for (const [target, runner] of [["darwin-arm64", "macos-latest"], ["darwin-x64", "macos-15-intel"], ["linux-x64", "ubuntu-latest"], ["linux-arm64", "ubuntu-24.04-arm"], ["linux-x64-musl", "ubuntu-latest"], ["linux-arm64-musl", "ubuntu-24.04-arm"], ["windows-x64", "windows-latest"]]) {
-        if (target === "darwin-arm64" && file.endsWith("ci.yml")) {
-          continue; // CI's macOS test job builds it; test/check-scripts.test.js covers that.
-        }
-        expect(workflow).toContain(`- { target: ${target}, runner: ${runner} }`);
+        expect(workflow).toContain(`- { target: ${target}, runner: ${runner}`);
       }
       expect(workflow).toContain('bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke');
     }

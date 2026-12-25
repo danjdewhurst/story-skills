@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Balance the Windows CI shards. `bun test --shard` assigns every
+// Balance the macOS and Windows CI shards. `bun test --shard` assigns every
 // test/*.test.js file to one shard when the job starts, so a new test file
 // cannot fall out of the run. This script writes the per-file timings bun
 // uses to balance those shards.
@@ -10,7 +10,7 @@
 // repository, follows plugins/story-skills (a symlink to the repo root), and
 // exits ELOOP on Windows.
 //
-// Coverage and macOS use the hints to start expensive files first. A file
+// Coverage uses the macOS hints to start expensive files first. A file
 // without a measurement still runs with the default weight.
 import fs from "node:fs";
 import path from "node:path";

@@ -2446,28 +2446,29 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     expect(count).toBe(6);
   });
 
-  test("macos runs the whole suite, the tarball check and the arm64 binary on one runner", () => {
+  test("the two macos binary jobs split the suite, and a gate requires both", () => {
     const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
     const job = jobs["test-os"];
-    expect(job).toContain("    name: Tests macos-latest\n");
-    expect(job).toContain("runs-on: macos-latest");
-    expect(job).not.toMatch(/^ {4}if:|matrix|continue-on-error/m);
-    // Every arm64 job is another wait for a scarce runner.
-    expect(Object.values(jobs).filter((text) => text.includes("macos-latest\n    timeout") || text.includes("runner: macos-latest"))).toHaveLength(1);
-    // A step that fails must not hide the results of the ones after it.
-    for (const command of ['bun run test -- --timings="$timings"', "run: bun run check:package"]) {
-      const step = steps(job).filter((text) => text.includes(command));
-      expect(step, command).toHaveLength(1);
-      expect(step[0], command).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+    expect(job).toContain("    name: Binary ${{ matrix.target }}\n");
+    expect(job).toContain("- { target: darwin-arm64, runner: macos-latest, shard: 1 }\n          - { target: darwin-x64, runner: macos-15-intel, shard: 2 }\n    steps:");
+    expect(job).not.toMatch(/^ {4}if:|continue-on-error/m);
+    // Every other macOS job is another wait for a scarce runner.
+    for (const [id, text] of Object.entries(jobs)) {
+      expect(/(?:runs-on|runner): macos/.test(text), id).toBe(id === "test-os");
     }
-    expect(steps(job).find((text) => text.includes("id: binary"))).toContain("bun scripts/build-binaries.js --target darwin-arm64 --smoke");
-    expect(job).toContain("binary: ${{ steps.binary.outcome }}");
-    const gate = jobs["binary-darwin-arm64"];
-    expect(gate).toContain("    name: Binary darwin-arm64\n");
+    expect(steps(job).find((text) => text.includes("name: Build and smoke-test"))).toContain('bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke');
+    // A step that fails must not hide the results of the ones after it.
+    const run = steps(job).find((text) => text.includes("name: Run tests"));
+    expect(run).toContain('bun run test -- --shard="${{ matrix.shard }}/2" --timings="$timings"');
+    expect(run).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+    const pack = steps(job).filter((text) => text.includes("run: bun run check:package"));
+    expect(pack).toHaveLength(1);
+    expect(pack[0]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}$/m);
+    const gate = jobs["test-os-done"];
+    expect(gate).toContain("    name: Tests macos-latest\n");
     expect(gate).toContain("needs: test-os");
     expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
-    expect(gate).toContain("BINARY: ${{ needs.test-os.outputs.binary }}");
-    expect(gate).toContain('if [ "$BINARY" != "success" ]; then');
+    expect(gate).toContain('"${{ needs.test-os.result }}" != "success"');
   });
 
   test("windows checks the packed tarball once, in the binary job", () => {
