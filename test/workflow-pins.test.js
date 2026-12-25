@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
 import { VERSION } from "../src/version.js";
 import { cliUpdateHint, compareVersions, parseVersion } from "../src/workflows.js";
@@ -49,15 +50,17 @@ function spawnHint(script, root) {
   return lines[0].replace(/^.* story check here does not; /, "").replace(/\.$/, "");
 }
 
-// A copy of the CLI's bin/ and src/ at `dir`, as an install lays it out.
-function copyCli(dir) {
-  const repoDir = path.resolve(import.meta.dir, "..");
-  for (const name of ["bin", "src"]) {
-    fs.cpSync(path.join(repoDir, name), path.join(dir, name), { recursive: true });
-  }
-  fs.copyFileSync(path.join(repoDir, "package.json"), path.join(dir, "package.json"));
-  return path.join(dir, "bin", "story.js");
+// The JSON that an ES module prints in a process of its own. Loading
+// src/workflows.js alone is much quicker than starting the whole CLI.
+function runModule(text) {
+  const script = path.join(makeTempDir(), "script.mjs");
+  fs.writeFileSync(script, text);
+  const result = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 20000 });
+  expect(result.signal).toBeNull();
+  expect(result.status, result.stderr).toBe(0);
+  return JSON.parse(result.stdout);
 }
+const workflowsUrl = (folder) => JSON.stringify(pathToFileURL(path.join(folder, "src", "workflows.js")).href);
 
 describe("story doctor workflow pins", () => {
   test("finds the copied GitLab template in the git root and never edits it", () => {
@@ -293,20 +296,25 @@ describe("story doctor workflow pins", () => {
   // The runtime reports a module's real path, which on Windows can differ
   // from a temporary folder's 8.3 short name.
   test.skipIf(process.platform === "win32")("names the update command for a copy of the CLI in a dependency and in a clone (#536)", () => {
-    const { root } = newRepo();
-    writeWorkflow(root, "story-checks.yml", `env:\n  STORY_VERSION: "${newer}"\n`);
     const base = fs.realpathSync(makeTempDir());
     const novel = path.join(base, "novel");
     fs.mkdirSync(novel);
     fs.writeFileSync(path.join(novel, "package.json"), "{}\n");
     const installed = path.join(novel, "node_modules", "story-skills");
-    expect(spawnHint(copyCli(installed), root)).toBe(`update the story-skills dependency in ${novel}/package.json to ${newer}`);
     // The same files as a clone. The unit test above covers the other places.
     const clone = path.join(base, "story-skills");
-    fs.renameSync(installed, clone);
+    for (const folder of [installed, clone]) {
+      fs.cpSync(path.join(import.meta.dir, "..", "src"), path.join(folder, "src"), { recursive: true });
+    }
     fs.mkdirSync(path.join(clone, ".git"));
     fs.writeFileSync(path.join(clone, ".git", "HEAD"), "ref: refs/heads/main\n");
-    expect(spawnHint(path.join(clone, "bin", "story.js"), root)).toBe(`update the clone in ${clone} with git pull`);
+    // Each copy is asked with no path, as doctor asks it.
+    expect(runModule(`import { cliUpdateHint as dependency } from ${workflowsUrl(installed)};
+import { cliUpdateHint as cloned } from ${workflowsUrl(clone)};
+console.log(JSON.stringify([dependency("${newer}"), cloned("${newer}")]));`)).toEqual([
+      `update the story-skills dependency in ${novel}/package.json to ${newer}`,
+      `update the clone in ${clone} with git pull`
+    ]);
   });
 
   test.skipIf(process.platform === "win32")("follows a symlinked binary into Homebrew's Cellar (#536)", () => {
@@ -349,10 +357,9 @@ describe("story doctor workflow pins", () => {
     // the test rather than stalling the suite.
     fs.symlinkSync("/dev/zero", path.join(repo, ".github", "workflows", "zero.yml"));
     spawnSync("mkfifo", [path.join(repo, ".github", "workflows", "pipe.yml")]);
-    const result = spawnSync(process.execPath, [path.join(import.meta.dir, "..", "bin", "story.js"), "doctor", root], { encoding: "utf8", timeout: 20000 });
-    expect(result.signal).toBeNull();
-    expect(result.status).toBe(0);
-    expect(pinLines(result.stdout)).toEqual([]);
+    // The child makes the notes that doctor printed above.
+    expect(runModule(`import { workflowPinActions } from ${workflowsUrl(path.join(import.meta.dir, ".."))};
+console.log(JSON.stringify(workflowPinActions(${JSON.stringify(root)})));`)).toEqual([]);
   });
 
   test("flags a legacy STORY_REF, keeping a newer release than the CLI", () => {

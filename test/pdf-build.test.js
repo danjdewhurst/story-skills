@@ -380,7 +380,21 @@ done
 
     const slow = path.join(dir, "weasyprint");
     fs.writeFileSync(slow, "#!/bin/sh\necho 'loading fonts' >&2\nexec sleep 10\n", { mode: 0o755 });
-    expect(() => renderPdf("<p>x</p>", { name: "weasyprint", file: slow }, { timeout: 1000 })).toThrow("did not finish within 1 seconds:\nloading fonts");
+    // A quarter of a second is long enough for a shell to print one line; a
+    // loaded runner that has not started it by then gets longer.
+    const timedOut = (timeout) => {
+      try {
+        renderPdf("<p>x</p>", { name: "weasyprint", file: slow }, { timeout });
+      } catch (error) {
+        return error.message;
+      }
+      return "rendered";
+    };
+    const message = timedOut(250);
+    expect(message).toContain("did not finish within 0.25 seconds");
+    if (!message.endsWith("loading fonts")) {
+      expect(timedOut(2000)).toEndWith("did not finish within 2 seconds:\nloading fonts");
+    }
     // As Windows runs it: taskkill ends the tree (and, missing here, fails
     // harmlessly), and the timeout is still reported.
     expect(() => renderPdf("<p>x</p>", { name: "weasyprint", file: slow }, { timeout: 100, platform: "win32" })).toThrow("did not finish within 0.1 seconds");

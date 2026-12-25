@@ -4,24 +4,34 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { writeFile } from "../src/files.js";
+import { TEMPORARY_FILE_PATTERN, writeFile } from "../src/files.js";
 import { FOREIGN_LOCK_STALE_MS, LOCK_FILE, processIdentity, processStartTime, TAKEOVER_FILE, withProjectLock, withProjectLocks } from "../src/lock.js";
 import { createEntity, renameEntity, validateLinks } from "../src/story.js";
 import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, otherLivePid, reusableFixture } from "./helpers.js";
 
 const EXAMPLES = path.join(import.meta.dir, "..", "examples");
 
-// Preloaded into a rename, this writes a file named for the process into the
-// folder in STORY_TEST_SIGNALS just before the rename tries to create the
-// project lock, so a test can see that the rename has reached the lock.
+// Preloaded into a rename, this writes the file named by STORY_TEST_SIGNAL
+// when the rename starts to wait for the project lock it was refused, so a
+// test can see that it honours the lock.
 const LOCK_SIGNAL_PRELOAD = `import fs from "node:fs";
 import path from "node:path";
 const open = fs.openSync;
+const wait = Atomics.wait;
+let refused = false;
 fs.openSync = (file, flags, ...rest) => {
-  if (flags === "wx" && path.basename(String(file)) === ${JSON.stringify(LOCK_FILE)}) {
-    fs.writeFileSync(path.join(process.env.STORY_TEST_SIGNALS, String(process.pid)), "");
+  try {
+    return open(file, flags, ...rest);
+  } catch (error) {
+    refused ||= flags === "wx" && path.basename(String(file)) === ${JSON.stringify(LOCK_FILE)};
+    throw error;
   }
-  return open(file, flags, ...rest);
+};
+Atomics.wait = (...args) => {
+  if (refused) {
+    fs.writeFileSync(process.env.STORY_TEST_SIGNAL, "");
+  }
+  return wait(...args);
 };
 `;
 
@@ -138,43 +148,50 @@ describe("project lock (#196)", () => {
   test("two renames started together both finish without breaking references", async () => {
     const root = copyExample("harbor-of-second-light");
     const bin = path.join(import.meta.dir, "..", "bin", "story.js");
-    // A live command holds the project lock, so both renames start while it
-    // is held and must wait for it. Each rename writes a signal just before
-    // it first tries the lock, so the lock is released only after both have
-    // tried it. Without the lock they would not overlap at all, and the test
-    // would pass anyway.
     const scratch = makeTempDir();
     const preload = path.join(scratch, "signal-lock.mjs");
-    const signals = path.join(scratch, "signals");
+    const signal = path.join(scratch, "waiting");
     fs.writeFileSync(preload, LOCK_SIGNAL_PRELOAD);
-    fs.mkdirSync(signals);
-    const lockPath = path.join(root, LOCK_FILE);
-    fs.writeFileSync(lockPath, `${otherLivePid()}\n${os.hostname()}\n${new Date().toISOString()}\n`);
-    const exited = [];
-    const runs = [["theo-quill", "Theo Brand"], ["ilya-venn", "Ilya Stone"]].map(([id, name]) => new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, ["--preload", preload, bin, "rename", "character", id, name, "--path", root], {
-        env: { ...process.env, STORY_LOCK_WAIT_MS: "20000", STORY_TEST_SIGNALS: signals },
-        stdio: "ignore"
-      });
-      child.on("error", reject);
-      child.on("exit", (code) => {
-        exited.push(code);
-        resolve(code);
-      });
-    }));
-    // Wait, for at most 15 seconds, until both renames have tried the held
-    // lock. Neither has finished, since the lock is still held.
-    const deadline = Date.now() + 15000;
-    while (fs.readdirSync(signals).length < 2 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
+    // This process runs one rename. Once that holds the lock, a child starts
+    // the other, and the first writes nothing until the child waits for the
+    // lock. Otherwise the two might not overlap at all, and the test would
+    // pass without the lock.
+    let exited;
+    let waited = null;
+    const open = fs.openSync;
+    const spy = spyOn(fs, "openSync").mockImplementation((file, flags, ...rest) => {
+      const name = path.basename(String(file));
+      if (exited !== undefined && waited === null && TEMPORARY_FILE_PATTERN.test(name)) {
+        const deadline = Date.now() + 15000;
+        while (!fs.existsSync(signal) && Date.now() < deadline) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        }
+        waited = fs.existsSync(signal);
+      }
+      const descriptor = open(file, flags, ...rest);
+      if (exited === undefined && flags === "wx" && name === LOCK_FILE) {
+        const child = spawn(process.execPath, ["--preload", preload, bin, "rename", "character", "ilya-venn", "Ilya Stone", "--path", root], {
+          env: { ...process.env, STORY_LOCK_WAIT_MS: "20000", STORY_TEST_SIGNAL: signal },
+          stdio: "ignore"
+        });
+        exited = new Promise((resolve, reject) => {
+          child.on("error", reject);
+          child.on("exit", resolve);
+        });
+      }
+      return descriptor;
+    });
+    let first;
+    try {
+      first = invoke(root, ["rename", "character", "theo-quill", "Theo Brand"]);
+    } finally {
+      spy.mockRestore();
     }
-    expect(fs.readdirSync(signals)).toHaveLength(2);
-    expect(exited).toEqual([]);
-    expect(fs.existsSync(path.join(root, "characters", "theo-quill.md"))).toBe(true);
-    expect(fs.existsSync(path.join(root, "characters", "ilya-venn.md"))).toBe(true);
-    // Released, the two race for the lock, and the second waits for the first.
-    fs.rmSync(lockPath);
-    expect(await Promise.all(runs)).toEqual([0, 0]);
+    const second = await exited;
+    expect(first.err).toBe("");
+    expect(first.code).toBe(0);
+    expect(waited).toBe(true);
+    expect(second).toBe(0);
     expect(fs.readdirSync(path.join(root, "characters")).sort()).toEqual(["_index.md", "ilya-stone.md", "mara-quill.md", "theo-brand.md"]);
     expect(messages(validateLinks(root).errors)).toEqual([]);
   }, 30000);

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
@@ -864,19 +864,27 @@ describe("split and merge in a branching book", () => {
 
   // How work grows with the book is the same on every system.
   test.skipIf(REPEATS_LINUX_CI)("names the choices that block a split in time linear in the size of the book (#535)", () => {
-    // Chapters 1 to 11 each have 270 choices scheduled for chapter-13, the
-    // id a split of chapter 12 would give its new chapter.
-    const root = createStoryProject({ cwd: makeTempDir(), title: "Wide Book" }).root;
-    const choices = `choices:\n${Array.from({ length: 270 }, () => "  - text: Go on\n    to: chapter-13").join("\n")}`;
-    for (let number = 1; number <= 12; number += 1) {
-      const id = `chapter-${String(number).padStart(2, "0")}`;
-      writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: Part ${number}\nnumber: ${number}\nstatus: draft${number < 12 ? `\n${choices}` : ""}`, `\n# Chapter ${number}: Part ${number}\n\n## Chapter Text\n\nFirst.\n\nSecond.\n`);
+    // Chapters 1 to 6 each have 30 choices scheduled for chapter-08, the id
+    // a split of chapter 7 would give its new chapter.
+    const root = path.join(makeTempDir(), "wide-book");
+    writeMarkdown(path.join(root, "story.md"), "title: Wide Book\nschema-version: 2");
+    const choices = `choices:\n${Array.from({ length: 30 }, () => "  - text: Go on\n    to: chapter-08").join("\n")}`;
+    for (let number = 1; number <= 7; number += 1) {
+      writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Part ${number}\nnumber: ${number}\nstatus: draft${number < 7 ? `\n${choices}` : ""}`, `\n# Chapter ${number}: Part ${number}\n\n## Chapter Text\n\nFirst.\n\nSecond.\n`);
     }
-    const started = performance.now();
-    expect(() => splitChapter(root, { id: "chapter-12", at: "Second." })).toThrow("chapters/chapter-01.md choices[0], chapters/chapter-01.md choices[1], chapters/chapter-01.md choices[2], chapters/chapter-01.md choices[3], chapters/chapter-01.md choices[4], chapters/chapter-01.md choices[5], chapters/chapter-01.md choices[6], chapters/chapter-01.md choices[7], chapters/chapter-01.md choices[8], chapters/chapter-01.md choices[9], and 2960 more name chapter-13");
-    // A backstop for a run that never ends. It leaves room for a loaded CI
-    // runner: locally this takes a few milliseconds.
-    expect(performance.now() - started).toBeLessThan(10000);
+    // The refusal finds each choice's file by its path from the project. Once
+    // for each choice is linear; again for each chapter is not.
+    const relative = spyOn(path, "relative");
+    let paths;
+    try {
+      const listed = Array.from({ length: 10 }, (_, index) => `chapters/chapter-01.md choices[${index}]`).join(", ");
+      expect(() => splitChapter(root, { id: "chapter-07", at: "Second." })).toThrow(`${listed}, and 170 more name chapter-08`);
+      paths = relative.mock.calls.filter(([from, to]) => from === root && path.dirname(to) === path.join(root, "chapters")).length;
+    } finally {
+      relative.mockRestore();
+    }
+    expect(paths).toBeGreaterThanOrEqual(180);
+    expect(paths).toBeLessThan(3 * 180);
   });
 });
 
@@ -900,25 +908,30 @@ describe("split and merge on the examples", () => {
     expect(unreachable(root)).toEqual([]);
   });
 
-  test("the-left-luggage-office: merging chapters 1 and 2, with a scene break in the second, and splitting them again keeps the prose and leaves no errors", () => {
-    const root = path.join(makeTempDir(), "the-left-luggage-office");
-    fs.cpSync(path.join(examplesRoot, "the-left-luggage-office"), root, { recursive: true });
+  test("salt-and-lantern: merging chapters 1 and 2, each with a scene break, and splitting them again keeps the prose and leaves no errors", () => {
+    const root = path.join(makeTempDir(), "salt-and-lantern");
+    fs.cpSync(path.join(examplesRoot, "salt-and-lantern"), root, { recursive: true });
     // Text as the examples in other languages hold it is kept to the letter:
     // full-width marks, a script with no Latin letters, and in both
     // chapters a no-break space and a narrow one.
-    for (const [id, text] of [["chapter-01", "「忘れ物ですか？」　駅員は言った！\n\n« Encore\u00a0? Dix\u202fh. »"], ["chapter-02", "وصلت الحافلة.\n\n« Encore\u00a0? Dix\u202fh. »  \nイ短調"]]) {
+    for (const [id, text] of [["chapter-01", "「忘れ物ですか？」　駅員は言った！\n\n« Encore\u00a0? Dix\u202fh. »"], ["chapter-02", "* * *\n\nوصلت الحافلة.\n\n« Encore\u00a0? Dix\u202fh. »  \nイ短調"]]) {
       edit(root, `chapters/${id}.md`, (chapter) => `${chapter.trimEnd()}\n\n${text}\n`);
     }
+    // A field only the second chapter sets is kept.
+    setFields(root, "chapters/chapter-02.md", "target-words: 900\n");
+    // A second scene, so the merge moves two.
+    fs.writeFileSync(path.join(root, "scenes", "chapter-02-scene-02.md"), read(root, "scenes", "chapter-02-scene-01.md").replace(/^scene: 1$/m, "scene: 2"));
     const firstProse = prose(root, "chapter-01");
     const secondProse = prose(root, "chapter-02");
     const chapters = fs.readdirSync(path.join(root, "chapters")).length;
 
     mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
     expect(errors(root)).toEqual([]);
+    expect(data(root, "chapters", "chapter-01.md")["target-words"]).toBe(900);
     expect(fs.readdirSync(path.join(root, "chapters")).length).toBe(chapters - 1);
 
-    // Chapter 1 has no scene break, so the first is the merge's own.
-    splitChapter(root, { id: "chapter-01", at: "1" });
+    // Chapter 1 has one scene break, so the second is the merge's own.
+    splitChapter(root, { id: "chapter-01", at: "2" });
     expect(errors(root)).toEqual([]);
     expect(fs.readdirSync(path.join(root, "chapters")).length).toBe(chapters);
     expect(prose(root, "chapter-01")).toBe(firstProse);

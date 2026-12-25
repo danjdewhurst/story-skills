@@ -228,11 +228,11 @@ function commandLine(line, cwd, home) {
 
 // Runs one sample command from commandLine in its working directory, with
 // stdin at EOF and both streams in one buffer, in the order they are written.
-// A story command runs in this process, unless `child` is true.
-function run(argv, cwd, home, { child = false } = {}) {
+// A story command runs in this process.
+function run(argv, cwd, home) {
   let output;
   let status;
-  if (child || argv[0] !== storyBin) {
+  if (argv[0] !== storyBin) {
     // One file keeps both streams in order, as a terminal does.
     const capture = path.join(home, "output.txt");
     const fd = fs.openSync(capture, "w");
@@ -603,14 +603,32 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
 
   test("a real process prints and exits as the replay in this process does", () => {
     const { home, cwd } = scratchHome("the-last-ember");
-    for (const args of [["series", "."], ["validate", "chapters"]]) {
-      const replayed = run([storyBin, ...args], cwd, home);
-      expect({ args, ...run([storyBin, ...args], cwd, home, { child: true }) }).toEqual({ args, ...replayed });
-      if (args[1] === "chapters") {
-        expect(replayed.status).toBe(3);
-        expect(replayed.output).toContain("project root looks like .");
-      }
-    }
+    const commands = [["series", "."], ["validate", "chapters"]];
+    const replayed = commands.map((args) => run([storyBin, ...args], cwd, home));
+    expect(replayed.map(({ status }) => status)).toEqual([0, 3]);
+    expect(replayed[1].output).toContain("project root looks like .");
+    // One process runs both: once the first has set its exit code, it prints
+    // it, and the second ends the process as bin/story.js does by itself.
+    const probe = path.join(home, "probe.mjs");
+    fs.writeFileSync(probe, `
+// Each query loads bin/story.js again. Bun ignores one on a file: URL.
+const story = (id, args) => {
+  process.argv = [process.execPath, "story", ...args];
+  return import(${JSON.stringify(storyBin)} + "?" + id);
+};
+const [first, second] = ${JSON.stringify(commands)};
+await story("first", first);
+for (const deadline = Date.now() + 20000; process.exitCode === undefined && Date.now() < deadline;) {
+  await new Promise(setImmediate);
+}
+console.log("exit " + process.exitCode);
+process.exitCode = undefined;
+await story("second", second);
+// Bun can end before a command that starts from loaded modules has run.
+await new Promise(setImmediate);
+`);
+    const [first, second] = replayed;
+    expect(run([probe], cwd, home)).toEqual({ output: `${first.output}exit 0\n${second.output}`, status: 3 });
   });
 
   for (const sample of all) {

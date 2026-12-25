@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,6 +10,8 @@ import { buildBook } from "../src/story.js";
 import { makeTempDir, NODE_ON_PATH, readArchiveEntries, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
+const FALLBACK = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
+const source = (name) => JSON.stringify(pathToFileURL(path.join(repoRoot, "src", name)).href);
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const UTF8_NAME_FLAG = 0x0800;
 const STORED = 0;
@@ -102,17 +105,18 @@ describe("zip writer", () => {
   });
 
   // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-  // One node process makes every build. The fallback is a bundle of the same
-  // source (check:fallback compares them).
-  test.skipIf(!NODE_ON_PATH)("bun and node build the same bytes, title-page credits included (#589, #518)", () => {
+  // One node process makes every build, and deflates the fallback, whose real
+  // code fills more blocks and far more than one window. The fallback is a
+  // bundle of the same source (check:fallback compares them).
+  test.skipIf(!NODE_ON_PATH)("bun and node build the same bytes, title-page credits and a long deflate stream included (#589, #518)", () => {
     const root = bookProject(PNG_BYTES, "language: de\nauthors:\n  - Ada Writer\n  - Bo Two\neditor: Cara Editor");
-    // A long chapter of varied prose, so its entry spans several deflate
-    // blocks.
+    // Words that rarely repeat, so a chapter that is quick to build still
+    // spans several deflate blocks.
     const words = "lamp harbor wall tide rope keeper gull salt light stair window bell night storm boat".split(" ");
     let seed = 7;
-    const sentences = Array.from({ length: 4000 }, () => {
+    const sentences = Array.from({ length: 3500 }, () => {
       seed = (seed * 48271) % 2147483647;
-      return `${Array.from({ length: 6 + (seed % 9) }, (_, index) => words[(seed >> index) % words.length]).join(" ")} ${seed}.`;
+      return `${words[seed % words.length]} ${seed.toString(36)}.`;
     });
     writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Night\nnumber: 2\nstatus: final", `## Chapter Text\n\n${sentences.join(" ")}\n`);
     const jobs = [["epub", false], ["docx", false], ["docx", true]].map(([format, shunn]) => ({ format, shunn, name: `${shunn ? "shunn" : "book"}.${format}` }));
@@ -130,9 +134,18 @@ describe("zip writer", () => {
       }
       return fs.readFileSync(bunFile);
     });
-    const node = spawnSync("node", ["--input-type=module", "-e", `import { buildBook } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "story.js")).href)};
+    const code = fs.readFileSync(FALLBACK).subarray(0, 700000);
+    const stats = {};
+    const deflated = createHash("sha256").update(deflateRaw(code, { stats })).digest("hex");
+    expect(stats.blocks.length).toBeGreaterThan(5);
+    // The module that makes the builds, not all of src/story.js, loads faster.
+    const node = spawnSync("node", ["--input-type=module", "-e", `import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { buildBook } from ${source("build.js")};
+import { deflateRaw } from ${source("deflate.js")};
+process.stdout.write(createHash("sha256").update(deflateRaw(fs.readFileSync(${JSON.stringify(FALLBACK)}).subarray(0, ${code.length}))).digest("hex"));
 for (const { format, shunn, name } of ${JSON.stringify(jobs)}) buildBook(${JSON.stringify(root)}, { format, shunn, out: "dist/node-" + name });`], { encoding: "utf8" });
-    expect({ status: node.status, stderr: node.stderr }).toEqual({ status: 0, stderr: "" });
+    expect({ status: node.status, stderr: node.stderr, deflated: node.stdout }).toEqual({ status: 0, stderr: "", deflated });
     for (const [index, { name }] of jobs.entries()) {
       expect({ name, same: fs.readFileSync(path.join(root, "dist", `node-${name}`)).equals(bun[index]) }).toEqual({ name, same: true });
     }

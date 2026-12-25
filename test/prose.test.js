@@ -557,10 +557,12 @@ describe("prose lint", () => {
 
 describe("sweep fixes", () => {
   test("prose and voices stay linear on long unclosed quotes", () => {
-    // Each run checks a fresh chapter whose quote runs are `units` long.
+    // Each run checks a fresh chapter with `units` unclosed curly quotes.
+    // The straight quotes and tags are fewer, as they cost more for each one
+    // and would hide how the curly run grows.
     const timeRun = (units) => {
       const root = chapterProject();
-      appendProse(root, "chapters/chapter-01.md", `${"“".repeat(units)} ${"\"".repeat(units)} ${"\"a,\" said Bob. ".repeat(units / 7.5)}`);
+      appendProse(root, "chapters/chapter-01.md", `${"“".repeat(units)} ${"\"".repeat(units / 2)} ${"\"a,\" said Bob. ".repeat(units / 30)}`);
       const stop = startTimer();
       proseReport(root);
       invoke(path.dirname(root), ["voices", root]);

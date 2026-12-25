@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,13 +9,18 @@ import { computeProgress, formatPercent, formatProgress, historyWeeks, localDate
 import { createStoryProject, formatProjectReport, projectProgress, projectReport, validateProject } from "../src/story.js";
 import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages, whileWriting } from "./helpers.js";
 
-const starterProject = reusableFixture("story-progress-", (cwd) => createStoryProject({ cwd, title: "Progress Story", force: false }));
+const wholeProject = reusableFixture("story-progress-", (cwd) => createStoryProject({ cwd, title: "Progress Story", force: false }));
 
-function progressProject(storyFields = "target-words: 1000\ndeadline: 2026-10-01") {
-  const cwd = starterProject().copy;
+// story.md and two chapters, all that progress reads. `whole` keeps the other
+// files story init writes, which validate requires.
+function progressProject(storyFields = "target-words: 1000\ndeadline: 2026-10-01", { whole = false } = {}) {
+  const cwd = whole ? wholeProject().copy : makeTempDir("story-progress-");
   const root = path.join(cwd, "progress-story");
-  const storyPath = path.join(root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("tense: past\n", `tense: past\n${storyFields}\n`), "utf8");
+  if (whole) {
+    setStoryFields(root, storyFields);
+  } else {
+    writeMarkdown(path.join(root, "story.md"), `title: Progress Story\nschema-version: 2\ngenre: fiction\nstatus: planning\nthemes: [change]\npov: first-person\ntense: past\n${storyFields}`);
+  }
   writeChapter(root, 1, 100, "target-words: 400");
   writeChapter(root, 2, 150, "");
   return { root, cwd };
@@ -57,7 +62,7 @@ describe("story progress", () => {
   });
 
   test("--log creates progress.md, replaces a same-day entry, and computes pace", () => {
-    const { root, cwd } = progressProject();
+    const { root, cwd } = progressProject(undefined, { whole: true });
     const first = invoke(cwd, ["progress", "--log", "--date", "2026-09-01", "--path", root]);
     expect(first.code).toBe(0);
     expect(first.out).toContain(`Logged 250 words for 2026-09-01 in ${path.join(root, "progress.md")}`);
@@ -135,42 +140,32 @@ describe("story progress", () => {
   });
 
   test("the default date and localDate are the local day, not the UTC day", () => {
-    // This machine runs in UTC. Each instant falls on a different day in its
-    // zone than in UTC, so a default taken from the UTC day fails a child.
-    // Each child fixes the clock, so the expected day is a literal, and also
-    // reads localDate just either side of midnight.
-    const cases = [
-      { zone: "Pacific/Kiritimati", instant: Date.UTC(2026, 9, 6, 12, 0), day: "2026-10-07" },
-      { zone: "America/Los_Angeles", instant: Date.UTC(2026, 9, 7, 3, 0), day: "2026-10-06" }
-    ];
-    for (const { zone, instant, day } of cases) {
-      const { root } = progressProject("target-words: 1000");
-      const script = `
-        const RealDate = Date;
-        const fixed = ${instant};
-        globalThis.Date = class extends RealDate {
-          constructor(...args) {
-            if (args.length === 0) {
-              super(fixed);
-            } else {
-              super(...args);
-            }
-          }
-          static now() {
-            return fixed;
-          }
-        };
-        const story = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "story.js")).href)});
-        const { localDate } = await import(${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "src", "progress.js")).href)});
-        console.log(JSON.stringify([
-          story.projectProgress(${JSON.stringify(root)}, { log: true }).logged.date,
+    // Each instant falls on a different day in its zone than in UTC, so a
+    // default taken from the UTC day fails, and so does a run where setting
+    // TZ has no effect. localDate is also read just either side of midnight.
+    const { root } = progressProject("target-words: 1000");
+    const zoneBefore = process.env.TZ;
+    try {
+      for (const { zone, instant, day } of [
+        { zone: "Pacific/Kiritimati", instant: Date.UTC(2026, 9, 6, 12, 0), day: "2026-10-07" },
+        { zone: "America/Los_Angeles", instant: Date.UTC(2026, 9, 7, 3, 0), day: "2026-10-06" }
+      ]) {
+        process.env.TZ = zone;
+        setSystemTime(new Date(instant));
+        const days = [
+          projectProgress(root, { log: true }).logged.date,
           localDate(new Date(2026, 9, 7, 0, 30)),
           localDate(new Date(2026, 9, 6, 23, 59, 59, 999))
-        ]));
-      `;
-      const result = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", env: { ...process.env, TZ: zone }, timeout: 20000 });
-      expect({ zone, status: result.status, stderr: result.stderr }).toEqual({ zone, status: 0, stderr: "" });
-      expect({ zone, days: JSON.parse(result.stdout) }).toEqual({ zone, days: [day, "2026-10-07", "2026-10-06"] });
+        ];
+        expect({ zone, days }).toEqual({ zone, days: [day, "2026-10-07", "2026-10-06"] });
+      }
+    } finally {
+      setSystemTime();
+      if (zoneBefore === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = zoneBefore;
+      }
     }
   });
 
@@ -366,7 +361,7 @@ describe("daily targets and streaks", () => {
   });
 
   test("story.md cli-defaults can set --weeks, and validate checks it", () => {
-    const { root, cwd } = progressProject("cli-defaults:\n  - command: progress\n    weeks: 2");
+    const { root, cwd } = progressProject("cli-defaults:\n  - command: progress\n    weeks: 2", { whole: true });
     writeMarkdown(path.join(root, "progress.md"), "type: progress-log\nsessions:\n  - date: 2026-09-01\n    words: 100", "");
     expect(messages(validateProject(root).errors)).toEqual([]);
     expect(invoke(cwd, ["progress", root, "--date", "2026-09-21"]).out).toContain("Last 2 weeks:\n");
@@ -410,7 +405,7 @@ describe("daily targets and streaks", () => {
   });
 
   test("story.md daily-target-words and writing-days reach progress and validate", () => {
-    const { root, cwd } = progressProject("daily-target-words: 100\nwriting-days: [Mon, tuesday, fri]");
+    const { root, cwd } = progressProject("daily-target-words: 100\nwriting-days: [Mon, tuesday, fri]", { whole: true });
     writeMarkdown(path.join(root, "progress.md"), "type: progress-log\nsessions:\n  - date: 2026-09-20\n    words: 120", "");
     const progress = projectProgress(root, { date: "2026-09-21" });
     expect(progress.daily).toMatchObject({ target: 100, writingDays: ["mon", "tue", "fri"], today: { written: 130, met: true }, streak: { current: 1, longest: 1 } });
@@ -429,7 +424,7 @@ describe("daily targets and streaks", () => {
     expect(messages(validateProject(progressProject("writing-days: [1, mon]").root).errors).join("\n")).toContain("writing-days must be a list of weekdays");
 
     // An empty list, which the schema allows, means every day, like none.
-    const empty = progressProject("writing-days: []");
+    const empty = progressProject("writing-days: []", { whole: true });
     expect(messages(validateProject(empty.root).errors)).toEqual([]);
     expect(checkProjectSchema(empty.root)).toEqual([]);
     expect(projectProgress(empty.root, { date: "2026-09-21" })).toMatchObject({ ok: true, daily: { writingDays: null } });

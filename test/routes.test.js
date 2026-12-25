@@ -368,25 +368,45 @@ describe("reports and views", () => {
 describe("sweep fixes", () => {
   test("continuity route checks stay fast with a busy character and a big map", () => {
     const root = maraProject();
-    for (let index = 0; index < 60; index += 1) {
-      writeLocation(root, `loc-${index}`, index < 59 ? `routes:\n  - to: loc-${index + 1}\n    hours: 1` : "");
-    }
+    writeLocation(root, "loc-0", "routes:\n  - to: loc-1\n    hours: 1");
     maraScene(root, 1, "loc-0", "2024-01-01", "00:00");
     const project = scanProject(root);
     const [first] = project.scenes;
-    // The 60-place map with `count` scenes of one character on it, an hour
-    // apart. Only the check is timed, so the scenes need no files.
+    const [place] = project.locations;
+    // A line of 60 places an hour apart, and 180 more just off its start.
+    // Only the check is timed, so neither they nor the scenes need files.
+    expect(place.routes).toEqual([{ to: "loc-1", hours: 1 }]);
+    const routes = (index) => (index < 59 ? [{ to: `loc-${index + 1}`, hours: 1 }] : index === 59 ? [] : [{ to: "loc-0", hours: 0.01 }]);
+    const locations = Array.from({ length: 240 }, (_, index) => ({ ...place, id: `loc-${index}`, routes: routes(index) }));
+    // `count` scenes of one character on the line, an hour apart. Each read of
+    // a scene's location is counted.
+    let reads = 0;
     const timeRun = (count) => {
       const scenes = Array.from({ length: count }, (_, index) => {
         const at = new Date(Date.UTC(2024, 0, 1, index)).toISOString();
-        return { ...first, location: `loc-${index % 60}`, date: at.slice(0, 10), time: at.slice(11, 16) };
+        return {
+          ...first,
+          get location() {
+            reads += 1;
+            return `loc-${index % 60}`;
+          },
+          date: at.slice(0, 10),
+          time: at.slice(11, 16),
+        };
       });
       const stop = startTimer();
-      checkContinuity({ ...project, scenes });
+      checkContinuity({ ...project, locations, scenes });
       return stop();
     };
     // A shortest-path search for every pair of scenes takes over a second.
-    expectLinearGrowthFresh(timeRun, 1800, { limit: 500 });
+    expectLinearGrowthFresh(timeRun, 600, { limit: 500 });
+    // Comparing each scene with every earlier one, not only those within the
+    // longest route, is too quick here for the timer to see. It reads the
+    // locations about 206,000 times in place of 80,000.
+    reads = 0;
+    timeRun(600);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(140000);
   });
 
   test("route checks find the shortest path through a branching map", () => {

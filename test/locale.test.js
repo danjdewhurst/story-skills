@@ -11,7 +11,7 @@ import { analyzeChapter, proseRules } from "../src/prose.js";
 import { buildSeries } from "../src/series.js";
 import { buildTimeline } from "../src/timeline.js";
 import { buildBook, createStoryProject, scanProject, validateProject } from "../src/story.js";
-import { makeTempDir, NODE_ON_PATH, writeMarkdown } from "./helpers.js";
+import { makeTempDir, NODE_ON_PATH, readArchiveText, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const sorted = (words, tag) => [...words].sort(compareText(languagePack(tag)));
@@ -22,8 +22,9 @@ function englishWordsIn(locale) {
   return { ...languagePack("en"), locale };
 }
 
-function project(language, title = "Locale Test") {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title, language, force: false });
+// A project of story.md alone: builds and checks read only the files that exist.
+function project(language, title = "Locale Test", root = path.join(makeTempDir(), "book")) {
+  writeMarkdown(path.join(root, "story.md"), `title: ${title}\nschema-version: 2\nlanguage: ${language}\ngenre: fiction\nstatus: planning\nthemes: [change]\npov: first-person\ntense: past`);
   return root;
 }
 
@@ -116,7 +117,8 @@ describe("locale-aware reports and builds", () => {
 
   test("POV balance breaks ties by id, the same in every language", () => {
     const povs = (language) => {
-      const root = project(language);
+      // A whole project, so validate finds every file it requires.
+      const { root } = createStoryProject({ cwd: makeTempDir(), title: "Locale Test", language, force: false });
       // Danish collation puts aa after z; ids must not follow it.
       ["zorn", "aage"].forEach((pov, index) => {
         writeMarkdown(path.join(root, "characters", `${pov}.md`), `name: ${pov === "aage" ? "Aage" : "Zorn"}\nrole: minor\nstatus: alive`, `# ${pov}\n`);
@@ -132,9 +134,9 @@ describe("locale-aware reports and builds", () => {
   test("series books without a number sort by title in their shared language", () => {
     const order = (language, other = language) => {
       const cwd = makeTempDir();
-      const first = createStoryProject({ cwd, title: "Zon", language, force: false }).root;
-      const second = createStoryProject({ cwd, title: "Öde", language: other, force: false }).root;
-      const last = createStoryProject({ cwd, title: "Slut", language, force: false }).root;
+      const first = project(language, "Zon", path.join(cwd, "zon"));
+      const second = project(other, "Öde", path.join(cwd, "ode"));
+      const last = project(language, "Slut", path.join(cwd, "slut"));
       const storyPath = path.join(last, "story.md");
       fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(/^---\n/, `---\nfollows:\n  - ../${path.basename(first)}\n  - ../${path.basename(second)}\n`), "utf8");
       return buildSeries(last, scanProject).books.map((book) => book.title);
@@ -199,20 +201,57 @@ describe("locale-aware reports and builds", () => {
   });
 
   // Collation can differ between ICU versions, so the bundled fallback under
-  // Node must give the same bytes as Bun for these cases.
-  test.skipIf(!NODE_ON_PATH)("the Node fallback writes the same locale-sorted output as Bun", () => {
-    const root = project("sv");
+  // Node must give the same text as Bun for these cases, and for the
+  // paragraph and scene breaks of a Japanese chapter (#551, #599).
+  test.skipIf(!NODE_ON_PATH)("the Node fallback writes the same locale-sorted output and paragraph breaks as Bun", () => {
+    const swedish = project("sv");
     for (const name of ["Zorn", "Åsa", "Anna", "Örjan"]) {
-      writeMarkdown(path.join(root, "characters", `${name.toLowerCase()}.md`), `name: ${name}\nrole: minor\nstatus: alive\npronunciation: ${name}`, `# ${name}\n`);
+      writeMarkdown(path.join(swedish, "characters", `${name.toLowerCase()}.md`), `name: ${name}\nrole: minor\nstatus: alive\npronunciation: ${name}`, `# ${name}\n`);
     }
-    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Ett\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${"ord ".repeat(1234)}\n`);
-    const bundle = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
-    for (const format of ["narration", "shunn"]) {
-      const bun = fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
-      const out = path.join(makeTempDir(), `node.${format}.md`);
-      const run = spawnSync("node", [bundle, "build", root, "--format", format, "--out", out], { encoding: "utf8" });
-      expect(run.status).toBe(0);
-      expect(fs.readFileSync(out, "utf8")).toBe(bun);
+    writeMarkdown(path.join(swedish, "chapters", "chapter-01.md"), "title: Ett\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${"ord ".repeat(1234)}\n`);
+    const japanese = project("ja");
+    writeMarkdown(path.join(japanese, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `\n## Chapter Text\n\n${[
+      "一行目の文。",
+      "二行目の文。",
+      "* * *",
+      "列夫\u00b7",
+      "托尔斯泰。",
+      "---",
+      "### 第二部",
+      "本文。",
+      "",
+      "```",
+      "信号",
+      "----------",
+      "```",
+      ""
+    ].join("\n")}`);
+    const builds = [
+      [swedish, "narration"], [swedish, "shunn"],
+      [japanese, "epub"], [japanese, "docx"], [japanese, "docx", true], [japanese, "shunn"], [japanese, "html"], [japanese, "print"], [japanese, "narration"], [japanese, "ink"]
+    ].map(([root, format, shunn = false], index) => ({ root, format, shunn, out: `dist/${index}.${format === "epub" || format === "docx" ? format : "txt"}` }));
+
+    // One process makes every build: the bundle runs the first, which loads
+    // its commands, and the lines added to this copy of it run the rest.
+    const [first, ...rest] = builds.map(({ root, format, shunn, out }) => ["build", root, "--format", format, ...(shunn ? ["--shunn"] : []), "--out", out]);
+    const bundle = path.join(makeTempDir(), "story.mjs");
+    fs.writeFileSync(bundle, `${fs.readFileSync(path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js"), "utf8")}
+await new Promise(setImmediate);
+for (const argv of ${JSON.stringify(rest)}) {
+  process.exitCode = runCli(argv, { cwd: process.cwd(), stdout: process.stdout, stderr: process.stderr }) || process.exitCode;
+}
+`);
+    const run = spawnSync("node", [bundle, ...first], { encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    // Node prints its own warnings, such as a deprecation, as "(node:<pid>)".
+    expect(run.stderr).not.toContain("(node:");
+    // Bun and Node deflate archives differently, so archives compare by their
+    // entries.
+    const text = (file) => (/\.(?:epub|docx)$/.test(file) ? readArchiveText(file) : fs.readFileSync(file, "utf8"));
+    for (const { root, format, shunn, out } of builds) {
+      const built = text(path.join(root, out));
+      const expected = text(buildBook(root, { format, shunn, out }).outFile);
+      expect({ out, format, shunn, same: built === expected }).toEqual({ out, format, shunn, same: true });
     }
   });
 });

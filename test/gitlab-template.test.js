@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { runCli } from "../src/cli.js";
 import { createStoryProject } from "../src/story.js";
 import { VERSION } from "../src/version.js";
-import { REPEATS_LINUX_CI, compiledStory, git, gitEnv, makeTempDir, writeMarkdown } from "./helpers.js";
+import { REPEATS_LINUX_CI, compiledStory, git, gitEnv, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
 
 const replayBin = compiledStory();
 const repo = path.resolve(import.meta.dir, "..");
@@ -136,8 +137,9 @@ describe.skipIf(REPEATS_LINUX_CI)("GitLab CI template", () => {
     fs.writeFileSync(path.join(image, "git.package"), wrap(Bun.which("git")), { mode: 0o755 });
     fs.writeFileSync(path.join(image, "apt-get"), `#!/bin/sh\nif [ "$1" = install ]; then cp "${image}/git.package" "${image}/git"; fi\n`, { mode: 0o755 });
 
-    const root = path.join(makeTempDir(), "book");
-    fs.cpSync(path.join(repo, "examples/the-unraveled-thread"), root, { recursive: true });
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Old Book" });
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    writeMarkdown(chapter, "title: Arrival\nnumber: 1\nstatus: draft\ncharacters:\n  - nobody-here", "\n## Chapter Text\n\nHer boat sank.\n");
     git(root, "init", "-q");
     git(root, "add", "-A");
     git(root, "commit", "-qm", "Start with an old error");
@@ -150,14 +152,22 @@ describe.skipIf(REPEATS_LINUX_CI)("GitLab CI template", () => {
 
     const clean = run(job.before_script);
     expect(clean.status, clean.stderr).toBe(0);
-    expect(clean.stdout).toContain("The Unraveled Thread");
-    expect(run(job.before_script, { CI_PIPELINE_SOURCE: "push" }).status).toBe(1);
+    expect(clean.stdout).toContain("Old Book");
+    // A push checks the whole book, which the old error fails. The CLI's
+    // stand-in prints its arguments and fails, and the job stops there.
+    const failing = path.join(makeTempDir(), "failing");
+    fs.writeFileSync(failing, '#!/bin/sh\necho "$@"\nexit 1\n', { mode: 0o755 });
+    const push = run(job.before_script, { CI_PIPELINE_SOURCE: "push", RUNTIME: failing, ENTRY: "story" });
+    expect(push).toMatchObject({ status: 1, stdout: "story check --path=.\n" });
+    const whole = memoryIo(root);
+    expect(runCli(["check", "--path=."], whole)).toBe(1);
+    expect(whole.error()).toContain("nobody-here");
 
-    const chapter = path.join(root, "chapters", "chapter-01.md");
-    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("---\n", "---\npov: nobody\n").replace(/\npov: (?!nobody).*/, ""));
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("  - nobody-here\n", "  - nobody-here\n  - someone-new\n"));
     const added = run(job.before_script);
     expect(added.status).toBe(1);
-    expect(added.stderr).toContain("nobody");
+    expect(added.stderr).toContain("someone-new");
+    expect(added.stderr).not.toContain("nobody-here");
   });
 
   test.skipIf(process.platform === "win32")("the series matrix checks a book with its sibling available", () => {
@@ -175,8 +185,16 @@ describe.skipIf(REPEATS_LINUX_CI)("GitLab CI template", () => {
     expect(missing.stdout).toBe("");
 
     fs.cpSync(path.join(repo, "examples", path.basename(prequel)), path.join(cwd, prequel), { recursive: true });
-    const result = runJob(checks, cwd, sequel);
-    expect(result.status, result.stderr).toBe(0);
+    // The job must check and report on the nested book in place, next to its
+    // sibling. The CLI's stand-in prints its folder and arguments.
+    const asked = path.join(makeTempDir(), "asked");
+    fs.writeFileSync(asked, '#!/bin/sh\necho "$(pwd -P) $*"\n', { mode: 0o755 });
+    const passing = runJob(checks, cwd, sequel, { RUNTIME: asked, ENTRY: "story" });
+    expect(passing.status, passing.stderr).toBe(0);
+    const folder = fs.realpathSync(cwd);
+    expect(passing.stdout).toBe(`${folder} story check --path=${sequel}\n${folder} story report --path=${sequel} --actionable\n`);
+    const io = memoryIo(cwd);
+    expect(runCli(["check", `--path=${sequel}`], io), io.error()).toBe(0);
   });
 
   test.skipIf(process.platform === "win32")("builds only the stamped HTML copy from a nested book under a flag-like folder, without pending matter", () => {

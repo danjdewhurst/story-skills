@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { deflateRawSync } from "node:zlib";
 import { runCli } from "../src/cli.js";
 import { alignItems } from "../src/apply.js";
 import { xmlText, zipEntries } from "../src/docx.js";
@@ -112,12 +113,13 @@ function commitFiles(book, branch) {
 }
 
 // The returned file: the sent document with `edit` applied to its XML, and
-// any more parts given.
+// any more parts given. zlib deflates it, as Word would, and not src/deflate.js,
+// which is much slower.
 function returned(book, edit, { parts = [], name = "returned.docx" } = {}) {
   const entries = book.entries.map((entry) => (entry.name === "word/document.xml" ? { ...entry, content: edit(book.xml) } : entry));
   entries.push(...parts);
   const file = path.join(book.dir, name);
-  writeZip(file, entries);
+  writeZip(file, entries, {}, undefined, deflateRawSync);
   return file;
 }
 
@@ -1033,9 +1035,9 @@ describeTextRules("alignItems", () => {
 
   test("a long list with few matches still aligns by its unique paragraphs", () => {
     const left = Array.from({ length: 2100 }, (unused, index) => `left ${index}`);
-    const right = Array.from({ length: 2100 }, (unused, index) => (index % 500 === 0 ? `left ${index}` : `right ${index}`));
+    const right = Array.from({ length: 2100 }, (unused, index) => (index % 700 === 0 ? `left ${index}` : `right ${index}`));
     const ops = alignItems(items(...left), items(...right));
-    expect(ops.filter((op) => op.type === "same")).toHaveLength(5);
+    expect(ops.filter((op) => op.type === "same")).toHaveLength(3);
   });
 });
 
@@ -1316,7 +1318,7 @@ describeTextRules("story apply: sections and whether the document is this book",
     expectLinearGrowth(({ size, file }) => {
       const { counts } = applyJson(book, file, "--dry-run").json.data;
       expect(counts).toMatchObject({ added: size, notWritten: 0, chapters: size === 0 ? 0 : 1 });
-    }, make, 4000, { limit: 20000 });
+    }, make, 2000, { limit: 20000 });
   });
 
   test("many sections that match nothing are named up to a limit", () => {

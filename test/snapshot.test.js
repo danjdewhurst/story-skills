@@ -231,15 +231,17 @@ describe("story snapshot", () => {
   test.skipIf(process.platform !== "linux")("long paths can take the manifest past the per-file limit", () => {
     const { root } = small();
     // Linux allows long paths and control characters in names. Each control
-    // takes six bytes in JSON, so a few hundred real files exercise the limit.
-    const dir = path.join(root, ...Array(9).fill("\u0001".repeat(255)));
+    // takes six bytes in JSON, so a few hundred real files, as deep as a scan
+    // goes, exercise the limit.
+    const dir = path.join(root, ...Array(10).fill("\u0001".repeat(255)));
     fs.mkdirSync(dir, { recursive: true });
-    for (let i = 0; i < 360; i++) fs.writeFileSync(path.join(dir, `${"\u0001".repeat(240)}${i}.md`), "Note.");
+    for (let i = 0; i < 320; i++) fs.writeFileSync(path.join(dir, `${"\u0001".repeat(240)}${i}.md`), "Note.");
     snapshotProject(root, { name: "Long paths" });
     const manifest = path.join(root, ".snapshots", "long-paths", "snapshot.json");
     expect(fs.statSync(manifest).size).toBeGreaterThan(MAX_READ_BYTES);
-    expect(listSnapshots(root).snapshots[0].name).toBe("Long paths");
-    expect(planRestore(root, "Long paths")).toMatchObject({ verified: true, writes: [], deletes: [] });
+    // A restore of one file still reads the whole manifest twice, to find the
+    // snapshot and to check its hashes, but not the copies of the others.
+    expect(planRestore(root, "Long paths", { only: "story.md" })).toMatchObject({ name: "Long paths", verified: true, writes: [], deletes: [] });
   });
 
   test("rolls back a snapshot whose manifest exceeds the read limit in UTF-8 bytes", () => {

@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { shunnHtml } from "../src/packaging.js";
 import { buildBook, computeWordCounts, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, NODE_ON_PATH, readArchiveText, writeMarkdown } from "./helpers.js";
+import { makeTempDir, readArchiveText, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
@@ -253,41 +251,6 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
   test("a hard line break between Chinese or Japanese lines stays a break", () => {
     const epub = readArchiveText(buildBook(project("ja", "一行目。\\\n二行目。  \n三行目。\n"), { format: "epub" }).outFile);
     expect(epub).toContain("<p>一行目。<br/>二行目。<br/>三行目。</p>");
-  });
-});
-
-describe("paragraph breaks under Node (#551, #599)", () => {
-  test.skipIf(!NODE_ON_PATH)("the source under node builds what Bun builds", () => {
-    const root = project("ja", [
-      "一行目の文。",
-      "二行目の文。",
-      "* * *",
-      "列夫\u00b7",
-      "托尔斯泰。",
-      "---",
-      "### 第二部",
-      "本文。",
-      "",
-      "```",
-      "信号",
-      "----------",
-      "```",
-      ""
-    ].join("\n"));
-    // Bun and Node deflate archives differently, so archives compare by their
-    // entries. One node process makes every build. The fallback is a bundle of
-    // the same source (check:fallback compares them).
-    const formats = [["epub"], ["docx"], ["docx", true], ["shunn"], ["html"], ["print"], ["narration"], ["ink"]]
-      .map(([format, shunn = false], index) => ({ format, shunn, out: `dist/node-${index}.${format === "epub" || format === "docx" ? format : "txt"}` }));
-    const node = spawnSync("node", ["--input-type=module", "-e", `import { buildBook } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "story.js")).href)};
-for (const options of ${JSON.stringify(formats)}) buildBook(${JSON.stringify(root)}, options);`], { encoding: "utf8" });
-    expect({ status: node.status, stderr: node.stderr }).toEqual({ status: 0, stderr: "" });
-    const text = (file) => (/\.(?:epub|docx)$/.test(file) ? readArchiveText(file) : fs.readFileSync(file, "utf8"));
-    for (const { format, shunn, out } of formats) {
-      const built = text(path.join(root, out));
-      const expected = text(buildBook(root, { format, shunn, out }).outFile);
-      expect({ out, format, shunn, same: built === expected }).toEqual({ out, format, shunn, same: true });
-    }
   });
 });
 

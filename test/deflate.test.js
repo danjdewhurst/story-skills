@@ -1,19 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { deflateRaw, huffmanLengths } from "../src/deflate.js";
-import { NODE_ON_PATH } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const FALLBACK = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
 // Real code and prose: enough of each for several blocks and a full window.
 const CODE = fs.readFileSync(FALLBACK).subarray(0, 700000);
 const DOCS = fs.readFileSync(path.join(repoRoot, "docs", "cli-reference.md")).subarray(0, 150000);
+// DOCS deflated with no options, once for the tests that read it.
+let docsStream;
+const plainDocs = () => (docsStream ??= deflateRaw(DOCS));
 
 // xorshift32, so every run tests the same bytes.
 function seededBytes(size, range, seed = 1) {
@@ -111,8 +111,7 @@ describe("deflate (#589)", () => {
   });
 
   test("compresses within a few percent of zlib's best level", () => {
-    for (const text of [DOCS, CODE]) {
-      const stream = deflateRaw(text);
+    for (const [text, stream] of [[DOCS, plainDocs()], [CODE, deflateRaw(CODE)]]) {
       expect(inflateRawSync(stream).equals(text)).toBe(true);
       expect(stream.length).toBeLessThan(deflateRawSync(text, { level: 9 }).length * 1.03);
     }
@@ -124,28 +123,12 @@ describe("deflate (#589)", () => {
 
   test("its bytes are pinned", () => {
     // Pinned so a change to the encoder, which changes every EPUB and DOCX
-    // build, is a deliberate one. The next test checks Node gives the same
-    // bytes as Bun.
+    // build, is a deliberate one. zip-writer.test.js checks Node gives the
+    // same bytes as Bun, of this encoder and of whole builds.
     const input = Buffer.concat([PROSE, seededBytes(20000, 256, 13), Buffer.alloc(5000)]);
     const stream = deflateRaw(input);
     expect(inflateRawSync(stream).equals(input)).toBe(true);
     expect(crypto.createHash("sha256").update(stream).digest("hex")).toBe("f01078944f1716c231feb5d1907af3cbe8fbd0422f4a1f472ab5002ee5fb7a3a");
-  });
-
-  // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-  test.skipIf(!NODE_ON_PATH)("node deflates a multi-block input to the same bytes as bun", () => {
-    const stats = {};
-    const stream = deflateRaw(CODE, { stats });
-    expect(stats.blocks.length).toBeGreaterThan(5);
-    const script = [
-      `import crypto from "node:crypto";`,
-      `import fs from "node:fs";`,
-      `import { deflateRaw } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "deflate.js")).href)};`,
-      `process.stdout.write(crypto.createHash("sha256").update(deflateRaw(fs.readFileSync(process.argv[1]).subarray(0, ${CODE.length}))).digest("hex"));`
-    ].join("\n");
-    const result = spawnSync("node", ["--input-type=module", "-e", script, FALLBACK], { encoding: "utf8" });
-    expect(result.stderr).toBe("");
-    expect(result.stdout).toBe(crypto.createHash("sha256").update(stream).digest("hex"));
   });
 
   test("crafted input that crowds the hash chains costs linear work", () => {
@@ -179,7 +162,7 @@ describe("deflate (#589)", () => {
   test("streams whose Huffman codes had to be flattened still inflate", () => {
     // Real text rarely needs codes longer than 15 bits or code length codes
     // longer than 7, so the limits are lowered until this text does.
-    const plain = deflateRaw(DOCS);
+    const plain = plainDocs();
     for (const options of [{ codeBits: 9 }, { codeBits: 12 }, { codeLengthBits: 5 }]) {
       const flattened = deflateRaw(DOCS, options);
       expect(flattened.equals(plain)).toBe(false);
