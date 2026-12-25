@@ -782,7 +782,7 @@ await story("check");
     expect(result.stderr).toContain("cli.js");
   });
 
-  test.skipIf(!NODE_ON_PATH)("runs the bundled story-maintenance fallback script under Node", () => {
+  test("runs the bundled story-maintenance fallback script in the story project folder, under Node", () => {
     const scratch = makeTempDir("story-skills-fallback-");
     // A copied skill must run wherever it lands, even under a package.json
     // that declares CommonJS, so the fallback carries its own package.json.
@@ -792,7 +792,8 @@ await story("check");
     fs.appendFileSync(path.join(scratch, "story-maintenance", "scripts", "story.js"), "export { runCli };\n");
 
     // The book's prequel is left out, so check finds a broken link. check
-    // covers validation, links, continuity, registries, and word counts.
+    // covers validation, links, continuity, registries, and word counts. It
+    // runs on `.`, which the fallback must read as the folder it is run from.
     const example = path.join(repoRoot, "examples", "the-last-ember");
     const fixture = path.join(scratch, "the-last-ember");
     fs.cpSync(example, fixture, { recursive: true });
@@ -812,23 +813,27 @@ const story = async (...argv) => {
   return runCli;
 };
 await story("--help");
-const runCli = await story("check", ${JSON.stringify(fixture)});
-fs.writeFileSync("runs.json", JSON.stringify(${JSON.stringify(commands)}.map((argv) => {
+const runCli = await story("check", ".");
+fs.writeFileSync(new URL("runs.json", import.meta.url), JSON.stringify(${JSON.stringify(commands)}.map((argv) => {
   const run = { code: 0, out: "", err: "" };
   run.code = runCli(argv, { cwd: process.cwd(), stdout: { write: (text) => { run.out += text; } }, stderr: { write: (text) => { run.err += text; } } });
   return run;
 })));
 `);
-    // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-    const result = spawnSync("node", ["probe.mjs"], { cwd: scratch, encoding: "utf8" });
+    // process.execPath is Bun under `bun test`. Without node on PATH the
+    // fallback still runs, under Bun, so the folder it reads is still checked.
+    if (!NODE_ON_PATH) {
+      console.warn("node is not on PATH: running the Node fallback with Bun instead.");
+    }
+    const result = spawnSync(NODE_ON_PATH ? "node" : process.execPath, [path.join(scratch, "probe.mjs")], { cwd: fixture, encoding: "utf8" });
     // The bundle must print, write, and exit as the primary command does.
-    const check = invoke(scratch, ["check", fixture]);
+    const check = invoke(fixture, ["check", "."]);
     expect(check.code).toBe(1);
     expect(check.err).toContain("the-fall-of-the-citadel");
     expect({ code: result.status, out: result.stdout, err: result.stderr }).toEqual({ ...check, out: `${HELP}${check.out}` });
     const written = () => builds.map((argv) => fs.readFileSync(path.join(book, argv.at(-1))).toString("base64"));
     const bundled = written();
-    const primary = commands.map((argv) => invoke(scratch, argv));
+    const primary = commands.map((argv) => invoke(fixture, argv));
     expect(primary.map(({ code }) => code)).toEqual(commands.map(() => 0));
     expect(primary[0].err).toContain("Series is consistent");
     expect(JSON.parse(fs.readFileSync(path.join(scratch, "runs.json"), "utf8"))).toEqual(primary);

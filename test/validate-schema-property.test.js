@@ -298,6 +298,15 @@ function projectValidator(root) {
   };
 }
 
+// The schema's errors for a project. validateAgainstSchema first walks the
+// whole schema for keywords it cannot enforce, when the schema it is given is
+// the root itself; a copy skips that walk, which takes longer than the check.
+// The base project's test gives it the schema itself, so the walk runs once.
+const unwalkedSchema = { ...schema };
+function schemaErrorsIn(root) {
+  return validateAgainstSchema(buildSchemaDocument(root), unwalkedSchema, schema);
+}
+
 function explained(kind, field, side, reasons) {
   return EXCEPTIONS.some((entry) => entry.kind === kind && entry.field === field && entry.side === side
     && (entry.match === undefined || reasons.every((reason) => entry.match.test(reason))));
@@ -392,7 +401,7 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
           expect(validation, file).toEqual(validateProject(root));
         }
         const validateErrors = validation.errors.filter((error) => error.file === file);
-        const schemaErrors = validateAgainstSchema(buildSchemaDocument(root), schema)
+        const schemaErrors = schemaErrorsIn(root)
           .filter((error) => (kind === "state" ? /^\$\.continuity\.(?:current-chapter|character-state|object-state|knowledge-state)\b/.test(error) : error.startsWith(prefix)));
         fs.writeFileSync(target, pristine[file]);
         byText.set(text, { validateErrors, schemaErrors });
@@ -438,7 +447,7 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
     const outcome = (lines) => {
       fs.writeFileSync(path.join(root, "story.md"), withField(pristine, "queries", lines));
       const reasons = validateProject(root).errors.filter((error) => error.file === "story.md").map((error) => `${error.code}: ${error.message}`);
-      const schemaRejects = validateAgainstSchema(buildSchemaDocument(root), schema).some((error) => error.startsWith("$.story"));
+      const schemaRejects = schemaErrorsIn(root).some((error) => error.startsWith("$.story"));
       return { rejected: reasons.length > 0, schemaRejects, explained: reasons.length > 0 && explained("story", "queries", "validate", reasons) };
     };
     const query = ["queries:", "  - name: drafts", "    kind: chapters"];
@@ -456,7 +465,7 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
     const outcome = (lines) => {
       fs.writeFileSync(path.join(root, "story.md"), withField(pristine, "checks", lines));
       const reasons = validateProject(root).errors.filter((error) => error.file === "story.md").map((error) => `${error.code}: ${error.message}`);
-      const schemaRejects = validateAgainstSchema(buildSchemaDocument(root), schema).some((error) => error.startsWith("$.story"));
+      const schemaRejects = schemaErrorsIn(root).some((error) => error.startsWith("$.story"));
       return { rejected: reasons.length > 0, schemaRejects, explained: reasons.length > 0 && explained("story", "checks", "validate", reasons) };
     };
     const check = ["checks:", "  - id: needs-hook", "    kind: chapters", "    level: warning"];
@@ -532,7 +541,7 @@ describe("story validate and schemas/story.schema.json agree (#295)", () => {
     function findingsWith(root, file, key, lines, prefix) {
       const about = (findings) => findings.filter((finding) => finding.file === file).map((finding) => finding.message);
       return withFieldSet(root, file, key, lines, () => ({
-        schema: validateAgainstSchema(buildSchemaDocument(root), schema).filter((error) => error.startsWith(prefix)),
+        schema: schemaErrorsIn(root).filter((error) => error.startsWith(prefix)),
         validate: about(validateProject(root).errors),
         links: about(validateLinks(root).errors),
         continuity: about(checkProjectContinuity(root).errors)

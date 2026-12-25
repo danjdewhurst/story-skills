@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { deflateRawSync } from "node:zlib";
 import { runCli } from "../src/cli.js";
 import { DocxError, printable, xmlText, zipEntries } from "../src/docx.js";
 import { mapLabels } from "../src/compare.js";
@@ -78,6 +79,12 @@ function buildSentBook(dir, example, args) {
   };
 }
 
+// Writes a Word file the editor returned. zlib deflates it, as Word would, and
+// not src/deflate.js, which is much slower.
+function writeReturned(file, entries) {
+  writeZip(file, entries, {}, undefined, deflateRawSync);
+}
+
 // The returned file: the sent document with `edit` applied to its XML, and
 // the comment parts given.
 function returned(book, edit, { comments = null, extended = null, name = "returned.docx" } = {}) {
@@ -89,7 +96,7 @@ function returned(book, edit, { comments = null, extended = null, name = "return
     entries.push({ name: "word/commentsExtended.xml", content: `<?xml version="1.0" encoding="UTF-8"?><w15:commentsEx ${NAMESPACES}>${extended}</w15:commentsEx>` });
   }
   const file = path.join(book.dir, name);
-  writeZip(file, entries);
+  writeReturned(file, entries);
   return file;
 }
 
@@ -471,7 +478,7 @@ describe("readReview and placeNotes", () => {
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"';
   const zip = (entries) => {
     const file = path.join(makeTempDir(), "review.docx");
-    writeZip(file, entries);
+    writeReturned(file, entries);
     return fs.readFileSync(file);
   };
   const documentXml = (body) => ({ name: "word/document.xml", content: `<?xml version="1.0"?><w:document ${W}><w:body>${body}</w:body></w:document>` });

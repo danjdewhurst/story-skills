@@ -5,7 +5,7 @@ import zlib from "node:zlib";
 import { runCli } from "../src/cli.js";
 import { docxMarkdown, MAX_DOCX_PART_BYTES } from "../src/docx.js";
 import { scanComments } from "../src/markdown.js";
-import { crc32, writeZip } from "../src/packaging.js";
+import { writeZip } from "../src/packaging.js";
 import { declaredZip, expectLinearGrowth, makeTempDir, memoryIo, REPEATS_LINUX_CI, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
@@ -39,10 +39,10 @@ function symbol(font, char) {
   return `<w:sym w:font="${font}" w:char="${char}"/>`;
 }
 
-function docxEntries(body, { styles = STYLES, entries = [], stored = false } = {}) {
+function docxEntries(body, { styles = STYLES, entries = [] } = {}) {
   return [
     { name: "[Content_Types].xml", content: "<Types/>" },
-    { name: "word/document.xml", content: documentXml(body), stored },
+    { name: "word/document.xml", content: documentXml(body) },
     ...(styles === null ? [] : [{ name: "word/styles.xml", content: styles }]),
     ...entries
   ];
@@ -215,14 +215,14 @@ function rawZip(entries, { count, directorySize, directoryOffset, centralSignatu
     const local = Buffer.alloc(30);
     local.writeUInt32LE(entry.localSignature ?? 0x04034b50, 0);
     local.writeUInt16LE(entry.method ?? 0, 8);
-    local.writeUInt32LE(crc32(content), 14);
+    local.writeUInt32LE(zlib.crc32(content), 14);
     local.writeUInt32LE(data.length, 18);
     local.writeUInt32LE(content.length, 22);
     local.writeUInt16LE(name.length, 26);
     const central = Buffer.alloc(46);
     central.writeUInt32LE(centralSignature, 0);
     central.writeUInt16LE(entry.method ?? 0, 10);
-    central.writeUInt32LE(crc32(content), 16);
+    central.writeUInt32LE(zlib.crc32(content), 16);
     central.writeUInt32LE(entry.compressedSize ?? data.length, 20);
     central.writeUInt32LE(entry.size ?? content.length, 24);
     central.writeUInt16LE(name.length, 28);
@@ -524,7 +524,7 @@ describe("story import of a .docx after review", () => {
   test("refuses a document whose text is over the text file limit as markdown", () => {
     const dir = makeTempDir();
     // Three bytes a character, so the fewest characters pass the limit.
-    docxFile(path.join(dir, "long.docx"), paragraph(run("漢".repeat(1750000))), { stored: true });
+    fs.writeFileSync(path.join(dir, "long.docx"), rawZip([{ name: "word/document.xml", content: documentXml(paragraph(run("漢".repeat(1750000)))) }]));
     const result = importCli(dir, "long.docx", "--title", "Long", "--dir", "long");
     expect(result.code).toBe(2);
     expect(result.err).toContain("over the 5242880 byte limit; split it into several documents");

@@ -93,7 +93,7 @@ for arg in "$@"; do
 done
 `, { mode: 0o755 });
     const targets = ["linux-x64", "linux-arm64"];
-    const run = (generation) => spawnSync("node", ["scripts/build-binaries.js", "--out", out, ...targets.flatMap((name) => ["--target", name])], {
+    const run = (generation, names = targets) => spawnSync("node", ["scripts/build-binaries.js", "--out", out, ...names.flatMap((name) => ["--target", name])], {
       cwd: repoRoot, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GENERATION: generation }
     });
     const first = run("first");
@@ -115,7 +115,7 @@ done
     const rename = fs.renameSync;
     const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
       rename(from, to);
-      if (to === path.join(out, files[0])) competing = run("competing");
+      if (to === path.join(out, files[0])) competing = run("competing", targets.slice(0, 1));
     });
     try {
       await buildBinaries(["--out", out, ...targets.flatMap((name) => ["--target", name])], {
@@ -340,7 +340,8 @@ done
       const workflow = readRepo(file);
       for (const [target, runner] of [["darwin-arm64", "macos-latest"], ["darwin-x64", "macos-15-intel"], ["linux-x64", "ubuntu-latest"], ["linux-arm64", "ubuntu-24.04-arm"], ["linux-x64-musl", "ubuntu-latest"], ["linux-arm64-musl", "ubuntu-24.04-arm"], ["windows-x64", "windows-latest"]]) {
         // CI's macOS entries go on with a shard.
-        expect(workflow).toMatch(new RegExp(`- \\{ target: ${target}, runner: ${runner}(?: \\}|, )`));
+        const entry = `- { target: ${target}, runner: ${runner}`;
+        expect([" }", ", "].some((end) => workflow.includes(`${entry}${end}`)), entry).toBe(true);
       }
       expect(workflow).toContain('bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke');
     }
@@ -363,6 +364,9 @@ done
     const script = step.slice(step.indexOf("run: |\n") + 7).match(/^(?: {10}.*\n|\n)+/)[0].replace(/^ {10}/gm, "");
     const sums = (version) => TARGETS.map((target) => `${"a".repeat(64)}  ${archiveName(version, target)}`).join("\n");
     const cases = [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"], ["1..0", "0.28.0", "1..0"]];
+    // The first case that writes a formula runs the real script. The others get
+    // the same text from a stand-in, which wants the same arguments.
+    const real = "0.10.0";
     const isBroken = (version) => version !== null && !/^\d+\.\d+\.\d+$/.test(version);
     // One bare tap with a branch for each case. HEAD names the branch the
     // step clones and pushes to.
@@ -377,21 +381,27 @@ done
         + (current === null ? "" : file("story-skills.rb", isBroken(current) ? `  version "${current}"\n` : formula(current, parseChecksums(sums(current)))))).join("")
     });
     expect(seed.status, seed.stderr).toBe(0);
-    for (const [index, [current, next, kept]] of cases.entries()) {
+    for (const [index, [current, next]] of cases.entries()) {
       const broken = isBroken(current);
       fs.writeFileSync(path.join(tap, "HEAD"), `ref: refs/heads/case-${index}\n`);
       const temp = makeTempDir("tap-");
       fs.mkdirSync(path.join(temp, "checksums"));
       fs.writeFileSync(path.join(temp, "checksums", `story-skills_${next}_checksums.txt`), sums(next));
+      fs.writeFileSync(path.join(temp, "formula"), formula(next, parseChecksums(sums(next))));
+      if (next !== real) {
+        fs.mkdirSync(path.join(temp, "bin"));
+        fs.writeFileSync(path.join(temp, "bin", "node"), `#!/bin/sh\n[ "$*" = "scripts/homebrew-formula.js ${next} $RUNNER_TEMP/checksums/story-skills_${next}_checksums.txt" ] || exit 9\ncat "$RUNNER_TEMP/formula"\n`, { mode: 0o755 });
+      }
       const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", script], {
         cwd: repoRoot,
         encoding: "utf8",
-        env: { ...process.env, HOME: temp, XDG_CONFIG_HOME: temp, TAG: `v${next}`, TAP_KEY: "unused", RUNNER_TEMP: temp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${tap}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:danjdewhurst/homebrew-tap.git" }
+        env: { ...process.env, PATH: `${path.join(temp, "bin")}${path.delimiter}${process.env.PATH}`, HOME: temp, XDG_CONFIG_HOME: temp, TAG: `v${next}`, TAP_KEY: "unused", RUNNER_TEMP: temp, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${tap}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:danjdewhurst/homebrew-tap.git" }
       });
       expect(result.status, result.stderr).toBe(broken ? 1 : 0);
       expect(result.stdout.includes("::error::")).toBe(broken);
-      expect(git(tap, "show", "HEAD:story-skills.rb")).toContain(`version "${kept}"`);
       expect(result.stdout.includes("::notice::")).toBe(current === "0.29.0");
     }
+    const formulas = git(tap, "show", ...cases.map((_, index) => `case-${index}:story-skills.rb`));
+    expect([...formulas.matchAll(/^  version "(.*)"$/gm)].map((match) => match[1])).toEqual(cases.map(([, , kept]) => kept));
   });
 });

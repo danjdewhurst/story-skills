@@ -56,7 +56,7 @@ const copyBook = reusableFixture("story-undo-", (cwd) => {
   writeMarkdown(path.join(root, MARA), "name: Mara Quill\nrole: supporting\nstatus: alive", "\n# Mara Quill\n");
   writeChapter(root, 1, "One", "Mara woke.\n");
   writeChapter(root, 2, "Two", "Mara walked to the quay.\n\n* * *\n\nThe boat was late.\n");
-  writeChapter(root, 3, "Three", "The ferry crossed.\n");
+  writeChapter(root, 3, "Three", "The ferry crossed.\n\n* * *\n\nThe gulls rose.\n");
   for (const [scene, title] of [[1, "The Quay"], [2, "The Boat"]]) {
     writeMarkdown(path.join(root, "scenes", `chapter-02-scene-0${scene}.md`), `title: ${title}\nchapter: chapter-02\nscene: ${scene}\ncharacters:\n  - mara-quill\nstatus: outline`, `\n# ${title}\n`);
   }
@@ -116,6 +116,10 @@ const COMMANDS = {
   collect: { run: (root) => collectStories(root), name: "story collect", fixture: shelf },
   "merge in a branching book": { run: (root) => mergeChapters(root, { id: "chapter-02", next: "chapter-03" }), name: "story merge chapter-02 chapter-03", fixture: branching }
 };
+
+// A split of the last chapter, which moves no other chapter or scene, so it
+// takes a third of the work of COMMANDS.split and makes three changes.
+const LAST_SPLIT = { run: (root) => splitChapter(root, { id: "chapter-03", at: "1" }), argv: ["split", "chapter-03", "--at", "1"], name: "story split chapter-03 --at 1" };
 
 const POSIX = process.platform !== "win32";
 
@@ -209,8 +213,8 @@ function withoutTemporary(files) {
   return Object.fromEntries(Object.entries(files).filter(([file]) => !TEMPORARY_FILE_PATTERN.test(path.posix.basename(file))));
 }
 
-// book() with a command stopped at the eighth change of a split or the
-// fourth of a merge, and what it held before.
+// book() with a command stopped at its change number `at`, and what it held
+// before.
 const stoppedBook = (command, at) => {
   let original;
   const make = reusableFixture("story-undo-", (cwd) => {
@@ -218,7 +222,7 @@ const stoppedBook = (command, at) => {
     original = snapshot(from);
     const root = path.join(cwd, path.basename(from));
     fs.cpSync(from, root, { recursive: true });
-    stoppedAt(root, at, () => COMMANDS[command].run(root));
+    stoppedAt(root, at, () => command.run(root));
     return path.basename(root);
   });
   return () => {
@@ -226,8 +230,9 @@ const stoppedBook = (command, at) => {
     return { root: path.join(copy, value), original };
   };
 };
-const stoppedSplit = stoppedBook("split", 8);
-const stoppedMerge = stoppedBook("merge", 4);
+const stoppedSplit = stoppedBook(COMMANDS.split, 8);
+const stoppedLastSplit = stoppedBook(LAST_SPLIT, 3);
+const stoppedMerge = stoppedBook(COMMANDS.merge, 4);
 
 // The changes an undo log lists, as { path, after, before, mode }.
 function loggedChanges(root) {
@@ -356,29 +361,30 @@ describe("undo logs (#604)", () => {
   });
 
   test("the same command run again puts the change back first and says so, also when it then fails, and its dry run previews that", () => {
-    const { root } = stoppedSplit();
+    const { root } = stoppedLastSplit();
     const stopped = snapshot(root);
     // Every file it had changed: the last change logged was never made.
     const files = [...new Set(loggedChanges(root).slice(0, -1).map((change) => change.path))];
+    expect(files).toHaveLength(2);
 
-    const preview = invoke(root, [...COMMANDS.split.argv, "--dry-run"]);
+    const preview = invoke(root, [...LAST_SPLIT.argv, "--dry-run"]);
     expect(preview.code).toBe(0);
-    expect(preview.err).toStartWith(`note: story split chapter-02 --at 1 stopped part way, so this would first put back the ${files.length} files it had changed\nwarning: `);
+    expect(preview.err).toStartWith(`note: story split chapter-03 --at 1 stopped part way, so this would first put back the ${files.length} files it had changed\nwarning: `);
     // The log is the command's own bookkeeping, not a change it lists.
-    expect(preview.out).toContain("chapters/chapter-02.md");
+    expect(preview.out).toContain("chapters/chapter-03.md");
     expect(preview.out).not.toContain(UNDO_LOG);
     expect(snapshot(root)).toEqual(stopped);
 
-    const rerun = invoke(root, [...COMMANDS.split.argv, "--json"]);
+    const rerun = invoke(root, [...LAST_SPLIT.argv, "--json"]);
     expect(rerun.code).toBe(0);
     const { undone, newId, changes } = JSON.parse(rerun.out).data;
-    expect(undone).toEqual({ command: COMMANDS.split.name, files });
-    expect(newId).toBe("chapter-03");
+    expect(undone).toEqual({ command: LAST_SPLIT.name, files });
+    expect(newId).toBe("chapter-04");
     expect(changes.length).toBeGreaterThan(0);
     expect(changes.map((change) => change.path)).not.toContain(UNDO_LOG);
 
     // Another rerun, whose first change after the put-back fails.
-    const { root: clean, original } = stoppedSplit();
+    const { root: clean, original } = stoppedLastSplit();
     const real = { renameSync: fs.renameSync, rmSync: fs.rmSync };
     let putBack = false;
     fs.rmSync = (file, options) => {
@@ -393,17 +399,17 @@ describe("undo logs (#604)", () => {
     };
     let error = null;
     try {
-      COMMANDS.split.run(clean);
+      LAST_SPLIT.run(clean);
     } catch (caught) {
       error = caught;
     } finally {
       Object.assign(fs, real);
     }
     expect(error.message).toEndWith(": EIO");
-    expect(error.hint).toBe(`${COMMANDS.split.name} had stopped part way, so the ${files.length} files it changed were put back first`);
+    expect(error.hint).toBe(`${LAST_SPLIT.name} had stopped part way, so the ${files.length} files it changed were put back first`);
     expect(snapshot(clean)).toEqual(original);
     // The first rerun made what a split of the untouched book makes.
-    COMMANDS.split.run(clean);
+    LAST_SPLIT.run(clean);
     expect(snapshot(root)).toEqual(snapshot(clean));
   });
 

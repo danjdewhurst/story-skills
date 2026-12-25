@@ -61,7 +61,7 @@ function commit(repo, { branch = "main", extra = "", loose = false } = {}) {
   };
   add(repo, "");
   stream.push(extra);
-  execFileSync("git", ["-c", `fastimport.unpackLimit=${loose ? 1000 : 0}`, "fast-import", "--quiet"], { cwd: repo, env: gitEnv(), input: Buffer.concat(stream.map((part) => Buffer.from(part))), stdio: ["pipe", "ignore", "pipe"] });
+  execFileSync("git", ["-c", `fastimport.unpackLimit=${loose ? 1000 : 0}`, "-c", "core.compression=1", "fast-import", "--quiet"], { cwd: repo, env: gitEnv(), input: Buffer.concat(stream.map((part) => Buffer.from(part))), stdio: ["pipe", "ignore", "pipe"] });
 }
 
 // The example book with findings of many kinds, in a folder of its own.
@@ -350,14 +350,20 @@ describe("story check --since", () => {
   });
 
   test("reads large files in batches, sizes one over the read limit, and leaves out the folders a scan skips", () => {
-    const root = book({ "a.png": "", "b.png": "", ".snapshots/old/story.md": "not a story", "characters/big.md": "x".repeat(6 * 1024 * 1024) });
-    for (const name of ["a.png", "b.png"]) {
-      fs.truncateSync(path.join(root, name), 17 * 1024 * 1024);
+    // Eight images of 4.5 MB are over one batch. Git stores them as one blob.
+    // Edran is in the first batch and story.md in the last.
+    const size = 4.5 * 1024 * 1024;
+    const root = book({ "m0.png": "", ".snapshots/old/story.md": "not a story", "characters/edran-vale.md": EDRAN, "characters/big.md": "x".repeat(5 * 1024 * 1024 + 1) });
+    fs.truncateSync(path.join(root, "m0.png"), size);
+    const more = [1, 2, 3, 4, 5, 6, 7].map((number) => `m${number}.png`);
+    commit(root, { extra: more.map((name) => `C m0.png ${name}\n`).join("") });
+    for (const name of more) {
+      fs.writeFileSync(path.join(root, name), "");
+      fs.truncateSync(path.join(root, name), size);
     }
-    commit(root);
     fs.appendFileSync(path.join(root, "characters", "big.md"), "y");
     expect(invoke(root, ["check"]).err).toContain("bytes exceeds the");
-    expect(since(root)).toEqual({ code: 0, out: "", err: same(BARE + 1) });
+    expect(since(root)).toEqual({ code: 0, out: "", err: same(BARE + 4) });
   });
 
   // compare.test.js checks a ref that names nothing.
@@ -460,7 +466,10 @@ describe("story check --since", () => {
 
   test.skipIf(REPEATS_LINUX_CI)("a project that could not be scanned at the ref says so", () => {
     const root = book();
-    commit(root, { extra: Array.from({ length: 5001 }, (_, index) => `M 100644 inline characters/notes/n${index}.md\ndata 0\n`).join("") });
+    // 5001 files: 50 folders alike, which git stores as one, and one file more.
+    const files = Array.from({ length: 100 }, (_, index) => `M 100644 inline characters/n0/${index}.md\ndata 0\n`);
+    const copies = Array.from({ length: 49 }, (_, index) => `C characters/n0 characters/n${index + 1}\n`);
+    commit(root, { extra: `${files.join("")}${copies.join("")}M 100644 inline characters/more.md\ndata 0\n` });
     const { code, err } = since(root);
     expect(code).toBe(3);
     expect(err).toStartWith("At git ref HEAD: Too many markdown files");

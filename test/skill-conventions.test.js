@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
@@ -7,7 +6,7 @@ import { COMMANDS } from "../src/commands.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { takesValue } from "../src/options.js";
 import { TERM_CATEGORIES } from "../src/scan.js";
-import { makeTempDir, memoryIo, NODE_ON_PATH, REPEATS_LINUX_CI } from "./helpers.js";
+import { makeTempDir, memoryIo, REPEATS_LINUX_CI } from "./helpers.js";
 
 // Every skill links the shared conventions file and repeats the same short
 // summary, so a skill installed without story-maintenance still has them.
@@ -174,21 +173,6 @@ describe("CLI fallback", () => {
     expect(maintenance).toContain("Use Node, not Bun");
   });
 
-  test("the bundled fallback runs in the story project folder", () => {
-    const project = path.join(repoRoot, "examples", "tide-tables");
-    // process.execPath is Bun under `bun test`. Without node on PATH, the
-    // fallback still runs, under Bun, so the folder it resolves `.` against is
-    // still checked. It is a build of bin/story.js, the other form, which
-    // check:fallback compares byte for byte.
-    if (!NODE_ON_PATH) {
-      console.warn("node is not on PATH: running the Node fallback with Bun instead.");
-    }
-    const runtime = NODE_ON_PATH ? "node" : process.execPath;
-    const script = path.join(skillsDir, "story-maintenance", "scripts", "story.js");
-    const result = spawnSync(runtime, [script, "validate", "."], { cwd: project, encoding: "utf8" });
-    expect(result.stderr, `${runtime} ${script}`).toContain("Project is valid");
-    expect(result.status).toBe(0);
-  });
 });
 
 // Skills put the user's own words (a title, a name, a synopsis, a label from
@@ -305,6 +289,10 @@ function shellWords(line) {
 // A command line split at `&&`, `||`, `;`, and `|` outside quotes and
 // placeholders, each piece without its `$ ` prompt or `NAME=value` prefixes.
 function commandPieces(line) {
+  // Most lines and spans hold no command, and reading each character is slow.
+  if (!line.includes("story")) {
+    return [];
+  }
   const pieces = [];
   let current = "";
   let quote = null;

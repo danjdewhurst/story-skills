@@ -1,11 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { parseClockDate } from "../src/continuity.js";
 import { GRANDFATHERED, PACKS } from "../src/languages/index.js";
-import { validateChapterNumerals } from "../src/numerals.js";
-import { validateWritingMode } from "../src/typesetting.js";
+import * as numerals from "../src/numerals.js";
+import * as typesetting from "../src/typesetting.js";
 import { SCHEMA_PATH, buildSchemaDocument, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
 import { calendarDayPattern, generatedPatterns, main as writeSchemaPatterns, tableCodes, withGeneratedPatterns } from "../scripts/schema-patterns.js";
 import { makeTempDir, memoryIo, REPEATS_LINUX_CI, startTimer, writeMarkdown } from "./helpers.js";
@@ -220,12 +220,12 @@ status: alive
   const LANGUAGE_RULES = [
     ["writing-mode vertical", 0, (language) => {
       const errors = [];
-      validateWritingMode({ "writing-mode": "vertical", language }, errors);
+      typesetting.validateWritingMode({ "writing-mode": "vertical", language }, errors);
       return errors.length === 0;
     }],
     ["chapter-numerals native", 1, (language) => {
       const errors = [];
-      validateChapterNumerals({ "chapter-numerals": "native", language }, errors);
+      numerals.validateChapterNumerals({ "chapter-numerals": "native", language }, errors);
       return errors.length === 0;
     }]
   ];
@@ -247,8 +247,10 @@ status: alive
 
   // Tags built from every code, script, and region the tables name, with
   // an extlang, a variant, private use, and extensions, and without an
-  // extlang also in upper case with spaces around them. Each code with each
-  // extlang takes one of the tails, in turn.
+  // extlang also in upper case with spaces around them. Each code is paired
+  // with each extlang. Every third pair also takes a tail, and every third
+  // tag with a script its upper-case form, in turn, so each code, extlang,
+  // script and tail still meets both.
   test.skipIf(REPEATS_LINUX_CI)("the language patterns accept exactly the tags validate does", () => {
     const codes = [...tableCodes(), "qaa", "xyz"];
     const extlangs = codes.filter((code) => code.length === 3);
@@ -265,10 +267,15 @@ status: alive
       }
       for (const [extlangAt, extlang] of extlangs.entries()) {
         tags.add(`${code}-${extlang}`);
-        tags.add(`${code}-${extlang}${extlangTails[(codeAt + extlangAt) % extlangTails.length]}`);
+        if ((codeAt + extlangAt) % 3 === 0) {
+          tags.add(`${code}-${extlang}${extlangTails[(codeAt + extlangAt) % extlangTails.length]}`);
+        }
       }
     }
-    const forms = (tag) => (tag.split("-")[1]?.length === 3 ? [tag] : [tag, ` ${tag.toUpperCase()}\t`]);
+    const forms = (tag, index) => {
+      const second = tag.split("-")[1]?.length;
+      return second === 3 || (second === 4 && index % 3 !== 0) ? [tag] : [tag, ` ${tag.toUpperCase()}\t`];
+    };
     const languages = [...tags].filter(isTag).flatMap(forms);
     for (const [name, at, validates] of LANGUAGE_RULES) {
       const { disagreements, accepted } = compareLanguages(at, validates, languages);
@@ -359,6 +366,31 @@ status: alive
 
   let patterns;
 
+  // Each build of the patterns asks supportsVertical and nativeNumerals about
+  // the same 18,000 or so tags. Their answers depend on the tag alone, so
+  // every build after the first reuses them.
+  const answers = new Map();
+  function reusingAnswers(run) {
+    const spies = [[typesetting, "supportsVertical"], [numerals, "nativeNumerals"]].map(([module, name]) => {
+      const ask = module[name];
+      if (!answers.has(name)) {
+        answers.set(name, new Map());
+      }
+      const known = answers.get(name);
+      return spyOn(module, name).mockImplementation((tag) => {
+        if (!known.has(tag)) {
+          known.set(tag, ask(tag));
+        }
+        return known.get(tag);
+      });
+    });
+    try {
+      return run();
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  }
+
   // Editors check frontmatter against the schema with backtracking regex
   // engines, where two quantifiers that can match the same text, such as
   // \s*(?:day)?\s*, take quadratic time on a long value that fails. One pass
@@ -384,7 +416,7 @@ status: alive
       return Math.min(work, wall);
     };
     const slow = [];
-    for (const [pointer, source] of Object.entries(patterns ??= generatedPatterns())) {
+    for (const [pointer, source] of Object.entries(patterns ??= reusingAnswers(generatedPatterns))) {
       const regex = new RegExp(source, "u");
       for (const [index, input] of inputs.entries()) {
         let best = Infinity;
@@ -400,7 +432,7 @@ status: alive
   });
 
   test("the generated patterns are up to date (run node scripts/schema-patterns.js)", () => {
-    for (const [pointer, pattern] of Object.entries(patterns ??= generatedPatterns())) {
+    for (const [pointer, pattern] of Object.entries(patterns ??= reusingAnswers(generatedPatterns))) {
       expect(pointer.split("/").slice(1).reduce((node, key) => node[key], schema), pointer).toBe(pattern);
     }
   });
@@ -411,13 +443,14 @@ status: alive
     const current = schema.$defs.realDate.pattern;
     fs.writeFileSync(file, text.replace(JSON.stringify(current), JSON.stringify("^stale$")));
     const log = [];
-    writeSchemaPatterns(file, (line) => log.push(line));
+    const write = () => reusingAnswers(() => writeSchemaPatterns(file, (line) => log.push(line)));
+    write();
     expect(fs.readFileSync(file, "utf8")).toBe(text);
-    writeSchemaPatterns(file, (line) => log.push(line));
+    write();
     expect(log).toEqual([`Wrote the generated patterns into ${file}`, "The generated schema patterns are up to date"]);
-    expect(() => withGeneratedPatterns(text.replace(/"pattern": "[^"]*",\s*"\$comment": "Generated by scripts\/schema-patterns.js from parseClockDate/, `"$comment": "Generated by scripts/schema-patterns.js from parseClockDate`))).toThrow("The schema has no pattern at /$defs/realDate/pattern");
+    expect(() => reusingAnswers(() => withGeneratedPatterns(text.replace(/"pattern": "[^"]*",\s*"\$comment": "Generated by scripts\/schema-patterns.js from parseClockDate/, `"$comment": "Generated by scripts/schema-patterns.js from parseClockDate`)))).toThrow("The schema has no pattern at /$defs/realDate/pattern");
     const twice = text.replace(JSON.stringify(schema.$defs.realDateOrText.pattern), JSON.stringify(current));
-    expect(() => withGeneratedPatterns(twice)).toThrow("The pattern at /$defs/realDate/pattern must appear once in the schema");
+    expect(() => reusingAnswers(() => withGeneratedPatterns(twice))).toThrow("The pattern at /$defs/realDate/pattern must appear once in the schema");
   });
 });
 

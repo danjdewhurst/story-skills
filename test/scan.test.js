@@ -18,7 +18,7 @@ import {
   synopsisBook,
   validateProject
 } from "../src/story.js";
-import { NODE_ON_PATH, expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
+import { expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
 
 const upper = (text) => mapOutsideLinks(text, (part) => part.toUpperCase());
 const row = (name) => characterIndex("s", [{ id: "a", name, role: "lead", status: "alive" }], new Map(), []).split("\n").find((line) => line.includes("[a]"));
@@ -49,11 +49,13 @@ function editFile(file, edit) {
 }
 
 describe("link and URL scans", () => {
-  test.if(NODE_ON_PATH)("Node can load markdown before the link scanner in a fresh process", () => {
+  // In Bun, which starts faster than Node: both refuse an import cycle that
+  // reads a constant too early, and other tests load src/ under Node.
+  test("markdown loads before the link scanner in a fresh process", () => {
     const script = `import "./src/markdown.js";
       import { extractMarkdownLinkTargets } from "./src/scan-links.js";
       console.log(extractMarkdownLinkTargets('[one]:\\n  chapter-01.md "One"')[0]);`;
-    const result = spawnSync("node", ["--input-type=module", "-e", script], { cwd: repoRoot, encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["-e", script], { cwd: repoRoot, encoding: "utf8" });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe("chapter-01.md");
@@ -127,15 +129,20 @@ describe("link and URL scans", () => {
   });
 
   test("a link, autolink, or URL of any length is kept whole, and unclosed ones cost little (#587)", () => {
-    const path = "x/".repeat(520);
-    expect(upper(`[map](${path}chapter-01.md) chapter-02`)).toBe(`[MAP](${path}chapter-01.md) CHAPTER-02`);
-    expect(upper(`<mailto:${path}chapter-01@x.test> chapter-02`)).toBe(`<mailto:${path}chapter-01@x.test> CHAPTER-02`);
+    // A scan that reads a bounded length ahead of each opener, as this one
+    // once did, drops the end of these.
+    const path = "x/".repeat(64000);
+    const keepsWhole = (text, mapped) => expect(upper(text) === mapped).toBe(true);
+    keepsWhole(`[map](${path}chapter-01.md) chapter-02`, `[MAP](${path}chapter-01.md) CHAPTER-02`);
+    keepsWhole(`<mailto:${path}chapter-01@x.test> chapter-02`, `<mailto:${path}chapter-01@x.test> CHAPTER-02`);
     const scheme = `${"a".repeat(70)}+x`;
-    expect(upper(`${scheme}://x.test/chapter-01 chapter-02`)).toBe(`${scheme}://x.test/chapter-01 CHAPTER-02`);
-    // Each unclosed `](` or `<a:` once read up to a thousand characters
-    // ahead.
-    expectComparableTime(upper, "](".repeat(128000), "]x".repeat(128000));
-    expectComparableTime(upper, "<a:".repeat(128000), "<a;".repeat(128000));
+    keepsWhole(`${scheme}://x.test/${path}chapter-01 chapter-02`, `${scheme}://x.test/${path}chapter-01 CHAPTER-02`);
+    // One that looks for the end again from each opener, or looks back from
+    // each, reads the zeros after or before them 8,000 times. The zeros cost
+    // the scan itself almost nothing.
+    const zeros = "0".repeat(1000000);
+    expectComparableTime(upper, zeros + "](".repeat(8000) + zeros, zeros + "]x".repeat(8000) + zeros);
+    expectComparableTime(upper, zeros + "<a:".repeat(8000) + zeros, zeros + "<a;".repeat(8000) + zeros);
   });
 
   test("link targets are found in linear time", () => {

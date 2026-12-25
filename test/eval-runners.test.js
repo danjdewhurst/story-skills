@@ -274,13 +274,21 @@ describe("the reference files a skill loads", () => {
     expect(Object.keys(lists).sort()).toEqual(names.sort());
     const tasks = promptMain(["--list"]).trim().split("\n");
     expect(tasks.sort()).toEqual([...new Set(Object.values(lists))].sort());
+    // The full prompt depends only on the skill and `keep`, which fixtures share.
+    const fullLengths = new Map();
+    const fullLength = (skill, keep) => {
+      const key = `${skill} ${keep}`;
+      if (!fullLengths.has(key)) {
+        fullLengths.set(key, buildSystemPrompt(skill, true, keep).text.length);
+      }
+      return fullLengths.get(key);
+    };
     for (const [name, task] of Object.entries(lists)) {
       const { checks } = loadFixture(path.join(fixtures, name));
       const focus = taskReferences(task, checks.skill);
       const { text, references } = buildSystemPrompt(checks.skill, true, checks.keep, focus);
       expect(text.endsWith(promptMain([task])), name).toBe(true);
-      const full = buildSystemPrompt(checks.skill, true, checks.keep);
-      expect(text.length, name).toBeLessThan(full.text.length);
+      expect(text.length, name).toBeLessThan(fullLength(checks.skill, checks.keep));
       expect(references.loaded.map((r) => r.label), name).toEqual([...new Set(focus)]);
       expect(references.chars).toBe(references.loaded.reduce((n, r) => n + r.text.length, 0));
     }
@@ -902,17 +910,28 @@ describe("the checker's prose checks", () => {
     // The negation guard in a banned_regex of these two costs JavaScriptCore
     // about ten times more per repeat above about 150 repeats of the
     // quote-mark draft, and the same per repeat from there on. The short
-    // pieces fall below that step, so these compare two such drafts above it.
+    // pieces fall below that step, so these compare 200 repeats with 800.
     const stepped = new Set(["reconcile-diff", "sensitivity-brief"]);
     const fixturesDir = path.join(repoRoot, "evals", "fixtures");
     const names = fs.readdirSync(fixturesDir);
     expect([...stepped].filter((name) => !names.includes(name))).toEqual([]);
+    // The length checks count a draft's words the same way whatever number a
+    // fixture gives them, so each runs once for each language and `keep`.
+    const shared = ["max_words", "max_words_ratio", "min_words_ratio"];
+    const ran = new Set();
     for (const name of names) {
       const { checks, inputText } = loadFixture(path.join(fixturesDir, name));
+      for (const key of shared.filter((check) => check in checks)) {
+        const use = [key, checks.language, checks.keep].join();
+        if (ran.has(use)) {
+          delete checks[key];
+        }
+        ran.add(use);
+      }
       const run = (draft) => checkDraft(checks, inputText, draft);
       drafts.forEach((makeDraft) => {
         if (makeDraft === quoteMarks && stepped.has(name)) {
-          expectLinearGrowth(run, makeDraft, reps * 4);
+          expectLinearGrowth(run, makeDraft, 800);
         } else {
           expectLinearTime(run, makeDraft, { length: reps });
         }
