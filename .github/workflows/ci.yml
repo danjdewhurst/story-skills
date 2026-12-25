@@ -191,8 +191,8 @@ jobs:
 
   # macOS runners are scarce: a job can wait ten minutes for one, and GitHub
   # cancels it after fifteen. So CI takes one runner of each architecture, and
-  # each builds its own binary and runs part of the suite: two thirds on arm64,
-  # which runs the tests about twice as fast.
+  # each builds its own binary and runs part of the suite: three quarters on
+  # arm64, which runs the tests about twice as fast.
   test-os:
     name: Binary ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -201,8 +201,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-arm64, runner: macos-latest, shards: "1 2" }
-          - { target: darwin-x64, runner: macos-15-intel, shards: "3" }
+          - { target: darwin-arm64, runner: macos-latest, shards: "1 2 3" }
+          - { target: darwin-x64, runner: macos-15-intel, shards: "4" }
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -227,7 +227,7 @@ jobs:
           node scripts/test-shards.js --write-timings "$timings"
           failed=0
           for shard in ${{ matrix.shards }}; do
-            bun run test -- --shard="${shard}/3" --timings="$timings" || failed=1
+            bun run test -- --shard="${shard}/4" --timings="$timings" || failed=1
           done
           exit "$failed"
 
