@@ -604,7 +604,7 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
   };
   const first = checked(size);
   if (REPEATS_LINUX_CI) {
-    expect(first.wall).toBeLessThan(HANG_LIMIT_MS);
+    expect(first.wall).toBeLessThan(limit);
     return;
   }
   if (first.wall < limit) {

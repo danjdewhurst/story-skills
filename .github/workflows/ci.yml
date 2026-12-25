@@ -272,27 +272,6 @@ jobs:
       run:
         shell: bash
     steps:
-      # Temporary story projects are the slow part. RUNNER_TEMP is on the
-      # runner's fast local disk, where the tests run about five times faster
-      # than in the default temp folder on C:. This also turns off Defender's
-      # real-time scanning and never turns it back on. That is only safe
-      # because a GitHub-hosted runner is thrown away after the job, so do not
-      # copy this step to a self-hosted runner. It comes first so the checkout
-      # gains too.
-      - name: Use the fast disk for temporary files
-        shell: pwsh
-        run: |
-          $tmp = Join-Path $env:RUNNER_TEMP 'story-tmp'
-          $null = New-Item -ItemType Directory -Force -Path $tmp
-          foreach ($name in 'TEMP', 'TMP', 'TMPDIR') {
-            Add-Content -Path $env:GITHUB_ENV -Value "$name=$tmp"
-          }
-          try {
-            Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
-          } catch {
-            Write-Host "::warning::Defender real-time monitoring stayed on: $($_.Exception.Message)"
-          }
-
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -312,7 +291,14 @@ jobs:
       # a path without `./`, such as test/a.test.js, as a name filter: it then
       # scans the whole repository, follows plugins/story-skills, and exits
       # ELOOP on Windows.
+      # Temporary story projects are the slow part. runner.temp is on the
+      # runner's fast local disk, where the tests run about five times faster
+      # than in the default temp folder on C:.
       - name: Run tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
           shard="${{ matrix.shard }}"
