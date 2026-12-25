@@ -75,6 +75,12 @@ function markdownFiles(dir) {
   }).sort();
 }
 
+// Every markdown file under skills/ with its text, read once.
+let skillTexts;
+function skillMarkdown() {
+  return skillTexts ??= markdownFiles(skillsDir).map((full) => ({ file: path.relative(skillsDir, full).split(path.sep).join("/"), text: fs.readFileSync(full, "utf8") }));
+}
+
 // Each line of a markdown text that runs the CLI somewhere other than the
 // folder the agent would run `story` from, or with Bun, as "line N: why".
 function cliRunProblems(text) {
@@ -148,7 +154,7 @@ describe("CLI fallback", () => {
   });
 
   test("no markdown file under skills/ runs the CLI outside the story folder or with Bun", () => {
-    const problems = markdownFiles(skillsDir).flatMap((file) => cliRunProblems(fs.readFileSync(file, "utf8")).map((problem) => `${path.relative(skillsDir, file)} ${problem}`));
+    const problems = skillMarkdown().flatMap(({ file, text }) => cliRunProblems(text).map((problem) => `${file} ${problem}`));
     expect(problems).toEqual([]);
   });
 
@@ -168,20 +174,20 @@ describe("CLI fallback", () => {
     expect(maintenance).toContain("Use Node, not Bun");
   });
 
-  test("the fallback forms run in the story project folder", () => {
-    const project = path.join(repoRoot, "examples", "harbor-of-second-light");
+  test("the bundled fallback runs in the story project folder", () => {
+    const project = path.join(repoRoot, "examples", "tide-tables");
     // process.execPath is Bun under `bun test`. Without node on PATH, the
-    // forms still run, under Bun, so the folder they resolve `.` against is
-    // still checked.
+    // fallback still runs, under Bun, so the folder it resolves `.` against is
+    // still checked. It is a build of bin/story.js, the other form, which
+    // check:fallback compares byte for byte.
     if (!NODE_ON_PATH) {
-      console.warn("node is not on PATH: running the Node fallback forms with Bun instead.");
+      console.warn("node is not on PATH: running the Node fallback with Bun instead.");
     }
     const runtime = NODE_ON_PATH ? "node" : process.execPath;
-    for (const script of [path.join(skillsDir, "story-maintenance", "scripts", "story.js"), path.join(repoRoot, "bin", "story.js")]) {
-      const result = spawnSync(runtime, [script, "validate", "."], { cwd: project, encoding: "utf8" });
-      expect(result.stderr, `${runtime} ${script}`).toContain("Project is valid");
-      expect(result.status).toBe(0);
-    }
+    const script = path.join(skillsDir, "story-maintenance", "scripts", "story.js");
+    const result = spawnSync(runtime, [script, "validate", "."], { cwd: project, encoding: "utf8" });
+    expect(result.stderr, `${runtime} ${script}`).toContain("Project is valid");
+    expect(result.status).toBe(0);
   });
 });
 
@@ -498,14 +504,14 @@ describe("user text in story commands", () => {
     expect(lenient('story "a" {id} "b"')).toEqual([]);
   });
 
-  const files = [
-    ...markdownFiles(skillsDir).map((file) => ({ file, strict: true })),
-    ...[...markdownFiles(docsDir), path.join(repoRoot, "README.md")].map((file) => ({ file, strict: false }))
+  const files = () => [
+    ...skillMarkdown().map(({ file, text }) => ({ file: `skills/${file}`, text, strict: true })),
+    ...[...markdownFiles(docsDir), path.join(repoRoot, "README.md")].map((file) => ({ file: path.relative(repoRoot, file), text: fs.readFileSync(file, "utf8"), strict: false }))
   ];
 
   // Repository text and pure parsing: the Linux run settles both.
   test.skipIf(REPEATS_LINUX_CI)("no story command under skills/, docs/, or the README quotes user text unsafely", () => {
-    const problems = files.flatMap(({ file, strict }) => fileQuotingProblems(fs.readFileSync(file, "utf8"), strict).map((problem) => `${path.relative(repoRoot, file)} ${problem}`));
+    const problems = files().flatMap(({ file, text, strict }) => fileQuotingProblems(text, strict).map((problem) => `${file} ${problem}`));
     expect(problems).toEqual([]);
   });
 
@@ -514,13 +520,13 @@ describe("user text in story commands", () => {
     // commands: each `story <command> in prose must start inside a span.
     let checked = 0;
     const missed = [];
-    for (const { file } of files) {
-      const { prose } = storyCommands(fs.readFileSync(file, "utf8"));
+    for (const { file, text } of files()) {
+      const { prose } = storyCommands(text);
       const spans = codeSpans(prose);
       for (const match of prose.matchAll(/`(?:\$ )?story [a-z]/g)) {
         checked += 1;
         if (!spans.some((span) => span.start <= match.index && match.index < span.end)) {
-          missed.push(`${path.relative(repoRoot, file)} line ${prose.slice(0, match.index).split("\n").length}`);
+          missed.push(`${file} line ${prose.slice(0, match.index).split("\n").length}`);
         }
       }
     }
@@ -679,7 +685,8 @@ describe("skill triggers", () => {
     }
   });
 
-  test("docs/skills.md lists each description's trigger phrases and NOT clause routes", () => {
+  // Repository text and pure parsing, which the Linux run settles.
+  test.skipIf(REPEATS_LINUX_CI)("docs/skills.md lists each description's trigger phrases and NOT clause routes", () => {
     const catalogue = fs.readFileSync(path.join(repoRoot, "docs", "skills.md"), "utf8");
     const requests = {};
     for (const name of skills) {
@@ -720,9 +727,7 @@ describe("skill triggers", () => {
     expect(explainsReviewCopySetup("copy it into `.github/workflows/`")).toBe(true);
     expect(explainsReviewCopySetup("The `feedback-triage` skill sets up the GitHub Pages workflow that publishes the review copy.")).toBe(false);
     expect(explainsReviewCopySetup("the `story-checks.yml` template from `templates/github/` runs the checks")).toBe(false);
-    const explainers = markdownFiles(skillsDir)
-      .filter((file) => explainsReviewCopySetup(fs.readFileSync(file, "utf8")))
-      .map((file) => path.relative(skillsDir, file).split(path.sep).join("/"));
+    const explainers = skillMarkdown().filter(({ text }) => explainsReviewCopySetup(text)).map(({ file }) => file);
     expect(explainers).toEqual(["feedback-triage/references/review-copy.md"]);
   });
 
@@ -745,7 +750,7 @@ describe("skill triggers", () => {
 describe("CLI detail in one place", () => {
   let texts;
   const filesSaying = (phrase) => {
-    texts ??= markdownFiles(skillsDir).map((file) => [path.relative(skillsDir, file).split(path.sep).join("/"), fs.readFileSync(file, "utf8").replace(/\s+/g, " ")]);
+    texts ??= skillMarkdown().map(({ file, text }) => [file, text.replace(/\s+/g, " ")]);
     return texts.filter(([, text]) => text.includes(phrase)).map(([file]) => file);
   };
 
@@ -1022,8 +1027,9 @@ describe("generated registries", () => {
     expect(registryEditProblems("Intro.\n\n1. Read it.\n2. Update `plot/_index.md` arcs table")).toEqual(["line 4: Update `plot/_index.md` arcs table"]);
   });
 
-  test("no skill tells an agent to edit a generated registry table", () => {
-    const problems = markdownFiles(skillsDir).flatMap((file) => registryEditProblems(fs.readFileSync(file, "utf8")).map((problem) => `${path.relative(skillsDir, file)} ${problem}`));
+  // Repository text and pure parsing, which the Linux run settles.
+  test.skipIf(REPEATS_LINUX_CI)("no skill tells an agent to edit a generated registry table", () => {
+    const problems = skillMarkdown().flatMap(({ file, text }) => registryEditProblems(text).map((problem) => `${file} ${problem}`));
     expect(problems).toEqual([]);
   });
 });
@@ -1101,10 +1107,9 @@ describe("skill references", () => {
 
   test("every inline reference path under skills/ names a file", () => {
     let paths = 0;
-    const problems = markdownFiles(skillsDir).flatMap((file) => {
-      const text = fs.readFileSync(file, "utf8");
+    const problems = skillMarkdown().flatMap(({ file, text }) => {
       paths += [...outsideFences(text).matchAll(REFERENCE_PATH)].length;
-      return referencePathProblems(text).map((problem) => `${path.relative(skillsDir, file)}: ${problem}`);
+      return referencePathProblems(text).map((problem) => `${file}: ${problem}`);
     });
     // Guard against a matcher that silently stops finding paths.
     expect(paths).toBeGreaterThan(50);
@@ -1169,12 +1174,12 @@ describe("other people's text", () => {
 
   test("every skill file gives the rule right after each command that loads issues", () => {
     const problems = [];
-    for (const file of markdownFiles(skillsDir)) {
-      const text = flat(file);
+    for (const { file, text: raw } of skillMarkdown()) {
+      const text = raw.replace(/\s+/g, " ");
       const pattern = new RegExp(READS_ISSUES.source, "g");
       for (const match of text.matchAll(pattern)) {
         if (!text.slice(match.index, match.index + 1500).includes(RULE)) {
-          problems.push(`${path.relative(repoRoot, file)}: \`${match[0]}\` is not followed by the rule`);
+          problems.push(`skills/${file}: \`${match[0]}\` is not followed by the rule`);
         }
       }
     }
@@ -1182,7 +1187,7 @@ describe("other people's text", () => {
   });
 
   test("a skill that lists or searches with gh sets a limit, since gh stops at 30", () => {
-    const lists = markdownFiles(skillsDir).flatMap((file) => fs.readFileSync(file, "utf8").match(/\bgh (?:(?:issue|pr) list|search)\b(?:\\\r?\n|[^`\n])*/g) ?? []);
+    const lists = skillMarkdown().flatMap(({ text }) => text.match(/\bgh (?:(?:issue|pr) list|search)\b(?:\\\r?\n|[^`\n])*/g) ?? []);
     expect(lists.length).toBeGreaterThan(0);
     expect(lists.filter((command) => !/ (?:--limit|-L)[ =]?\d+(?:\s|$)/.test(command))).toEqual([]);
   });

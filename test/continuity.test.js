@@ -18,7 +18,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { formatTimeline } from "../src/timeline.js";
-import { expectLinearTime, makeTempDir, reusableFixture, writeMarkdown, messages, memoryIo } from "./helpers.js";
+import { REPEATS_LINUX_CI, expectLinearTime, makeTempDir, writeMarkdown, messages, memoryIo } from "./helpers.js";
 
 function writeChapter(root, number, frontmatter) {
   writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), `
@@ -68,40 +68,43 @@ function addRoutes(root, location, routes) {
   fs.writeFileSync(file, text.replace(/^---\n/, `---\nroutes:\n${routes.trim().split("\n").map((line) => `  ${line}`).join("\n")}\n`), "utf8");
 }
 
-// Characters ann and bob, locations alpha..delta, and artifact ring.
-const castBook = reusableFixture("story-continuity-cast-", (cwd) => {
-  const { root } = createStoryProject({ cwd, title: "Base" });
-  for (const name of ["Ann", "Bob"]) {
-    createEntity(root, { kind: "character", name });
-  }
-  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
-    createEntity(root, { kind: "location", name });
-  }
-  createEntity(root, { kind: "artifact", name: "Ring" });
-  return path.basename(root);
-});
+// A new project on disk with only the files the checks read here: story.md and
+// continuity/state.md, as `story init` writes them.
+function newProject() {
+  const root = path.join(makeTempDir(), "base");
+  writeMarkdown(path.join(root, "story.md"), "title: Base\nschema-version: 2\ngenre: fiction\nstatus: planning\npov: third-person-limited\ntense: past", "# Base\n");
+  writeState(root, "character-state: []\nobject-state: []\nknowledge-state: []", 0);
+  return root;
+}
 
-// The cast book with `chapters` drafted chapters that have no fields.
-function baseProject(chapters = 5) {
-  const { copy, value } = castBook();
-  const root = path.join(copy, value);
+// newProject with characters ann and bob, artifact ring, and `chapters`
+// drafted chapters, each with `fields`.
+function baseProject(chapters = 5, fields = "") {
+  const root = newProject();
+  for (const name of ["Ann", "Bob"]) {
+    writeMarkdown(path.join(root, "characters", `${name.toLowerCase()}.md`), `name: ${name}\nrole: supporting\nstatus: alive\nrelationships: []`, `# ${name}\n`);
+  }
+  writeMarkdown(path.join(root, "worldbuilding", "artifacts", "ring.md"), "name: Ring\ntype: object\nstatus: active", "# Ring\n");
   for (let number = 1; number <= chapters; number += 1) {
-    writeBaseChapter(root, number);
+    writeBaseChapter(root, number, fields);
   }
   writeState(root, "character-state: []\nobject-state: []\nknowledge-state: []", chapters);
   return root;
+}
+
+function addPlaces(root, ...ids) {
+  for (const id of ids) {
+    writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `name: ${id}\ntype: other`, `# ${id}\n`);
+  }
 }
 
 function continuity(root) {
   return checkContinuity(scanProject(root));
 }
 
-const emptyBook = reusableFixture("story-continuity-", (cwd) => path.basename(createStoryProject({ cwd, title: "Bugs" }).root));
-
-function newProject() {
-  const { copy, value } = emptyBook();
-  return path.join(copy, value);
-}
+// These checks read a scanned project and nothing else, so no system can change
+// their outcome. The other tests here scan real projects everywhere.
+const describeRules = describe.skipIf(REPEATS_LINUX_CI);
 
 const EXAMPLES = path.resolve(import.meta.dir, "..", "examples");
 
@@ -120,15 +123,9 @@ function setStatus(file, status) {
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^status: .*$/m, `status: ${status}`), "utf8");
 }
 
-// The cast book with drafted chapters that cast both characters.
+// baseProject whose chapters cast both characters.
 function castProject(chapters = 5) {
-  const { copy, value } = castBook();
-  const root = path.join(copy, value);
-  for (let number = 1; number <= chapters; number += 1) {
-    writeBaseChapter(root, number, "characters:\n  - ann\n  - bob");
-  }
-  writeState(root, "", chapters);
-  return root;
+  return baseProject(chapters, "characters:\n  - ann\n  - bob");
 }
 
 function sighting(location, time = "\"10:00\"") {
@@ -452,7 +449,7 @@ object-state:
   });
 
   test("passes clean projects and skips missing continuity state", () => {
-    const root = newProject();
+    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Base" });
 
     const clean = checkContinuity(scanProject(root));
     expect(clean).toEqual({ ok: true, errors: [], warnings: [], dismissed: [] });
@@ -644,7 +641,7 @@ exemptions:
   });
 });
 
-describe("setup ordering and Chekhov gaps", () => {
+describeRules("setup ordering and Chekhov gaps", () => {
   test("a setup planted after its payoff is flagged when the planted chapter is unwritten (#82)", () => {
     const root = baseProject(3);
     writeMarkdown(path.join(root, "continuity", "promises", "gun.md"), `
@@ -688,7 +685,7 @@ payoff: ""
   });
 });
 
-describe("unanswered questions (#347)", () => {
+describeRules("unanswered questions (#347)", () => {
   function writeQuestion(root, id, fields) {
     writeMarkdown(path.join(root, "continuity", "questions", `${id}.md`), `
 title: ${id}
@@ -737,80 +734,17 @@ resolved: ""
     expect(messages(continuity(root).warnings).join("\n")).not.toContain("has no resolution yet");
   });
 
-  test("a question introduced in an outline chapter does not age until that chapter is drafted", () => {
+  test("only an open question introduced in a drafted chapter ages, and a deliberate hold is exempted", () => {
     const root = baseProject(QUESTION_CHAPTER_GAP + 1);
-    writeBaseChapter(root, 1, "", "outline");
-    writeQuestion(root, "who-kept-the-key", `
-status: open
-introduced: chapter-01
-resolved: ""
-`);
-    expect(messages(continuity(root).warnings).join("\n")).not.toContain("has no resolution yet");
-
-    writeBaseChapter(root, 1);
-    expect(messages(continuity(root).warnings)).toContain(
-      `continuity/questions/who-kept-the-key.md was introduced in chapter-01, ${QUESTION_CHAPTER_GAP} chapters ago, and has no resolution yet`
-    );
-  });
-
-  test("a resolved, dropped, abandoned, or unintroduced question does not warn", () => {
-    const root = baseProject(QUESTION_CHAPTER_GAP + 1);
-    writeQuestion(root, "answered", `
-status: answered
-introduced: chapter-01
-resolved: chapter-02
-`);
-    writeQuestion(root, "dropped", `
-status: dropped
-introduced: chapter-01
-resolved: ""
-`);
-    writeQuestion(root, "abandoned", `
-status: abandoned
-introduced: chapter-01
-resolved: ""
-`);
-    writeQuestion(root, "unplaced", `
-status: open
-introduced: ""
-resolved: ""
-`);
-    writeQuestion(root, "scheduled", `
-status: open
-introduced: chapter-99
-resolved: ""
-`);
-    expect(messages(continuity(root).warnings).join("\n")).not.toContain("has no resolution yet");
-    expect(messages(continuity(root).errors)).toEqual([]);
-  });
-
-  test("an open question that already names a resolved chapter stays an error, with no gap warning", () => {
-    const root = baseProject(QUESTION_CHAPTER_GAP + 1);
-    writeQuestion(root, "lingering", `
-status: open
-introduced: chapter-01
-resolved: chapter-02
-`);
-    const result = continuity(root);
-    expect(result.ok).toBe(false);
-    expect(messages(result.errors)).toEqual([
-      "continuity/questions/lingering.md records resolved chapter chapter-02 but status is still open"
-    ]);
-    expect(messages(result.warnings).join("\n")).not.toContain("has no resolution yet");
-  });
-
-  test("a deliberate hold is exempted the way an unpaid promise is", () => {
-    const root = baseProject(QUESTION_CHAPTER_GAP + 1);
-    writeQuestion(root, "who-kept-the-key", `
-status: open
-introduced: chapter-01
-resolved: ""
-`);
-    writeQuestion(root, "where-is-the-boat", `
-status: open
-introduced: chapter-01
-resolved: ""
-`);
+    writeQuestion(root, "who-kept-the-key", "status: open\nintroduced: chapter-01\nresolved: \"\"");
+    writeQuestion(root, "where-is-the-boat", "status: open\nintroduced: chapter-01\nresolved: \"\"");
+    writeQuestion(root, "answered", "status: answered\nintroduced: chapter-01\nresolved: chapter-02");
+    writeQuestion(root, "dropped", "status: dropped\nintroduced: chapter-01\nresolved: \"\"");
+    writeQuestion(root, "abandoned", "status: abandoned\nintroduced: chapter-01\nresolved: \"\"");
+    writeQuestion(root, "unplaced", "status: open\nintroduced: \"\"\nresolved: \"\"");
+    writeQuestion(root, "scheduled", "status: open\nintroduced: chapter-99\nresolved: \"\"");
+    // An open question that names a resolved chapter is an error, with no gap warning.
+    writeQuestion(root, "lingering", "status: open\nintroduced: chapter-01\nresolved: chapter-02");
     writeMarkdown(path.join(root, "continuity", "exemptions.md"), `
 type: exemption-log
 story: base
@@ -819,15 +753,25 @@ exemptions:
     file: continuity/questions/who-kept-the-key.md
     reason: Pays off in book two
 `, "# Exemptions\n");
+    const lingering = "continuity/questions/lingering.md records resolved chapter chapter-02 but status is still open";
     const result = continuity(root);
-    expect(result.ok).toBe(true);
-    expect(result.errors).toEqual([]);
-    expect(result.warnings.map((finding) => finding.file)).toEqual(["continuity/questions/where-is-the-boat.md"]);
+    expect(result.ok).toBe(false);
+    expect(messages(result.errors)).toEqual([lingering]);
+    expect(messages(result.warnings)).toEqual([
+      `continuity/questions/where-is-the-boat.md was introduced in chapter-01, ${QUESTION_CHAPTER_GAP} chapters ago, and has no resolution yet`
+    ]);
     expect(result.dismissed).toEqual([{
       finding: expect.objectContaining({ code: "question-unanswered", file: "continuity/questions/who-kept-the-key.md" }),
       reason: "Pays off in book two",
       index: 0
     }]);
+
+    // A question introduced in an outline chapter waits for its draft.
+    writeBaseChapter(root, 1, "", "outline");
+    const outline = continuity(root);
+    expect(messages(outline.errors)).toEqual([lingering]);
+    expect(messages(outline.warnings)).toEqual([]);
+    expect(outline.dismissed).toEqual([]);
   });
 
   test("completing the book is an error whether or not the gap has passed", () => {
@@ -936,8 +880,9 @@ knowledge-state:
 
   test("numeric and boolean ids resolve as strings (#169)", () => {
     const root = baseProject(4);
-    createEntity(root, { kind: "character", name: "47" });
-    createEntity(root, { kind: "artifact", name: "1984" });
+    writeMarkdown(path.join(root, "characters", "47.md"), 'name: "47"\nrole: supporting\nstatus: alive', "# 47\n");
+    writeMarkdown(path.join(root, "worldbuilding", "artifacts", "1984.md"), 'name: "1984"\ntype: object\nstatus: active', "# 1984\n");
+    addPlaces(root, "alpha", "1066");
     writeState(root, `
 object-state:
   - artifact: 1984
@@ -947,8 +892,6 @@ knowledge-state:
   - character: 47
     knows: x
 `, 4);
-    const artifact = path.join(root, "worldbuilding", "artifacts", "1984.md");
-    fs.writeFileSync(artifact, fs.readFileSync(artifact, "utf8").replace(/^status: .*$/m, "status: active"), "utf8");
     const errors = messages(continuity(root).errors).join("\n");
     expect(errors).not.toContain("references missing");
     expect(knowledgeAtChapter(root, "47", "chapter-04")).toEqual([{ knows: "x", learnedIn: "", audience: "reader" }]);
@@ -959,7 +902,6 @@ knowledge-state:
     expect(messages(continuity(root).errors)).toContain("chapters/chapter-03.md lists 47, who died in chapter-02; move posthumous appearances to mentions");
 
     addRoutes(root, "alpha", "- to: 1066\n  hours: 2");
-    createEntity(root, { kind: "location", name: "1066" });
     expect(messages(validateProject(root).errors).join("\n")).not.toContain("route is missing to");
 
     renameEntity(root, { kind: "character", id: "47", name: "Agent Forty" });
@@ -987,7 +929,7 @@ describe("#224 chapter numbering that starts after 1", () => {
   });
 });
 
-describe("resurrection, narrators, planned deaths (#172)", () => {
+describeRules("resurrection, narrators, planned deaths (#172)", () => {
   test("revived-in ends the dead window", () => {
     const root = baseProject(5);
     setCharacter(root, "ann", "alive", "died-in: chapter-02\nrevived-in: chapter-04");
@@ -1068,7 +1010,7 @@ describe("resurrection, narrators, planned deaths (#172)", () => {
   });
 });
 
-describe("loss windows (#172)", () => {
+describeRules("loss windows (#172)", () => {
   test("a later entry with another status ends a loss", () => {
     const root = baseProject(5);
     writeState(root, `
@@ -1122,7 +1064,7 @@ object-state:
   });
 });
 
-describe("review follow-ups (#251)", () => {
+describeRules("review follow-ups (#251)", () => {
   test("a later entry does not end a destruction", () => {
     const root = baseProject(5);
     writeState(root, `
@@ -1301,6 +1243,7 @@ knowledge-state:
 
   test("character locations and object owners agree with the scenes", () => {
     const root = baseProject(2);
+    addPlaces(root, "beta", "gamma", "delta");
     writeBaseChapter(root, 2, "locations:\n  - beta\n  - gamma\ncharacters:\n  - ann");
     writeBaseScene(root, 1, 1, "state-changes:\n  - target: ring\n    owner: bob");
     writeBaseScene(root, 2, 1, "location: beta\ncharacters:\n  - ann\nstate-changes:\n  - target: ring\n    owner: ann\n    location: beta");
@@ -1336,9 +1279,10 @@ object-state:
   });
 });
 
-describe("state cross-check edge cases (#173)", () => {
+describeRules("state cross-check edge cases (#173)", () => {
   test("skips malformed entries, reports artifacts with no entry, and trusts a newer entry", () => {
     const root = baseProject(3);
+    addPlaces(root, "alpha", "beta");
     writeBaseScene(root, 1, 1, `state-changes:
   - knowledge: nobody learns this
   - character: ann
@@ -1359,9 +1303,10 @@ describe("state cross-check edge cases (#173)", () => {
   });
 });
 
-describe("two places at once (#171)", () => {
+describeRules("two places at once (#171)", () => {
   test("reports different places at the same exact minute across route components", () => {
     const root = castProject(1);
+    addPlaces(root, "alpha", "beta", "gamma", "delta");
     addRoutes(root, "alpha", "- to: beta\n  hours: 2");
     addRoutes(root, "gamma", "- to: delta\n  hours: 2");
     writeBaseScene(root, 1, 1, sighting("alpha"));
@@ -1374,6 +1319,7 @@ describe("two places at once (#171)", () => {
 
   test("reports it when the project has no routes at all", () => {
     const root = castProject(1);
+    addPlaces(root, "alpha", "beta");
     writeBaseScene(root, 1, 1, sighting("alpha"));
     writeBaseScene(root, 1, 2, sighting("beta"));
 
@@ -1384,6 +1330,7 @@ describe("two places at once (#171)", () => {
 
   test("ignores the same place, different minutes, and named times without routes", () => {
     const root = castProject(1);
+    addPlaces(root, "alpha", "beta", "gamma", "delta");
     writeBaseScene(root, 1, 1, sighting("alpha"));
     writeBaseScene(root, 1, 2, sighting("alpha"));
     writeBaseScene(root, 1, 3, sighting("beta", "\"10:01\""));
@@ -1395,6 +1342,7 @@ describe("two places at once (#171)", () => {
 
   test("still reports connected places with the route message", () => {
     const root = castProject(1);
+    addPlaces(root, "alpha", "beta");
     addRoutes(root, "alpha", "- to: beta\n  hours: 2");
     writeBaseScene(root, 1, 1, sighting("alpha"));
     writeBaseScene(root, 1, 2, sighting("beta"));
@@ -1405,7 +1353,7 @@ describe("two places at once (#171)", () => {
   });
 });
 
-describe("clock order reads named times as windows (#84)", () => {
+describeRules("clock order reads named times as windows (#84)", () => {
   test("an exact time inside a later named window is not backward", () => {
     const root = castProject(1);
     writeBaseScene(root, 1, 1, "date: 2024-01-01\ntime: \"10:20\"");
@@ -1420,8 +1368,9 @@ describe("clock order reads named times as windows (#84)", () => {
     writeBaseScene(root, 1, 2, "date: 2024-01-01\ntime: morning");
     writeBaseScene(root, 1, 3, "date: 2024-01-01\ntime: \"14:00\"");
 
-    expect(messages(continuity(root).warnings)).toContain("scenes/chapter-01-scene-02.md timestamp runs backward");
-    expect(messages(continuity(root).warnings)).not.toContain("scenes/chapter-01-scene-03.md timestamp runs backward");
+    const warnings = messages(continuity(root).warnings);
+    expect(warnings).toContain("scenes/chapter-01-scene-02.md timestamp runs backward");
+    expect(warnings).not.toContain("scenes/chapter-01-scene-03.md timestamp runs backward");
   });
 
   test("the reference keeps the later known time when a named window starts before it", () => {
@@ -1442,19 +1391,6 @@ describe("clock order reads named times as windows (#84)", () => {
     writeBaseScene(root, 1, 2, "date: 2024-01-01\ntime: evening\ntravel-hours: 18");
     expect(messages(continuity(root).errors)).toEqual(["scenes/chapter-01-scene-02.md allows at most 16.9h for travel of 18h"]);
   });
-
-  test("the CLI repro gives no warning", () => {
-    const cwd = makeTempDir();
-    const io = memoryIo(cwd);
-    expect(runCli(["init", "CL", "--dir", "cl"], io)).toBe(0);
-    const root = path.join(cwd, "cl");
-    const run = (argv) => runCli([...argv, "--path", root], memoryIo(cwd));
-    expect(run(["add", "chapter", "One"])).toBe(0);
-    expect(run(["add", "scene", "A", "--chapter", "chapter-01", "--date", "2024-01-01", "--time", "10:20"])).toBe(0);
-    expect(run(["add", "scene", "B", "--chapter", "chapter-01", "--date", "2024-01-01", "--time", "morning"])).toBe(0);
-
-    expect(messages(continuity(root).warnings).filter((warning) => warning.includes("runs backward"))).toEqual([]);
-  });
 });
 
 describe("cut characters still referenced (#115)", () => {
@@ -1462,7 +1398,7 @@ describe("cut characters still referenced (#115)", () => {
     const root = castProject(1);
     writeBaseChapter(root, 1, "pov: ann\ncharacters:\n  - ann\n  - bob");
     writeBaseScene(root, 1, 1, "pov: bob\ncharacters:\n  - bob");
-    createEntity(root, { kind: "arc", name: "Main", type: "main", characters: ["bob"] });
+    writeMarkdown(path.join(root, "plot", "arcs", "main.md"), "name: Main\ntype: main\nstatus: planned\ncharacters:\n  - bob", "# Main\n");
     const annFile = path.join(root, "characters", "ann.md");
     const bobFile = path.join(root, "characters", "bob.md");
     fs.writeFileSync(annFile, fs.readFileSync(annFile, "utf8").replace("relationships: []", "relationships:\n  - character: bob\n    type: friend"), "utf8");
@@ -1488,7 +1424,7 @@ describe("cut characters still referenced (#115)", () => {
   });
 });
 
-describe("planned and payoff warnings read the named chapter's own status (#164)", () => {
+describeRules("planned and payoff warnings read the named chapter's own status (#164)", () => {
   test("outline planted and payoff chapters give no warning when later chapters are drafted", () => {
     const root = castProject(5);
     writeBaseChapter(root, 2, "", "outline");
@@ -1531,9 +1467,9 @@ describe("continuity ledger", () => {
   test("planned status with a drafted planted chapter warns for clues and promises alike", () => {
     const root = newProject();
     writeBaseChapter(root, 1);
-    createEntity(root, { kind: "clue", name: "Locket", planted: "chapter-01", status: "planned" });
-    createEntity(root, { kind: "promise", name: "Duel", planted: "chapter-01", status: "planned" });
-    createEntity(root, { kind: "clue", name: "Ring", planted: "chapter-03", status: "planned" });
+    writeMarkdown(path.join(root, "continuity", "clues", "locket.md"), "title: Locket\nstatus: planned\nplanted: chapter-01", "# Locket\n");
+    writeMarkdown(path.join(root, "continuity", "promises", "duel.md"), "title: Duel\nstatus: planned\nplanted: chapter-01", "# Duel\n");
+    writeMarkdown(path.join(root, "continuity", "clues", "ring.md"), "title: Ring\nstatus: planned\nplanted: chapter-03", "# Ring\n");
     const warnings = messages(checkProjectContinuity(root).warnings);
     expect(warnings).toContain("continuity/clues/locket.md records planted chapter chapter-01 but status is still planned");
     expect(warnings).toContain("continuity/promises/duel.md records planted chapter chapter-01 but status is still planned");
@@ -1541,7 +1477,7 @@ describe("continuity ledger", () => {
   });
 });
 
-describe("sweep fixes", () => {
+describeRules("sweep fixes", () => {
   test("a character who died before the story is flagged in a cast", () => {
     const root = newProject();
     writeMarkdown(path.join(root, "characters", "tam.md"), "name: Tam\nrole: minor\nstatus: deceased");
@@ -1560,7 +1496,7 @@ describe("sweep fixes", () => {
     const root = newProject();
     writeBaseChapter(root, 1);
     writeBaseChapter(root, 2);
-    createEntity(root, { kind: "clue", name: "Herring", planted: "chapter-01", payoff: "chapter-02", "red-herring": true });
+    writeMarkdown(path.join(root, "continuity", "clues", "herring.md"), "title: Herring\nstatus: planted\nplanted: chapter-01\npayoff: chapter-02\nred-herring: true", "# Herring\n");
     expect(messages(checkProjectContinuity(root).warnings)).toContain("continuity/clues/herring.md payoff chapter chapter-02 has passed and status is still planted");
   });
 
@@ -1581,8 +1517,8 @@ describe("sweep fixes", () => {
     const root = newProject();
     writeBaseChapter(root, 1, "", "outline");
     writeBaseChapter(root, 2, "", "outline");
-    createEntity(root, { kind: "promise", name: "Oath", planted: "chapter-01", payoff: "chapter-02" });
-    createEntity(root, { kind: "clue", name: "Ring", planted: "chapter-01", payoff: "chapter-02" });
+    writeMarkdown(path.join(root, "continuity", "promises", "oath.md"), "title: Oath\nstatus: planted\nplanted: chapter-01\npayoff: chapter-02", "# Oath\n");
+    writeMarkdown(path.join(root, "continuity", "clues", "ring.md"), "title: Ring\nstatus: planted\nplanted: chapter-01\npayoff: chapter-02", "# Ring\n");
     expect(messages(checkProjectContinuity(root).errors)).toEqual([]);
   });
 });

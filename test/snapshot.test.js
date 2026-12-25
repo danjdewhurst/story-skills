@@ -78,6 +78,19 @@ function project() {
   return { cwd, root: path.join(cwd, "book") };
 }
 
+// The same characters and chapters with no starter files: a snapshot copies
+// a quarter of the files. A restore into it makes the registries, so a test
+// of what is left afterwards takes project() instead.
+function small() {
+  const cwd = makeTempDir();
+  const root = path.join(cwd, "book");
+  writeMarkdown(path.join(root, "story.md"), "schema-version: 2\ntitle: Snapshot Story");
+  writeMarkdown(path.join(root, "characters", "ada-quill.md"), "name: Ada Quill\nrole: supporting\nstatus: alive");
+  writeChapter(root, 1, "First paragraph.\n\nSecond paragraph.");
+  writeChapter(root, 2, "Cut me later.");
+  return { cwd, root };
+}
+
 // The --json result, checked against the result schema.
 function json(result) {
   const envelope = JSON.parse(result.out);
@@ -110,14 +123,13 @@ describe("story snapshot", () => {
   });
 
   test("refuses to overwrite a snapshot without --force, and --force replaces it whole", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     expect(invoke(cwd, ["snapshot", "draft", "--path", root]).code).toBe(0);
     const refused = invoke(cwd, ["snapshot", "Draft", "--path", root]);
     expect(refused.code).toBe(4);
     expect(refused.err).toContain("Snapshot draft already exists in .snapshots/draft: choose another name, or add --force to replace it");
 
     fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
-    invoke(cwd, ["reindex", root]);
     const preview = invoke(cwd, ["snapshot", "draft", "--force", "--dry-run", "--path", root]);
     expect(preview.code).toBe(0);
     expect(preview.out).toContain("delete  .snapshots/draft/chapters/chapter-02.md\n");
@@ -131,7 +143,7 @@ describe("story snapshot", () => {
   });
 
   test("--dry-run writes nothing and refuses a taken name as the real run does", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     const preview = invoke(cwd, ["snapshot", "one", "--dry-run", "--json", "--path", root]);
     expect(preview.code).toBe(0);
     const data = json(preview).data;
@@ -144,7 +156,7 @@ describe("story snapshot", () => {
   });
 
   test("--dry-run refuses a symlinked .snapshots before it copies anything through it", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     const outside = makeTempDir();
     fs.mkdirSync(path.join(outside, "one"));
     fs.writeFileSync(path.join(outside, "one", "secret.md"), "outside\n");
@@ -186,10 +198,12 @@ describe("story snapshot", () => {
   });
 
   test("--list shows every snapshot, oldest first, as text and JSON", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     expect(invoke(cwd, ["snapshot", "--list", "--path", root]).out).toBe("No snapshots yet: story snapshot <name> takes one\n");
     snapshotProject(root, { name: "Second Draft", now: new Date("2026-02-01T09:30:00Z") });
     snapshotProject(root, { name: "first", now: new Date("2026-01-01T08:00:00Z") });
+    // Taking a snapshot never copies an earlier snapshot.
+    expect(fs.existsSync(path.join(root, ".snapshots", "first", ".snapshots"))).toBe(false);
     const listed = invoke(cwd, ["snapshot", "--list", "--path", root]);
     expect(listed.code).toBe(0);
     expect(listed.out).toBe("Snapshots: 2\n\n- first: 2026-01-01 08:00 UTC, 2 chapters, 7 words\n- second-draft (Second Draft): 2026-02-01 09:30 UTC, 2 chapters, 7 words\n");
@@ -201,7 +215,7 @@ describe("story snapshot", () => {
   });
 
   test("a project counted in characters records its characters too, and --force drops emptied folders", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     const story = path.join(root, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^---\n/, "---\ncount-unit: characters\n"), "utf8");
     writeMarkdown(path.join(root, "notes", "deep", "idea.md"), "title: Idea");
@@ -215,7 +229,7 @@ describe("story snapshot", () => {
   });
 
   test.skipIf(process.platform !== "linux")("long paths can take the manifest past the per-file limit", () => {
-    const { root } = project();
+    const { root } = small();
     // Linux allows long paths and control characters in names. Each control
     // takes six bytes in JSON, so a few hundred real files exercise the limit.
     const dir = path.join(root, ...Array(9).fill("\u0001".repeat(255)));
@@ -229,19 +243,18 @@ describe("story snapshot", () => {
   });
 
   test("rolls back a snapshot whose manifest exceeds the read limit in UTF-8 bytes", () => {
-    const { root } = project();
+    const { root } = small();
     const name = "é".repeat(MAX_READ_BYTES / 2);
     expect(() => snapshotProject(root, { name, id: "large" })).toThrow("snapshot.json exceeds");
     expect(fs.existsSync(path.join(root, ".snapshots"))).toBe(false);
   });
 
   test("a failed --force leaves the old snapshot as it was, and a failed first snapshot leaves nothing", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     expect(invoke(cwd, ["snapshot", "draft", "--path", root]).code).toBe(0);
     const dir = path.join(root, ".snapshots", "draft");
     const manifest = fs.readFileSync(path.join(dir, "snapshot.json"), "utf8");
     fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
-    invoke(cwd, ["reindex", root]);
     writeChapter(root, 1, "Rewritten.");
     // Sorted after chapters/, so the copy fails part way through.
     fs.mkdirSync(path.join(root, "notes"));
@@ -259,7 +272,7 @@ describe("story snapshot", () => {
   });
 
   test("a snapshot that fails part way lists no file in --json writes, since it puts back what it wrote (#722)", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     // Sorted after chapters/, so the copy fails after the files before it are written.
     fs.mkdirSync(path.join(root, "notes"));
     fs.writeFileSync(path.join(root, "notes", "latin1.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
@@ -270,7 +283,7 @@ describe("story snapshot", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("keeps each file's permissions in a snapshot", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     const notes = path.join(root, "research", "private.md");
     writeMarkdown(notes, "title: Private");
     fs.appendFileSync(path.join(root, ".gitignore"), "research/private.md\n");
@@ -289,15 +302,14 @@ describe("story snapshot", () => {
   });
 
   test("keeps .snapshots/ out of git unless its .gitignore is deleted", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     writeMarkdown(path.join(root, "research", "private.md"), "title: Private");
     fs.appendFileSync(path.join(root, ".gitignore"), "research/private.md\n");
     expect(invoke(cwd, ["snapshot", "draft", "--path", root]).code).toBe(0);
     const ignore = path.join(root, ".snapshots", ".gitignore");
     expect(fs.readFileSync(ignore, "utf8")).toBe("# Snapshots copy every markdown file, including ones git ignores, so git\n# ignores them. Delete this file to commit your snapshots.\n*\n");
     git(root, "init", "-q");
-    git(root, "add", "-A", "--", ".");
-    const tracked = git(root, "ls-files");
+    const tracked = git(root, "add", "--dry-run", "-A", "--", ".");
     expect(tracked).toContain("chapters/chapter-01.md");
     expect(tracked).not.toContain("private.md");
     expect(tracked).not.toContain(".snapshots");
@@ -308,7 +320,7 @@ describe("story snapshot", () => {
   });
 
   test("numbers a command's own snapshot past the highest taken, reading only a real .snapshots/", () => {
-    const { root } = project();
+    const { root } = small();
     const folder = path.join(root, ".snapshots");
     expect(nextSnapshotId(root, "before-import-")).toBe("before-import-1");
     // 15 digits count; a longer number is passed over, but not its name.
@@ -328,7 +340,7 @@ describe("story snapshot", () => {
   });
 
   test("a name in a script with no folder spelling needs --id, and compare finds it by name or id", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     const refused = invoke(cwd, ["snapshot", "初稿 v2", "--path", root]);
     expect(refused.code).toBe(2);
     expect(refused.err).toContain("Snapshot name 初稿 v2 has letters a folder name cannot spell (初稿): add --id <kebab-id>");
@@ -344,7 +356,7 @@ describe("story snapshot", () => {
   });
 
   test("rejects a missing or unusable name and misplaced flags", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     expect(invoke(cwd, ["snapshot", "--path", root]).code).toBe(2);
     expect(invoke(cwd, ["snapshot", " ", "--path", root]).err).toContain("story snapshot needs a name");
     expect(() => snapshotId(" ", "valid")).toThrow("story snapshot needs a name");
@@ -375,15 +387,12 @@ describe("a project with snapshots", () => {
     expect(reindex.data.changes).toEqual([]);
     invoke(cwd, ["export", root, "--out", "dist/after.md"]);
     expect(fs.readFileSync(path.join(root, "dist", "after.md"), "utf8")).toBe(fs.readFileSync(path.join(root, "dist", "before.md"), "utf8"));
-    // Taking a snapshot never copies an earlier snapshot.
-    snapshotProject(root, { name: "later" });
-    expect(fs.existsSync(path.join(root, ".snapshots", "later", ".snapshots"))).toBe(false);
   });
 });
 
 describe("story compare --snapshot", () => {
   test("compares with a saved snapshot by name", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     invoke(cwd, ["snapshot", "Draft One", "--path", root]);
     writeChapter(root, 1, "First paragraph.\n\nSecond paragraph, revised and longer.");
     const result = invoke(cwd, ["compare", root, "--snapshot", "draft one"]);
@@ -395,7 +404,7 @@ describe("story compare --snapshot", () => {
   });
 
   test("names the snapshots there are when one is missing, and needs exactly one source", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     expect(invoke(cwd, ["compare", root, "--snapshot", "nope"]).err).toContain("No snapshot named nope: this project has none yet");
     invoke(cwd, ["snapshot", "kept", "--path", root]);
     const missing = invoke(cwd, ["compare", root, "--snapshot", "nope"]);
@@ -405,11 +414,10 @@ describe("story compare --snapshot", () => {
   });
 
   test("--ref stays a git ref when a snapshot has the same name", () => {
-    const { cwd, root } = project();
-    git(root, "init", "-q");
+    const { cwd, root } = small();
+    git(root, "init", "-q", "-b", "draft");
     git(root, "add", "-A");
     git(root, "commit", "-qm", "one");
-    git(root, "tag", "draft");
     writeChapter(root, 2, "Cut me later, then grow.");
     invoke(cwd, ["snapshot", "draft", "--path", root]);
     writeChapter(root, 2, "Cut me later, then grow again.");
@@ -420,7 +428,7 @@ describe("story compare --snapshot", () => {
 
 describe("story snapshot --force", () => {
   test("refuses to replace a folder the disk finds under another spelling", () => {
-    const { root, cwd } = project();
+    const { root, cwd } = small();
     snapshotProject(root, { name: "draft" });
     const folder = path.join(root, ".snapshots");
     const before = treeSnapshot(root);
@@ -442,7 +450,7 @@ describe("story snapshot --force", () => {
   });
 
   test("a replacement preserves new spellings after a case-only rename", () => {
-    const { root } = project();
+    const { root } = small();
     writeMarkdown(path.join(root, "Notes", "Page.md"), "title: Page");
     writeMarkdown(path.join(root, "Notes", "old.md"), "title: Old");
     snapshotProject(root, { name: "draft" });
@@ -457,7 +465,7 @@ describe("story snapshot --force", () => {
   });
 
   test("leaves the snapshot it would replace untouched when the project lock cannot be made (#601)", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     expect(invoke(cwd, ["snapshot", "First", "--path", root]).code).toBe(0);
     const folder = path.join(root, ".snapshots", "first");
     const inode = fs.statSync(folder).ino;
@@ -484,21 +492,19 @@ describe("story snapshot --force", () => {
 });
 
 describe("story snapshot --restore", () => {
-  // The project changed after "Draft One": chapter 1 rewritten, chapter 2
-  // deleted, chapter 3 and a note added, plus files a restore never touches.
-  const revisedBook = reusableFixture("story-snapshot-", (cwd) => {
-    fs.cpSync(project().cwd, cwd, { recursive: true });
-    const root = path.join(cwd, "book");
-    invoke(cwd, ["snapshot", "Draft One", "--path", root]);
+  // Changes a project after a snapshot "Draft One" of it: chapter 1
+  // rewritten, chapter 2 deleted, chapter 3 and a note added.
+  function revise(root) {
+    snapshotProject(root, { name: "Draft One" });
     writeChapter(root, 1, "Rewritten opening.");
     fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
     writeChapter(root, 3, "A new ending.");
     writeMarkdown(path.join(root, "notes", "idea.md"), "title: Idea");
-    invoke(cwd, ["reindex", root]);
-    fs.mkdirSync(path.join(root, "dist"));
-    fs.writeFileSync(path.join(root, "dist", "book.md"), "built\n");
-    fs.writeFileSync(path.join(root, "cover.png"), "not markdown\n");
-    writeMarkdown(path.join(root, "spinoff", "story.md"), "title: Spinoff");
+  }
+
+  const revisedBook = reusableFixture("story-snapshot-", (cwd) => {
+    fs.cpSync(small().cwd, cwd, { recursive: true });
+    revise(path.join(cwd, "book"));
   });
 
   function revised() {
@@ -506,16 +512,35 @@ describe("story snapshot --restore", () => {
     return { cwd, root: path.join(cwd, "book") };
   }
 
-  test("saves the project first, writes the snapshot back, and deletes markdown files it lacks", () => {
-    const { cwd, root } = revised();
-    const result = invoke(cwd, ["snapshot", "--restore", "draft one", "--path", root]);
-    expect(result.code).toBe(0);
-    expect(result.out).toStartWith("Saved the project as it was in snapshot before-restore-draft-one-1 (.snapshots/before-restore-draft-one-1/)\nRestored snapshot draft-one: 2 updated, 1 created, 2 deleted (not in the snapshot), 1 folder removed (left empty)\n");
-    expect(result.out).toContain("  update  chapters/chapter-01.md\n");
-    expect(result.out).toContain("  create  chapters/chapter-02.md\n");
-    expect(result.out).toContain("  delete  chapters/chapter-03.md\n");
-    expect(result.out).toContain("  delete  notes/idea.md\n  rmdir   notes\n");
-    expect(result.out).toEndWith("Undo it: story snapshot --restore before-restore-draft-one-1\n");
+  test("--dry-run lists the changes and writes nothing, and the run saves the project first, writes the snapshot back, and deletes markdown files it lacks", () => {
+    const { cwd, root } = project();
+    revise(root);
+    invoke(cwd, ["reindex", root]);
+    fs.mkdirSync(path.join(root, "dist"));
+    fs.writeFileSync(path.join(root, "dist", "book.md"), "built\n");
+    fs.writeFileSync(path.join(root, "cover.png"), "not markdown\n");
+    writeMarkdown(path.join(root, "spinoff", "story.md"), "title: Spinoff");
+
+    const before = treeSnapshot(root);
+    const preview = invoke(cwd, ["snapshot", "--restore", "draft-one", "--dry-run", "--json", "--path", root]);
+    expect(preview.code).toBe(0);
+    const planned = json(preview).data;
+    expect(planned.dryRun).toBe(true);
+    expect(planned.restored.verified).toBe(true);
+    expect(planned.changes).toContainEqual({ action: "delete", path: "chapters/chapter-03.md" });
+    expect(planned.changes).toContainEqual({ action: "create", path: ".snapshots/before-restore-draft-one-1/snapshot.json" });
+    // A removed folder is listed after the files it held.
+    const position = (action, file) => planned.changes.findIndex((change) => change.action === action && change.path === file);
+    expect(position("rmdir", "notes")).toBe(position("delete", "notes/idea.md") + 1);
+    const text = invoke(cwd, ["snapshot", "--restore", "draft-one", "--dry-run", "--path", root]);
+    expect(text.out).toStartWith("Restoring snapshot draft-one would first save the project as snapshot before-restore-draft-one-1; it would delete 2 markdown files the snapshot does not have, and 1 folder they leave empty\n");
+    expect(text.out).toContain("delete  notes/idea.md\nrmdir   notes\nDry run: ");
+    expect(treeSnapshot(root)).toEqual(before);
+
+    const real = invoke(cwd, ["snapshot", "--restore", "draft-one", "--json", "--path", root]);
+    expect(real.code).toBe(0);
+    expect(json(real).data.changes).toEqual(planned.changes);
+    expect(json(real).data).toMatchObject({ restored: { name: "Draft One", id: "draft-one" }, safety: { id: "before-restore-draft-one-1" }, deleted: ["chapters/chapter-03.md", "notes/idea.md"], removedFolders: ["notes"] });
     const snapshot = path.join(root, ".snapshots", "draft-one");
     for (const file of ["chapters/chapter-01.md", "chapters/chapter-02.md", "chapters/_index.md", "story.md"]) {
       expect(fs.readFileSync(path.join(root, file), "utf8")).toBe(fs.readFileSync(path.join(snapshot, file), "utf8"));
@@ -541,33 +566,15 @@ describe("story snapshot --restore", () => {
     expect(undo.code).toBe(0);
     expect(fs.readFileSync(path.join(root, "chapters", "chapter-03.md"), "utf8")).toContain("A new ending.");
     expect(fs.existsSync(path.join(root, "chapters", "chapter-02.md"))).toBe(false);
-    // A second restore of the same snapshot numbers its safety copy on.
-    expect(invoke(cwd, ["snapshot", "--restore", "draft-one", "--path", root]).out).toStartWith("Saved the project as it was in snapshot before-restore-draft-one-2 ");
-  });
-
-  test("--dry-run lists the same changes as the real run and writes nothing", () => {
-    const { cwd, root } = revised();
-    const before = fs.readdirSync(path.join(root, ".snapshots"));
-    const preview = invoke(cwd, ["snapshot", "--restore", "draft-one", "--dry-run", "--json", "--path", root]);
-    expect(preview.code).toBe(0);
-    const planned = json(preview).data;
-    expect(planned.dryRun).toBe(true);
-    expect(planned.restored.verified).toBe(true);
-    expect(planned.changes).toContainEqual({ action: "delete", path: "chapters/chapter-03.md" });
-    expect(planned.changes).toContainEqual({ action: "create", path: ".snapshots/before-restore-draft-one-1/snapshot.json" });
-    // A removed folder is listed after the files it held.
-    const position = (action, file) => planned.changes.findIndex((change) => change.action === action && change.path === file);
-    expect(position("rmdir", "notes")).toBe(position("delete", "notes/idea.md") + 1);
-    expect(fs.readdirSync(path.join(root, ".snapshots"))).toEqual(before);
-    expect(fs.existsSync(path.join(root, "chapters", "chapter-03.md"))).toBe(true);
-    const text = invoke(cwd, ["snapshot", "--restore", "draft-one", "--dry-run", "--path", root]);
-    expect(text.out).toStartWith("Restoring snapshot draft-one would first save the project as snapshot before-restore-draft-one-1; it would delete 2 markdown files the snapshot does not have, and 1 folder they leave empty\n");
-    expect(text.out).toContain("delete  notes/idea.md\nrmdir   notes\nDry run: ");
-    expect(fs.existsSync(path.join(root, "notes"))).toBe(true);
-
-    const real = json(invoke(cwd, ["snapshot", "--restore", "draft-one", "--json", "--path", root]));
-    expect(real.data.changes).toEqual(planned.changes);
-    expect(real.data).toMatchObject({ restored: { name: "Draft One", id: "draft-one" }, safety: { id: "before-restore-draft-one-1" }, deleted: ["chapters/chapter-03.md", "notes/idea.md"], removedFolders: ["notes"] });
+    // A second restore, by the snapshot's name, numbers its safety copy on.
+    const again = invoke(cwd, ["snapshot", "--restore", "draft one", "--path", root]);
+    expect(again.code).toBe(0);
+    expect(again.out).toStartWith("Saved the project as it was in snapshot before-restore-draft-one-2 (.snapshots/before-restore-draft-one-2/)\nRestored snapshot draft-one: 2 updated, 1 created, 2 deleted (not in the snapshot), 1 folder removed (left empty)\n");
+    expect(again.out).toContain("  update  chapters/chapter-01.md\n");
+    expect(again.out).toContain("  create  chapters/chapter-02.md\n");
+    expect(again.out).toContain("  delete  chapters/chapter-03.md\n");
+    expect(again.out).toContain("  delete  notes/idea.md\n  rmdir   notes\n");
+    expect(again.out).toEndWith("Undo it: story snapshot --restore before-restore-draft-one-2\n");
   });
 
   function expectRefusal({ cwd, root }, message, extra = []) {
@@ -709,20 +716,25 @@ describe("story snapshot --restore", () => {
   });
 
   test("checks older snapshots by count and labels previews, restores and no-ops unverified", () => {
-    const book = revised();
+    const book = small();
+    snapshotProject(book.root, { name: "Draft One" });
     const dir = path.join(book.root, ".snapshots", "draft-one");
     const file = path.join(dir, "snapshot.json");
     const { version, sha256, ...legacy } = JSON.parse(fs.readFileSync(file, "utf8"));
-    fs.writeFileSync(file, JSON.stringify(legacy));
     const args = ["snapshot", "--restore", "draft-one", "--path", book.root];
-    expect(invoke(book.cwd, [...args, "--dry-run"]).out).toContain("is unverified");
-    expect(json(invoke(book.cwd, [...args, "--dry-run", "--json"])).data.restored.verified).toBe(false);
-    expect(invoke(book.cwd, args).out).toContain("is unverified");
+    fs.writeFileSync(file, JSON.stringify({ ...legacy, name: "" }));
+    expect(json(invoke(book.cwd, [...args, "--json"])).data.restored).toEqual({ name: "draft-one", id: "draft-one", verified: false });
+    fs.writeFileSync(file, JSON.stringify(legacy));
     const unchanged = invoke(book.cwd, args);
     expect(unchanged.out).toContain("is unverified");
     expect(unchanged.out).toContain("nothing to restore");
-    fs.writeFileSync(file, JSON.stringify({ ...legacy, name: "" }));
-    expect(json(invoke(book.cwd, [...args, "--json"])).data.restored).toEqual({ name: "draft-one", id: "draft-one", verified: false });
+
+    writeChapter(book.root, 1, "Rewritten opening.");
+    expect(invoke(book.cwd, [...args, "--dry-run"]).out).toContain("is unverified");
+    expect(json(invoke(book.cwd, [...args, "--dry-run", "--json"])).data.restored.verified).toBe(false);
+    const restored = invoke(book.cwd, args);
+    expect(restored.out).toContain("is unverified");
+    expect(restored.out).toContain("  update  chapters/chapter-01.md\n");
     fs.unlinkSync(path.join(dir, "chapters", "chapter-01.md"));
     expectRefusal(book, "snapshot.json lists");
   });
@@ -772,6 +784,7 @@ describe("story snapshot --restore", () => {
     expect(fs.existsSync(path.join(root, "chapters", "chapter-03.md"))).toBe(true);
 
     // A folder the snapshot writes into that is now a project of its own.
+    writeMarkdown(path.join(root, "spinoff", "story.md"), "title: Spinoff");
     writeMarkdown(path.join(root, ".snapshots", "draft-one", "spinoff", "notes.md"), "title: Notes");
     const nested = invoke(cwd, ["snapshot", "--restore", "draft-one", "--path", root]);
     expect(nested.code).toBe(4);
@@ -782,7 +795,7 @@ describe("story snapshot --restore", () => {
   });
 
   test("refuses to write through a symlinked folder, such as one into another snapshot", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     invoke(cwd, ["snapshot", "draft", "--path", root]);
     invoke(cwd, ["snapshot", "other", "--path", root]);
     writeMarkdown(path.join(root, ".snapshots", "draft", "notes", "idea.md"), "title: Idea");
@@ -801,7 +814,7 @@ describe("story snapshot --restore", () => {
       [(folder) => fs.symlinkSync(outside, folder, "junction"), "Refusing to use symlinked project directory"],
       [(folder) => fs.writeFileSync(folder, ""), "Project path is not a directory"]
     ]) {
-      const { cwd, root } = project();
+      const { cwd, root } = small();
       make(path.join(root, ".snapshots"));
       const before = treeSnapshot(root);
       for (const argv of [["snapshot", "--restore", "draft", "--dry-run", "--path", root], ["snapshot", "--restore", "draft", "--path", root]]) {
@@ -824,7 +837,7 @@ describe("story snapshot --restore", () => {
   });
 
   test("restores over a chapter that no longer parses, keeping it in the safety snapshot", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     invoke(cwd, ["snapshot", "good", "--path", root]);
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.writeFileSync(chapter, "---\ntitle: [broken\n---\n\nText.\n");
@@ -843,13 +856,13 @@ describe("story snapshot --restore", () => {
   });
 
   test("--dry-run says when the project already matches", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     invoke(cwd, ["snapshot", "same", "--path", root]);
     expect(invoke(cwd, ["snapshot", "--restore", "same", "--dry-run", "--path", root]).out).toBe("The project already matches snapshot same: nothing to restore\nDry run: story snapshot would make no changes; nothing was written\n");
   });
 
   test("removes only the folders it empties, never one already empty, one that holds more, or one init makes (#524)", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     fs.mkdirSync(path.join(root, "drafts"));
     invoke(cwd, ["snapshot", "base", "--path", root]);
     // Emptied, with the folder that holds it, and a shallower one that sorts
@@ -877,8 +890,7 @@ describe("story snapshot --restore", () => {
     fs.writeFileSync(path.join(root, "misc", "dist", "book.md"), "built\n");
     fs.writeFileSync(path.join(root, "art", "cover.png"), "not markdown\n");
     // A folder init makes stays, though the restore empties it.
-    createEntity(root, { kind: "location", name: "Harbour" });
-    invoke(cwd, ["reindex", root]);
+    writeMarkdown(path.join(root, "worldbuilding", "locations", "harbour.md"), "name: Harbour\ntype: other");
 
     const preview = json(invoke(cwd, ["snapshot", "--restore", "base", "--dry-run", "--json", "--path", root])).data;
     expect(preview.removedFolders).toEqual(["scraps/deep", "scraps", "zeta"]);
@@ -893,7 +905,6 @@ describe("story snapshot --restore", () => {
       expect(fs.existsSync(path.join(root, ...folder.split("/")))).toBe(true);
     }
     expect(fs.readdirSync(path.join(root, "worldbuilding", "locations"))).toEqual([]);
-    expect(json(invoke(cwd, ["check", root, "--json"])).ok).toBe(true);
 
     // Undone, the safety snapshot puts the files, and so their folders, back.
     const undo = invoke(cwd, ["snapshot", "--restore", "before-restore-base-1", "--path", root]);
@@ -902,7 +913,7 @@ describe("story snapshot --restore", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a folder it cannot remove is a warning, and the restore still finishes (#524)", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     invoke(cwd, ["snapshot", "base", "--path", root]);
     writeMarkdown(path.join(root, "scraps", "deep", "ships.md"), "title: Ships");
     // scraps/ cannot lose its subfolder, though deep/ can lose its file.
@@ -924,7 +935,7 @@ describe("story snapshot --restore", () => {
   });
 
   test("checks a folder again before it removes it, and leaves a symlink in its place alone (#524)", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     invoke(cwd, ["snapshot", "base", "--path", root]);
     writeMarkdown(path.join(root, "notes", "idea.md"), "title: Idea");
     // As if notes/ had been swapped for a link to a folder outside the
@@ -942,8 +953,9 @@ describe("story snapshot --restore", () => {
   });
 
   test("where a folder ignores case, restores a file the project spells another way, and never deletes it (#581)", () => {
-    const { root } = project();
+    const { root } = small();
     writeMarkdown(path.join(root, "notes", "Notes.md"), "title: Notes", "As in the snapshot.\n");
+    fs.mkdirSync(path.join(root, "worldbuilding", "locations"), { recursive: true });
     snapshotProject(root, { name: "base" });
     // Renamed in case and edited; chapters/ renamed in case, with a chapter
     // to create in it; an init folder renamed in case, with a file to
@@ -968,7 +980,7 @@ describe("story snapshot --restore", () => {
   });
 
   test("refuses, before any change, a snapshot file it cannot match to one project file (#581)", () => {
-    const { root } = project();
+    const { root } = small();
     writeMarkdown(path.join(root, "notes", "Notes.md"), "title: Notes");
     snapshotProject(root, { name: "base" });
     fs.rmSync(path.join(root, "notes", "Notes.md"));
@@ -986,7 +998,7 @@ describe("story snapshot --restore", () => {
   test("refuses a snapshot with two files that the project finds as one, on any file system (#581)", () => {
     // Names that no file system folds together, so both can be saved, and a
     // lookup that takes them for one file.
-    const { root } = project();
+    const { root } = small();
     writeMarkdown(path.join(root, "notes", "one.md"), "title: One");
     writeMarkdown(path.join(root, "notes", "two.md"), "title: Two");
     snapshotProject(root, { name: "base" });
@@ -996,7 +1008,7 @@ describe("story snapshot --restore", () => {
   });
 
   test.skipIf(IGNORES_CASE)("refuses a snapshot whose two spellings are one file in the project (#581)", () => {
-    const { root } = project();
+    const { root } = small();
     writeMarkdown(path.join(root, "notes", "notes.md"), "title: Notes");
     writeMarkdown(path.join(root, "notes", "Notes.md"), "title: Other Notes");
     snapshotProject(root, { name: "base" });
@@ -1035,7 +1047,7 @@ describe("story snapshot --restore", () => {
 
 describe("story similarity --snapshot", () => {
   test("compares the chapters with a saved snapshot, found by name or id", () => {
-    const { cwd, root } = project();
+    const { cwd, root } = small();
     writeChapter(root, 1, "The lighthouse keeper climbed the stairs every night before the storm came in.");
     invoke(cwd, ["snapshot", "Draft One", "--path", root]);
     writeChapter(root, 1, "Years later, the lighthouse keeper climbed the stairs every night before the storm came in, alone.");

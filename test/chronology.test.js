@@ -3,15 +3,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runCli } from "../src/cli.js";
 import { chapterChronology, orderedChronology, renumberedChronology } from "../src/chronology.js";
 import { checkContinuity } from "../src/continuity.js";
 import { characterLifeline } from "../src/deaths.js";
 import { entityStateAt, happensAfter, sortProgressions, validateProgressions } from "../src/progressions.js";
 import {
   checkProjectContinuity,
-  createEntity,
-  createStoryProject,
   diagramProject,
   entityStateAtChapter,
   knowledgeAtChapter,
@@ -19,7 +16,7 @@ import {
   scanProject,
   validateProject
 } from "../src/story.js";
-import { REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { REPEATS_LINUX_CI, makeTempDir, messages, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const id = (number) => `chapter-${String(number).padStart(2, "0")}`;
@@ -123,25 +120,17 @@ function setCharacter(root, id, status, extra = "") {
   fs.writeFileSync(file, text, "utf8");
 }
 
-// Characters ann and bob, locations alpha..delta, artifact ring, and
-// `chapters` drafted chapters with no fields.
-const baseBook = reusableFixture("story-chronology-", (cwd) => {
-  const { root } = createStoryProject({ cwd, title: "Base", force: false });
-  for (const name of ["Ann", "Bob"]) {
-    createEntity(root, { kind: "character", name });
-  }
-  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
-    createEntity(root, { kind: "location", name });
-  }
-  createEntity(root, { kind: "artifact", name: "Ring" });
-});
-
+// Characters ann and bob, and `chapters` drafted chapters with no fields.
+// The checks here read only the files that exist.
 function baseProject(chapters = 5) {
-  const root = path.join(baseBook().copy, "base");
+  const root = path.join(makeTempDir(), "base");
+  writeMarkdown(path.join(root, "story.md"), "title: Base\nschema-version: 2");
+  for (const name of ["ann", "bob"]) {
+    writeMarkdown(path.join(root, "characters", `${name}.md`), `name: ${name}\nrole: supporting\nstatus: alive`);
+  }
   for (let number = 1; number <= chapters; number += 1) {
     writeBaseChapter(root, number);
   }
-  writeState(root, "character-state: []\nobject-state: []\nknowledge-state: []", chapters);
   return root;
 }
 
@@ -258,7 +247,8 @@ describe("the story order", () => {
 // The book from review of #545: chapter 2 is dated a day after chapter 5,
 // a flashback, and the rest are undated.
 function flashbackBook({ chapters = {}, characters = {}, count = 5, state = "" } = {}) {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title: "Flashback", force: false });
+  const root = path.join(makeTempDir(), "flashback");
+  writeMarkdown(path.join(root, "story.md"), "title: Flashback\nschema-version: 2");
   const dates = { 2: "date: 2024-01-02", 5: "date: 2024-01-01" };
   for (let number = 1; number <= count; number += 1) {
     writeMarkdown(path.join(root, "chapters", `${id(number)}.md`), `
@@ -341,15 +331,28 @@ describe("one order for every command on a book dated only in places", () => {
 });
 
 describe("Bun and Node", () => {
-  test("give the same lifelines, progression order, and state on random partly dated books", async () => {
-    // One module, run here under Bun and in a node process: any comparator
+  test("give the same lifelines, progression order, and state on random partly dated books, and print the same for the issue's books", async () => {
+    // One module, run here under Bun and in one node process: any comparator
     // that sorts differently in the two engines shows up as a difference.
+    // The fallback is a bundle of the same source (check:fallback compares
+    // them).
+    const root = flashbackBook({ characters: { cy: "status: alive\ndied-in: chapter-02\nrevived-in: chapter-04", di: `status: deceased\ndied-in: chapter-05\n${progressionList([2, "mood", "grim"])}` } });
     const file = path.join(makeTempDir(), "books.mjs");
     const source = (name) => JSON.stringify(pathToFileURL(path.join(repoRoot, "src", name)).href);
     fs.writeFileSync(file, `
 import { chapterChronology } from ${source("chronology.js")};
+import { runCli } from ${source("cli.js")};
 import { characterLifeline } from ${source("deaths.js")};
 import { entityStateAt, sortProgressions } from ${source("progressions.js")};
+
+export function printed(root) {
+  return [["diagram", "relationships"], ["continuity", "--json"]].map((argv) => {
+    let text = "";
+    const stream = { write: (value) => { text += value; } };
+    const code = runCli(argv, { cwd: root, stdout: stream, stderr: stream });
+    return { code, text };
+  });
+}
 
 export function results(rounds) {
   let state = 584;
@@ -379,27 +382,17 @@ export function results(rounds) {
   return lines.join("\\n");
 }
 `);
-    const node = spawnSync("node", ["--input-type=module", "-e", `import { results } from ${JSON.stringify(pathToFileURL(file).href)}; process.stdout.write(results(200));`], { encoding: "utf8" });
+    const script = `import { printed, results } from ${JSON.stringify(pathToFileURL(file).href)}; process.stdout.write(JSON.stringify({ books: results(200).split("\\n"), cli: printed(${JSON.stringify(root)}) }));`;
+    const node = spawnSync("node", ["--input-type=module", "-e", script], { encoding: "utf8" });
     expect(node.stderr).toBe("");
-    const here = (await import(file)).results(200).split("\n");
-    const there = node.stdout.split("\n");
-    expect(there).toHaveLength(200);
-    expect(there.filter((line, index) => line !== here[index])).toEqual([]);
-  });
-
-  test("the CLI and the fallback under node print what Bun prints for the issue's books", () => {
-    const root = flashbackBook({ characters: { cy: "status: alive\ndied-in: chapter-02\nrevived-in: chapter-04", di: `status: deceased\ndied-in: chapter-05\n${progressionList([2, "mood", "grim"])}` } });
-    // Each command under one of the two: check:fallback compares the
-    // fallback with a bundle of src/, so they run the same code.
-    for (const [cli, argv] of [
-      [["bin", "story.js"], ["diagram", "relationships"]],
-      [["skills", "story-maintenance", "scripts", "story.js"], ["continuity", "--json"]]
-    ]) {
-      const io = memoryIo(root);
-      runCli(argv, io);
-      const node = spawnSync("node", [path.join(repoRoot, ...cli), ...argv], { cwd: root, encoding: "utf8" });
-      expect(node.stdout).toBe(io.output());
-    }
+    const bun = await import(file);
+    const here = bun.results(200).split("\n");
+    const there = JSON.parse(node.stdout);
+    expect(there.books).toHaveLength(200);
+    expect(there.books.filter((line, index) => line !== here[index])).toEqual([]);
+    expect(there.cli).toEqual(bun.printed(root));
+    expect(there.cli[0]).toEqual({ code: 0, text: expect.stringContaining("class cy revived") });
+    expect(JSON.parse(there.cli[1].text).command).toBe("continuity");
   });
 });
 

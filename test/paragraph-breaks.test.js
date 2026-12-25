@@ -4,19 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { shunnHtml } from "../src/packaging.js";
-import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, NODE_ON_PATH, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
+import { buildBook, computeWordCounts, exportManuscript, validateProject } from "../src/story.js";
+import { makeTempDir, NODE_ON_PATH, readArchiveText, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
-const emptyBook = (language) => reusableFixture("story-breaks-", (cwd) => {
-  createStoryProject({ cwd, title: "Breaks", language, force: false });
-});
-const emptyBooks = { en: emptyBook("en"), ja: emptyBook("ja") };
-
-// A one-chapter book in `language` with `prose` as its chapter text.
+// A one-chapter book in `language` with `prose` as its chapter text. Builds
+// and checks read only the files that exist, so the two files are enough.
 function project(language, prose) {
-  const root = path.join(emptyBooks[language]().copy, "breaks");
+  const root = path.join(makeTempDir(), "breaks");
+  writeMarkdown(path.join(root, "story.md"), `title: Breaks\nschema-version: 2\nlanguage: ${language}`);
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `\n## Chapter Text\n\n${prose}`);
   return root;
 }
@@ -48,34 +45,7 @@ function shunnPdfHtml(language, body) {
   });
 }
 
-function storyWithFields(title = "Open Builds", storyFields = "") {
-  const cwd = makeTempDir();
-  const created = createStoryProject({ cwd, title, force: false });
-  const storyPath = path.join(created.root, "story.md");
-  if (storyFields !== "") {
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(`title: ${title}\n`, `title: ${title}\n${storyFields}`), "utf8");
-  }
-  return { root: created.root, cwd };
-}
-
-function writeChapterFile(root, number, frontmatter, body) {
-  writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), `
-number: ${number}
-${/^status:/m.test(frontmatter) ? "" : "status: draft"}
-${frontmatter}
-`, `## Chapter Text\n\n${body}\n`);
-}
-
 const SONG = "The old song went:\n\n*Ember given, fire kept,\\\nEmber taken, mountain wept,  \nWhat the Vale has lent.*\n\n> Dear Mara,\n>\n> Come home.\\\n> Your father\n\nShe hummed it anyway.";
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
-}
 
 describe("scene-break lines in builds (#551)", () => {
   // The same scenes with and without blank lines around each break.
@@ -171,7 +141,7 @@ describe("scene-break lines in builds (#551)", () => {
   });
 
   test("a break line indented by four columns or more stays in its paragraph, as in CommonMark", () => {
-    const output = builds(project("en", "One\n    ---\ntwo.\n\nThree\n\t***\nfour.\n"));
+    const output = builds(project("en", "One\n    ---\ntwo.\n\nThree\n\t***\nfour.\n"), ["docx", "shunnDocx", "shunn", "html", "print"]);
     expect(output.epub).toContain("<p>One --- two.</p><p>Three *** four.</p>");
     expect(output.narration).not.toContain("[pause]");
     expect(output.ink).toContain("One --- two.\n\nThree *** four.");
@@ -199,30 +169,26 @@ describe("scene-break lines in builds (#551)", () => {
 
 describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
   test("kirimi-eki-no-wasuremono wrapped after each sentence builds as it does unwrapped", () => {
-    const copy = (name) => {
-      const root = path.join(makeTempDir(), name);
-      fs.cpSync(path.join(repoRoot, "examples", "kirimi-eki-no-wasuremono"), root, { recursive: true });
+    const example = path.join(repoRoot, "examples", "kirimi-eki-no-wasuremono");
+    const read = (name) => fs.readFileSync(path.join(example, name), "utf8");
+    const [head, prose] = read("chapters/chapter-01.md").split("## Chapter Text");
+    // One chapter is enough prose, and builds faster than the whole book.
+    const book = (chapterProse) => {
+      const root = path.join(makeTempDir(), "kirimi-eki-no-wasuremono");
+      fs.mkdirSync(path.join(root, "chapters"), { recursive: true });
+      fs.writeFileSync(path.join(root, "story.md"), read("story.md"));
+      fs.writeFileSync(path.join(root, "chapters", "chapter-01.md"), `${head}## Chapter Text${chapterProse}`);
       return root;
     };
-    const original = copy("kirimi-eki-no-wasuremono");
-    const wrapped = copy("kirimi-eki-no-wasuremono");
-    let wraps = 0;
-    // One chapter is enough prose, and builds faster than three.
-    for (const root of [original, wrapped]) {
-      fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
-      fs.rmSync(path.join(root, "chapters", "chapter-03.md"));
-    }
-    const chapter = path.join(wrapped, "chapters", "chapter-01.md");
-    const [head, prose] = fs.readFileSync(chapter, "utf8").split("## Chapter Text");
     // A break after each 。 that does not end its line or close a quote.
+    let wraps = 0;
     const broken = prose.replace(/。(?=[^」\n])/g, () => {
       wraps += 1;
       return "。\n";
     });
-    fs.writeFileSync(chapter, `${head}## Chapter Text${broken}`, "utf8");
     expect(wraps).toBeGreaterThan(10);
-    const expected = builds(original);
-    const output = builds(wrapped);
+    const expected = builds(book(prose));
+    const output = builds(book(broken));
     for (const format of ["epub", "docx", "shunnDocx", "shunn", "html", "print", "ink"]) {
       expect({ format, same: output[format] === expected[format] }).toEqual({ format, same: true });
     }
@@ -291,7 +257,7 @@ describe("soft-wrapped Chinese and Japanese lines in builds (#599)", () => {
 });
 
 describe("paragraph breaks under Node (#551, #599)", () => {
-  test.skipIf(!NODE_ON_PATH)("the source and the fallback under node build what Bun builds", () => {
+  test.skipIf(!NODE_ON_PATH)("the source under node builds what Bun builds", () => {
     const root = project("ja", [
       "一行目の文。",
       "二行目の文。",
@@ -309,19 +275,15 @@ describe("paragraph breaks under Node (#551, #599)", () => {
       ""
     ].join("\n"));
     // Bun and Node deflate archives differently, so archives compare by their
-    // entries. One node process makes every build from src/. The fallback is a
-    // bundle of the same source, so one build of its own is enough.
-    const run = (args) => {
-      const result = spawnSync("node", args, { encoding: "utf8" });
-      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
-    };
+    // entries. One node process makes every build. The fallback is a bundle of
+    // the same source (check:fallback compares them).
     const formats = [["epub"], ["docx"], ["docx", true], ["shunn"], ["html"], ["print"], ["narration"], ["ink"]]
       .map(([format, shunn = false], index) => ({ format, shunn, out: `dist/node-${index}.${format === "epub" || format === "docx" ? format : "txt"}` }));
-    run(["--input-type=module", "-e", `import { buildBook } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "story.js")).href)};
-for (const options of ${JSON.stringify(formats)}) buildBook(${JSON.stringify(root)}, options);`]);
-    run([path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js"), "build", root, "--format", "html", "--out", "dist/fallback.txt"]);
+    const node = spawnSync("node", ["--input-type=module", "-e", `import { buildBook } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "story.js")).href)};
+for (const options of ${JSON.stringify(formats)}) buildBook(${JSON.stringify(root)}, options);`], { encoding: "utf8" });
+    expect({ status: node.status, stderr: node.stderr }).toEqual({ status: 0, stderr: "" });
     const text = (file) => (/\.(?:epub|docx)$/.test(file) ? readArchiveText(file) : fs.readFileSync(file, "utf8"));
-    for (const { format, shunn, out } of [...formats, { format: "html", shunn: false, out: "dist/fallback.txt" }]) {
+    for (const { format, shunn, out } of formats) {
       const built = text(path.join(root, out));
       const expected = text(buildBook(root, { format, shunn, out }).outFile);
       expect({ out, format, shunn, same: built === expected }).toEqual({ out, format, shunn, same: true });
@@ -331,21 +293,19 @@ for (const options of ${JSON.stringify(formats)}) buildBook(${JSON.stringify(roo
 
 describe("hard breaks and blockquotes (#245)", () => {
   test("a quoted line directly after a plain line starts its own paragraph", () => {
-    const { root } = storyWithFields();
-    writeChapterFile(root, 1, "title: One", "She read the note.\n> Come home.");
-    const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+    const root = project("en", "She read the note.\n> Come home.");
+    const html = file(root, { format: "html" });
     expect(html).toMatch(/<p id="ch01-p1">.*She read the note\.<\/p>\n<blockquote>\n<p id="ch01-p2">.*Come home\.<\/p>\n<\/blockquote>/);
   });
 
   test("every paragraph build keeps hard breaks and sets quotes as blockquotes", () => {
-    const { root } = storyWithFields();
-    writeChapterFile(root, 1, "title: Song", SONG);
+    const root = project("en", SONG);
 
-    const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+    const html = file(root, { format: "html" });
     expect(html).toContain("<em>Ember given, fire kept,<br>Ember taken, mountain wept,<br>What the Vale has lent.</em>");
     expect(html).toMatch(/<blockquote>\n<p id="ch01-p3">.*Dear Mara,<\/p>\n<p id="ch01-p4">.*Come home\.<br>Your father<\/p>\n<\/blockquote>\n<p id="ch01-p5">/);
 
-    const print = fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8");
+    const print = file(root, { format: "print" });
     expect(print).toContain("<blockquote>\n<p>Dear Mara,</p>\n<p>Come home.<br>Your father</p>\n</blockquote>");
 
     const epub = readArchiveText(buildBook(root, { format: "epub" }).outFile);
@@ -361,29 +321,26 @@ describe("hard breaks and blockquotes (#245)", () => {
     expect(shunnDocx).toContain(`<w:ind w:left="720" w:right="720" w:firstLine="0"/>`);
     expect(shunnDocx).toContain(`Come home.</w:t><w:br/><w:t xml:space="preserve">Your father`);
 
-    const shunn = fs.readFileSync(buildBook(root, { format: "shunn" }).outFile, "utf8");
+    const shunn = file(root, { format: "shunn" });
     expect(shunn).toContain("*Ember given, fire kept,\\\nEmber taken, mountain wept,\\\nWhat the Vale has lent.*");
     expect(shunn).toContain("> Dear Mara,\n\n> Come home.\\\n> Your father\n\nShe hummed it anyway.");
   });
 
   test("a soft line break still joins, and a trailing backslash ends no line", () => {
-    const { root } = storyWithFields();
-    writeChapterFile(root, 1, "title: Soft", "One line\nand the next.\\");
-    const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+    const root = project("en", "One line\nand the next.\\");
+    const html = file(root, { format: "html" });
     expect(html).toContain("One line and the next.\\</p>");
   });
 });
 
 describe("sweep fixes", () => {
   test("builds read escaped and # scene breaks, hard breaks, and escapes", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    appendProse(root, "chapters/chapter-01.md", "Mara didn\\'t look.\n\n\\* \\* \\*\n\nShe said, \"It's nothing.\"\\\nThe gate was open.\n\n#\n\nEnd.");
+    const root = project("en", "Mara didn\\'t look.\n\n\\* \\* \\*\n\nShe said, \"It's nothing.\"\\\nThe gate was open.\n\n#\n\nEnd.");
     expect(computeWordCounts(root).total).toBe(12);
-    const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+    const html = file(root, { format: "html" });
     expect(html.match(/class="scene-break"/g)).toHaveLength(2);
     expect(html).toContain("nothing.&quot;<br>The gate");
-    const narration = fs.readFileSync(buildBook(root, { format: "narration" }).outFile, "utf8");
+    const narration = file(root, { format: "narration" });
     expect(narration.match(/\[pause\]/g)).toHaveLength(2);
   });
 });

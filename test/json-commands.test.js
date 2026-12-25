@@ -6,10 +6,9 @@ import { runCli } from "../src/cli.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
 import { API_VERSION } from "../src/json.js";
 import { PDF_ENGINES } from "../src/pdf.js";
-import { createEntity, createStoryProject } from "../src/story.js";
 import { shellWord } from "../src/report.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, whileWriting, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, REPEATS_LINUX_CI, whileWriting, writeMarkdown } from "./helpers.js";
 
 // --json on names, compare, passes, diagram, synopsis, export, build, init,
 // and import.
@@ -60,34 +59,42 @@ function invokeJson(cwd, argv) {
   return result;
 }
 
-// A copy of an example in a temp folder, for the commands that write.
-function copyExample(name = "the-unraveled-thread") {
-  const root = path.join(makeTempDir(), name);
-  fs.cpSync(path.join(examplesRoot, name), root, { recursive: true });
-  return root;
+// A project of only a story.md, which every command here accepts, in `dir`.
+function bareProject(dir, title, fields = "") {
+  writeMarkdown(path.join(dir, "story.md"), `title: ${title}\nschema-version: 2\n${fields}`, `# ${title}\n`);
+  return dir;
 }
 
 function writeChapter(root, number, body) {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft`, `## Chapter Text\n\n${body}\n`);
 }
 
-describe("--json on names, compare, passes, diagram, and synopsis", () => {
-  test("the examples match the result schema", () => {
-    for (const [name, commands] of Object.entries(EXAMPLE_COMMANDS)) {
-      const root = path.join(examplesRoot, name);
-      for (const argv of commands) {
-        const { envelope } = invokeJson(root, [...argv, "--json"]);
-        expect(envelope.command).toBe(argv[0]);
-        expect(envelope.writes).toEqual([]);
-      }
+function checkExamples(names) {
+  for (const name of names) {
+    for (const argv of EXAMPLE_COMMANDS[name]) {
+      const { envelope } = invokeJsonOnce(path.join(examplesRoot, name), [...argv, "--json"]);
+      expect(envelope.command).toBe(argv[0]);
+      expect(envelope.writes).toEqual([]);
     }
+  }
+}
+
+describe("--json on names, compare, passes, diagram, and synopsis", () => {
+  const [first, ...others] = Object.keys(EXAMPLE_COMMANDS);
+
+  test("every command on an example matches the result schema", () => {
+    checkExamples([first]);
+  });
+
+  // The same commands on other text: the shape of a result is no system's doing.
+  test.skipIf(REPEATS_LINUX_CI)("the shapes only other examples give match the result schema", () => {
+    checkExamples(others);
   });
 
   test("names lists each candidate's status and the names it matched, and exits 1 on a clash", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Names Json", force: false });
-    createEntity(root, { kind: "character", name: "Mara Quill", role: "protagonist" });
-    createEntity(root, { kind: "location", name: "Saltmarsh" });
+    const root = bareProject(makeTempDir(), "Names Json");
+    writeMarkdown(path.join(root, "characters", "mara-quill.md"), "name: Mara Quill\nrole: protagonist", "# Mara Quill\n");
+    writeMarkdown(path.join(root, "worldbuilding", "locations", "saltmarsh.md"), "name: Saltmarsh", "# Saltmarsh\n");
     const { code, envelope } = invokeJson(root, ["names", "Mara", "Saltmarch", "Milo", "Bo", "--json"]);
     expect(code).toBe(1);
     const mara = { kind: "character", id: "mara-quill", name: "Mara", full: "Mara Quill", file: "characters/mara-quill.md" };
@@ -109,10 +116,10 @@ describe("--json on names, compare, passes, diagram, and synopsis", () => {
 
   test("compare lists each chapter's change and the totals", () => {
     const dir = makeTempDir();
-    const { root: old } = createStoryProject({ cwd: dir, title: "Compare Json", dir: path.join(dir, "old") });
+    const old = bareProject(path.join(dir, "old"), "Compare Json");
     writeChapter(old, 1, "The bell rang.\n\nShe dived.");
     writeChapter(old, 2, "Dock Six was quiet.");
-    const { root } = createStoryProject({ cwd: dir, title: "Compare Json", dir: path.join(dir, "book") });
+    const root = bareProject(path.join(dir, "book"), "Compare Json");
     writeChapter(root, 1, "The bell rang.\n\nShe dived deep, past the reef.");
     writeChapter(root, 3, "A new morning came.");
     const { code, envelope } = invokeJson(dir, ["compare", root, "--against", "old", "--json"]);
@@ -136,7 +143,7 @@ describe("--json on names, compare, passes, diagram, and synopsis", () => {
 
   test("passes lists each pass and reports story.md when it changes it", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Passes Json", force: false });
+    const root = bareProject(path.join(cwd, "book"), "Passes Json");
     const init = invokeJson(cwd, ["passes", root, "--init", "--start", "structure", "--done", "polishh", "--json"]).envelope;
     expect(init.writes).toEqual([path.join(root, "story.md")]);
     expect(init.data).toMatchObject({ changed: true, done: 1, next: "structure" });
@@ -151,23 +158,22 @@ describe("--json on names, compare, passes, diagram, and synopsis", () => {
   });
 
   test("diagram and synopsis give their text and the file --out wrote", () => {
-    const root = path.join(examplesRoot, "the-unraveled-thread");
-    const diagram = invokeJson(root, ["diagram", "arcs", "--json"]).envelope;
+    const root = bareProject(makeTempDir(), "Out Json");
+    writeMarkdown(path.join(root, "plot", "arcs", "main-arc.md"), "name: Main Arc", "# Main Arc\n\n## Summary\n\nThe bell is found.\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft\narcs-advanced: [main-arc]", "## Chapter Text\n\nWords.\n");
+    const diagram = invokeJsonOnce(root, ["diagram", "arcs", "--json"]).envelope;
     expect(diagram.data).toEqual({ kind: "arcs", text: invoke(root, ["diagram", "arcs"]).out, nodes: expect.any(Array), edges: expect.any(Array), outFile: null, dryRun: false, changes: [] });
-    expect(diagram.data.nodes.filter((node) => node.kind === "arc").map((node) => node.id)).toEqual(["the-ledger-trail"]);
-    const synopsis = invokeJson(root, ["synopsis", "--json"]).envelope;
+    expect(diagram.data.nodes.filter((node) => node.kind === "arc").map((node) => node.id)).toEqual(["main-arc"]);
+    expect(diagram.data.edges.length).toBeGreaterThan(0);
+    const synopsis = invokeJsonOnce(root, ["synopsis", "--json"]).envelope;
     expect(synopsis.data.text).toBe(invoke(root, ["synopsis"]).out);
-    expect(synopsis.data).toMatchObject({ title: "The Unraveled Thread", pages: 1, budget: 500, outFile: null });
-    expect(synopsis.data.sections.map((section) => section.arc)).toEqual(["the-ledger-trail"]);
+    expect(synopsis.data).toMatchObject({ title: "Out Json", pages: 1, budget: 500, outFile: null });
 
-    const cwd = makeTempDir();
-    const { root: book } = createStoryProject({ cwd, title: "Out Json", force: false });
-    createEntity(book, { kind: "arc", name: "Main Arc" });
-    const written = invokeJson(book, ["diagram", "arcs", "--out", "dist/arcs.mmd", "--json"]).envelope;
-    expect(written.data.outFile).toBe(path.join(book, "dist", "arcs.mmd"));
+    const written = invokeJson(root, ["diagram", "arcs", "--out", "dist/arcs.mmd", "--json"]).envelope;
+    expect(written.data.outFile).toBe(path.join(root, "dist", "arcs.mmd"));
     expect(written.writes).toEqual([written.data.outFile]);
-    const synopsisOut = invokeJson(book, ["synopsis", "--out", "dist/synopsis.md", "--json"]).envelope;
-    expect(synopsisOut.writes).toEqual([path.join(book, "dist", "synopsis.md")]);
+    const synopsisOut = invokeJson(root, ["synopsis", "--out", "dist/synopsis.md", "--json"]).envelope;
+    expect(synopsisOut.writes).toEqual([path.join(root, "dist", "synopsis.md")]);
     expect(fs.readFileSync(synopsisOut.writes[0], "utf8")).toBe(synopsisOut.data.text);
     expect(synopsisOut.data.sections).toEqual([{ arc: "main-arc", name: "Main Arc", text: expect.any(String) }]);
 
@@ -179,57 +185,51 @@ describe("--json on names, compare, passes, diagram, and synopsis", () => {
 
 describe("--json on export, build, init, and import", () => {
   test("export and build give the file they wrote, its chapters, and the warnings they print", () => {
-    const root = copyExample();
+    const root = bareProject(makeTempDir(), "Paper Moon");
+    writeChapter(root, 1, "The bell rang.");
+    writeChapter(root, 2, "She dived.");
     const manuscript = path.join(root, "dist", "manuscript.md");
     const exported = invokeJson(root, ["export", "--json"]).envelope;
     expect(exported).toMatchObject({ command: "export", ok: true, diagnostics: [], writes: [manuscript] });
-    expect(exported.data).toEqual({ outFile: manuscript, chapters: 4, dryRun: false, changes: [{ action: "mkdir", path: "dist" }, { action: "create", path: "dist/manuscript.md" }] });
+    expect(exported.data).toEqual({ outFile: manuscript, chapters: 2, dryRun: false, changes: [{ action: "mkdir", path: "dist" }, { action: "create", path: "dist/manuscript.md" }] });
 
-    const book = path.join(root, "dist", "the-unraveled-thread.md");
+    const book = path.join(root, "dist", "paper-moon.md");
     const built = invokeJson(root, ["build", "--format", "md", "--json"]).envelope;
-    expect(built.data).toEqual({ format: "markdown", outFile: book, chapters: 4, pages: null, events: null, posts: null, pdf: false, engine: null, dryRun: false, changes: [{ action: "create", path: "dist/the-unraveled-thread.md" }] });
+    expect(built.data).toEqual({ format: "markdown", outFile: book, chapters: 2, pages: null, events: null, posts: null, pdf: false, engine: null, dryRun: false, changes: [{ action: "create", path: "dist/paper-moon.md" }] });
     expect(built.writes).toEqual([book]);
     // A rebuild lists the file it rewrote as an update.
-    expect(invokeJson(root, ["build", "--json"]).envelope.data.changes).toEqual([{ action: "update", path: "dist/the-unraveled-thread.md" }]);
+    expect(invokeJson(root, ["build", "--json"]).envelope.data.changes).toEqual([{ action: "update", path: "dist/paper-moon.md" }]);
 
     const twee = invokeJson(root, ["build", "--format", "twee", "--json"]).envelope;
-    expect(twee.data.outFile).toBe(path.join(root, "dist", "the-unraveled-thread.twee"));
+    expect(twee.data.outFile).toBe(path.join(root, "dist", "paper-moon.twee"));
     expect(twee.diagnostics).toEqual([expect.objectContaining({ severity: "warning", file: "story.md", code: "derived-ifid", check: "build" })]);
     expect(invoke(root, ["build", "--format", "twee"]).err).toBe(`warning: ${twee.diagnostics[0].message} [derived-ifid]\n`);
 
     const codex = invokeJson(root, ["build", "--format", "codex", "--json"]).envelope;
     const folder = path.join(root, "dist", "codex");
-    expect(codex.data).toMatchObject({ format: "codex", outFile: folder, chapters: 4, pdf: false, engine: null });
+    expect(codex.data).toMatchObject({ format: "codex", outFile: folder, chapters: 2, pdf: false, engine: null });
     expect(codex.writes).toHaveLength(codex.data.pages);
     expect(codex.writes).toContain(path.join(folder, "index.html"));
     expect(codex.writes.every((file) => file.startsWith(`${folder}${path.sep}`) && file.endsWith(".html"))).toBe(true);
   });
 
   test("a warning story.md severity promotes fails a build or export, with exit 1", () => {
-    const root = copyExample();
-    const storyPath = path.join(root, "story.md");
-    const text = fs.readFileSync(storyPath, "utf8");
-    const end = text.indexOf("\n---\n", 4);
-    fs.writeFileSync(storyPath, `${text.slice(0, end)}\nseverity:\n  - warning: derived-ifid\n    level: error\n  - warning: empty-chapter\n    level: error${text.slice(end)}`, "utf8");
-    writeMarkdown(path.join(root, "chapters", "chapter-05.md"), "title: Unwritten\nnumber: 5\nstatus: outline", "## Chapter Text\n");
+    const root = bareProject(makeTempDir(), "Paper Moon", "severity:\n  - warning: derived-ifid\n    level: error\n  - warning: empty-chapter\n    level: error");
+    writeChapter(root, 1, "The bell rang.");
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Unwritten\nnumber: 2\nstatus: outline", "## Chapter Text\n");
     const twee = invokeJson(root, ["build", "--format", "twee", "--json"]);
     expect(twee.code).toBe(1);
     expect(twee.envelope.diagnostics.map((entry) => [entry.severity, entry.code])).toContainEqual(["error", "derived-ifid"]);
     // The build still wrote its file, so writes lists it.
-    expect(twee.envelope.writes).toEqual([path.join(root, "dist", "the-unraveled-thread.twee")]);
+    expect(twee.envelope.writes).toEqual([path.join(root, "dist", "paper-moon.twee")]);
     const exported = invokeJson(root, ["export", "--json"]);
     expect(exported.code).toBe(1);
-    expect(exported.envelope.diagnostics).toEqual([expect.objectContaining({ severity: "error", file: "chapters/chapter-05.md", code: "empty-chapter", check: "export" })]);
+    expect(exported.envelope.diagnostics).toEqual([expect.objectContaining({ severity: "error", file: "chapters/chapter-02.md", code: "empty-chapter", check: "export" })]);
   });
 
   test("a build named by a substitute story id says so", () => {
-    const cwd = makeTempDir();
-    const { root: made } = createStoryProject({ cwd, title: "Placeholder", dir: "book" });
-    createEntity(made, { kind: "chapter", name: "One", number: 1 });
-    const storyPath = path.join(made, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(/^title: .*$/m, "title: 東京物語"), "utf8");
-    const root = path.join(cwd, "東京");
-    fs.renameSync(made, root);
+    const root = bareProject(path.join(makeTempDir(), "東京"), "東京物語");
+    writeChapter(root, 1, "Words.");
     const { envelope } = invokeJson(root, ["build", "--format", "epub", "--json"]);
     expect(envelope.data.outFile).toBe(path.join(root, "dist", "story-d209412e.epub"));
     expect(envelope.diagnostics.find((entry) => entry.code === "substitute-story-id")).toMatchObject({ severity: "warning", file: "story.md", check: "build" });
@@ -265,8 +265,7 @@ describe("--json on export, build, init, and import", () => {
 
   test("an init that fails after making the book lists the files it wrote", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Book One"]).code).toBe(0);
-    const story = path.join(cwd, "book-one", "story.md");
+    const story = path.join(bareProject(path.join(cwd, "book-one"), "Book One"), "story.md");
     const saved = `${fs.readFileSync(story, "utf8")}\nSaved meanwhile.\n`;
     const spy = whileWriting(story, () => fs.writeFileSync(story, saved));
     let result;
@@ -287,9 +286,8 @@ describe("--json on export, build, init, and import", () => {
 
   test("init --force names the options a kept story.md did not take, and a .gitignore that misses dist/", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Kept Book", force: false });
+    const root = bareProject(path.join(cwd, "kept-book"), "Kept Book");
     fs.writeFileSync(path.join(root, ".gitignore"), "node_modules/\n", "utf8");
-    fs.rmSync(path.join(root, "glossary"), { recursive: true });
     const { envelope } = invokeJsonOnce(cwd, ["init", "Other Title", "--dir", "kept-book", "--force", "--genre", "mystery", "--json"]);
     expect(envelope.data).toMatchObject({ root, storyId: "kept-book", keptStory: true, ignoredOptions: ["title", "--genre"], gitignore: "missing-dist" });
     expect(envelope.data.changes).toContainEqual({ action: "create", path: "glossary/_index.md" });
@@ -335,37 +333,34 @@ describe("--json on export, build, init, and import", () => {
       check: "import",
       source: path.join(cwd, "draft.md")
     }]);
-    // A folder of manuscript files names the file inside it.
-    fs.mkdirSync(path.join(cwd, "drafts"));
-    fs.copyFileSync(path.join(cwd, "draft.md"), path.join(cwd, "drafts", "one.md"));
-    const folder = invokeJsonOnce(cwd, ["import", "drafts", "--title", "Folder Draft", "--json"]).envelope;
-    expect(folder.diagnostics.map((entry) => entry.source)).toEqual([path.join(cwd, "drafts", "one.md")]);
-
     // A book counted in characters gives its character count.
     const zh = invokeJsonOnce(cwd, ["import", "-", "--title", "Zh Book", "--language", "zh", "--json"], "# 第一章\n\n你好，世界！她说。\n").envelope;
     expect(zh.data).toMatchObject({ unit: "characters", chapters: 1, characterCount: 9 });
   });
 
-  test("import names the chapter file in an unused-chapter-text diagnostic", () => {
+  test("a folder import names the file inside it, and an unused-chapter-text diagnostic the chapter file", () => {
     const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "chapter-01.md"), "---\ntitle: Arrival\nnumber: 1\nstatus: draft\n---\n\n# Chapter 1: Arrival\n\nA note to self.\n\n## Chapter Text\n\nShip came in.\n", "utf8");
-    const { envelope } = invokeJsonOnce(cwd, ["import", "chapter-01.md", "--title", "Notes", "--json"]);
-    expect(envelope.diagnostics).toEqual([{
+    const drafts = path.join(cwd, "drafts");
+    fs.mkdirSync(drafts);
+    fs.writeFileSync(path.join(drafts, "chapter-01.md"), "---\ntitle: Arrival\nnumber: 1\nstatus: draft\n---\n\n# Chapter 1: Arrival\n\nA note to self.\n\n## Chapter Text\n\nShip came in.\n", "utf8");
+    fs.writeFileSync(path.join(drafts, "two.md"), "# Chapter Two\n\nMira Holt walked.\n\nChapter 3\n\nMore of it.\n", "utf8");
+    const { envelope } = invokeJsonOnce(cwd, ["import", "drafts", "--title", "Notes", "--json"]);
+    expect(envelope.diagnostics.toSorted((a, b) => (a.source < b.source ? -1 : 1))).toEqual([{
       severity: "warning",
       file: null,
       chapter: null,
       message: expect.stringContaining("chapter-01.md: 1 line above ## Chapter Text was not imported (first \"A note to self.\" at line 9)"),
       code: "unused-chapter-text",
       check: "import",
-      source: path.join(cwd, "chapter-01.md")
-    }]);
+      source: path.join(drafts, "chapter-01.md")
+    }, expect.objectContaining({ code: "unsplit-chapter-lines", source: path.join(drafts, "two.md") })]);
   });
 
   test("import --force lists the chapters it deleted, and names the options the kept story.md did not take", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Kept Book", force: false });
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2 });
+    const root = bareProject(path.join(cwd, "kept-book"), "Kept Book");
+    writeChapter(root, 1, "One.");
+    writeChapter(root, 2, "Two.");
     fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapter One\n\nA new start.\n", "utf8");
     const argv = ["import", "draft.md", "--title", "Other", "--dir", "kept-book", "--force", "--genre", "mystery", "--json"];
     // The snapshot it saves first, which the dry run names too (#600).
@@ -384,9 +379,9 @@ describe("--json on export, build, init, and import", () => {
 
   test("an import --force that fails after replacing chapters lists the files it wrote", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Kept Book", force: false });
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Old Three", number: 3 });
+    const root = bareProject(path.join(cwd, "kept-book"), "Kept Book");
+    writeChapter(root, 1, "One.");
+    writeChapter(root, 3, "Old three.");
     fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapter One\n\nA new start.\n\n# Chapter Two\n\nA new middle.\n", "utf8");
     // An editor saves chapter-02.md just before the import writes it.
     const second = path.join(root, "chapters", "chapter-02.md");
@@ -401,9 +396,14 @@ describe("--json on export, build, init, and import", () => {
     expect(result.envelope).toMatchObject({ ok: false, data: null });
     expect(result.envelope.diagnostics).toEqual([expect.objectContaining({ code: "write-refused" })]);
     expect(result.envelope.diagnostics[0].message).toEndWith("Snapshot before-import-1 holds the project as it was before this import: story snapshot --restore before-import-1 --path kept-book puts it back");
-    // The snapshot import --force saved first (#600), then the chapter.
+    // The snapshot import --force saved first (#600), then the files the bare
+    // project lacked, and the first chapter.
     const snapshots = path.join(root, ".snapshots");
-    expect(result.envelope.writes.filter((file) => !file.startsWith(`${snapshots}${path.sep}`))).toEqual([path.join(root, "chapters", "chapter-01.md")]);
+    const written = result.envelope.writes.filter((file) => !file.startsWith(`${snapshots}${path.sep}`)).map((file) => path.relative(root, file).split(path.sep).join("/"));
+    expect(written.sort()).toEqual([
+      ".gitignore", "chapters/_index.md", "chapters/chapter-01.md", "characters/_index.md", "continuity/clues/_index.md", "continuity/promises/_index.md", "continuity/questions/_index.md",
+      "continuity/state.md", "glossary/_index.md", "plot/_index.md", "plot/timeline.md", "scenes/_index.md", "style-sheet.md", "worldbuilding/_index.md"
+    ]);
     expect(result.envelope.writes).toContain(path.join(snapshots, "before-import-1", "chapters", "chapter-03.md"));
     expect(fs.existsSync(path.join(root, "chapters", "chapter-03.md"))).toBe(false);
     expect(fs.readFileSync(second, "utf8")).toBe("Mine.\n");
@@ -411,8 +411,8 @@ describe("--json on export, build, init, and import", () => {
 
   test("a failure is the JSON error result, with the text run's exit code", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Taken", force: false });
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bareProject(path.join(cwd, "taken"), "Taken");
+    writeChapter(root, 1, "One.");
     const cases = [
       [cwd, ["init", "Taken", "--json"], 4, "write-refused", "already exists"],
       [cwd, ["init", "--json"], 2, "usage-error", "A story title is required"],

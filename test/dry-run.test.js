@@ -7,18 +7,65 @@ import { runCli } from "../src/cli.js";
 import { recordChanges, removeFile, writeFile } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { previewChanges } from "../src/preview.js";
-import { createEntity } from "../src/story.js";
+import { createEntity, validateProject } from "../src/story.js";
 import { MAX_SERIES_BOOKS } from "../src/series.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, treeDiff as diff, treeSnapshot as snapshot, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, reusableFixture, treeDiff as diff, treeSnapshot as snapshot, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
 
-function copyExample(name) {
-  const root = path.join(makeTempDir(), name);
-  fs.cpSync(path.join(examplesRoot, name), root, { recursive: true });
+// Copies only the example's files a test needs: a command reads every file of
+// a project several times, and a dry run copies them all.
+function copyExample(name, files, parent = makeTempDir()) {
+  const root = path.join(parent, name);
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.copyFileSync(path.join(examplesRoot, name, file), path.join(root, file));
+  }
   return root;
+}
+
+// A character in the cast of a chapter and a scene, with their registries.
+const CAST_FILES = [
+  "story.md",
+  "chapters/_index.md",
+  "chapters/chapter-01.md",
+  "characters/_index.md",
+  "characters/edran-vale.md",
+  "characters/jonas-reed.md",
+  "scenes/_index.md",
+  "scenes/chapter-01-scene-01.md"
+];
+
+function castBook() {
+  return copyExample("the-unraveled-thread", CAST_FILES);
+}
+
+// A book with every file validate requires, up-to-date registries, and one
+// file of each kind that names a chapter or character.
+const completeBook = reusableFixture("story-dry-run-book-", (parent) => {
+  const root = copyExample("the-unraveled-thread", [
+    ...CAST_FILES,
+    "chapters/chapter-02.md",
+    "chapters/chapter-03.md",
+    "scenes/chapter-02-scene-01.md",
+    "continuity/state.md",
+    "continuity/clues/edrans-margin-notes.md",
+    "continuity/promises/the-broken-compass.md",
+    "continuity/questions/who-burned-the-mill.md",
+    "glossary/terms/.gitkeep",
+    "plot/timeline.md",
+    "worldbuilding/artifacts/vales-compass.md"
+  ], parent);
+  for (const folder of ["plot/arcs", "worldbuilding/factions", "worldbuilding/locations", "worldbuilding/systems"]) {
+    fs.mkdirSync(path.join(root, folder), { recursive: true });
+  }
+  expect(invoke(root, ["reindex"]).code).toBe(0);
+});
+
+function newBook() {
+  return path.join(completeBook().copy, "the-unraveled-thread");
 }
 
 function invoke(cwd, argv) {
@@ -34,14 +81,22 @@ function invokeJson(cwd, argv) {
   return { ...result, envelope };
 }
 
-// Commands run in turn on one copy of the-unraveled-thread. `prepare` edits
+// Commands run in turn on one book. `prepare` edits
 // the copy first, so the command has something to do.
 const CASES = [
-  { argv: ["rename", "character", "edran-vale", "Edran Vane", "--prose"] },
-  { argv: ["rename", "character", "edran-vane", "Edran Vale"] },
-  // Before the split, so it moves a scene and warns about merge conflicts,
-  // and leaves the split free to add a chapter-04.
-  { argv: ["merge", "chapter-02", "chapter-03"] },
+  {
+    argv: ["rename", "character", "edran-vale", "Edran Vane", "--prose"],
+    // The first name alone stays as it is.
+    prepare: (root) => fs.appendFileSync(path.join(root, "chapters", "chapter-02.md"), "\nEdran said nothing.\n")
+  },
+  // Moves a scene, warns about merge conflicts, and renumbers chapter-03.
+  {
+    argv: ["merge", "chapter-01", "chapter-02"],
+    prepare: (root) => {
+      const file = path.join(root, "chapters", "chapter-02.md");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("pov: jonas-reed", "pov: edran-vane"));
+    }
+  },
   { argv: ["remove", "character", "jonas-reed"] },
   { argv: ["add", "character", "Mira Holt", "--location", "the-weavers-loft"] },
   {
@@ -63,8 +118,8 @@ const CASES = [
     }
   },
   {
-    argv: ["split", "chapter-02", "--at", "The constable came at dusk."],
-    prepare: (root) => fs.appendFileSync(path.join(root, "chapters", "chapter-02.md"), "\n\n* * *\n\nThe constable came at dusk.\n")
+    argv: ["split", "chapter-01", "--at", "The constable came at dusk."],
+    prepare: (root) => fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\n\n* * *\n\nThe constable came at dusk.\n")
   },
   // The chapter still has its scene, so the scene file is renamed too.
   { argv: ["move", "chapter", "chapter-01", "--number", "9"] },
@@ -73,11 +128,12 @@ const CASES = [
 
 describe("--dry-run", () => {
   test("each command's --dry-run changes nothing and lists what the real run then does", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = newBook();
+    let after;
     for (const { argv, prepare } of CASES) {
       const command = argv.join(" ");
       prepare?.(root);
-      const before = snapshot(root);
+      const before = prepare || !after ? snapshot(root) : after;
 
       const preview = invokeJson(root, [...argv, "--dry-run", "--json"]);
       expect(diff(before, snapshot(root)), command).toEqual([]);
@@ -88,7 +144,11 @@ describe("--dry-run", () => {
 
       const real = invokeJson(root, [...argv, "--json"]);
       expect(real.code, command).toBe(0);
-      expect(real.envelope.data.changes, command).toEqual(diff(before, snapshot(root)));
+      if (argv[0] === "merge") {
+        expect(real.envelope.diagnostics.map((entry) => entry.code), command).toContain("merge-conflicts");
+      }
+      after = snapshot(root);
+      expect(real.envelope.data.changes, command).toEqual(diff(before, after));
       expect(preview.envelope.data, command).toEqual({ ...real.envelope.data, dryRun: true });
       expect(preview.envelope.diagnostics, command).toEqual(real.envelope.diagnostics);
       expect(real.envelope.writes, command).toEqual(real.envelope.data.changes
@@ -99,7 +159,7 @@ describe("--dry-run", () => {
 
   test("a split refused under --dry-run exits 4 with no preview and writes nothing", () => {
     // The example's state learns something in chapter-05, which has no file.
-    const root = copyExample("the-unraveled-thread");
+    const root = copyExample("the-unraveled-thread", ["story.md", "chapters/chapter-02.md", "chapters/chapter-03.md", "chapters/chapter-04.md", "characters/jonas-reed.md", "continuity/state.md"]);
     fs.appendFileSync(path.join(root, "chapters", "chapter-02.md"), "\n\n* * *\n\nThe constable came at dusk.\n");
     const before = snapshot(root);
     const text = invoke(root, ["split", "chapter-02", "--at", "1", "--dry-run"]);
@@ -114,7 +174,7 @@ describe("--dry-run", () => {
   });
 
   test("the text output lists each change and says nothing was written", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = newBook();
     const before = snapshot(root);
     const { code, out } = invoke(root, ["rename", "character", "edran-vale", "Edran Vane", "--dry-run"]);
     expect(code).toBe(0);
@@ -131,12 +191,12 @@ describe("--dry-run", () => {
   // just created, and glossary/terms is made with its parent folder. With
   // nothing missing, the one change is story.md.
   test("story migrate prints the count its dry run gives, whatever is missing", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = newBook();
     const story = path.join(root, "story.md");
-    for (const [missing, changes] of [[null, "1 change"], ["continuity/clues/_index.md", "2 changes"], ["glossary", "4 changes"]]) {
+    for (const [missing, changes] of [[[], "1 change"], [["continuity/clues/_index.md", "glossary"], "5 changes"]]) {
       fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("schema-version: 2", "schema-version: 1"));
-      if (missing !== null) {
-        fs.rmSync(path.join(root, missing), { recursive: true });
+      for (const file of missing) {
+        fs.rmSync(path.join(root, file), { recursive: true });
       }
       expect(invoke(root, ["migrate", "--dry-run"]).out, `${missing} missing`).toEndWith(`Dry run: story migrate would make ${changes}; nothing was written\n`);
       expect(invoke(root, ["migrate"]).out, `${missing} missing`).toBe(`Migrated project to current schema: ${changes}\n`);
@@ -144,7 +204,7 @@ describe("--dry-run", () => {
   });
 
   test("a dry run neither takes nor waits for the project lock", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = castBook();
     // A live command holds the lock.
     const lock = `${otherLivePid()}\n${os.hostname()}\n${new Date().toISOString()}\n`;
     fs.writeFileSync(path.join(root, LOCK_FILE), lock);
@@ -168,7 +228,7 @@ describe("--dry-run", () => {
   });
 
   test("a refused dry run names the project's files, exits as the real run would, and leaves no scratch copy", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = castBook();
     const scratch = makeTempDir();
     const previous = process.env.TMPDIR;
     process.env.TMPDIR = scratch;
@@ -196,7 +256,7 @@ describe("--dry-run", () => {
   });
 
   test("results name project paths, not the scratch copy", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = castBook();
     const { result, changes } = previewChanges(root, (copy) => createEntity(copy, { kind: "character", name: "Ada Quill" }));
     expect(result.file).toBe(path.join(root, "characters", "ada-quill.md"));
     expect(result.changed.every((file) => file.startsWith(root))).toBe(true);
@@ -220,7 +280,7 @@ describe("--dry-run", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a dry run meets what the real run meets: unreadable and oversized notes, other projects, assets, and unwritable folders", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = castBook();
     const notes = path.join(root, "notes");
     fs.mkdirSync(notes);
     // Over the scan limit: a real rename skips it by size, unread.
@@ -258,7 +318,8 @@ describe("--dry-run", () => {
   });
 
   test("a dry run checks the cover's first bytes as the real run does, and copies no other file's bytes", () => {
-    const root = copyExample("the-unraveled-thread");
+    // Edran died in chapter-02 and is in the cast of chapter-04.
+    const root = copyExample("the-unraveled-thread", ["story.md", "chapters/chapter-02.md", "chapters/chapter-04.md", "characters/edran-vale.md"]);
     const storyPath = path.join(root, "story.md");
     const story = fs.readFileSync(storyPath, "utf8");
     const webp = Buffer.concat([Buffer.from("RIFF"), Buffer.from([0x24, 0, 0, 0]), Buffer.from("WEBPVP8 ")]);
@@ -270,14 +331,9 @@ describe("--dry-run", () => {
       ["cover.png", Buffer.from("<!DOCTYPE html>\n"), "story.md cover cover.png does not hold a PNG image: its first bytes are not the PNG signature"],
       ...(CHMOD_IGNORED ? [] : [["cover.png", Buffer.from("89504e470d0a1a0a", "hex"), "story.md cover cover.png: Cannot read: permission denied"]])
     ];
-    // Only the real repair can point at the final on-disk lines.
-    const previewDiagnostics = (real) => {
-      expect(real.envelope.diagnostics.find((d) => d.code === "posthumous-appearance").locations).toHaveLength(2);
-      return real.envelope.diagnostics.map(({ locations, ...entry }) => entry);
-    };
     // An image the prose places keeps its first bytes too, so the dry run
     // checks it as the real run does.
-    fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\n![A map](../map.png)\n");
+    fs.appendFileSync(path.join(root, "chapters", "chapter-04.md"), "\n![A map](../map.png)\n");
     fs.writeFileSync(path.join(root, "map.png"), Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64)]));
     for (const [name, bytes, error] of covers) {
       fs.writeFileSync(storyPath, story.replace("schema-version: 2\n", `schema-version: 2\ncover: ${name}\n`));
@@ -287,16 +343,23 @@ describe("--dry-run", () => {
         fs.chmodSync(path.join(root, name), 0o000);
       }
       try {
-        const preview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]);
-        const real = invokeJson(root, ["doctor", "--fix", "--json"]);
-        expect(real.envelope.diagnostics.filter((finding) => finding.code === "invalid-cover").map((finding) => finding.message)).toEqual(error === null ? [] : [error]);
-        expect(real.envelope.diagnostics.filter((finding) => finding.code === "invalid-image")).toEqual([]);
-        expect(preview.envelope.data.checks).toEqual(real.envelope.data.checks);
-        expect(preview.envelope.diagnostics).toEqual(previewDiagnostics(real));
+        const real = validateProject(root);
+        expect(real.errors.filter((finding) => finding.code === "invalid-cover").map((finding) => finding.message)).toEqual(error === null ? [] : [error]);
+        expect([...real.errors, ...real.warnings].filter((finding) => finding.code === "invalid-image")).toEqual([]);
+        expect(previewChanges(root, validateProject).result).toEqual(real);
       } finally {
         fs.chmodSync(path.join(root, name), 0o644);
       }
     }
+    // The dry run of a command that validates reports the same bad cover.
+    // Only the real repair can point at the final on-disk lines.
+    fs.writeFileSync(path.join(root, "cover.png"), "<!DOCTYPE html>\n");
+    const preview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]);
+    const real = invokeJson(root, ["doctor", "--fix", "--json"]);
+    expect(real.envelope.diagnostics.map((finding) => finding.code)).toContain("invalid-cover");
+    expect(real.envelope.diagnostics.find((finding) => finding.code === "posthumous-appearance").locations).toHaveLength(2);
+    expect(preview.envelope.data.checks).toEqual(real.envelope.data.checks);
+    expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics.map(({ locations, ...entry }) => entry));
     // Images keep their first bytes in a book with no cover too.
     fs.writeFileSync(storyPath, story);
     const image = previewChanges(root, (copyRoot) => fs.readFileSync(path.join(copyRoot, "map.png")).toString("hex")).result;
@@ -327,7 +390,8 @@ describe("--dry-run", () => {
   test("a dry run in a series book sees its linked books, as the real run does, and writes none of them", () => {
     const parent = makeTempDir();
     for (const name of ["the-last-ember", "the-fall-of-the-citadel"]) {
-      fs.cpSync(path.join(examplesRoot, name), path.join(parent, name), { recursive: true });
+      const book = copyExample(name, ["story.md"], parent);
+      writeMarkdown(path.join(book, "characters", "kael-voss.md"), "name: Kael Voss\nrole: supporting\nstatus: alive\naliases: []\nrelationships: []\nlocations: []\ntags: []\narc: courage");
     }
     writeMarkdown(path.join(parent, "unlinked-book", "story.md"), "title: Unlinked Book");
     const root = path.join(parent, "the-last-ember");
@@ -363,9 +427,8 @@ describe("--dry-run", () => {
 
   test("a dry run finds linked books through symlinks and outside the parent folder as the real run does", () => {
     const parent = makeTempDir();
-    for (const name of ["the-last-ember", "the-fall-of-the-citadel"]) {
-      fs.cpSync(path.join(examplesRoot, name), path.join(parent, name), { recursive: true });
-    }
+    copyExample("the-last-ember", ["story.md"], parent);
+    copyExample("the-fall-of-the-citadel", ["story.md"], parent);
     const root = path.join(parent, "the-last-ember");
     const far = path.join(makeTempDir(), "far-book");
     writeMarkdown(path.join(far, "story.md"), "title: Far Book\nseries: the-ember-cycle");
@@ -404,9 +467,8 @@ describe("--dry-run", () => {
 
   test("a dry run reports links outside the project, into linked books, and inside it as the real run does", () => {
     const parent = makeTempDir();
-    for (const name of ["the-last-ember", "the-fall-of-the-citadel"]) {
-      fs.cpSync(path.join(examplesRoot, name), path.join(parent, name), { recursive: true });
-    }
+    copyExample("the-last-ember", ["story.md", "characters/sera-voss.md", "matter/epigraph.md", "plot/arcs/seras-reclamation.md", "plot/timeline.md"], parent);
+    copyExample("the-fall-of-the-citadel", ["story.md", "characters/king-aldric.md"], parent);
     const root = path.join(parent, "the-last-ember");
     const sibling = path.join(parent, "the-fall-of-the-citadel");
     fs.writeFileSync(path.join(parent, "notes.md"), "# Notes\n");
@@ -445,7 +507,7 @@ describe("--dry-run", () => {
     ];
     fs.appendFileSync(path.join(root, "plot", "timeline.md"), `\n${links.map((link, index) => `[link ${index}](${link})`).join("\n")}\n`);
     fs.appendFileSync(path.join(root, "matter", "epigraph.md"), "\n[notes](../../notes.md)\n");
-    const arc = `plot/arcs/${fs.readdirSync(path.join(root, "plot", "arcs")).find((name) => name !== "_index.md")}`;
+    const arc = "plot/arcs/seras-reclamation.md";
     fs.appendFileSync(path.join(root, arc), "\n[notes](../../../notes.md)\n");
     // A read-only linked book: the stand-in for its dist/ is made anyway.
     // An unreadable matter page is reported, and its links are not.
@@ -507,7 +569,7 @@ describe("--dry-run", () => {
   });
 
   test("wordcount --dry-run needs --write, and story.md cannot default it", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = copyExample("the-unraveled-thread", ["story.md"]);
     const usage = invoke(root, ["wordcount", "--dry-run"]);
     expect(usage.code).toBe(2);
     expect(usage.err).toContain("--dry-run previews wordcount --write");
@@ -537,7 +599,7 @@ describe("--dry-run", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a dry run copies symlinks and read-only folders without touching the project", () => {
-    const root = copyExample("the-unraveled-thread");
+    const root = castBook();
     const notes = path.join(root, "notes");
     writeMarkdown(path.join(notes, "frozen", "note.md"), "type: note", "edran-vale\n");
     fs.symlinkSync(path.join(root, "characters", "edran-vale.md"), path.join(notes, "absolute-link.md"));
@@ -551,7 +613,7 @@ describe("--dry-run", () => {
     process.env.TMPDIR = scratch;
     try {
       const before = snapshot(root);
-      const preview = invoke(root, ["remove", "character", "nessa-thorn", "--dry-run"]);
+      const preview = invoke(root, ["remove", "character", "jonas-reed", "--dry-run"]);
       expect(preview.code).toBe(0);
       expect(snapshot(root)).toEqual(before);
       expect(fs.readdirSync(scratch)).toEqual([]);
@@ -602,7 +664,7 @@ function writeAndRemove(root) {
 // symlink, can lead out of the scratch folder; no alias is made through it.
 describe.skipIf(process.platform === "win32")("--dry-run with a linked book named through a project symlink", () => {
   test("makes nothing outside its scratch folder, and runs twice", () => {
-    const root = fs.realpathSync(copyExample("salt-and-lantern"));
+    const root = fs.realpathSync(copyExample("salt-and-lantern", ["story.md"]));
     const depth = root.split(path.sep).filter(Boolean).length;
     // In the scratch copy, this link leads one folder above the scratch
     // folder; in the project, to the filesystem root.

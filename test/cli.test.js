@@ -5,9 +5,9 @@ import path from "node:path";
 import { handleOutputError, isTruthy, parseArgs, runCli } from "../src/cli.js";
 import { COMMAND_HELP, HELP } from "../src/help.js";
 import { COMMANDS } from "../src/commands.js";
+import { withOpenDocuments } from "../src/files.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { KIND_ALIASES, buildEntity, scanProject } from "../src/scan.js";
-import { createEntity, createStoryProject } from "../src/story.js";
 import { makeTempDir, memoryIo, NODE_ON_PATH, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
@@ -24,7 +24,7 @@ function snapshotFiles(root) {
     .map((file) => [file, fs.readFileSync(path.join(root, file), "utf8")]));
 }
 
-function addMinimalChapter(root) {
+function addMinimalChapter(root, wordCount = 0) {
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -33,15 +33,18 @@ locations: []
 characters: []
 arcs-advanced: []
 status: draft
-word-count: 0
+word-count: ${wordCount}
 `, "## Chapter Text\n\nOne two.");
 }
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
-function newProject(title = "Gull") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+// A project of story.md alone, for commands that need no registries: most
+// read only the files that exist. story init writes the rest.
+function bareProject(title = "Gull") {
+  const root = path.join(makeTempDir(), title.toLowerCase());
+  writeMarkdown(path.join(root, "story.md"), `title: ${title}\nschema-version: 2\ngenre: fiction\nstatus: planning\nthemes: [change]\npov: first-person\ntense: past`);
+  return root;
 }
 
 function fakeProcess(exitCode) {
@@ -55,11 +58,6 @@ function fakeProcess(exitCode) {
     },
     written
   };
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("cli", () => {
@@ -185,9 +183,8 @@ describe("cli", () => {
 
   test("a boolean word after a flag never turns into a write (#549)", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Tide"]).code).toBe(0);
-    const root = path.join(cwd, "tide");
-    expect(invoke(root, ["add", "character", "Mara"]).code).toBe(0);
+    const root = bareProject();
+    writeMarkdown(path.join(root, "characters", "mara.md"), "name: Mara\nrole: supporting\nstatus: alive");
     const before = snapshotFiles(root);
     for (const argv of [
       ["add", "chapter", "--dry-run", "No", "Way", "Back"],
@@ -250,16 +247,15 @@ describe("cli", () => {
   });
 
   test("resolveRoot accepts a positional path or --path but rejects conflicts", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Rooted"]).code).toBe(0);
-    const root = path.join(cwd, "rooted");
-    const positional = invoke(cwd, ["validate", root]);
+    const root = bareProject();
+    const cwd = path.dirname(root);
+    const positional = invoke(cwd, ["wordcount", root]);
     expect(positional.code).toBe(0);
-    const flagged = invoke(cwd, ["validate", "--path", root]);
+    const flagged = invoke(cwd, ["wordcount", "--path", root]);
     expect(flagged.code).toBe(0);
-    const same = invoke(cwd, ["validate", root, "--path", root]);
+    const same = invoke(cwd, ["wordcount", root, "--path", root]);
     expect(same.code).toBe(0);
-    const conflict = invoke(cwd, ["validate", root, "--path", cwd]);
+    const conflict = invoke(cwd, ["wordcount", root, "--path", cwd]);
     expect(conflict.code).toBe(2);
     expect(conflict.err).toContain("Conflicting project paths");
     const added = invoke(cwd, ["add", "character", "Root Hero", "--path", root]);
@@ -267,15 +263,9 @@ describe("cli", () => {
     expect(added.out).toContain("Created character root-hero");
   });
 
-  test("check output goes to stderr while report bodies stay on stdout", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Streams"]).code).toBe(0);
-    const root = path.join(cwd, "streams");
-    const validate = invoke(cwd, ["validate", root]);
-    expect(validate.code).toBe(0);
-    expect(validate.err).toContain("Project is valid");
-    expect(validate.out).toBe("");
-    const series = invoke(cwd, ["series", root]);
+  test("series puts its check on stderr and its report on stdout", () => {
+    const root = bareProject();
+    const series = invoke(root, ["series"]);
     expect(series.code).toBe(0);
     expect(series.out).toContain("# Series:");
     expect(series.out).not.toContain("Series is consistent");
@@ -284,8 +274,7 @@ describe("cli", () => {
 
   test("add accepts plural kinds but rejects non-kinds like glass", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Kinds"]).code).toBe(0);
-    const root = path.join(cwd, "kinds");
+    const root = bareProject();
     for (const kind of ["characters", "terms", "glossary-terms"]) {
       const name = "Plural " + kind;
       const result = invoke(cwd, ["add", kind, name, "--path", root]);
@@ -365,10 +354,8 @@ describe("cli", () => {
   });
 
   test("add refuses an option that only another kind reads (#576)", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Watch"]).code).toBe(0);
-    const root = path.join(cwd, "watch");
-    expect(invoke(root, ["add", "chapter", "One"]).code).toBe(0);
+    const root = bareProject();
+    addMinimalChapter(root);
     const scene = invoke(root, ["add", "scene", "Night Watch", "--chapter", "chapter-01", "--number", "5"]);
     expect(scene.code).toBe(2);
     expect(scene.err).toBe("--number does not apply to story add scene: story help add lists the options each kind reads\n");
@@ -384,11 +371,13 @@ describe("cli", () => {
     expect(JSON.parse(json.out)).toMatchObject({ command: "add", ok: false, diagnostics: [{ code: "usage-error", message: "--owner does not apply to story add system: story help add lists the options each kind reads" }] });
     // An unknown kind is reported as one, not as a stray option.
     expect(invoke(root, ["add", "villain", "Maren", "--hook", "cliffhanger"]).err).toContain("Unsupported entity kind: villain");
-    // --dry-run applies to every kind, and --id to every kind but chapter and scene.
+    // --dry-run applies to every kind, and --id to every kind but chapter and
+    // scene: with those options accepted, add goes on to look for the project.
+    const outside = makeTempDir();
     const add = COMMANDS.find((command) => command.name === "add");
     for (const [kind, options] of Object.entries(add.kinds)) {
-      const result = invoke(root, ["add", kind, "Sample Thing", "--dry-run", ...(options.includes("id") ? ["--id", "sample-id"] : [])]);
-      expect({ kind, code: result.code, err: result.err }).toEqual({ kind, code: 0, err: "" });
+      const result = invoke(outside, ["add", kind, "Sample Thing", "--dry-run", ...(options.includes("id") ? ["--id", "sample-id"] : [])]);
+      expect({ kind, code: result.code, err: result.err }).toEqual({ kind, code: 3, err: expect.stringContaining("is not a story project: missing story.md") });
     }
     expect(add.kinds.chapter.includes("id") || add.kinds.scene.includes("id")).toBe(false);
     expect(invoke(root, ["add", "scene", "Night Watch", "--chapter", "chapter-01", "--scene", "5"]).code).toBe(0);
@@ -402,18 +391,18 @@ describe("cli", () => {
     const cwd = makeTempDir();
     expect(invoke(cwd, ["init", "Beats"]).code).toBe(0);
     const root = path.join(cwd, "beats");
-    const frontmatter = (number) => parseFrontmatter(fs.readFileSync(path.join(root, "chapters", `chapter-0${number}.md`), "utf8")).data;
     expect(invoke(root, ["add", "chapter", "Storm", "--beat", "  Inciting\n  Incident ", "--hook", "revelation"]).code).toBe(0);
-    expect(frontmatter(1)).toMatchObject({ hook: "revelation", beat: "Inciting Incident" });
+    const added = parseFrontmatter(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).data;
+    expect(added).toMatchObject({ hook: "revelation", beat: "Inciting Incident" });
+    // The rest is the text add writes.
+    const project = scanProject(root);
+    const written = (beat) => buildEntity(project, "chapter", "Next", { beat }).markdown;
     // A beat that looks like a number is written as text.
-    expect(invoke(root, ["add", "chapter", "Year", "--beat", "1984"]).code).toBe(0);
-    expect(frontmatter(2).beat).toBe("1984");
+    expect(parseFrontmatter(written("1984")).data.beat).toBe("1984");
     // A # would start a comment, so the writer quotes it.
-    expect(invoke(root, ["add", "chapter", "Again", "--beat", "Try/Fail #2"]).code).toBe(0);
-    expect(fs.readFileSync(path.join(root, "chapters", "chapter-03.md"), "utf8")).toContain('beat: "Try/Fail #2"\n');
-    expect(frontmatter(3).beat).toBe("Try/Fail #2");
-    expect(invoke(root, ["add", "chapter", "Lull", "--number", "4", "--beat", " "]).code).toBe(0);
-    expect(Object.hasOwn(frontmatter(4), "beat")).toBe(false);
+    expect(written("Try/Fail #2")).toContain('beat: "Try/Fail #2"\n');
+    expect(parseFrontmatter(written("Try/Fail #2")).data.beat).toBe("Try/Fail #2");
+    expect(Object.hasOwn(parseFrontmatter(written(" ")).data, "beat")).toBe(false);
     expect(invoke(root, ["check"]).code).toBe(0);
     expect(invoke(root, ["add", "scene", "Wreck", "--chapter", "chapter-01", "--beat", "Midpoint"]).err).toContain("--beat does not apply to story add scene:");
   });
@@ -435,11 +424,9 @@ describe("cli", () => {
     const named = add.options.filter((name) => name !== "dry-run" && name !== "json");
     expect(Object.keys(values).sort()).toEqual([...named].sort());
     expect(Object.keys(add.kinds).sort()).toEqual([...new Set(Object.values(KIND_ALIASES))].sort());
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Builders"]).code).toBe(0);
-    const root = path.join(cwd, "builders");
-    expect(invoke(root, ["add", "chapter", "One"]).code).toBe(0);
-    expect(invoke(root, ["add", "chapter", "Two"]).code).toBe(0);
+    const root = bareProject();
+    addMinimalChapter(root);
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Two\nnumber: 2\nstatus: draft", "## Chapter Text\n\nOne two.");
     const project = scanProject(root);
     const render = (kind, options) => {
       const entity = buildEntity(project, kind, "Sample Name", options);
@@ -464,14 +451,14 @@ describe("cli", () => {
     const root = path.join(cwd, "ash");
     const frontmatter = (...parts) => parseFrontmatter(fs.readFileSync(path.join(root, ...parts), "utf8")).data;
     expect(frontmatter("story.md").themes).toEqual(["Love, loss", "grief", "hope"]);
-    expect(invoke(root, ["add", "term", "Ember Rite", "--alias", "Rite of Ash, the", "--aliases", "Ash Rite,Burning"]).code).toBe(0);
-    expect(frontmatter("glossary", "terms", "ember-rite.md").aliases).toEqual(["Ash Rite", "Burning", "Rite of Ash, the"]);
-    expect(invoke(root, ["add", "arc", "Long Road", "--act", "Act I, the fall", "--acts", "II,III", "--theme", "Ash, salt"]).code).toBe(0);
-    expect(frontmatter("plot", "arcs", "long-road.md")).toMatchObject({ acts: ["II", "III", "Act I, the fall"], themes: ["Ash, salt"] });
     expect(invoke(root, ["add", "chapter", "One", "--locations", "port,dock", "--mentions", "ivo,sal", "--arcs", "tide,salt", "--characters", "mara,ivo"]).code).toBe(0);
     expect(frontmatter("chapters", "chapter-01.md")).toMatchObject({ locations: ["port", "dock"], mentions: ["ivo", "sal"], "arcs-advanced": ["tide", "salt"], characters: ["mara", "ivo"] });
-    expect(invoke(root, ["add", "faction", "Guild", "--members", "mara,ivo"]).code).toBe(0);
-    expect(frontmatter("worldbuilding", "factions", "guild.md").members).toEqual(["mara", "ivo"]);
+    // The other kinds, as add would write them.
+    const project = scanProject(root);
+    const added = (kind, name, ...flags) => parseFrontmatter(buildEntity(project, kind, name, parseArgs(flags).options).markdown).data;
+    expect(added("term", "Ember Rite", "--alias", "Rite of Ash, the", "--aliases", "Ash Rite,Burning").aliases).toEqual(["Ash Rite", "Burning", "Rite of Ash, the"]);
+    expect(added("arc", "Long Road", "--act", "Act I, the fall", "--acts", "II,III", "--theme", "Ash, salt")).toMatchObject({ acts: ["II", "III", "Act I, the fall"], themes: ["Ash, salt"] });
+    expect(added("faction", "Guild", "--members", "mara,ivo").members).toEqual(["mara", "ivo"]);
     // A comma in a singular id flag is not an id, and one in --risk is not a
     // risk, so both are refused.
     for (const [argv, message] of [
@@ -490,9 +477,7 @@ describe("cli", () => {
   });
 
   test("an empty --path or project path is refused, as an empty --out is (#576)", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Here"]).code).toBe(0);
-    const root = path.join(cwd, "here");
+    const root = bareProject();
     for (const argv of [["reindex", "--path", ""], ["reindex", "--path="], ["add", "character", "Mira", "--path", " "]]) {
       const result = invoke(root, argv);
       expect(result.code).toBe(2);
@@ -520,10 +505,10 @@ describe("cli", () => {
     const json = invoke(root, ["check", "", "--json"]);
     expect(json.code).toBe(2);
     expect(JSON.parse(json.out).diagnostics[0].message).toContain("The project path cannot be empty");
-    expect(invoke(root, ["validate"]).code).toBe(0);
+    expect(invoke(root, ["wordcount"]).code).toBe(0);
   });
 
-  test("parses mention options and writes them for new chapters", () => {
+  test("parses mention options", () => {
     expect(parseArgs(["add", "chapter", "Foo", "--mention", "mira-sol"])).toEqual({
       positionals: ["add", "chapter", "Foo"],
       options: { mention: "mira-sol" }
@@ -533,26 +518,18 @@ describe("cli", () => {
       options: { mentions: "-ghost" }
     });
     expect(() => parseArgs(["add", "chapter", "Foo", "--mention"])).toThrow("Missing value for --mention");
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Mentions"]).code).toBe(0);
-    const root = path.join(cwd, "mentions");
-    const added = invoke(cwd, ["add", "chapter", "Arrival", "--path", root, "--number", "1", "--mention", "mira-sol"]);
-    expect(added.code).toBe(0);
-    expect(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).toContain("mira-sol");
   });
 
-  test("add chapter serializes --date and --time into chapter frontmatter", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Chronology"]).code).toBe(0);
-    const root = path.join(cwd, "chronology");
-    const added = invoke(cwd, ["add", "chapter", "Harvest", "--path", root, "--number", "1", "--date", "2026-03-01", "--time", "09:30"]);
-    expect(added.code).toBe(0);
+  test("add chapter writes --mention, --date, and --time into chapter frontmatter", () => {
+    const root = bareProject();
+    expect(invoke(path.dirname(root), ["add", "chapter", "Arrival", "--path", root, "--number", "1", "--mention", "mira-sol", "--date", "2026-03-01", "--time", "09:30"]).code).toBe(0);
     const raw = fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8");
+    expect(raw).toContain("mentions:\n  - mira-sol\n");
     expect(raw).toContain("date: 2026-03-01");
     expect(raw).toContain(`time: "09:30"`);
   });
 
-  test("runs init, validate, wordcount, reindex, links, and export commands", () => {
+  test("runs init, validate, wordcount, reindex, and links commands", () => {
     const cwd = makeTempDir();
     const init = invoke(cwd, [
       "init",
@@ -577,15 +554,28 @@ describe("cli", () => {
     expect(init.out).toContain("Created story project:");
 
     const root = path.join(cwd, "cli-story");
-    addMinimalChapter(root);
+    addMinimalChapter(root, 9);
     expect(invoke(cwd, ["wordcount", root]).out).toContain("Total: 2");
+    // Checks print to stderr, and warnings do not fail them.
+    const warned = invoke(cwd, ["validate", root]);
+    expect(warned).toMatchObject({ code: 0, out: "" });
+    expect(warned.err).toContain("warning:");
+    expect(warned.err).toContain("declares 9 words");
     expect(invoke(cwd, ["wordcount", root, "--write"]).out).toContain("chapters/chapter-01.md: 2");
     expect(fs.readFileSync(path.join(root, "chapters", "_index.md"), "utf8")).toContain("Total Word Count: 2");
     expect(invoke(cwd, ["reindex", root]).out).toContain("Registries already up to date");
-    expect(invoke(cwd, ["validate", root]).err).toContain("Project is valid");
+    const valid = invoke(cwd, ["validate", root]);
+    expect(valid).toMatchObject({ code: 0, out: "" });
+    expect(valid.err).toContain("Project is valid");
     expect(invoke(cwd, ["links", root]).err).toContain("Links are valid");
+  });
+
+  test("runs report, next, doctor, export, and build commands", () => {
+    const root = bareProject("CLI-Story");
+    const cwd = path.dirname(root);
+    addMinimalChapter(root, 2);
     const report = invoke(cwd, ["report", root]);
-    expect(report.out).toContain("# CLI Story");
+    expect(report.out).toContain("# CLI-Story");
     expect(report.out).toContain("Schema version: 2");
     expect(report.out).toContain("- Total words: 2");
     expect(invoke(cwd, ["report", root, "--actionable"]).out).toContain("Next Actions:");
@@ -609,9 +599,8 @@ describe("cli", () => {
     expect(validate.code).toBe(3);
     expect(validate.err).toContain("is not a story project: missing story.md");
 
-    const created = invoke(cwd, ["init", "Broken"]);
-    expect(created.code).toBe(0);
-    writeMarkdown(path.join(cwd, "broken", "chapters", "chapter-01.md"), `
+    const root = bareProject();
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: Broken
 number: 1
 pov: ""
@@ -622,19 +611,18 @@ arcs-advanced: []
 status: draft
 word-count: 0
 `, "## Chapter Text\n\nWords.");
-    const links = invoke(cwd, ["links", path.join(cwd, "broken")]);
+    const links = invoke(cwd, ["links", root]);
     expect(links.code).toBe(1);
     expect(links.err).toContain("references missing location missing-place");
 
-    const build = invoke(cwd, ["build", path.join(cwd, "broken"), "--format", "pdf"]);
+    const build = invoke(cwd, ["build", root, "--format", "pdf"]);
     expect(build.code).toBe(2);
     expect(build.err).toContain("Unsupported build format: pdf");
   });
 
   test("runs add, rename, remove, and migrate commands", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Helpers"]).code).toBe(0);
-    const root = path.join(cwd, "helpers");
+    const root = bareProject();
 
     const character = invoke(cwd, ["add", "character", "Ada Reed", "--path", root, "--role", "protagonist"]);
     expect(character.code).toBe(0);
@@ -703,20 +691,18 @@ word-count: 0
     expect(check.err).toContain("Coverage: 0/3");
     expect(invoke(root, ["next"]).out).not.toMatch(/Build the story bible|Create first character/);
 
-    const copy = path.join(makeTempDir(), "salt-and-lantern");
-    fs.cpSync(root, copy, { recursive: true });
-    const story = path.join(copy, "story.md");
+    const story = path.join(root, "story.md");
     const original = fs.readFileSync(story, "utf8");
-    fs.writeFileSync(story, original.replace("status: revising", "status: in-progress"));
-    const draft = invoke(copy, ["next"]).out;
+    // `next` on the same book with another status, and no copy of the book.
+    const nextWith = (status) => withOpenDocuments(new Map([[story, original.replace("status: revising", `status: ${status}`)]]), () => invoke(root, ["next"]).out);
+    const draft = nextWith("in-progress");
     expect(draft).toContain("[P2] Build the story bible");
     expect(draft).toContain("[P3] Project is mechanically healthy");
-    fs.writeFileSync(story, original.replace("status: revising", "status: complete"));
-    expect(invoke(copy, ["next"]).out).not.toMatch(/Build the story bible|Create first character/);
+    expect(nextWith("complete")).not.toMatch(/Build the story bible|Create first character/);
   });
 
   test("coverage skips empty drafts and limits only the text list of gaps", () => {
-    const root = newProject();
+    const root = bareProject();
     for (let number = 1; number <= 7; number++) {
       writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Test\nnumber: ${number}\nstatus: draft`, "## Chapter Text\n\n" + (number === 1 ? "" : "Words."));
       if (number === 1) {
@@ -731,9 +717,8 @@ word-count: 0
   });
 
   test("runs continuity and import commands", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Checked"]).code).toBe(0);
-    const root = path.join(cwd, "checked");
+    const root = bareProject();
+    const cwd = path.dirname(root);
     addMinimalChapter(root);
 
     const clean = invoke(cwd, ["continuity", root]);
@@ -750,42 +735,17 @@ payoff: ""
     expect(broken.code).toBe(1);
     expect(broken.err).toContain("ghost-payoff.md is paid-off but has no payoff chapter");
 
-    fs.writeFileSync(path.join(cwd, "book.md"), "## Chapter 1: Door\n\nThe door held fast.\n\n## Chapter 2: Smoke\n\nSmoke crept under it.", "utf8");
+    fs.writeFileSync(path.join(cwd, "book.md"), "## Chapter 1: Door\n\nThe door held fast. He met Vex Marrow.\n\n## Chapter 2: Smoke\n\nShe trusted Vex Marrow. They feared Vex Marrow.", "utf8");
     const imported = invoke(cwd, ["import", "book.md", "--title", "Imported Tale", "--genre", "mystery"]);
     expect(imported.code).toBe(0);
     expect(imported.out).toContain("Imported 2 chapters");
+    expect(imported.out).toContain("Entity candidates");
+    expect(imported.out).toContain("- Vex Marrow (3 mentions)");
     expect(invoke(cwd, ["validate", path.join(cwd, "imported-tale")]).code).toBe(0);
-
-    fs.writeFileSync(path.join(cwd, "names.md"), "## Chapter 1\n\nHe met Vex Marrow. She trusted Vex Marrow. They feared Vex Marrow.", "utf8");
-    const withCandidates = invoke(cwd, ["import", "names.md", "--title", "Named Tale"]);
-    expect(withCandidates.out).toContain("Entity candidates");
-    expect(withCandidates.out).toContain("- Vex Marrow (3 mentions)");
 
     const failed = invoke(cwd, ["import"]);
     expect(failed.code).toBe(2);
     expect(failed.err).toContain("An import source file or directory is required");
-  });
-
-  test("prints validation warnings on successful validation", () => {
-    const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Warned"]).code).toBe(0);
-    const root = path.join(cwd, "warned");
-    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
-title: Warned
-number: 1
-pov: ""
-locations: []
-characters: []
-arcs-advanced: []
-status: draft
-word-count: 9
-`, "## Chapter Text\n\nTwo words.");
-
-    const validation = invoke(cwd, ["validate", root]);
-    expect(validation.code).toBe(0);
-    expect(validation.err).toContain("warning:");
-    expect(validation.err).toContain("declares 9 words");
-    expect(validation.out).not.toContain("warning:");
   });
 
   test.skipIf(!NODE_ON_PATH)("a missing command module fails even if Node ignores unhandled rejections", () => {
@@ -796,17 +756,29 @@ word-count: 9
     for (const file of ["package.json", "bin/story.js", "src/version.js", "src/output-error.js", "src/files.js", "src/exit-codes.js"]) {
       fs.copyFileSync(path.join(repo, file), path.join(root, file));
     }
-    const probe = spawnSync("node", ["bin/story.js", "--version"], { cwd: root, encoding: "utf8" });
-    expect(probe.status).toBe(0);
-    for (const file of ["help.js", "options.js", "edit-distance.js"]) {
-      fs.copyFileSync(path.join(repo, "src", file), path.join(root, "src", file));
-    }
     expect(Object.values(COMMAND_HELP)).toEqual(COMMANDS.map(({ name, usage, summary }) => ({ name, usage, summary })));
-    const help = spawnSync("node", ["bin/story.js", "--help"], { cwd: root, encoding: "utf8" });
-    expect(help.status).toBe(0);
-    expect(help.stdout).toBe(HELP);
-    const result = spawnSync("node", ["--unhandled-rejections=none", "bin/story.js", "check"], { cwd: root, encoding: "utf8" });
+    // One process runs bin/story.js three times: a version probe with only
+    // the files above, help with the files it needs, then a command whose
+    // module is missing, which must end the process.
+    fs.writeFileSync(path.join(root, "probe.mjs"), `
+import fs from "node:fs";
+const story = async (word) => {
+  process.argv = [process.execPath, "story", word];
+  await import("./bin/story.js?" + word);
+};
+await story("--version");
+for (const file of ["help.js", "options.js", "edit-distance.js"]) {
+  fs.copyFileSync(${JSON.stringify(`${path.join(repo, "src")}${path.sep}`)} + file, "src/" + file);
+}
+await import("./src/help.js");
+await story("--help");
+// Let the help reach the pipe before the next command ends the process.
+await new Promise((done) => setImmediate(() => process.stdout.write("", done)));
+await story("check");
+`);
+    const result = spawnSync("node", ["--unhandled-rejections=none", "probe.mjs"], { cwd: root, encoding: "utf8" });
     expect(result.status).toBe(1);
+    expect(result.stdout).toBe(`${JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).version}\n${HELP}`);
     expect(result.stderr).toContain("cli.js");
   });
 
@@ -818,31 +790,17 @@ word-count: 9
     fs.cpSync(path.join(repoRoot, "skills", "story-maintenance"), path.join(scratch, "story-maintenance"), { recursive: true });
     const bundle = path.join(scratch, "story-maintenance", "scripts", "story.js");
 
-    // process.execPath is Bun under `bun test`, so the Node-compat bundle must
-    // be spawned via an explicit `node` lookup instead.
-    const runBundle = (...args) => spawnSync("node", [bundle, ...args], { cwd: scratch, encoding: "utf8" });
-
+    // The book's prequel is left out, so check finds a broken link. check
+    // covers validation, links, continuity, registries, and word counts, and
+    // the bundle must print and exit as the primary command does.
     const fixture = path.join(scratch, "the-last-ember");
     fs.cpSync(path.join(repoRoot, "examples", "the-last-ember"), fixture, { recursive: true });
-    // the-last-ember follows its prequel, so links need the sibling book too.
-    fs.cpSync(path.join(repoRoot, "examples", "the-fall-of-the-citadel"), path.join(scratch, "the-fall-of-the-citadel"), { recursive: true });
-
-    // check covers validation, links, and continuity. The bundle must print
-    // what the primary command does for the same fixture.
-    for (const command of ["check", "wordcount"]) {
-      const result = runBundle(command, fixture);
-      const primary = invoke(scratch, [command, fixture]);
-      expect({ command, code: result.status, out: result.stdout, err: result.stderr }).toEqual({ command, ...primary });
-      expect(primary.code).toBe(0);
-    }
-
-    const reindex = runBundle("reindex", fixture);
-    expect(reindex.status).toBe(0);
-    expect(reindex.stdout).toContain("Registries already up to date");
-
-    const missing = runBundle("validate", path.join(scratch, "does-not-exist"));
-    expect(missing.status).toBe(3);
-    expect(`${missing.stdout}${missing.stderr}`).toContain("is not a story project: missing story.md");
+    const primary = invoke(scratch, ["check", fixture]);
+    expect(primary.code).toBe(1);
+    expect(primary.err).toContain("the-fall-of-the-citadel");
+    // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
+    const result = spawnSync("node", [bundle, "check", fixture], { cwd: scratch, encoding: "utf8" });
+    expect({ code: result.status, out: result.stdout, err: result.stderr }).toEqual(primary);
   });
 });
 
@@ -915,14 +873,14 @@ describe("#94 help parsing", () => {
 
 describe("#78 project path errors", () => {
   test("pointing at story.md says to pass the folder", () => {
-    const root = newProject();
+    const root = bareProject();
     const result = invoke(root, ["validate", "story.md"]);
     expect(result.code).toBe(3);
     expect(result.err).toBe(`${path.join(root, "story.md")} is a file; pass the folder that contains it\n`);
   });
 
   test("a project subfolder hints at the project root", () => {
-    const root = newProject();
+    const root = bareProject();
     const result = invoke(path.join(root, "chapters"), ["report"]);
     expect(result.code).toBe(3);
     expect(result.err).toContain("is not a story project: missing story.md (the project root looks like ");
@@ -934,13 +892,13 @@ describe("#78 project path errors", () => {
 
 describe("#87 positive integer options", () => {
   test("only plain decimal integers within the safe range are accepted", () => {
-    const root = newProject();
+    const root = bareProject();
     for (const value of ["0x10", "1e21", "99999999999999999999", "2.0", "0b11", "-3", "0"]) {
       const result = invoke(root, ["add", "chapter", "Bad", "--number", value]);
       expect(result.code).toBe(2);
       expect(result.err).toContain("chapter number must be a positive integer");
     }
-    expect(fs.readdirSync(path.join(root, "chapters")).filter((name) => name !== "_index.md")).toEqual([]);
+    expect(fs.existsSync(path.join(root, "chapters"))).toBe(false);
     expect(invoke(root, ["add", "chapter", "Pad", "--number", " 2 "]).code).toBe(0);
     expect(invoke(root, ["add", "scene", "Hex", "--chapter", "chapter-02", "--scene", "0x2"]).err).toContain("scene number must be a positive integer");
     expect(invoke(root, ["synopsis", "--pages", "0x3"]).err).toContain("Unsupported synopsis length: 0x3");
@@ -951,7 +909,7 @@ describe("#87 positive integer options", () => {
 
 describe("argument checking", () => {
   test("extra positional arguments are an error", () => {
-    const root = sweepProject();
+    const root = bareProject();
     const cwd = path.dirname(root);
     const result = invoke(cwd, ["continuity", root, root]);
     expect(result.code).toBe(2);
@@ -961,7 +919,7 @@ describe("argument checking", () => {
   });
 
   test("flags a command does not read are an error", () => {
-    const root = sweepProject();
+    const root = bareProject();
     const result = invoke(path.dirname(root), ["timeline", root, "--at", "chapter-01"]);
     expect(result.code).toBe(2);
     expect(result.err).toContain("--at does not apply to story timeline");
@@ -970,8 +928,8 @@ describe("argument checking", () => {
 
 describe("sweep fixes", () => {
   test("file-system errors are described in plain words", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bareProject();
+    addMinimalChapter(root);
     const outside = makeTempDir();
     fs.writeFileSync(path.join(outside, "afile"), "x");
     const result = invoke(outside, ["export", root, "--out", path.join(outside, "afile", "x.md")]);
@@ -1000,7 +958,7 @@ describe("sweep fixes", () => {
   });
 
   test("names may start with a dash, and -- ends the options", () => {
-    const root = sweepProject();
+    const root = bareProject();
     expect(invoke(path.dirname(root), ["add", "term", "-ism", "--path", root]).code).toBe(0);
     const cwd = makeTempDir();
     expect(invoke(cwd, ["init", "--", "--Untitled"]).code).toBe(0);

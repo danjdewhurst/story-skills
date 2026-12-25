@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
@@ -11,7 +12,7 @@ import { OPTIONS, optionFamily } from "../src/options.js";
 import { PROSE_THRESHOLDS, proseThresholds } from "../src/prose.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
 import { createStoryProject, proseReport, validateProject } from "../src/story.js";
-import { expectLinearGrowth, makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowth, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
 
 function invoke(cwd, argv, stdin) {
   const io = memoryIo(cwd);
@@ -39,11 +40,13 @@ function withEnv(env, run) {
   }
 }
 
-const emptyBook = reusableFixture("story-config-", (cwd) => path.basename(createStoryProject({ cwd, title: "Configured" }).root));
-
+// A project of only a story.md. validate reports the registries it lacks;
+// every other command accepts it.
 function project() {
-  const { copy, value } = emptyBook();
-  return { root: path.join(copy, value), cwd: copy };
+  const cwd = makeTempDir();
+  const root = path.join(cwd, "configured");
+  writeMarkdown(path.join(root, "story.md"), "title: Configured\nschema-version: 2", "# Configured\n");
+  return { root, cwd };
 }
 
 // Appends lines to the end of story.md frontmatter.
@@ -79,11 +82,12 @@ const LEGACY_CODES = {
   "voice-avoid": "voices"
 };
 
-// A project that raises every warning LEGACY_CODES names.
-const noisyBook = reusableFixture("story-config-noisy-", (cwd) => {
-  const { root } = createStoryProject({ cwd, title: "Configured" });
+// Files that raise every warning LEGACY_CODES names once the project has its
+// registries, and a death with no died-in.
+function writeNoisyFiles(root) {
   writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\npreferred:\n  - use: grey\n    avoid: gray", "# Style Sheet\n");
   writeMarkdown(path.join(root, "characters", "mara-quill.md"), "name: Mara Quill\nrole: protagonist\nstatus: alive\nvoice-avoid:\n  - okay", "# Mara Quill\n");
+  writeMarkdown(path.join(root, "characters", "ann.md"), "name: Ann\nrole: supporting\nstatus: alive\nprogressions:\n  - from: chapter-02\n    field: status\n    value: deceased", "# Ann\n");
   const filler = "She felt the gray water. He saw it slowly and quietly and really suddenly. ".repeat(30);
   writeChapter(root, 1, "status: draft\nword-count: 3", [
     filler,
@@ -94,19 +98,36 @@ const noisyBook = reusableFixture("story-config-noisy-", (cwd) => {
   writeChapter(root, 2, "status: draft\nword-count: 1\nhook: question", "Words.");
   writeMarkdown(path.join(root, "continuity", "clues", "lost-key.md"), "title: Lost Key\nstatus: paid-off\npayoff: chapter-02\ncharacters:\n  - mara-quill", "# Lost Key\n");
   writeMarkdown(path.join(root, "continuity", "clues", "wet-boots.md"), "title: Wet Boots\nstatus: paid-off\nplanted: chapter-02\npayoff: chapter-02\ncharacters:\n  - mara-quill", "# Wet Boots\n");
-  return path.basename(root);
+}
+
+// One complete noisy project for every command that only reads it. Each call
+// writes story.md afresh with this configuration, so none carries over.
+let noisy;
+afterAll(() => {
+  if (noisy) {
+    fs.rmSync(noisy.cwd, { recursive: true, force: true });
+  }
 });
 
-function noisyProject() {
-  const { copy, value } = noisyBook();
-  return { root: path.join(copy, value), cwd: copy };
+function noisyProject(yaml = "") {
+  if (!noisy) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "story-config-noisy-"));
+    const { root } = createStoryProject({ cwd, title: "Configured" });
+    writeNoisyFiles(root);
+    noisy = { root, cwd, story: fs.readFileSync(path.join(root, "story.md"), "utf8") };
+  }
+  const { root, cwd, story } = noisy;
+  fs.writeFileSync(path.join(root, "story.md"), story, "utf8");
+  if (yaml !== "") {
+    configure(root, yaml);
+  }
+  return { root, cwd };
 }
 
 // Three chapters where only chapter-02 is reached from chapter-01.
 function branchingProject() {
   const { root, cwd } = project();
-  const storyPath = path.join(root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", "schema-version: 2\nifid: 3F2C9A61-7B1D-4E8A-9C3B-2A6D5E4F1B07\n"));
+  configure(root, "ifid: 3F2C9A61-7B1D-4E8A-9C3B-2A6D5E4F1B07");
   writeChapter(root, 1, "status: draft\nchoices:\n  - text: On\n    to: chapter-02", "Start.");
   writeChapter(root, 2, "status: draft", "Middle.");
   writeChapter(root, 3, "status: draft", "Lost.");
@@ -115,9 +136,8 @@ function branchingProject() {
 
 describe("finding codes", () => {
   test("the codes severity named before every finding had one keep their names", () => {
-    const { root, cwd } = noisyProject();
     const all = Object.keys(LEGACY_CODES).map((code) => `  - warning: ${code}\n    level: error`).join("\n");
-    configure(root, `severity:\n${all}`);
+    const { root, cwd } = noisyProject(`severity:\n${all}`);
     const seen = new Set();
     for (const command of new Set(Object.values(LEGACY_CODES))) {
       const result = invoke(cwd, [command, root]);
@@ -151,18 +171,17 @@ describe("finding codes", () => {
 });
 
 describe("severity", () => {
-  test("error promotes a warning, fails the command, and names the code", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "severity:\n  - warning: todo-markers\n    level: error");
+  test("error promotes warnings, fails the command, and names their codes", () => {
+    const { root, cwd } = noisyProject("severity:\n  - warning: todo-markers\n    level: error\n  - warning: deceased-without-died-in\n    level: error");
     const result = invoke(cwd, ["validate", root]);
     expect(result.code).toBe(1);
-    expect(result.err).toContain("Project validation failed: 1 errors");
+    expect(result.err).toContain("Project validation failed: 2 errors");
+    expect(result.err).toMatch(/^error: characters\/ann\.md .*set died-in: chapter-02 too so story continuity treats appearances after the death as errors \[deceased-without-died-in\]$/m);
     expect(result.err).toContain("error: chapters/chapter-01.md has 1 [TODO marker in its prose, which every build prints: resolve it or move it into an HTML comment — chapters/chapter-01.md:15 (prose) [todo-markers]\n");
   });
 
   test("off reports the warning as dismissed, and warning keeps it as it was", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "severity:\n  - warning: stale-word-count\n    level: off\n  - warning: todo-markers\n    level: warning");
+    const { root, cwd } = noisyProject("severity:\n  - warning: stale-word-count\n    level: off\n  - warning: todo-markers\n    level: warning");
     const result = invoke(cwd, ["validate", root]);
     expect(result.code).toBe(0);
     expect(result.err).toContain("dismissed: chapters/chapter-01.md declares 3 words but contains");
@@ -171,8 +190,7 @@ describe("severity", () => {
   });
 
   test("an override for another command's warning leaves this command alone", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "severity:\n  - warning: prose-adverbs\n    level: error");
+    const { root, cwd } = noisyProject("severity:\n  - warning: prose-adverbs\n    level: error");
     expect(invoke(cwd, ["validate", root]).code).toBe(0);
     expect(invoke(cwd, ["prose", root]).code).toBe(1);
   });
@@ -192,30 +210,26 @@ describe("severity", () => {
     expect(build.err).toContain(`error: ${unreachable} [unreachable-chapter]\n`);
     expect(invoke(cwd, ["report", root]).out).toContain("- Links: failed (1 errors, 0 warnings)\n");
 
-    const other = branchingProject();
-    configure(other.root, "severity:\n  - warning: unreachable-chapter\n    level: off");
-    const quiet = invoke(other.cwd, ["links", other.root]);
+    const storyPath = path.join(root, "story.md");
+    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("level: error", "level: off"), "utf8");
+    const quiet = invoke(cwd, ["links", root]);
     expect(quiet.code).toBe(0);
     expect(quiet.err).toContain(`dismissed: ${unreachable} (severity unreachable-chapter is off in story.md)\n`);
-    const built = invoke(other.cwd, ["build", other.root, "--format", "twee"]);
+    const built = invoke(cwd, ["build", root, "--format", "twee"]);
     expect(built.code).toBe(0);
     expect(built.err).toContain(`dismissed: ${unreachable} (severity unreachable-chapter is off in story.md)\n`);
-    expect(invoke(other.cwd, ["report", other.root]).out).toContain("- Links: ok (0 errors, 0 warnings)\n");
+    expect(invoke(cwd, ["report", root]).out).toContain("- Links: ok (0 errors, 0 warnings)\n");
   });
 
   test("next and doctor follow an override of the word-count and scene-record warnings", () => {
-    const off = project();
-    writeChapter(off.root, 1, "status: draft", "Words here.");
-    configure(off.root, "severity:\n  - warning: stale-word-count\n    level: off\n  - warning: no-scene-records\n    level: off");
+    const { root, cwd } = noisyProject("severity:\n  - warning: stale-word-count\n    level: off\n  - warning: no-scene-records\n    level: off");
     for (const command of ["next", "doctor"]) {
-      const out = invoke(off.cwd, [command, off.root]).out;
+      const out = invoke(cwd, [command, root]).out;
       expect(out).not.toContain("Refresh word counts");
       expect(out).not.toContain("Add scene records");
     }
-    const promoted = project();
-    writeChapter(promoted.root, 1, "status: draft", "Words here.");
-    configure(promoted.root, "severity:\n  - warning: stale-word-count\n    level: error");
-    const out = invoke(promoted.cwd, ["next", promoted.root]).out;
+    noisyProject("severity:\n  - warning: stale-word-count\n    level: error");
+    const out = invoke(cwd, ["next", root]).out;
     expect(out).toContain("Fix validation errors");
     expect(out).not.toContain("Refresh word counts");
     expect(out).toContain("Add scene records");
@@ -252,15 +266,6 @@ describe("severity", () => {
     expect(json.diagnostics[0]).toMatchObject({ severity: "dismissed", code: "context-file-skipped" });
   });
 
-  test("the deceased-without-died-in warning can be promoted", () => {
-    const { root, cwd } = project();
-    writeMarkdown(path.join(root, "characters", "ann.md"), "name: Ann\nrole: supporting\nstatus: alive\nprogressions:\n  - from: chapter-02\n    field: status\n    value: deceased", "# Ann\n");
-    configure(root, "severity:\n  - warning: deceased-without-died-in\n    level: error");
-    const result = invoke(cwd, ["validate", root]);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain("set died-in: chapter-02 too so story continuity treats appearances after the death as errors [deceased-without-died-in]\n");
-  });
-
   test("a promoted context warning fails the command, as text and as JSON", () => {
     const { root, cwd } = project();
     writeChapter(root, 1, "status: draft", "Words.");
@@ -287,7 +292,8 @@ describe("severity", () => {
 
 describe("cli-defaults", () => {
   test("fills in a flag the command line did not give, and the command line wins", () => {
-    const { root, cwd } = noisyProject();
+    const { root, cwd } = project();
+    writeNoisyFiles(root);
     configure(root, "cli-defaults:\n  - command: build\n    format: html\n  - command: prose\n    max-adverbs: 1000\n    max-filter-words: 1000\n    max-bookisms: 99");
     expect(invoke(cwd, ["build", root]).out).toContain("as html to");
     expect(invoke(cwd, ["build", root, "--format", "markdown"]).out).toContain("as markdown to");
@@ -326,7 +332,8 @@ describe("cli-defaults", () => {
   });
 
   test("a flag on the command line drops the defaults linked to it", () => {
-    const { root, cwd } = noisyProject();
+    const { root, cwd } = project();
+    writeChapter(root, 1, "status: draft", "Words here.");
     configure(root, "cli-defaults:\n  - command: build\n    format: html\n    stamp: draft-2");
     expect(invoke(cwd, ["build", root]).out).toContain("as html to");
     const epub = invoke(cwd, ["build", root, "--format", "epub"]);
@@ -338,7 +345,8 @@ describe("cli-defaults", () => {
   });
 
   test("a build in another format, or a sample, does not take the default out", () => {
-    const { root, cwd } = noisyProject();
+    const { root, cwd } = project();
+    writeChapter(root, 1, "status: draft", "Words here.");
     configure(root, "cli-defaults:\n  - command: build\n    format: html\n    out: dist/book.html");
     const built = (...argv) => {
       const result = invoke(cwd, ["build", root, ...argv]);
@@ -522,7 +530,8 @@ describe("cli-defaults", () => {
     const options = {};
     expect(applyDefaults({ defaults: { build: { format: "html", stamp: "draft-2" } } }, "build", options)).toEqual(["format", "stamp"]);
     expect(options).toEqual({ format: "html", stamp: "draft-2" });
-    const { root, cwd } = noisyProject();
+    const { root, cwd } = project();
+    writeChapter(root, 1, "status: draft", "Words here.");
     configure(root, "cli-defaults:\n  - command: build\n    format: html\n    stamp: draft-2");
     expect(invoke(cwd, ["build", root]).code).toBe(0);
     expect(fs.readFileSync(path.join(root, "dist", "configured.html"), "utf8")).toContain("draft-2");
@@ -548,7 +557,6 @@ describe("cli-defaults", () => {
     // A scene break 1 to split at, so a default --at would be used if it were read.
     writeChapter(root, 1, "status: draft", "One.\n\n***\n\nTwo.");
     writeChapter(root, 2, "status: draft", "Three.");
-    expect(invoke(cwd, ["reindex", root]).code).toBe(0);
     const chapter = path.join(root, "chapters", "chapter-01.md");
     const before = fs.readFileSync(chapter, "utf8");
     configure(root, "cli-defaults:\n  - command: split\n    at: 1");
@@ -631,8 +639,7 @@ describe("config validation", () => {
   }
 
   test("validate reports each cli-defaults and severity problem", () => {
-    const { root } = project();
-    configure(root, "cli-defaults:\n  - command: buld\nseverity:\n  - level: error");
+    const { root } = noisyProject("cli-defaults:\n  - command: buld\nseverity:\n  - level: error");
     expect(messages(validateProject(root).errors)).toEqual([
       "story.md cli-defaults[0] names unknown command buld; did you mean build?",
       "story.md severity[0] must name a warning"
@@ -640,16 +647,15 @@ describe("config validation", () => {
   });
 
   test("a valid config passes validate with no findings", () => {
-    const { root } = project();
-    configure(root, "cli-defaults:\n  - command: build\n    format: html\n    shunn: false\n  - command: synopsis\n    pages: 3\n  - command: validate\nseverity:\n  - warning: todo-markers\n    level: error");
+    const { root } = noisyProject("cli-defaults:\n  - command: build\n    format: html\n    shunn: false\n  - command: synopsis\n    pages: 3\n  - command: validate\nseverity:\n  - warning: todo-markers\n    level: error");
     const result = validateProject(root);
     expect(messages(result.errors)).toEqual([]);
-    expect(messages(result.warnings)).toEqual([]);
+    // The warnings are the noisy chapters' own.
+    expect(messages(result.warnings).filter((message) => message.includes("story.md"))).toEqual([]);
   });
 
   test("an invalid config stops other commands but not the ones that report it", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "severity:\n  - warning: todo-marker\n    level: error");
+    const { root, cwd } = noisyProject("severity:\n  - warning: todo-marker\n    level: error");
     const prose = invoke(cwd, ["prose", root]);
     expect(prose.code).toBe(3);
     expect(prose.err).toBe("Fix cli-defaults or severity in story.md before running story prose (story validate lists every problem): story.md severity[0] names unknown warning todo-marker; did you mean todo-markers?\n");
@@ -658,16 +664,17 @@ describe("config validation", () => {
     expect(validate.err).toContain("error: story.md severity[0] names unknown warning todo-marker");
     // The broken config is ignored rather than half applied.
     expect(validate.err).toContain("warning: chapters/chapter-01.md has 1 [TODO marker");
-    expect(invoke(cwd, ["doctor", root]).code).toBe(0);
-    expect(invoke(cwd, ["report", root]).code).toBe(0);
-    expect(invoke(cwd, ["next", root]).code).toBe(0);
+    const bare = project();
+    configure(bare.root, "severity:\n  - warning: todo-marker\n    level: error");
+    for (const command of ["doctor", "report", "next"]) {
+      expect(invoke(bare.cwd, [command, bare.root]).code).toBe(0);
+    }
   });
 });
 
 describe("with --json and stdin", () => {
   test("a promoted warning is an error diagnostic, ok is false, and the run exits 1", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "severity:\n  - warning: todo-markers\n    level: error\n  - warning: stale-word-count\n    level: off");
+    const { root, cwd } = noisyProject("severity:\n  - warning: todo-markers\n    level: error\n  - warning: stale-word-count\n    level: off");
     const result = invoke(cwd, ["validate", root, "--json"]);
     expect(result.code).toBe(1);
     const json = JSON.parse(result.out);
@@ -681,8 +688,7 @@ describe("with --json and stdin", () => {
   });
 
   test("defaults apply to --json runs, and prose reports the thresholds it used", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "cli-defaults:\n  - command: prose\n    max-adverbs: 1000\n    max-bookisms: 5");
+    const { root, cwd } = noisyProject("cli-defaults:\n  - command: prose\n    max-adverbs: 1000\n    max-bookisms: 5");
     const json = JSON.parse(invoke(cwd, ["prose", root, "--json"]).out);
     expect(json.data.thresholds).toEqual({ maxFilterWords: 10, maxAdverbs: 1000, maxBookisms: 5 });
     expect(json.diagnostics.some((entry) => entry.message.includes("adverbs per 1,000"))).toBe(false);
@@ -691,8 +697,7 @@ describe("with --json and stdin", () => {
   });
 
   test("defaults and severity apply to a passage piped to prose - and voices -", () => {
-    const { root } = noisyProject();
-    configure(root, "cli-defaults:\n  - command: prose\n    max-bookisms: 0\nseverity:\n  - warning: prose-bookisms\n    level: error\n  - warning: voice-avoid\n    level: error");
+    const { root } = noisyProject("cli-defaults:\n  - command: prose\n    max-bookisms: 0\nseverity:\n  - warning: prose-bookisms\n    level: error\n  - warning: voice-avoid\n    level: error");
     const prose = invoke(root, ["prose", "-"], "\"Go,\" he hissed.\n");
     expect(prose.code).toBe(1);
     expect(prose.err).toContain("error: stdin has 1 said-bookism dialogue tags: hissed 1 [prose-bookisms]");
@@ -702,8 +707,7 @@ describe("with --json and stdin", () => {
   });
 
   test("an invalid config comes out as a JSON error object and exits 3", () => {
-    const { root, cwd } = noisyProject();
-    configure(root, "cli-defaults:\n  - command: prose\n    json: true");
+    const { root, cwd } = noisyProject("cli-defaults:\n  - command: prose\n    json: true");
     const result = invoke(cwd, ["prose", root, "--json"]);
     expect(result.code).toBe(3);
     const json = JSON.parse(result.out);

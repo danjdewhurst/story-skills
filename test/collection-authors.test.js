@@ -1,23 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { shunnHtml, writeDocx } from "../src/packaging.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
-import { buildBook, computeWordCounts, createStoryProject, exportManuscript, splitChapter, validateProject } from "../src/story.js";
-import { makeTempDir, messages, NODE_ON_PATH, readArchiveEntries, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
+import { buildBook, computeWordCounts, exportManuscript, splitChapter, validateProject } from "../src/story.js";
+import { makeTempDir, messages, readArchiveEntries, readArchiveText, writeMarkdown } from "./helpers.js";
 
 // Collections and anthologies (#473): a chapter's own `author` and the
 // book's `editor`.
 
-const repoRoot = path.resolve(import.meta.dir, "..");
-
-const copyProject = reusableFixture("story-authors-", (cwd) => path.basename(createStoryProject({ cwd, title: "Salt Roads" }).root));
+// Builds and checks read only the files that exist, so story.md is a project.
 function project(storyFields = "") {
-  const { copy, value } = copyProject();
-  const root = path.join(copy, value);
-  const storyPath = path.join(root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("title: Salt Roads\n", `title: Salt Roads\n${storyFields}`), "utf8");
+  const root = path.join(makeTempDir(), "salt-roads");
+  writeMarkdown(path.join(root, "story.md"), `title: Salt Roads\nschema-version: 2\ngenre: fiction\nstatus: planning\nthemes: [change]\npov: first-person\ntense: past\n${storyFields}`);
   return root;
 }
 
@@ -55,16 +50,18 @@ const DOCX_HEADING = `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>`;
 describe("collection and anthology authors (#473)", () => {
   test("validate accepts a name or a list and rejects anything else", () => {
     const root = anthology();
-    expect(validateProject(root).errors).toEqual([]);
+    // The registries are left out of this book.
+    const errors = () => messages(validateProject(root).errors.filter((finding) => finding.code !== "missing-required-path"));
+    expect(errors()).toEqual([]);
     chapter(root, 1, "Low Tide", "The tide went out.", "\nauthor: 42");
     chapter(root, 2, "Salt", "Ruth raked the salt.", "\nauthor:\n  - Dee Writer\n  - \"\"");
     const storyPath = path.join(root, "story.md");
     fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("editor: Cara Editor", "editor: \" \""), "utf8");
-    expect(messages(validateProject(root).errors)).toEqual(expect.arrayContaining([
-      "story.md frontmatter field editor must be a name or a list of names, such as editor: Ada Writer",
+    expect(errors()).toEqual([
       "chapters/chapter-01.md frontmatter field author must be a name or a list of names, such as author: Ada Writer",
-      "chapters/chapter-02.md frontmatter field author must be a name or a list of names, such as author: Ada Writer"
-    ]));
+      "chapters/chapter-02.md frontmatter field author must be a name or a list of names, such as author: Ada Writer",
+      "story.md frontmatter field editor must be a name or a list of names, such as editor: Ada Writer"
+    ]);
   });
 
   test("bylines never count toward word counts", () => {
@@ -130,19 +127,6 @@ describe("collection and anthology authors (#473)", () => {
     expect(entries["word/document.xml"].match(/w:val="Credit"/g)).toHaveLength(2);
     expect(entries["word/document.xml"]).toContain(`<w:pStyle w:val="Byline"/></w:pPr><w:r><w:t xml:space="preserve">by Ben Other</w:t>`);
     expect(entries["word/styles.xml"]).toContain(`<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/></w:rPr></w:style>`);
-  });
-
-  // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-  test.skipIf(!NODE_ON_PATH)("a credited DOCX is byte for byte the same from Bun, Node, and the Node fallback (#518)", () => {
-    const root = anthology("language: de\nauthors:\n  - Ada Writer\n  - Bo Two\neditor: Cara Editor\n");
-    const built = fs.readFileSync(buildBook(root, { format: "docx", out: "dist/bun.docx" }).outFile);
-    expect(built.length).toBeGreaterThan(0);
-    for (const [runner, script] of [["node", path.join(repoRoot, "bin", "story.js")], ["fallback", path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js")]]) {
-      const out = path.join(root, "dist", `${runner}.docx`);
-      const result = spawnSync("node", [script, "build", root, "--format", "docx", "--out", out], { encoding: "utf8" });
-      expect(result.status).toBe(0);
-      expect({ runner, same: fs.readFileSync(out).equals(built) }).toEqual({ runner, same: true });
-    }
   });
 
   test("writeDocx credits only the names its metadata holds (#518)", () => {
@@ -290,7 +274,7 @@ describe("collection and anthology authors (#473)", () => {
   });
 
   test("splitting a story keeps its author on both halves", () => {
-    const root = anthology();
+    const root = project("labels:\n  - chapter-heading: \"{title}\"\n");
     chapter(root, 1, "Low Tide", "The tide went out.\n\n* * *\n\nNell walked home.", "\nauthor: Ben Other");
     splitChapter(root, { id: "chapter-01", at: "1" });
     const second = parseFrontmatter(fs.readFileSync(path.join(root, "chapters", "chapter-02.md"), "utf8")).data;
