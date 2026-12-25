@@ -41,7 +41,7 @@ Open the story project folder in the editor, or a folder that holds several proj
 
 ## VS Code
 
-The [Story Skills extension](https://github.com/danjdewhurst/story-skills/tree/main/editors/vscode) starts `story lsp` for markdown files. It is not on the Marketplace yet, so build it from a clone of this repository:
+The [Story Skills extension](https://github.com/danjdewhurst/story-skills/tree/main/editors/vscode) starts `story lsp` for markdown files. It is not on the Marketplace yet, so build it from a clone of this repository with Node 22 or later for `@vscode/vsce`:
 
 ```shell
 cd editors/vscode

@@ -5,7 +5,7 @@ import path from "node:path";
 const source = fs.readFileSync(path.join(import.meta.dir, "..", "editors", "vscode", "extension.js"), "utf8");
 
 // The extension with stand-ins for VS Code and its language client. As in
-// vscode-languageclient 9, a client starts once, and rejects a stop unless
+// vscode-languageclient 12, a client starts once, and rejects a stop unless
 // it is running, stopped, or was never started. `settings.command` "missing"
 // fails to start, and "hung" never answers, so its start settles only some
 // time after a dispose has ended the server.
@@ -50,7 +50,10 @@ function load() {
   }
   const vscode = {
     window: {
-      createOutputChannel: () => ({ dispose() {} }),
+      createOutputChannel(name, options) {
+        expect(options).toEqual({ log: true });
+        return { dispose() {} };
+      },
       showErrorMessage: (message) => shown.push(message)
     },
     workspace: {
