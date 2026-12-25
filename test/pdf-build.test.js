@@ -33,7 +33,8 @@ word-count: 0
 // FAKE_PDF_MODE=fail exits 3 with a message; nopdf exits 0 and writes nothing.
 // It is a shell script, which starts far faster than Bun. PATH holds only the
 // fake engines, so cat goes by its full path. In the log, a unit separator
-// ends the name and each argument, and a record separator ends the call.
+// ends the name and each argument, and a record separator ends the call. A
+// file URL is decoded as Chrome would, and an input it cannot read is an error.
 function fakeEngine(dir, name) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, name);
@@ -44,10 +45,19 @@ out=$2
 for arg; do
   case $arg in
     --print-to-pdf=*) out=\${arg#*=} ;;
-    file://*) in=\${arg#file://} ;;
+    file://*)
+      in=
+      rest=\${arg#file://}
+      while case $rest in *%*) ;; *) false ;; esac; do
+        after=\${rest#*%}
+        code=\${after%"\${after#??}"}
+        in=$in\${rest%%%*}$(printf "\\\\$(printf %03o "0x$code")")
+        rest=\${after#??}
+      done
+      in=$in$rest ;;
   esac
 done
-{ printf '%s\\037' '${name}' "$@"; /bin/cat "$in"; printf '\\036'; } >> "$FAKE_PDF_LOG"
+{ printf '%s\\037' '${name}' "$@"; /bin/cat "$in" || exit 9; printf '\\036'; } >> "$FAKE_PDF_LOG"
 case $FAKE_PDF_MODE in
   fail) echo "fake engine: font not found" >&2; exit 3 ;;
   crash)
@@ -210,7 +220,10 @@ describe.skipIf(!posix)("build --pdf with a stub engine", () => {
     const bin = makeTempDir();
     fakeEngine(bin, "google-chrome");
     const log = path.join(makeTempDir(), "log.jsonl");
-    const result = runWith({ PATH: bin, FAKE_PDF_LOG: log, FAKE_PDF_MODE: "" }, ["build", root, "--format", "print", "--pdf", "--out", "dist/proof.pdf"], root);
+    // A temp folder whose name a file URL has to escape.
+    const temp = path.join(makeTempDir(), "tmp 5%25");
+    fs.mkdirSync(temp);
+    const result = runWith({ PATH: bin, FAKE_PDF_LOG: log, FAKE_PDF_MODE: "", TMPDIR: temp }, ["build", root, "--format", "print", "--pdf", "--out", "dist/proof.pdf"], root);
 
     expect(result.code).toBe(0);
     expect(result.out).toContain("as print PDF (chrome)");
@@ -219,7 +232,8 @@ describe.skipIf(!posix)("build --pdf with a stub engine", () => {
     expect(call.args).toContain("--no-pdf-header-footer");
     expect(call.args.some((arg) => arg.startsWith("--user-data-dir="))).toBe(true);
     expect(call.args.some((arg) => arg.startsWith("--print-to-pdf=") && arg.endsWith("book.pdf"))).toBe(true);
-    expect(call.args[call.args.length - 1]).toMatch(/^file:\/\/.*book\.html$/);
+    expect(call.args[call.args.length - 1]).toMatch(/^file:\/\/.*\/tmp%205%2525\/.*book\.html$/);
+    expect(call.html).toContain("The lanterns rose over the <em>harbour</em>.");
     expect(fs.readFileSync(path.join(root, "dist", "proof.pdf"), "utf8")).toStartWith("%PDF-");
   });
 

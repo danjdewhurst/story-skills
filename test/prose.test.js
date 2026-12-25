@@ -306,8 +306,8 @@ describe("prose analysis", () => {
   test("matches unspaced watch words in long chapters quickly", () => {
     const rules = proseRules({ "watch-words": ["とても", "รัก", "แม", "静か"] }, [], languagePack("ja"));
     const chapter = (count) => "彼女はとても静かだった。ฉันรักแมว ".repeat(count);
-    expect(expectLinearGrowth((prose) => analyzeChapter(prose, rules), chapter, 400, { limit: 10000 }).watch)
-      .toEqual([{ word: "とても", count: 400 }, { word: "รัก", count: 400 }, { word: "静か", count: 400 }]);
+    expect(expectLinearGrowth((prose) => analyzeChapter(prose, rules), chapter, 1600, { limit: 10000 }).watch)
+      .toEqual([{ word: "とても", count: 1600 }, { word: "รัก", count: 1600 }, { word: "静か", count: 1600 }]);
   });
 
   test("matches other languages' watch words as the case-insensitive regex always has", () => {

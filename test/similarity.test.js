@@ -432,16 +432,17 @@ describe("story similarity", () => {
 
   test("stays fast on a 30,000-word manuscript against 60,000 words of reference", () => {
     const vocabulary = Array.from({ length: 5000 }, (_, index) => `w${index.toString(36)}`);
-    const paragraphs = (list, size = 100) => {
+    // Short paragraphs, so work that grows with their number shows too.
+    const paragraphs = (list, size = 10) => {
       const out = [];
       for (let at = 0; at < list.length; at += size) {
         out.push({ label: `p${out.length + 1}`, text: list.slice(at, at + size).join(" ") });
       }
       return out;
     };
-    // The manuscript at size n: each chapter has n / 20 words and each
+    // The manuscript at size n: each chapter has n / 4 words and each
     // reference has n, so n = 20000 is the full size. The same seed starts
-    // every size, and the planted passage sits in chapter 18 and in book 2.
+    // every size, and the planted passage sits in chapter 4 and in book 2.
     const manuscript = (n) => {
       let seed = 20260928;
       const random = () => {
@@ -452,10 +453,10 @@ describe("story similarity", () => {
       };
       const words = (count) => Array.from({ length: count }, () => vocabulary[Math.floor(random() * vocabulary.length)]);
       const planted = words(30);
-      const chapterWords = n / 20;
-      const chapters = Array.from({ length: 30 }, (_, index) => {
+      const chapterWords = n / 4;
+      const chapters = Array.from({ length: 6 }, (_, index) => {
         const text = words(chapterWords);
-        if (index === 17) {
+        if (index === 3) {
           text.splice(chapterWords / 2, 30, ...planted);
         }
         return { file: `chapters/chapter-${index + 1}.md`, paragraphs: paragraphs(text) };
@@ -477,6 +478,6 @@ describe("story similarity", () => {
 
     expect(report.words).toBe(30000);
     expect(report.reference.words).toBe(60000);
-    expect(report.passages.map((passage) => [passage.file, passage.words, passage.reference.file])).toEqual([["chapters/chapter-18.md", 30, "book-2.txt"]]);
+    expect(report.passages.map((passage) => [passage.file, passage.words, passage.reference.file])).toEqual([["chapters/chapter-4.md", 30, "book-2.txt"]]);
   });
 });

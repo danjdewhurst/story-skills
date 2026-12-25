@@ -209,22 +209,24 @@ test.skipIf(REPEATS_LINUX_CI)("growth pairs each elapsed time with its own contr
   expect(calls).toEqual([100, 25, 0, ...Array.from({ length: 3 }, () => [0, 25, 100]).flat()]);
 });
 
-test.skipIf(REPEATS_LINUX_CI)("one round settles growth well inside the bounds, and no more", () => {
+test.skipIf(REPEATS_LINUX_CI)("two control samples settle growth well inside the bounds, and no more", () => {
   const calls = [];
   expectLinearGrowthFresh((size) => {
     calls.push(size);
     return { work: size, wall: size };
   }, 1000);
-  expect(calls).toEqual([1000, 250, 0]);
+  expect(calls).toEqual([1000, 250, 0, 250, 0]);
 });
 
-test.skipIf(REPEATS_LINUX_CI)("a stall in the fixed cost does not hide quadratic growth", () => {
-  let stalled = false;
-  expect(() => expectLinearGrowthFresh((size) => {
-    const time = size === 0 && !stalled ? 9_990 : size ** 2;
-    stalled ||= size === 0;
-    return { work: time, wall: time };
-  }, 100)).toThrow();
+test.skipIf(REPEATS_LINUX_CI)("a stall in one control sample does not hide quadratic growth", () => {
+  for (const slow of [0, 25]) {
+    let stalled = false;
+    expect(() => expectLinearGrowthFresh((size) => {
+      const time = size === slow && !stalled ? 9_990 : size ** 2;
+      stalled ||= size === slow;
+      return { work: time, wall: time };
+    }, 100), `size ${slow}`).toThrow();
+  }
 });
 
 test("growth returns what the largest run gave", () => {

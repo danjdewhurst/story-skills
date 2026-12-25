@@ -39,7 +39,13 @@ afterAll(() => {
 function sentBook({ example = "the-gull-rock-light", args = [], edited = false } = {}) {
   const key = [example, ...args].join(" ");
   if (!books.has(key)) {
-    books.set(key, buildSentBook(fs.mkdtempSync(path.join(os.tmpdir(), "story-notes-")), example, args));
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "story-notes-"));
+    try {
+      books.set(key, buildSentBook(temp, example, args));
+    } catch (error) {
+      fs.rmSync(temp, { recursive: true, force: true });
+      throw error;
+    }
   }
   const book = books.get(key);
   if (!edited) {

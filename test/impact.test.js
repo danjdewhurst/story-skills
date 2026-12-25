@@ -119,6 +119,9 @@ describe("story impact", () => {
     expect(result.out).toContain("Clears:\n  error: [continuity] chapters/chapter-04.md lists old-pike, who died in chapter-02; move posthumous appearances to mentions\n");
     expect(result.out).not.toContain("Adds:\n");
     expect(result.out).toContain("Adds nothing; clears 4 errors.");
+    const { envelope } = invokeJson(root, ["impact", "remove", "character", "old-pike"]);
+    expect(envelope.data.cleared).toHaveLength(4);
+    expect(envelope.data.cleared[0]).toMatchObject({ severity: "error", code: "posthumous-appearance", check: "continuity", file: "chapters/chapter-04.md" });
     expect(fs.existsSync(path.join(root, "characters", "old-pike.md"))).toBe(true);
 
     // He is already dead in that chapter.

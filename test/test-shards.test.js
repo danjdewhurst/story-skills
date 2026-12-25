@@ -87,7 +87,8 @@ describe("test shards", () => {
     const [weighted, seconds] = Object.entries(FILE_WEIGHT_SECONDS)[0];
     expect(document.files[`test/${weighted}`]).toBe(Math.round(seconds * 1000));
     expect(document.files[`test\\${weighted}`]).toBe(Math.round(seconds * 1000));
-    expect(document.files["test/helpers.test.js"]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
+    const unlisted = files.find((file) => !Object.hasOwn(FILE_WEIGHT_SECONDS, file));
+    expect(document.files[`test/${unlisted}`]).toBe(DEFAULT_WEIGHT_SECONDS * 1000);
 
     const dir = makeTempDir("shards-");
     fs.writeFileSync(path.join(dir, "brand-new.test.js"), "");
@@ -136,7 +137,7 @@ describe("test shards", () => {
     ]);
   });
 
-  test.each([["macOS", 2, 0.6], ["Windows", 6, 0.25]])("bun --shard across the %s jobs runs every test file exactly once", (system, count, cap) => {
+  test.each([["macOS", 3, 0.4], ["Windows", 4, 0.3]])("bun --shard across the %s jobs runs every test file exactly once", (system, count, cap) => {
     const timingsPath = path.join(makeTempDir("shards-timings-"), "timings.json");
     const written = capture(["--write-timings", timingsPath, ...(system === "Windows" ? ["--windows"] : [])]);
     expect(written.code).toBe(0);

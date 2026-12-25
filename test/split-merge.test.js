@@ -903,6 +903,12 @@ describe("split and merge on the examples", () => {
   test("the-left-luggage-office: merging chapters 1 and 2, with a scene break in the second, and splitting them again keeps the prose and leaves no errors", () => {
     const root = path.join(makeTempDir(), "the-left-luggage-office");
     fs.cpSync(path.join(examplesRoot, "the-left-luggage-office"), root, { recursive: true });
+    // Text as the examples in other languages hold it is kept to the letter:
+    // full-width marks, a script with no Latin letters, and in both
+    // chapters a no-break space and a narrow one.
+    for (const [id, text] of [["chapter-01", "「忘れ物ですか？」　駅員は言った！\n\n« Encore\u00a0? Dix\u202fh. »"], ["chapter-02", "وصلت الحافلة.\n\n« Encore\u00a0? Dix\u202fh. »  \nイ短調"]]) {
+      edit(root, `chapters/${id}.md`, (chapter) => `${chapter.trimEnd()}\n\n${text}\n`);
+    }
     const firstProse = prose(root, "chapter-01");
     const secondProse = prose(root, "chapter-02");
     const chapters = fs.readdirSync(path.join(root, "chapters")).length;

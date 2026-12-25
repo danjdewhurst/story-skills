@@ -486,10 +486,12 @@ function clearlyWithin(sample, runControl, factor) {
   if (sample.work < 12 && sample.wall < 50) {
     return true;
   }
-  const control = sampleTime(runControl);
-  return sample.work < factor * control.work + 12
-    && sample.wall < factor * control.wall + 50
-    && sample.wall < HANG_LIMIT_MS;
+  // A second control sample, so one stall cannot raise the bound.
+  const within = () => {
+    const control = sampleTime(runControl);
+    return sample.work < factor * control.work + 12 && sample.wall < factor * control.wall + 50;
+  };
+  return sample.wall < HANG_LIMIT_MS && within() && within();
 }
 
 // Asserts that `run` takes about linear time in the length of its input,
@@ -587,13 +589,16 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
     if (first.work < 12 && first.wall < 50) {
       return;
     }
-    const quarter = checked(size / 4);
-    const base = checked(0);
-    // A stall in the fixed cost must not hide a slow larger run.
-    const work = Math.min(base.work, quarter.work);
-    const wall = Math.min(base.wall, quarter.wall);
-    if (first.work - work < 6 * (quarter.work - work) + 12
-      && first.wall - wall < 7 * (quarter.wall - wall) + 50) {
+    // Two samples of each control, so one stall cannot raise the bound.
+    const within = () => {
+      const quarter = checked(size / 4);
+      const base = checked(0);
+      const work = Math.min(base.work, quarter.work);
+      const wall = Math.min(base.wall, quarter.wall);
+      return first.work - work < 6 * (quarter.work - work) + 12
+        && first.wall - wall < 7 * (quarter.wall - wall) + 50;
+    };
+    if (within() && within()) {
       return;
     }
   }

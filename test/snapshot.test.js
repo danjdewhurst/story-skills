@@ -702,11 +702,12 @@ describe("story snapshot --restore", () => {
     }
     fs.unlinkSync(file);
     expectRefusal(book, "snapshot.json");
-    // The command refuses each of these through the same plan.
+    // The command refuses each of these through the same plan, and exits with
+    // the code of its error.
     for (const text of ["{", "null", "{}", JSON.stringify({ ...manifest, name: "" }), JSON.stringify({ ...manifest, sha256: null }),
       JSON.stringify({ ...manifest, version: 3 }), JSON.stringify({ ...manifest, sha256: {} })]) {
       fs.writeFileSync(file, text);
-      expect(() => planRestore(book.root, "draft-one"), text.slice(0, 80)).toThrow("snapshot.json");
+      expect(() => planRestore(book.root, "draft-one"), text.slice(0, 80)).toThrow(expect.objectContaining({ message: expect.stringContaining("snapshot.json"), exitCode: 4 }));
     }
     // --list still accepts an unreadable manifest by folder name (#548).
     fs.writeFileSync(file, JSON.stringify(manifest));
