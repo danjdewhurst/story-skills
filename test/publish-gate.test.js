@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { git, gitEnv, makeTempDir, reusableFixture } from "./helpers.js";
+import { REPEATS_LINUX_CI, git, gitEnv, makeTempDir, reusableFixture } from "./helpers.js";
 import { CI_WAIT, USAGE, ciVerdict, gateDeps, main, releaseTag, verifyRelease, waitForCi } from "../scripts/publish-gate.js";
 
 // scripts/publish-gate.js guards .github/workflows/publish.yml (#544). The git
@@ -125,7 +125,8 @@ describe("the tag a publish run may publish", () => {
   });
 });
 
-describe("verify checks the tagged commit", () => {
+// The publish workflow runs this only on ubuntu-latest.
+describe.skipIf(REPEATS_LINUX_CI)("verify checks the tagged commit", () => {
   test("a tag on main that names package.json's version passes and hands on the commit", () => {
     const { dir, onMain } = releaseRepo();
     const { result, output, logs } = verifyIn(dir, { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.0.0", GITHUB_SHA: onMain });

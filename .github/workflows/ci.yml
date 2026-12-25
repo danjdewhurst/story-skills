@@ -126,6 +126,8 @@ jobs:
 
       - name: Install WeasyPrint and pdftotext
         run: |
+          # Rebuilding the manual page index takes longer than the packages.
+          sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
           sudo apt-get install -y weasyprint poppler-utils
 
@@ -261,25 +263,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-
-      - name: Install dependencies
-        run: bun install
-
       # Temporary story projects are the slow part. RUNNER_TEMP is on the
       # runner's fast local disk, where the tests run about five times faster
       # than in the default temp folder on C:. This also turns off Defender's
       # real-time scanning and never turns it back on. That is only safe
       # because a GitHub-hosted runner is thrown away after the job, so do not
-      # copy this step to a self-hosted runner.
+      # copy this step to a self-hosted runner. It comes first so the checkout
+      # gains too.
       - name: Use the fast disk for temporary files
         shell: pwsh
         run: |
@@ -293,6 +283,19 @@ jobs:
           } catch {
             Write-Host "::warning::Defender real-time monitoring stayed on: $($_.Exception.Message)"
           }
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+
+      - name: Install dependencies
+        run: bun install
 
       # The same 60s per-test timeout and ./test/*.test.js paths as
       # `bun run test`. `--shard` is bun's own split of those paths, so every
@@ -429,4 +432,9 @@ jobs:
       - name: Install and run the packed tarball
         if: ${{ !cancelled() && matrix.target == 'windows-x64' }}
         timeout-minutes: 10
+        env:
+          # The fast disk, as in test-windows.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          npm_config_cache: ${{ runner.temp }}/npm-cache
         run: bun run check:package
