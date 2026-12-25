@@ -17,7 +17,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { otherLivePid, makeTempDir, memoryIo, readArchiveText, writeMarkdown, messages, reusableFixture, whileWriting, CHMOD_IGNORED } from "./helpers.js";
+import { otherLivePid, makeTempDir, memoryIo, readArchiveText, treeSnapshot, writeMarkdown, messages, reusableFixture, whileWriting, CHMOD_IGNORED } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -38,9 +38,65 @@ const emptyBook = reusableFixture("story-init-add-", (cwd) => {
   createStoryProject({ cwd, title: "Book" });
 });
 
-// A project as init makes it.
+// A project as init makes it, for the tests that validate it.
 function newProject() {
   return path.join(emptyBook().copy, "book");
+}
+
+function writeStory(root, title, extra = "") {
+  writeMarkdown(path.join(root, "story.md"), `title: ${title}
+schema-version: 2
+genre: fiction
+sub-genre: general
+setting-era: unspecified
+status: planning
+themes:
+  - change
+pov: third-person-limited
+tense: past
+${extra}`);
+  return root;
+}
+
+// A project with nothing but story.md. The commands below make the folders
+// and registries they need, and have no starter files to scan each time.
+function bareBook() {
+  return writeStory(path.join(makeTempDir(), "book"), "Book");
+}
+
+// Entities as add makes them, where the test is not about adding them.
+function writeChapter(root, number, { mentions = "[]" } = {}) {
+  writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}
+number: ${number}
+pov: ""
+locations: []
+characters: []
+mentions: ${mentions}
+arcs-advanced: []
+status: outline
+word-count: 0`, "\n## Chapter Text\n");
+}
+
+function writeCharacter(root, id, name) {
+  writeMarkdown(path.join(root, "characters", `${id}.md`), `name: ${name}
+role: supporting
+status: alive
+aliases: []
+relationships: []
+locations: []
+tags: []
+arc: ""`);
+}
+
+function writeLocation(root, id, name) {
+  writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `name: ${name}
+type: place
+region: ""
+population: ""
+controlled-by: ""
+notable-characters: []
+tags: []
+status: unknown`);
 }
 
 function read(root, ...parts) {
@@ -148,8 +204,8 @@ describe("init", () => {
 
   test("--force against an existing book does not add series backlinks it did not write", () => {
     const cwd = makeTempDir();
-    createStoryProject({ cwd, title: "Book One", bookNumber: 1 });
-    createStoryProject({ cwd, title: "Loose" });
+    writeStory(path.join(cwd, "book-one"), "Book One", "book-number: 1");
+    writeStory(path.join(cwd, "loose"), "Loose");
     expect(invoke(cwd, ["init", "Loose", "--follows", "book-one", "--force"]).code).toBe(0);
     expect(frontmatter(path.join(cwd, "book-one", "story.md")).precedes).toBeUndefined();
     expect(frontmatter(path.join(cwd, "loose", "story.md")).follows).toBeUndefined();
@@ -157,7 +213,7 @@ describe("init", () => {
 
   test("an inherited book-number skips numbers already used in the series", () => {
     const cwd = makeTempDir();
-    createStoryProject({ cwd, title: "Book One", series: "saga", bookNumber: 1 });
+    writeStory(path.join(cwd, "book-one"), "Book One", "series: saga\nbook-number: 1");
     createStoryProject({ cwd, title: "Book Two", follows: ["book-one"] });
     expect(frontmatter(path.join(cwd, "book-two", "story.md"))["book-number"]).toBe(2);
     createStoryProject({ cwd, title: "Book Zero", precedes: ["book-one"] });
@@ -167,22 +223,18 @@ describe("init", () => {
 
   test("an inherited book-number counts numbered books beyond an unnumbered direct link", () => {
     const cwd = makeTempDir();
-    createStoryProject({ cwd, title: "Book One", series: "saga", bookNumber: 1 });
-    createStoryProject({ cwd, title: "Book Two", follows: ["book-one"] });
-    setFrontmatterLine(path.join(cwd, "book-two", "story.md"), /^book-number: 2\n/m, "");
-    expect(frontmatter(path.join(cwd, "book-two", "story.md"))["book-number"]).toBeUndefined();
+    writeStory(path.join(cwd, "book-one"), "Book One", "series: saga\nbook-number: 1\nprecedes:\n  - ../book-two");
+    writeStory(path.join(cwd, "book-two"), "Book Two", "series: saga\nfollows:\n  - ../book-one");
     createStoryProject({ cwd, title: "Book Three", follows: ["book-two"] });
     expect(frontmatter(path.join(cwd, "book-three", "story.md"))["book-number"]).toBe(2);
   });
 
   test("series reports duplicate book-number values", () => {
     const cwd = makeTempDir();
-    createStoryProject({ cwd, title: "Book One", series: "saga", bookNumber: 1 });
+    writeStory(path.join(cwd, "book-one"), "Book One", "series: saga\nbook-number: 1\nprecedes:\n  - ../book-two");
     // init refuses a colliding --book-number, so the collision is hand-made.
     expect(() => createStoryProject({ cwd, title: "Book Two", follows: ["book-one"], bookNumber: 1 })).toThrow("Book number 1 is already used by book-one");
-    createStoryProject({ cwd, title: "Book Two", follows: ["book-one"], bookNumber: 2 });
-    const twoStory = path.join(cwd, "book-two", "story.md");
-    fs.writeFileSync(twoStory, fs.readFileSync(twoStory, "utf8").replace("book-number: 2", "book-number: 1"), "utf8");
+    writeStory(path.join(cwd, "book-two"), "Book Two", "series: saga\nbook-number: 1\nfollows:\n  - ../book-one");
     const report = buildSeries(path.join(cwd, "book-one"), scanProject);
     expect(report.ok).toBe(false);
     expect(messages(report.errors).join("\n")).toContain("share book-number 1");
@@ -227,7 +279,7 @@ describe("init and the project lock", () => {
 
   test("a linked book's lock is held before anything is created, and its backlink keeps an edit saved meanwhile", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Book One"]).code).toBe(0);
+    writeStory(path.join(cwd, "book-one"), "Book One");
     const one = path.join(cwd, "book-one");
     const story = path.join(one, "story.md");
     holdLock(one);
@@ -258,7 +310,7 @@ describe("init and the project lock", () => {
 
   test("a linked book whose lock cannot be made is refused before anything is created", () => {
     const cwd = makeTempDir();
-    expect(invoke(cwd, ["init", "Book One"]).code).toBe(0);
+    writeStory(path.join(cwd, "book-one"), "Book One");
     const lockPath = path.join(cwd, "book-one", LOCK_FILE);
     const open = fs.openSync;
     const spy = spyOn(fs, "openSync").mockImplementation((file, flags, ...rest) => {
@@ -267,10 +319,14 @@ describe("init and the project lock", () => {
       }
       return open(file, flags, ...rest);
     });
+    // Making a lock is retried for a while: each look at the clock moves it on.
+    let now = Date.now();
+    const clock = spyOn(Date, "now").mockImplementation(() => (now += 1000));
     let result;
     try {
       result = invoke(cwd, ["init", "Book Two", "--follows", "book-one"]);
     } finally {
+      clock.mockRestore();
       spy.mockRestore();
     }
     expect(result.code).toBe(4);
@@ -291,9 +347,9 @@ describe("add", () => {
   });
 
   test("promise and clue default to planted status when --planted is given", () => {
-    const root = newProject();
+    const root = bareBook();
     const cwd = path.dirname(root);
-    expect(invoke(cwd, ["add", "chapter", "One", "--number", "1", "--path", root]).code).toBe(0);
+    writeChapter(root, 1);
     expect(invoke(cwd, ["add", "promise", "The warning", "--planted", "chapter-01", "--path", root]).code).toBe(0);
     expect(invoke(cwd, ["add", "clue", "The torn page", "--planted", "chapter-01", "--payoff", "chapter-03", "--path", root]).code).toBe(0);
     expect(invoke(cwd, ["add", "promise", "Unplanted", "--path", root]).code).toBe(0);
@@ -304,7 +360,6 @@ describe("add", () => {
     expect(frontmatter(path.join(root, "continuity", "clues", "overridden.md")).status).toBe("planned");
     // Planted in a chapter with no file yet is still a plan; a chapter that
     // has a file counts as written, even an outline, as chapter-01 is here.
-    expect(frontmatter(path.join(root, "chapters", "chapter-01.md")).status).toBe("outline");
     expect(invoke(cwd, ["add", "promise", "Later", "--planted", "chapter-05", "--path", root]).code).toBe(0);
     expect(invoke(cwd, ["add", "clue", "Later clue", "--planted", "chapter-05", "--payoff", "chapter-06", "--path", root]).code).toBe(0);
     expect(frontmatter(path.join(root, "continuity", "promises", "later.md")).status).toBe("planned");
@@ -312,26 +367,26 @@ describe("add", () => {
   });
 
   test("refuses a name with a line or paragraph separator and writes nothing", () => {
-    const root = newProject();
+    const root = bareBook();
     const cwd = path.dirname(root);
     for (const name of ["Sera\u2028Voss", "Sera\u2029Voss"]) {
       const result = invoke(cwd, ["add", "character", name, "--path", root]);
       expect(result.code).toBe(2);
       expect(result.err).toContain("A character name must be a single line");
     }
-    expect(fs.readdirSync(path.join(root, "characters"))).toEqual(["_index.md"]);
-    createEntity(root, { kind: "character", name: "Sera Voss" });
+    expect(fs.readdirSync(root)).toEqual(["story.md"]);
+    writeCharacter(root, "sera-voss", "Sera Voss");
+    const before = treeSnapshot(root);
     const renamed = invoke(cwd, ["rename", "character", "sera-voss", "Sera\u2028Storm", "--path", root]);
     expect(renamed.code).toBe(2);
     expect(renamed.err).toContain("A character name must be a single line");
-    expect(fs.readdirSync(path.join(root, "characters")).sort()).toEqual(["_index.md", "sera-voss.md"]);
-    expect(validateProject(root).ok).toBe(true);
+    expect(treeSnapshot(root)).toEqual(before);
   });
 
   test("a scene marked sequel: True validates as a boolean", () => {
     const root = newProject();
     const cwd = path.dirname(root);
-    expect(invoke(cwd, ["add", "chapter", "One", "--path", root]).code).toBe(0);
+    writeChapter(root, 1);
     expect(invoke(cwd, ["add", "scene", "Arrival", "--path", root]).code).toBe(0);
     const scene = path.join(root, "scenes", "chapter-01-scene-01.md");
     setFrontmatterLine(scene, /^sequel: false$/m, "sequel: True");
@@ -342,7 +397,7 @@ describe("add", () => {
 
 describe("build paragraphs", () => {
   test("whitespace-only blank lines and CRLF separate paragraphs", () => {
-    const root = newProject();
+    const root = bareBook();
     const chapterPath = path.join(root, "chapters", "chapter-01.md");
     writeMarkdown(chapterPath, `
 title: One
@@ -365,7 +420,7 @@ word-count: 0
 
 describe("write containment", () => {
   test("does not create directories through a symlink that leaves the root", () => {
-    const root = newProject();
+    const root = bareBook();
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -382,10 +437,9 @@ word-count: 0
 describe("forced init containment", () => {
   test("refuses a preserved starter file behind a symlinked directory", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Linked Chapters" });
+    const root = writeStory(path.join(cwd, "linked-chapters"), "Linked Chapters");
     const outside = makeTempDir();
-    fs.copyFileSync(path.join(root, "chapters", "_index.md"), path.join(outside, "_index.md"));
-    fs.rmSync(path.join(root, "chapters"), { recursive: true, force: true });
+    writeMarkdown(path.join(outside, "_index.md"), "type: chapter-registry\nstory: linked-chapters");
     fs.symlinkSync(outside, path.join(root, "chapters"), "dir");
     fs.writeFileSync(path.join(cwd, "m.md"), "# Chapter 1\n\nText.\n", "utf8");
     // import refuses the symlinked chapters folder before it writes anything.
@@ -395,10 +449,9 @@ describe("forced init containment", () => {
 
   test("a symlinked folder other than chapters is refused by the starter-file checks, outside root", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Linked Characters" });
+    const root = writeStory(path.join(cwd, "linked-characters"), "Linked Characters");
     const outside = makeTempDir();
-    fs.copyFileSync(path.join(root, "characters", "_index.md"), path.join(outside, "_index.md"));
-    fs.rmSync(path.join(root, "characters"), { recursive: true, force: true });
+    writeMarkdown(path.join(outside, "_index.md"), "type: character-registry\nstory: linked-characters");
     fs.symlinkSync(outside, path.join(root, "characters"), "dir");
     fs.writeFileSync(path.join(cwd, "m.md"), "# Chapter 1\n\nText.\n", "utf8");
     expect(() => importManuscript({ source: "m.md", title: "Linked Characters", cwd, force: true })).toThrow("outside root");
@@ -408,16 +461,15 @@ describe("forced init containment", () => {
 
 describe("read containment", () => {
   test("reports continuity state read through a symlinked directory outside the root", () => {
-    const root = newProject();
+    const root = bareBook();
     const outside = makeTempDir();
-    fs.copyFileSync(path.join(root, "continuity", "state.md"), path.join(outside, "state.md"));
-    fs.rmSync(path.join(root, "continuity"), { recursive: true, force: true });
+    writeMarkdown(path.join(outside, "state.md"), "type: continuity-state\nstory: book\ncurrent-chapter: 0");
     fs.symlinkSync(outside, path.join(root, "continuity"), "dir");
     expect(messages(scanProject(root).fileErrors).join("\n")).toContain("continuity/state.md: Refusing to access project path outside root");
   });
 
   test("refuses writes through a dangling symlinked directory", () => {
-    const root = newProject();
+    const root = bareBook();
     const cwd = path.dirname(root);
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: One
@@ -433,9 +485,9 @@ word-count: 0
 
 describe("validation minimums", () => {
   test("rejects negative target-words, word-count, and current-chapter", () => {
-    const root = newProject();
+    const root = bareBook();
     setFrontmatterLine(path.join(root, "story.md"), /^title:/m, "target-words: 0\ntitle:");
-    setFrontmatterLine(path.join(root, "continuity", "state.md"), /^current-chapter: 0$/m, "current-chapter: -1");
+    writeMarkdown(path.join(root, "continuity", "state.md"), "type: continuity-state\nstory: book\ncurrent-chapter: -1");
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -452,9 +504,7 @@ word-count: -4
 describe("init and import --force on an existing project (#125, #153)", () => {
   test("new registries take the story id from the kept story.md", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "The Lamp at Gull Rock" });
-    fs.rmSync(path.join(root, "style-sheet.md"));
-    fs.rmSync(path.join(root, "continuity", "clues", "_index.md"));
+    const root = writeStory(path.join(cwd, "the-lamp-at-gull-rock"), "The Lamp at Gull Rock");
 
     const again = createStoryProject({ cwd, title: "Lamp", dir: "the-lamp-at-gull-rock", force: true });
 
@@ -465,7 +515,7 @@ describe("init and import --force on an existing project (#125, #153)", () => {
 
   test("init --force names the options a kept story.md did not take", () => {
     const cwd = makeTempDir();
-    invoke(cwd, ["init", "Alpha"]);
+    writeStory(path.join(cwd, "alpha"), "Alpha");
 
     const run = invoke(cwd, ["init", "New Name", "--dir", "alpha", "--force", "--genre", "horror", "--form", "novel"]);
 
@@ -500,13 +550,13 @@ describe("portable folder names (#204)", () => {
 
 describe("reference handling in add and init", () => {
   test("#68 add refuses a resolved or status chapter that is not written yet", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
+    const root = bareBook();
+    writeChapter(root, 1);
     expect(() => createEntity(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-05" })).toThrow("--resolved chapter-05 is not written yet");
     expect(() => createEntity(root, { kind: "question", name: "Why", introduced: "chapter-04", status: "dropped" })).toThrow("--introduced chapter-04 is not written yet");
     expect(() => createEntity(root, { kind: "promise", name: "P", planted: "chapter-01", payoff: "chapter-05", status: "paid-off" })).toThrow("--payoff chapter-05 is not written yet");
     expect(() => createEntity(root, { kind: "clue", name: "C", planted: "chapter-05", status: "planted" })).toThrow("--planted chapter-05 is not written yet");
-    expect(fs.readdirSync(path.join(root, "continuity", "questions"))).toEqual(["_index.md"]);
+    expect(fs.existsSync(path.join(root, "continuity"))).toBe(false);
     createEntity(root, { kind: "question", name: "When", introduced: "chapter-01", resolved: "chapter-01" });
     createEntity(root, { kind: "promise", name: "Q", planted: "chapter-01", payoff: "chapter-05" });
     expect(messages(validateLinks(root).errors)).toEqual([]);
@@ -514,9 +564,11 @@ describe("reference handling in add and init", () => {
 
   test("#100 add refuses several ids for one-id fields and merges singular and plural flags", () => {
     const root = newProject();
-    createEntity(root, { kind: "location", name: "Port Kestrel" });
-    createEntity(root, { kind: "location", name: "Salt Market" });
-    createEntity(root, { kind: "chapter", name: "One" });
+    writeLocation(root, "port-kestrel", "Port Kestrel");
+    writeLocation(root, "salt-market", "Salt Market");
+    writeChapter(root, 1);
+    writeCharacter(root, "mara-quill", "Mara Quill");
+    writeCharacter(root, "ivo-pell", "Ivo Pell");
     expect(() => createEntity(root, { kind: "scene", name: "Docks", chapter: "chapter-01", location: ["port-kestrel", "salt-market"] })).toThrow("--location takes one id for a scene, got port-kestrel, salt-market");
     expect(() => createEntity(root, { kind: "artifact", name: "Key", location: ["port-kestrel", "salt-market"] })).toThrow("--location takes one id for an artifact");
     expect(() => createEntity(root, { kind: "location", name: "Keep", "controlled-by": ["ann", "bo"] })).toThrow("--controlled-by takes one id");
@@ -525,8 +577,6 @@ describe("reference handling in add and init", () => {
     createEntity(root, { kind: "scene", name: "Docks", chapter: "chapter-01", location: ["port-kestrel"] });
     expect(read(root, "scenes", "chapter-01-scene-01.md")).toContain("location: port-kestrel\n");
 
-    createEntity(root, { kind: "character", name: "Mara Quill" });
-    createEntity(root, { kind: "character", name: "Ivo Pell" });
     createEntity(root, { kind: "chapter", name: "Mix", character: ["ivo-pell", "ivo-pell"], characters: "mara-quill", location: ["port-kestrel", "port-kestrel"] });
     const chapter = scanProject(root).chapters.find((entry) => entry.id === "chapter-02");
     expect(chapter.characters).toEqual(["mara-quill", "ivo-pell"]);
@@ -538,7 +588,7 @@ describe("reference handling in add and init", () => {
   });
 
   test("#175 add refuses unpadded scheduled chapter ids, and links reports them", () => {
-    const root = newProject();
+    const root = bareBook();
     expect(() => createEntity(root, { kind: "clue", name: "Ledger", planted: "chapter-1" })).toThrow("--planted chapter-1: did you mean chapter-01?");
     expect(() => createEntity(root, { kind: "research", name: "R", "used-in": "chapter-003" })).toThrow("did you mean chapter-03?");
     createEntity(root, { kind: "promise", name: "P", payoff: "chapter-03" });
@@ -552,7 +602,7 @@ describe("reference handling in add and init", () => {
       expect(() => createStoryProject({ cwd, title: "T", dir: option, [option]: "" })).toThrow(`--${option} cannot be empty`);
       expect(fs.existsSync(path.join(cwd, option))).toBe(false);
     }
-    const root = newProject();
+    const root = bareBook();
     expect(() => createEntity(root, { kind: "location", name: "L", type: "" })).toThrow("--type cannot be empty");
     expect(() => createEntity(root, { kind: "system", name: "S", type: " " })).toThrow("--type cannot be empty");
   });
@@ -561,7 +611,7 @@ describe("reference handling in add and init", () => {
 describe("#113 init never nests a project inside another", () => {
   test("init --follows . from inside a book is refused", () => {
     const cwd = makeTempDir();
-    const one = createStoryProject({ cwd, title: "Book One" }).root;
+    const one = writeStory(path.join(cwd, "book-one"), "Book One");
     const before = fs.readFileSync(path.join(one, "story.md"), "utf8");
     expect(() => createStoryProject({ cwd: one, title: "Book Two", follows: ["."] }))
       .toThrow("Cannot create a story project inside another story project");
@@ -570,14 +620,11 @@ describe("#113 init never nests a project inside another", () => {
   });
 
   test("rename in one project leaves a project nested inside it alone", () => {
-    const cwd = makeTempDir();
-    const one = createStoryProject({ cwd, title: "Book One" }).root;
+    const one = bareBook();
+    writeCharacter(one, "ellen-trewin", "Ellen Trewin");
     // A nested project made by hand, as an older init allowed.
-    const two = createStoryProject({ cwd: makeTempDir(), title: "Book Two" }).root;
-    fs.cpSync(two, path.join(one, "book-two"), { recursive: true });
-    createEntity(one, { kind: "character", name: "Ellen Trewin" });
-    const nested = path.join(one, "book-two");
-    createEntity(nested, { kind: "character", name: "Tom Hocking" });
+    const nested = writeStory(path.join(one, "book-two"), "Book Two");
+    writeCharacter(nested, "tom-hocking", "Tom Hocking");
     const tom = path.join(nested, "characters", "tom-hocking.md");
     editFile(tom, "relationships: []", "relationships:\n  - character: ellen-trewin\n    type: friend");
     const before = fs.readFileSync(tom, "utf8");
@@ -588,8 +635,8 @@ describe("#113 init never nests a project inside another", () => {
 
 describe("add warns about references to missing entities (#186)", () => {
   test("each unknown id is named, with the skipped backlink", () => {
-    const root = newProject();
-    createEntity(root, { kind: "location", name: "Gull Harbour" });
+    const root = bareBook();
+    writeLocation(root, "gull-harbour", "Gull Harbour");
     const character = invoke(root, ["add", "character", "Ilse", "--location", "gul-harbour", "--arc", "redemption"]);
     expect(character.code).toBe(0);
     expect(character.err).toBe("warning: location gul-harbour (locations) does not exist, so no backlink was written; story links reports it until you add it [unknown-reference]\n");
@@ -619,7 +666,7 @@ describe("init over an unreadable story.md", () => {
 
 describe("add, rename, and scan limits", () => {
   test("add finishes an interrupted add when the registry is missing", () => {
-    const root = newProject();
+    const root = bareBook();
     const first = createEntity(root, { kind: "character", name: "Mara Quill" });
     fs.rmSync(path.join(root, "characters", "_index.md"));
     const second = createEntity(root, { kind: "character", name: "Mara Quill" });
@@ -631,8 +678,8 @@ describe("add, rename, and scan limits", () => {
 
 describe("interrupted add (#202)", () => {
   test.skipIf(CHMOD_IGNORED)("rerunning an add whose backlink step failed finishes it", () => {
-    const root = newProject();
-    createEntity(root, { kind: "location", name: "Port Kestrel" });
+    const root = bareBook();
+    writeLocation(root, "port-kestrel", "Port Kestrel");
     const location = path.join(root, "worldbuilding", "locations", "port-kestrel.md");
     readOnly(location, () => createEntity(root, { kind: "character", name: "Nia Holt", location: "port-kestrel" }));
     expect(fs.existsSync(path.join(root, "characters", "nia-holt.md"))).toBe(true);
@@ -644,9 +691,9 @@ describe("interrupted add (#202)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("rerunning an unnumbered scene add does not create a second copy", () => {
-    const root = newProject();
-    createEntity(root, { kind: "character", name: "Nessa" });
-    createEntity(root, { kind: "chapter", name: "One" });
+    const root = bareBook();
+    writeCharacter(root, "nessa", "Nessa");
+    writeChapter(root, 1);
     createEntity(root, { kind: "scene", name: "Opening", chapter: "chapter-01" });
     readOnly(path.join(root, "chapters", "chapter-01.md"), () => createEntity(root, { kind: "scene", name: "Extra Beat", chapter: "chapter-01", character: "nessa" }));
     expect(createEntity(root, { kind: "scene", name: "Extra Beat", chapter: "chapter-01", character: "nessa" })).toMatchObject({ id: "chapter-01-scene-02", resumed: true });
@@ -659,7 +706,7 @@ describe("interrupted add (#202)", () => {
 
 describe("argument checking", () => {
   test("add names a missing or unknown kind", () => {
-    const root = newProject();
+    const root = bareBook();
     expect(invoke(path.dirname(root), ["add", "--path", root]).err).toContain("An entity kind is required: expected one of character");
     expect(invoke(path.dirname(root), ["add", "character=Foo", "--path", root]).err).toContain("Unsupported entity kind: character=Foo");
   });
@@ -667,9 +714,9 @@ describe("argument checking", () => {
 
 describe("entity commands", () => {
   test("add question --resolved records an answered question", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Three", number: 3 });
+    const root = bareBook();
+    writeChapter(root, 1);
+    writeChapter(root, 3);
     createEntity(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-03" });
     expect(scanProject(root).questions[0].status).toBe("answered");
     expect(messages(checkProjectContinuity(root).errors)).toEqual([]);
@@ -677,8 +724,8 @@ describe("entity commands", () => {
   });
 
   test("add chapter and scene --pov put the POV character in the cast", () => {
-    const root = newProject();
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = bareBook();
+    writeCharacter(root, "mara", "Mara");
     createEntity(root, { kind: "chapter", name: "One", number: 1, pov: "mara" });
     createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", pov: "mara" });
     const project = scanProject(root);
@@ -691,7 +738,7 @@ describe("entity commands", () => {
     const cwd = makeTempDir();
     const created = createStoryProject({ cwd, title: "Война и мир", dir: "war-and-peace" });
     expect(created.storyId).toBe("war-and-peace");
-    createEntity(created.root, { kind: "chapter", name: "One", number: 1 });
+    writeChapter(created.root, 1);
     const built = buildBook(created.root, { format: "epub" });
     expect(path.basename(built.outFile)).toBe("war-and-peace.epub");
     expect(messages(validateProject(created.root).errors)).toEqual([]);
@@ -707,11 +754,11 @@ describe("sweep fixes", () => {
   });
 
   test("add scene lists its location and cast on the chapter", () => {
-    const root = newProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "character", name: "Theo" });
-    createEntity(root, { kind: "location", name: "Harbor" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1, mention: "theo" });
+    const root = bareBook();
+    writeCharacter(root, "mara", "Mara");
+    writeCharacter(root, "theo", "Theo");
+    writeLocation(root, "harbor", "Harbor");
+    writeChapter(root, 1, { mentions: "[theo]" });
     createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", location: "harbor", character: ["mara", "theo"] });
     const chapter = scanProject(root).chapters[0];
     expect(chapter.locations).toEqual(["harbor"]);
@@ -720,8 +767,8 @@ describe("sweep fixes", () => {
   });
 
   test("add scene copies only existing characters and locations onto the chapter", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bareBook();
+    writeChapter(root, 1);
     createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", character: "nobody", location: "nowhere" });
     const chapter = scanProject(root).chapters[0];
     expect(chapter.characters).toEqual([]);
@@ -729,14 +776,14 @@ describe("sweep fixes", () => {
   });
 
   test("add scene refuses a chapter that does not exist", () => {
-    const root = newProject();
+    const root = bareBook();
     expect(() => createEntity(root, { kind: "scene", name: "Dock" })).toThrow("No chapters yet");
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    writeChapter(root, 1);
     expect(() => createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-99" })).toThrow("chapter chapter-99 does not exist");
   });
 
   test("add rejects reference ids that can never resolve", () => {
-    const root = newProject();
+    const root = bareBook();
     expect(() => createEntity(root, { kind: "clue", name: "C", planted: "Chapter 1" })).toThrow('--planted "Chapter 1" must be a kebab-case id (such as chapter-01)');
     expect(() => createEntity(root, { kind: "character", name: "Mara", location: "Port Town" })).toThrow('--location "Port Town" must be a kebab-case id');
     expect(() => createEntity(root, { kind: "chapter", name: "One", pov: "Mara Quill" })).toThrow('--pov "Mara Quill" must be a character id');

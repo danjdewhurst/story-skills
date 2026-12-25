@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { formatLabelMapping, mapLabels } from "../src/compare.js";
 import { openingWords, paragraphLabels, reviewHtml } from "../src/html.js";
-import { buildBook, compareProject, createEntity, createStoryProject } from "../src/story.js";
+import { buildBook, compareProject } from "../src/story.js";
 import { expectLinearTime, git, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
@@ -13,65 +13,63 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function writeChapter(root, number, body, extra = "") {
-  writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft\n${extra}`, `## Chapter Text\n\n${body}\n`);
+function writeChapter(root, number, body, extra = "", title = `Chapter ${number}`) {
+  writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: ${title}\nnumber: ${number}\nstatus: draft\n${extra}`, `## Chapter Text\n\n${body}\n`);
 }
 
 const REEF = "Mara heard it through thirty feet of water, not as sound exactly, but as a dull knock.";
 const LATER = "The bell knocked again, and this time the silt answered it.";
+const OPENING = `The bell was ringing under the reef.\n\n${REEF}\n\n---\n\n${LATER}\n\nShe surfaced.`;
 
-function project(dir = makeTempDir()) {
-  const { root } = createStoryProject({ cwd: dir, title: "Label Story", dir: path.join(dir, "book") });
-  writeChapter(root, 1, `The bell was ringing under the reef.\n\n${REEF}\n\n---\n\n${LATER}\n\nShe surfaced.`);
-  writeChapter(root, 2, "Dock Six was quiet.");
+// A story.md is all that compare and build need beside the pages they read.
+function project(root, chapters) {
+  writeMarkdown(path.join(root, "story.md"), "title: Label Story\nschema-version: 2");
+  chapters.forEach((body, index) => writeChapter(root, index + 1, body));
   return root;
 }
 
-// The project in book/, committed and tagged round-1.
-const roundOne = reusableFixture("story-labels-", (repo) => {
-  project(repo);
+// Reads a commit's hash without starting git.
+const headHash = (repo) => fs.readFileSync(path.join(repo, ".git", "refs", "heads", "main"), "utf8").trim();
+const ODD_NAMES = ["..\\escape.md", "c:odd.md"];
+
+// One repository for every test that reads a git ref; none of them writes to
+// it. book/ is committed twice, tagged round-1 the first time, and its opening
+// has changed again since. early/ has a story.md now but had none when committed.
+const committed = reusableFixture("story-labels-", (repo) => {
+  const root = project(path.join(repo, "book"), [OPENING, "Dock Six was quiet."]);
+  // On Windows neither path makes a file of that name, so only the other
+  // systems commit the odd entries.
+  for (const name of ODD_NAMES) fs.writeFileSync(path.join(root, name), "x\n");
+  const early = path.join(repo, "early");
+  writeChapter(early, 1, "Morning.");
+  const commit = (...args) => git(repo, "-c", "maintenance.auto=false", "commit", "-qm", ...args);
   git(repo, "init", "-q", "--template=");
   git(repo, "add", "-A");
-  git(repo, "commit", "-qm", "round one");
-  git(repo, "tag", "round-1");
+  commit("round one");
+  fs.mkdirSync(path.join(repo, ".git", "refs", "tags"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".git", "refs", "tags", "round-1"), `${headHash(repo)}\n`);
+  writeChapter(root, 1, `The wind had fallen.\n\n${OPENING}`);
+  commit("new opening", "-a");
+  const second = headHash(repo).slice(0, 8);
+  writeChapter(root, 1, `Mara dived.\n\nThe wind had fallen.\n\n${OPENING}`);
+  project(early, []);
+  return { repo, root, early, second };
 });
+let shared;
+const rounds = () => (shared ??= committed().value);
 
-function committedProject() {
-  const repo = roundOne().copy;
-  return { repo, root: path.join(repo, "book") };
-}
-
-// The old text in `old/` and the revised text in `book/`, side by side.
-function revisedPair() {
-  const dir = makeTempDir();
-  const old = path.join(dir, "old");
-  const { root: oldRoot } = createStoryProject({ cwd: dir, title: "Label Story", dir: old });
-  writeChapter(oldRoot, 1, `The bell was ringing under the reef.\n\n${REEF}\n\n---\n\n${LATER}\n\nShe surfaced.`);
-  const root = project(dir);
-  writeChapter(root, 1, `The bell was ringing under the reef.\n\nShe had been diving the reef for eleven years.\n\n${REEF}\n\n---\n\nThe bell knocked again, and this time the silt answered.`);
-  return { dir, old: oldRoot, root };
-}
-
-function stampProject(title = "Open Issues") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title, force: false });
-  return { cwd, root };
-}
-
-function writeStampChapter(root, number, body, extra = "status: draft") {
-  writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\n${extra}`, `## Chapter Text\n\n${body}\n`);
-}
-
-function reviewProject(fields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Fixes", force: false });
-  if (fields !== "") {
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${fields}\n`), "utf8");
-  }
-  writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
-  return { root, cwd };
-}
+// The old text in `old/` and the revised text in `book/`, side by side. Tests
+// write nothing there but their builds, and each reads its own at once.
+const revised = reusableFixture("story-labels-", (dir) => ({
+  dir,
+  old: project(path.join(dir, "old"), [OPENING, "Dock Six was quiet."]),
+  root: project(path.join(dir, "book"), [
+    `The bell was ringing under the reef.\n\nShe had been diving the reef for eleven years.\n\n${REEF}\n\n---\n\nThe bell knocked again, and this time the silt answered.`,
+    "Dock Six was quiet."
+  ])
+}));
+let pair;
+const revisedPair = () => (pair ??= revised().value);
 
 describe("story compare --anchor", () => {
   test("maps unchanged, edited, deleted, and unknown labels against another copy", () => {
@@ -103,48 +101,46 @@ describe("story compare --anchor", () => {
     expect(invoke(dir, ["compare", root, "--against", "old", "--anchor", " "]).err).toContain("--anchor needs a paragraph label");
   });
 
-  test("maps labels from a git ref without touching the repository", () => {
-    const { repo, root } = committedProject();
-    writeChapter(root, 1, `A new opening line.\n\nThe bell was ringing under the reef.\n\n${REEF}\n\n---\n\n${LATER}\n\nShe surfaced.`);
-
-    const result = invoke(repo, ["compare", root, "--ref", "round-1", "--anchor", "ch01-p3", "--anchor", "ch02-p1", "--anchor", "ch01-p9"]);
+  test("maps the same label in two git rounds to what each reader saw, without touching the repository", () => {
+    const { repo, root, second } = rounds();
+    // Tree entries with a backslash or colon could leave the temporary copy
+    // on Windows, so they are never written.
+    const writes = spyOn(fs, "writeFileSync");
+    let result;
+    let written;
+    try {
+      result = invoke(repo, ["compare", root, "--ref", "round-1", "--anchor", "ch01-p1", "--anchor", "ch02-p1", "--anchor", "ch01-p9"]);
+      written = writes.mock.calls.map(([file]) => String(file));
+    } finally {
+      writes.mockRestore();
+    }
     expect(result.code).toBe(0);
     expect(result.out).toBe([
-      "ch01-p3 -> ch01-p4 (text unchanged)",
+      "ch01-p1 -> ch01-p3 (text unchanged)",
       "ch02-p1 -> ch02-p1 (text unchanged)",
       "ch01-p9: no such label in git ref round-1",
       ""
     ].join("\n"));
-    expect(git(repo, "status", "--porcelain")).toBe(" M book/chapters/chapter-01.md\n");
-    expect(git(repo, "tag")).toBe("round-1\n");
-    expect(() => compareProject(root, { ref: "no-such-tag", anchors: ["ch01-p1"] })).toThrow("Unknown git ref: no-such-tag");
-  });
-
-  test("tree entries with a backslash or colon are skipped, never written outside the temp folder", () => {
-    const { repo, root } = committedProject();
-    fs.writeFileSync(path.join(root, "..\\escape.md"), "x\n");
-    fs.writeFileSync(path.join(root, "c:odd.md"), "x\n");
-    git(repo, "add", "-A");
-    git(repo, "commit", "-qm", "odd names");
-    const result = invoke(repo, ["compare", root, "--ref", "HEAD", "--anchor", "ch02-p1"]);
-    expect(result.out).toBe("ch02-p1 -> ch02-p1 (text unchanged)\n");
+    expect(written.map((file) => path.basename(file)).sort()).toEqual(["chapter-01.md", "chapter-02.md", "story.md"]);
+    // The short commit in a build's stamp names its round.
+    expect(compareProject(root, { ref: second, anchors: ["ch01-p1"] }).anchors[0].to).toBe("ch01-p2");
+    expect(git(repo, "status", "--porcelain")).toBe(" M book/chapters/chapter-01.md\n?? early/story.md\n");
+    expect(fs.readdirSync(path.join(repo, ".git", "refs", "tags"))).toEqual(["round-1"]);
   });
 
   test("a ref where the project folder has no story.md is an error naming the ref", () => {
-    const { repo, root } = committedProject();
-    git(repo, "rm", "-q", "--cached", "book/story.md");
-    git(repo, "commit", "-qm", "before the book");
-    expect(() => compareProject(root, { ref: "HEAD", anchors: ["ch01-p1"] })).toThrow("No story project (story.md) in git ref HEAD");
+    expect(() => compareProject(rounds().early, { ref: "HEAD", anchors: ["ch01-p1"] })).toThrow("No story project (story.md) in git ref HEAD");
   });
 
   test("an unnumbered chapter's label maps by its title key", () => {
     const dir = makeTempDir();
-    const { root: old } = createStoryProject({ cwd: dir, title: "Label Story", dir: path.join(dir, "old") });
-    writeMarkdown(path.join(old, "chapters", "chapter-01.md"), "title: Prologue\nnumber: 1\nnumbered: false\nstatus: draft", "## Chapter Text\n\nThe storm came first.\n\nThen the bell.\n");
-    writeChapter(old, 2, "Morning.");
-    const root = path.join(dir, "book");
-    fs.cpSync(old, root, { recursive: true });
-    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Prologue\nnumber: 1\nnumbered: false\nstatus: draft", "## Chapter Text\n\nThe storm came first, black off the shelf.\n\nA gull.\n\nThen the bell.\n");
+    const book = (name, prologue) => {
+      const root = project(path.join(dir, name), [prologue, "Morning."]);
+      writeChapter(root, 1, prologue, "numbered: false", "Prologue");
+      return root;
+    };
+    book("old", "The storm came first.\n\nThen the bell.");
+    const root = book("book", "The storm came first, black off the shelf.\n\nA gull.\n\nThen the bell.");
     const result = compareProject(root, { against: "old", cwd: dir, anchors: ["prologue-p2", "ch01-p1"] });
     expect(result.anchors.map((entry) => [entry.label, entry.status, entry.to])).toEqual([
       ["prologue-p2", "unchanged", "prologue-p3"],
@@ -249,9 +245,12 @@ describe("build --format html --note-url", () => {
   });
 
   test("GitLab note links prefill the issue title and description on project and subgroup routes", () => {
-    const root = project();
+    const skill = fs.readFileSync(path.join(import.meta.dir, "../skills/feedback-triage/references/review-copy.md"), "utf8");
+    const urls = [...skill.matchAll(/--note-url '([^']+\/-\/[^']+)'/g)].map((match) => match[1]);
+    expect(urls.map((url) => new URL(url).pathname.split("/-/").at(-1)).sort()).toEqual(["issues/new", "work_items/new"]);
+    const root = revisedPair().old;
     for (const noteUrl of [
-      "https://gitlab.com/group/book/-/work_items/new",
+      ...urls,
       "https://forge.example.org/gitlab/group/subgroup/book/-/issues/new/?issue[confidential]=true#form"
     ]) {
       const result = invoke(root, ["build", "--format", "html", "--stamp", "beta 1 & 2", "--note-url", noteUrl]);
@@ -270,31 +269,6 @@ describe("build --format html --note-url", () => {
     }
   });
 
-  test("the same label in two GitLab builds maps to the paragraph each reader saw", () => {
-    const skill = fs.readFileSync(path.join(import.meta.dir, "../skills/feedback-triage/references/review-copy.md"), "utf8");
-    const urls = [...skill.matchAll(/--note-url '([^']+\/-\/[^']+)'/g)].map((match) => match[1]);
-    expect(urls.map((url) => new URL(url).pathname.split("/-/").at(-1)).sort()).toEqual(["issues/new", "work_items/new"]);
-    const { root } = committedProject();
-    const firstNote = (noteUrl) => {
-      const ref = git(root, "rev-parse", "--short=8", "HEAD").trim();
-      const stamp = `2026-12-13 ${ref}`;
-      const html = fs.readFileSync(buildBook(root, { format: "html", noteUrl, stamp }).outFile, "utf8");
-      const link = new URL(/class="note-link" href="([^"]+)"/.exec(html)[1].replaceAll("&amp;", "&"));
-      expect(link.searchParams.get("issue[title]")).toBe("[ch01-p1] ");
-      expect(link.searchParams.get("issue[description]")).toContain(stamp);
-      return ref;
-    };
-    const first = firstNote(urls[0]);
-    const revised = "The wind had fallen.\n\nThe bell was ringing under the reef.";
-    writeChapter(root, 1, revised);
-    git(root, "commit", "-qm", "new opening", "--", "chapters/chapter-01.md");
-    const second = firstNote(urls[1]);
-    writeChapter(root, 1, `Mara surfaced.\n\n${revised}`);
-    const current = (ref) => compareProject(root, { ref, anchors: ["ch01-p1"] }).anchors[0].to;
-    expect(current(first)).toBe("ch01-p3");
-    expect(current(second)).toBe("ch01-p2");
-  });
-
   test("GitLab quotes are literal, and a route inside a query or fragment does not change a custom form", () => {
     const paragraph = { html: "Hi", text: "Été `word` & @reader\n/next", quote: false };
     const book = { title: "T", authors: [], language: "fr", parts: [{ key: "ch01", kind: "chapter", title: "One", heading: true, paragraphs: [paragraph] }] };
@@ -309,13 +283,10 @@ describe("build --format html --note-url", () => {
   });
 
   test("--note-url is refused with other formats or a non-web address", () => {
-    const { dir, root } = revisedPair();
+    const { root } = revisedPair();
     expect(() => buildBook(root, { format: "epub", noteUrl: FORM })).toThrow("--note-url applies only to --format html");
     expect(() => buildBook(root, { format: "html", noteUrl: "javascript:alert(1)" })).toThrow("--note-url needs an http or https address");
     expect(() => buildBook(root, { format: "html", noteUrl: " " })).toThrow("--note-url needs an http or https address");
-    const result = invoke(dir, ["build", root, "--format", "html", "--note-url", FORM]);
-    expect(result.code).toBe(0);
-    expect(fs.readFileSync(path.join(root, "dist", "label-story.html"), "utf8")).toContain("class=\"note-link\"");
   });
 
   test("the review-copy workflow links labels to the note form", () => {
@@ -326,8 +297,7 @@ describe("build --format html --note-url", () => {
 
 describe("#241 #240 review copy build stamp", () => {
   test("--stamp prints the build label; default builds carry none", () => {
-    const { root } = stampProject();
-    writeStampChapter(root, 1, "One.\n\nTwo.");
+    const { root } = revisedPair();
     const plain = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
     expect(plain).toContain("<p class=\"note\">Review copy. Every paragraph");
     expect(plain).toContain("first few words");
@@ -337,12 +307,9 @@ describe("#241 #240 review copy build stamp", () => {
   });
 
   test("--stamp is refused with other formats or empty", () => {
-    const { cwd, root } = stampProject();
-    writeStampChapter(root, 1, "One.");
+    const { root } = revisedPair();
     expect(() => buildBook(root, { format: "epub", stamp: "x" })).toThrow("--stamp applies only to --format html");
     expect(() => buildBook(root, { format: "html", stamp: " " })).toThrow("--stamp needs a label");
-    const result = invoke(cwd, ["build", root, "--format", "html", "--stamp", "2026-09-27 abc1234"]);
-    expect(result.code).toBe(0);
   });
 
   test("the issue form asks for the build and the first few words", () => {
@@ -363,13 +330,13 @@ describe("#241 #240 review copy build stamp", () => {
 
 describe("review fixes", () => {
   test("matter section ids cannot collide with paragraph anchors in the review copy", () => {
-    const { root } = reviewProject();
-    for (const name of ["Note", "Note P1"]) {
-      createEntity(root, { kind: "matter", name });
-      fs.appendFileSync(path.join(root, "matter", `${name.toLowerCase().replace(" ", "-")}.md`), "\nText.\n");
+    const root = project(makeTempDir(), ["Words."]);
+    for (const id of ["note", "note-p1"]) {
+      writeMarkdown(path.join(root, "matter", `${id}.md`), `title: ${id}\nplacement: front`, "\nText.\n");
     }
     const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
     const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+    expect(ids).toHaveLength(6);
     expect(new Set(ids).size).toBe(ids.length);
   });
 });

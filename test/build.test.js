@@ -7,14 +7,27 @@ import { MAX_READ_BYTES } from "../src/files.js";
 import { importManuscript } from "../src/import.js";
 import { shunnWordCount } from "../src/packaging.js";
 import { textDirection } from "../src/publishing.js";
-import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, synopsisBook, validateProject } from "../src/story.js";
-import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo, reusableFixture } from "./helpers.js";
+import { buildBook, computeWordCounts, exportManuscript, synopsisBook, validateProject } from "../src/story.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
-function newProject(title = "Builds") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
+// A book folder with only story.md, which is all a build needs beside the
+// chapters: a full project's registries and empty folders change no build.
+function newProject(title = "Builds", storyFields = "") {
+  const root = path.join(makeTempDir(), "book");
+  writeMarkdown(path.join(root, "story.md"), `
+title: ${title}
+${storyFields}schema-version: 2
+genre: fiction
+sub-genre: general
+setting-era: unspecified
+status: planning
+themes:
+  - change
+pov: third-person-limited
+tense: past`, `\n# ${title}\n`);
+  return root;
 }
 
 function setStoryFields(root, lines) {
@@ -39,34 +52,8 @@ function words(count) {
   return Array.from({ length: count }, () => "word").join(" ");
 }
 
-function bugsProject(title = "Bugs") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
-}
-
 function build(root, format) {
   return fs.readFileSync(buildBook(root, { format, out: `dist/book.${format}` }).outFile, "utf8");
-}
-
-const openBuilds = reusableFixture("story-builds-", (cwd) => {
-  createStoryProject({ cwd, title: "Open Builds", force: false });
-});
-
-function storyWithFields(title, storyFields = "") {
-  if (title === undefined) {
-    const cwd = openBuilds().copy;
-    return { root: path.join(cwd, "open-builds"), cwd };
-  }
-  const cwd = makeTempDir();
-  const created = createStoryProject({ cwd, title, force: false });
-  const storyPath = path.join(created.root, "story.md");
-  if (storyFields !== "") {
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(`title: ${title}\n`, `title: ${title}\n${storyFields}`), "utf8");
-  }
-  return { root: created.root, cwd };
 }
 
 function writeChapterFile(root, number, frontmatter, body) {
@@ -83,9 +70,11 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
+// A book of one chapter.
+function bookProject(prose = "Text.") {
+  const root = newProject();
+  writeChapterFile(root, 1, "title: One", prose);
+  return root;
 }
 
 describe("build and export bug fixes", () => {
@@ -248,9 +237,7 @@ describe("build and export bug fixes", () => {
 
 describe("#184 a # scene break with a trailing space", () => {
   test("stays a scene break in every build; an empty ## heading is dropped", () => {
-    const root = bugsProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    appendProse(root, "chapters/chapter-01.md", "First part.\n\n#\n\nSecond part.\n\n# \n\nThird.\n\n## \n\nFourth.");
+    const root = bookProject("First part.\n\n#\n\nSecond part.\n\n# \n\nThird.\n\n## \n\nFourth.");
     expect(build(root, "html").match(/class="scene-break"/g)).toHaveLength(2);
     const narration = build(root, "narration").replace(/\n+/g, " ");
     expect(narration).toContain("First part. [pause] Second part. [pause] Third. Fourth.");
@@ -286,21 +273,8 @@ describe("unnumbered chapters (#244)", () => {
     expect(fs.readFileSync(buildBook(root, { format: "narration" }).outFile, "utf8")).toContain("## Epilogue\n");
   });
 
-  test("importing a Story Skills chapter keeps numbered: false", () => {
-    const cwd = makeTempDir();
-    const source = path.join(cwd, "source");
-    fs.mkdirSync(source);
-    fs.writeFileSync(path.join(source, "01-prologue.md"), "---\ntitle: Prologue\nnumber: 1\nnumbered: false\nstatus: draft\n---\n\n# Prologue\n\n## Chapter Text\n\nBefore it all.\n", "utf8");
-    fs.writeFileSync(path.join(source, "02-arrival.md"), "---\ntitle: Arrival\nnumber: 2\nstatus: draft\n---\n\n# Chapter 1: Arrival\n\n## Chapter Text\n\nFirst text.\n", "utf8");
-    const { root } = importManuscript({ source: "source", title: "Own Book", cwd });
-    const prologue = fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8");
-    expect(prologue).toContain("title: Prologue\nnumber: 1\nnumbered: false");
-    expect(prologue).toContain("# Prologue\n");
-    expect(fs.readFileSync(path.join(root, "chapters", "chapter-02.md"), "utf8")).not.toContain("numbered:");
-  });
-
   test("an unnumbered chapter needs a title, and numbered must be a boolean", () => {
-    const { root } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, `title: ""\nnumbered: false`, "Text.");
     writeChapterFile(root, 2, "title: Two\nnumbered: nope", "Text.");
     const errors = messages(validateProject(root).errors);
@@ -310,7 +284,7 @@ describe("unnumbered chapters (#244)", () => {
   });
 
   test("an unnumbered title that looks like another label falls back to the file number", () => {
-    const { root } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, "title: CH01\nnumbered: false", "Odd.");
     writeChapterFile(root, 2, "title: One", "Text.");
     const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
@@ -332,7 +306,7 @@ describe("unnumbered titles beside each other's labels", () => {
     [["Ch1 P2P Networking", "Two"], ["ch1-p2p-networking", "two"]],
     [["Platform P1", "Platform 9"], ["platform-p1", "platform-9"]]
   ])("%p", (titles, keys) => {
-    const { root } = storyWithFields();
+    const root = newProject();
     titles.forEach((title, index) => writeChapterFile(root, index + 1, `title: ${title}\nnumbered: false`, "Text.[^1] More.[^1]\n\n[^1]: Note."));
     for (const format of ["html", "print"]) {
       const html = fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
@@ -347,9 +321,10 @@ describe("unnumbered titles beside each other's labels", () => {
 
 describe("localised labels (#243)", () => {
   test("chapter-label and contents-label replace the English labels in every build", () => {
-    const { root } = storyWithFields("Die Glocke", "language: de\nchapter-label: Kapitel\ncontents-label: Inhalt\n");
+    const root = newProject("Die Glocke", "language: de\nchapter-label: Kapitel\ncontents-label: Inhalt\n");
     writeChapterFile(root, 1, "title: Das Riff", "Die Glocke läutete.");
-    expect(messages(validateProject(root).errors)).toEqual([]);
+    // Only the registries newProject leaves out are missing.
+    expect(messages(validateProject(root).errors.filter((error) => error.code !== "missing-required-path"))).toEqual([]);
 
     const print = fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8");
     expect(print).toContain("<h1>Inhalt</h1>");
@@ -365,12 +340,12 @@ describe("localised labels (#243)", () => {
   });
 
   test("a {n} in chapter-label places the number, and a non-text label is a validate error", () => {
-    const { root } = storyWithFields("Kaze", "chapter-label: 第{n}章\n");
+    const root = newProject("Kaze", "chapter-label: 第{n}章\n");
     writeChapterFile(root, 1, "title: 風", "風が吹いた。");
     expect(fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8")).toContain("<h1>第1章: 風</h1>");
 
-    const other = storyWithFields("Bad Label", "chapter-label: 3\n");
-    expect(messages(validateProject(other.root).errors)).toContain("story.md frontmatter field chapter-label must be text");
+    const other = newProject("Bad Label", "chapter-label: 3\n");
+    expect(messages(validateProject(other).errors)).toContain("story.md frontmatter field chapter-label must be text");
   });
 });
 
@@ -394,7 +369,7 @@ describe("print page estimate (#222)", () => {
   });
 
   test("the metadata sheet quotes the same estimate as the print build", () => {
-    const { root } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, "title: One", "word ".repeat(700));
     writeChapterFile(root, 2, "title: Two", "word ".repeat(700));
     const print = fs.readFileSync(buildBook(root, { format: "print", trim: "6x9" }).outFile, "utf8");
@@ -409,18 +384,18 @@ describe("print page estimate (#222)", () => {
 
 describe("empty chapters (#134)", () => {
   test("build and export warn about a chapter with no prose", () => {
-    const { root, cwd } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, "title: One", "She climbed.");
     writeChapterFile(root, 2, "title: Unwritten\nstatus: outline", "");
-    const result = invoke(cwd, ["build", root, "--format", "epub"]);
+    const result = invoke(root, ["build", root, "--format", "epub"]);
     expect(result.code).toBe(0);
     expect(result.err).toContain("warning: chapters/chapter-02.md has no prose yet and is built as a heading-only page");
-    expect(invoke(cwd, ["export", root]).err).toContain("chapters/chapter-02.md has no prose yet");
+    expect(invoke(root, ["export", root]).err).toContain("chapters/chapter-02.md has no prose yet");
     expect(buildBook(root, { format: "html" }).warnings).toHaveLength(1);
   });
 
   test("validate warns once the chapter or the story claims to be finished", () => {
-    const { root } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, "title: One", "She climbed.");
     writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Unwritten\nnumber: 2\nstatus: outline\n", "## Chapter Text\n");
     const warning = "chapters/chapter-02.md has no prose yet, so export and build print it as a heading-only page";
@@ -434,7 +409,7 @@ describe("empty chapters (#134)", () => {
 
 describe("skill-owned folders under --out (#188)", () => {
   test("--out never replaces a file in feedback/, submission/, publishing/, or adaptations/", () => {
-    const { root } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, "title: One", "Text.");
     const notes = path.join(root, "feedback", "round-1", "ann.md");
     fs.mkdirSync(path.dirname(notes), { recursive: true });
@@ -453,7 +428,7 @@ describe("skill-owned folders under --out (#188)", () => {
   });
 
   test("a new file in a skill-owned folder is still written", () => {
-    const { root } = storyWithFields();
+    const root = newProject();
     writeChapterFile(root, 1, "title: One", "Text.");
     const result = synopsisBook(root, { out: "submission/synopsis-1-page.md" });
     expect(fs.existsSync(result.outFile)).toBe(true);
@@ -464,21 +439,13 @@ describe("skill-owned folders under --out (#188)", () => {
 
 describe("argument checking", () => {
   test("build rejects --trim and --shunn for other formats", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bookProject();
     expect(() => buildBook(root, { format: "epub", trim: "6x9" })).toThrow("--trim applies only to --format print");
     expect(() => buildBook(root, { format: "html", shunn: true })).toThrow("--shunn applies only to --format docx");
   });
 });
 
 describe("builds", () => {
-  function bookProject(prose) {
-    const root = sweepProject("Book");
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    appendProse(root, "chapters/chapter-01.md", prose);
-    return root;
-  }
-
   test("--out refuses project source and directories", () => {
     const root = bookProject("Text.");
     const chapter = fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8");
@@ -534,17 +501,15 @@ describe("builds", () => {
   });
 
   test("a long title keeps the default file name within limits", () => {
-    const cwd = makeTempDir();
-    const root = createStoryProject({ cwd, title: "word ".repeat(80), dir: "long" }).root;
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = newProject("word ".repeat(80).trim());
+    writeChapterFile(root, 1, "title: One", "Text.");
     expect(path.basename(buildBook(root, { format: "html" }).outFile).length).toBeLessThanOrEqual(110);
   });
 });
 
 describe("sweep fixes", () => {
   test("--out through a symlinked folder or a case variant cannot reach source", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bookProject();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     const before = fs.readFileSync(chapter, "utf8");
     fs.symlinkSync(path.join(root, "chapters"), path.join(root, "lnk"));
@@ -557,8 +522,7 @@ describe("sweep fixes", () => {
   });
 
   test("--out dist is refused before the dist folder exists", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bookProject();
     expect(() => buildBook(root, { format: "epub", out: "dist" })).toThrow("--out dist is a directory");
     expect(fs.existsSync(path.join(root, "dist"))).toBe(false);
   });
@@ -566,9 +530,7 @@ describe("sweep fixes", () => {
   test("emphasis stays fast on pathological paragraphs", () => {
     // Each run builds a fresh book whose runs of emphasis markers are `units` long.
     const timeRun = (units) => {
-      const root = sweepProject();
-      createEntity(root, { kind: "chapter", name: "One", number: 1 });
-      appendProse(root, "chapters/chapter-01.md", `${"rate 5* and 4* and ".repeat(units * 2.5)}\n\n${"*a ".repeat(units)}b${" c*".repeat(units)}`);
+      const root = bookProject(`${"rate 5* and 4* and ".repeat(units * 2.5)}\n\n${"*a ".repeat(units)}b${" c*".repeat(units)}`);
       const stop = startTimer();
       buildBook(root, { format: "html" });
       return stop();
@@ -577,16 +539,14 @@ describe("sweep fixes", () => {
   });
 
   test("export of a CRLF project uses LF only", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bookProject();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.writeFileSync(chapter, `${fs.readFileSync(chapter, "utf8")}\nOne line.\n\nTwo line.\n`.replace(/\n/g, "\r\n"));
     expect(fs.readFileSync(exportManuscript(root).outFile, "utf8")).not.toContain("\r");
   });
 
   test("an oversized cover is refused", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = bookProject();
     fs.writeFileSync(path.join(root, "cover.png"), "");
     fs.truncateSync(path.join(root, "cover.png"), 51 * 1024 * 1024);
     fs.writeFileSync(path.join(root, "story.md"), fs.readFileSync(path.join(root, "story.md"), "utf8").replace("---\ntitle:", "---\ncover: cover.png\ntitle:"));

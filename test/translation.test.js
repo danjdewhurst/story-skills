@@ -3,11 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { parseFrontmatter, replaceFrontmatter } from "../src/frontmatter.js";
-import { createStoryProject, scanProject, translationReport, validateLinks, validateProject } from "../src/story.js";
+import { scanProject, translationReport, validateLinks, validateProject } from "../src/story.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { assertTranslationLink, buildTranslation, sourceHash, translationLabel, validateTranslationLink } from "../src/translation.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { SYMLINKS_SUPPORTED, memoryIo, messages, reusableFixture, treeSnapshot } from "./helpers.js";
+import { REPEATS_LINUX_CI, SYMLINKS_SUPPORTED, makeTempDir, memoryIo, messages, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -17,35 +17,72 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
+// What counts as a change is text work no system can alter.
+const testRule = test.skipIf(REPEATS_LINUX_CI);
+
 const PROSE = {
   "chapter-01": "The tide came in over the rocks.\n\nMara lit the lamp.\n\nThe gulls went quiet.",
   "chapter-02": "Morning broke grey.\n\nThe boat was gone."
 };
 
-// A source book with two chapters, a scene, and a character, and its
-// translation: a copy beside it whose story.md names it.
-const bothEditions = reusableFixture("story-translation-", (cwd) => {
-  const source = createStoryProject({ title: "The Tide", cwd, dir: "book-en" }).root;
-  for (const title of ["One", "Two"]) {
-    expect(invoke(source, ["add", "chapter", title]).code).toBe(0);
-  }
-  expect(invoke(source, ["add", "scene", "Arrival", "--chapter", "chapter-01"]).code).toBe(0);
-  expect(invoke(source, ["add", "character", "Mara Quill"]).code).toBe(0);
-  for (const [id, prose] of Object.entries(PROSE)) {
-    fs.appendFileSync(path.join(source, "chapters", `${id}.md`), `\n${prose}\n`, "utf8");
-  }
-  expect(invoke(source, ["wordcount", "--write"]).code).toBe(0);
-  const translation = path.join(cwd, "book-es");
-  fs.cpSync(source, translation, { recursive: true });
-  setFields(path.join(translation, "story.md"), { language: "es", "translation-of": "../book-en" });
-});
+const chapterText = (number, title, prose) => `---
+title: ${title}
+number: ${number}
+status: outline
+word-count: 0
+---
 
+# Chapter ${number}: ${title}
+
+## Outline
+
+1. Opening beat
+2. Escalation
+
+---
+
+## Chapter Text
+
+${prose}
+`;
+
+// The files one edition needs to be compared: story.md, two chapters, a scene,
+// and a character.
+const BOOK = {
+  "chapters/chapter-01.md": chapterText(1, "One", PROSE["chapter-01"]),
+  "chapters/chapter-02.md": chapterText(2, "Two", PROSE["chapter-02"]),
+  "scenes/chapter-01-scene-01.md": "---\ntitle: Arrival\nchapter: chapter-01\nscene: 1\nstatus: outline\n---\n# Arrival\n",
+  "characters/mara-quill.md": "---\nname: Mara Quill\nrole: supporting\nstatus: alive\n---\n# Mara Quill\n"
+};
+
+const storyFile = (fields = "") => `---\ntitle: The Tide\nschema-version: 2\n${fields}genre: fiction\nstatus: planning\n---\n\n# The Tide\n`;
+
+// A source book, and its translation: a copy beside it whose story.md names it.
 function editions() {
   // The real path, so paths built here match the ones the link resolves
   // from (a temp folder may sit behind a symlink, as /var does on macOS).
-  const cwd = fs.realpathSync(bothEditions().copy);
-  return { cwd, source: path.join(cwd, "book-en"), translation: path.join(cwd, "book-es") };
+  const cwd = fs.realpathSync(makeTempDir("story-translation-"));
+  const [source, translation] = ["book-en", "book-es"].map((dir) => path.join(cwd, dir));
+  for (const [root, story] of [[source, storyFile()], [translation, storyFile("language: es\ntranslation-of: ../book-en\n")]]) {
+    for (const [file, text] of Object.entries({ "story.md": story, ...BOOK })) {
+      writeText(path.join(root, file), text);
+    }
+  }
+  return { cwd, source, translation };
 }
+
+function writeText(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, "utf8");
+}
+
+// Adds an entity file to an edition. The comparison reads only its folder and
+// its file name.
+function addEntity(root, file, name) {
+  writeMarkdown(path.join(root, file), `title: ${name}`, `# ${name}\n`);
+}
+
+const addThirdChapter = (root) => writeMarkdown(chapterFile(root, "chapter-03"), "title: Three\nnumber: 3\nstatus: outline", "# Chapter 3: Three\n\n## Chapter Text\n");
 
 function setFields(file, fields) {
   const markdown = fs.readFileSync(file, "utf8");
@@ -214,10 +251,11 @@ describe("story translation", () => {
   test("chapters, scenes, and ids in one edition only are errors", () => {
     const { source, translation } = editions();
     // The source gains a chapter after the copy, and renames its character.
-    expect(invoke(source, ["add", "chapter", "Three"]).code).toBe(0);
-    expect(invoke(source, ["rename", "character", "mara-quill", "Mara Vell"]).code).toBe(0);
+    addThirdChapter(source);
+    fs.rmSync(path.join(source, "characters", "mara-quill.md"));
+    addEntity(source, "characters/mara-vell.md", "Mara Vell");
     // The translation has a scene the source does not.
-    expect(invoke(translation, ["add", "scene", "Departure", "--chapter", "chapter-02"]).code).toBe(0);
+    writeMarkdown(path.join(translation, "scenes", "chapter-02-scene-01.md"), "title: Departure\nchapter: chapter-02\nscene: 1\nstatus: outline", "# Departure\n");
     const report = translationReport(translation);
     expect(report.ok).toBe(false);
     expect(report.missing).toEqual([
@@ -236,38 +274,35 @@ describe("story translation", () => {
     ]);
     expect(codes(report.errors)).toEqual(["translation-missing", "translation-extra", "translation-missing", "translation-extra"]);
     expect(report.errors[0].file).toBe("../book-en/chapters/chapter-03.md");
-    expect(invoke(translation, ["translation"]).code).toBe(1);
+    const text = invoke(translation, ["translation"]);
+    expect(text.code).toBe(1);
+    expect(text.out).toContain("Only in the source:\n- chapter chapter-03 (../book-en/chapters/chapter-03.md)\n- character mara-vell (../book-en/characters/mara-vell.md)\n\nOnly in the translation:\n- scene chapter-02-scene-01 (scenes/chapter-02-scene-01.md)\n- character mara-quill (characters/mara-quill.md)\n");
   });
 
   test("research notes are not compared, and the translation may add matter pages", () => {
     const { source, translation } = editions();
-    expect(invoke(source, ["add", "research", "Lighthouses"]).code).toBe(0);
-    expect(invoke(translation, ["add", "matter", "Translator's Note"]).code).toBe(0);
+    addEntity(source, "research/lighthouses.md", "Lighthouses");
+    addEntity(translation, "matter/translators-note.md", "Translator's Note");
     expect(translationReport(translation).ok).toBe(true);
-    expect(invoke(source, ["add", "matter", "Dedication"]).code).toBe(0);
+    addEntity(source, "matter/dedication.md", "Dedication");
     expect(translationReport(translation).missing).toEqual([{ kind: "matter", id: "dedication", file: "../book-en/matter/dedication.md" }]);
   });
 
   test("every compared kind is reported by its own name", () => {
     const { source, translation } = editions();
-    const added = [["location", "The Mill"], ["system", "Tide Magic"], ["faction", "The Board"], ["artifact", "Brass Key"], ["arc", "The Key"], ["question", "Who Left It"], ["promise", "The Chest"], ["clue", "Muddy Boots"], ["term", "Skerry"]];
-    for (const [kind, name] of added) {
-      expect({ kind, code: invoke(source, ["add", kind, name]).code }).toEqual({ kind, code: 0 });
+    const added = {
+      location: "worldbuilding/locations", system: "worldbuilding/systems", faction: "worldbuilding/factions", artifact: "worldbuilding/artifacts",
+      arc: "plot/arcs", question: "continuity/questions", promise: "continuity/promises", clue: "continuity/clues", term: "glossary/terms"
+    };
+    for (const [kind, folder] of Object.entries(added)) {
+      addEntity(source, `${folder}/new-${kind}.md`, `New ${kind}`);
     }
     const report = translationReport(translation);
-    expect(report.missing.map((entry) => entry.kind)).toEqual(added.map(([kind]) => kind));
+    expect(report.missing).toEqual(Object.entries(added).map(([kind, folder]) => ({ kind, id: `new-${kind}`, file: `../book-en/${folder}/new-${kind}.md` })));
     expect(new Set(codes(report.errors))).toEqual(new Set(["translation-missing"]));
   });
 
-  test("the text report lists what only one edition has", () => {
-    const { source, translation } = editions();
-    expect(invoke(source, ["add", "chapter", "Three"]).code).toBe(0);
-    expect(invoke(translation, ["add", "character", "Tobin Reed"]).code).toBe(0);
-    const { out } = invoke(translation, ["translation"]);
-    expect(out).toContain("Only in the source:\n- chapter chapter-03 (../book-en/chapters/chapter-03.md)\n\nOnly in the translation:\n- character tobin-reed (characters/tobin-reed.md)\n");
-  });
-
-  test("severity in story.md turns the warnings off or makes them errors", () => {
+  testRule("severity in story.md turns the warnings off or makes them errors", () => {
     const { translation } = editions();
     fs.appendFileSync(chapterFile(translation, "chapter-01"), "\nUna frase más.\n", "utf8");
     setFields(path.join(translation, "story.md"), { severity: [{ warning: "translation-paragraph-count", level: "off" }] });
@@ -280,7 +315,7 @@ describe("story translation", () => {
     expect(promoted.diagnostics).toEqual([expect.objectContaining({ severity: "error", code: "translation-paragraph-count" })]);
   });
 
-  test("cli-defaults cannot set --record or --chapter", () => {
+  testRule("cli-defaults cannot set --record or --chapter", () => {
     const { translation } = editions();
     setFields(path.join(translation, "story.md"), { "cli-defaults": [{ command: "translation", record: true }] });
     const record = invoke(translation, ["translation"]);
@@ -307,7 +342,7 @@ describe("story translation", () => {
     }
   });
 
-  test("a chapter with another paragraph count is a warning; one with no prose yet is not", () => {
+  testRule("a chapter with another paragraph count is a warning; one with no prose yet is not", () => {
     const { translation } = editions();
     fs.appendFileSync(chapterFile(translation, "chapter-01"), "\nUna frase más.\n", "utf8");
     const file = chapterFile(translation, "chapter-02");
@@ -361,7 +396,7 @@ describe("story translation", () => {
     expect(codes(translationReport(translation).warnings)).toEqual(["translation-source-changed"]);
   });
 
-  test("the hash ignores the outline, comments, and line wrapping, but not the title", () => {
+  testRule("the hash ignores the outline, comments, and line wrapping, but not the title", () => {
     const { source, translation } = editions();
     expect(invoke(translation, ["translation", "--record"]).code).toBe(0);
     const file = chapterFile(source, "chapter-01");
@@ -376,9 +411,7 @@ describe("story translation", () => {
     expect(sourceHash("One", ["A b.", "C d."])).toBe("2cad4c80232a");
     expect(sourceHash("Cafe\u0301", ["Noe\u0308l."])).toBe(sourceHash("Café", ["Noël."]));
     // Frontmatter other than the title is not hashed.
-    setFields(file, { title: "One" });
-    expect(invoke(source, ["wordcount", "--write"]).code).toBe(0);
-    setFields(file, { status: "revised" });
+    setFields(file, { title: "One", status: "revised", "word-count": 14 });
     expect(translationReport(translation).warnings).toEqual([]);
     expect(sourceHash("One", ["A b.", "C d."])).not.toBe(sourceHash("One", ["A b. C d."]));
   });
@@ -391,8 +424,6 @@ describe("story translation", () => {
     expect(result.out).toContain("update  chapters/chapter-01.md\nupdate  chapters/chapter-02.md\nDry run: story translation --record would make 2 changes; nothing was written\n");
     expect(fs.readFileSync(chapterFile(translation, "chapter-01"), "utf8")).toBe(before);
     expect(result.out).toContain("Would record source-hash in 2 chapters: chapter-01, chapter-02");
-    const json = JSON.parse(invoke(translation, ["translation", "--record", "--dry-run", "--json"]).out);
-    expect(json).toMatchObject({ ok: true, writes: [], data: { dryRun: true, recorded: ["chapter-01", "chapter-02"] } });
   });
 
   test("--dry-run reads a source that is not a sibling as the real run does", () => {
@@ -404,7 +435,7 @@ describe("story translation", () => {
     const preview = JSON.parse(invoke(translation, ["translation", "--record", "--dry-run", "--json"]).out);
     expect(treeSnapshot(cwd)).toEqual(parent);
     const real = JSON.parse(invoke(translation, ["translation", "--record", "--json"]).out);
-    expect(preview.ok).toBe(true);
+    expect(preview).toMatchObject({ ok: true, writes: [], data: { dryRun: true, recorded: ["chapter-01", "chapter-02"] } });
     expect(preview.data.recorded).toEqual(real.data.recorded);
     expect(preview.data.changes).toEqual(real.data.changes);
     expect(preview.diagnostics).toEqual(real.diagnostics);
@@ -502,7 +533,7 @@ describe("story translation", () => {
     expect(clean).toMatchObject({ apiVersion: "story/v2", command: "translation", ok: true, diagnostics: [], writes: [] });
     expect(Object.keys(clean.data).sort()).toEqual(["changes", "chapters", "dryRun", "extra", "language", "missing", "recorded", "root", "source", "sourceLanguage", "sourceTitle", "title"]);
     expect(json(["translation", "--record"]).data.recorded).toEqual(["chapter-01", "chapter-02"]);
-    expect(invoke(source, ["add", "chapter", "Three"]).code).toBe(0);
+    addThirdChapter(source);
     fs.appendFileSync(chapterFile(source, "chapter-01"), "\nOne more.\n", "utf8");
     const drift = json(["translation"]);
     expect(drift.diagnostics.map((entry) => [entry.severity, entry.code, entry.check])).toEqual([

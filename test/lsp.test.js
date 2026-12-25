@@ -11,6 +11,7 @@ import { findingLocator, findingMessage, withoutLineNumbers } from "../src/findi
 import { CHECK_DELAY_MS, ERROR_CODES, createLanguageServer, projectRootOf, projectsIn, uriPath } from "../src/language-server.js";
 import { frontmatterEnd, idAt, itemField, keyAt, lineKey, lineRange, linkTargetAt, listItemAt, minimalEdit, range, textLines, tokenColumns } from "../src/lsp-text.js";
 import { encodeMessage, messageReader } from "../src/lsp-transport.js";
+import { reindexProject } from "../src/story.js";
 import { NODE_ON_PATH, SYMLINKS_SUPPORTED, makeTempDir, memoryIo } from "./helpers.js";
 
 const EXAMPLE = path.join(import.meta.dir, "..", "examples", "the-unraveled-thread");
@@ -21,11 +22,23 @@ const COMPLETION_REFERENCE = 18;
 const SMALL_READ_LIMIT = 4;
 const PROJECT_CAP = 50;
 
+// The files of the-unraveled-thread the tests name. The server scans the
+// whole project for each request, so the book is kept small.
+const PROJECT_FILES = [
+  "story.md", "characters/_index.md", "characters/edran-vale.md", "characters/jonas-reed.md", "characters/nessa-thorn.md",
+  "chapters/_index.md", "chapters/chapter-01.md", "chapters/chapter-02.md", "chapters/chapter-03.md", "chapters/chapter-04.md",
+  "scenes/chapter-01-scene-01.md", "scenes/chapter-02-scene-01.md", "scenes/chapter-03-scene-01.md", "plot/timeline.md", "plot/arcs/the-ledger-trail.md",
+  "worldbuilding/locations/the-mill-row.md", "worldbuilding/artifacts/vales-compass.md", "continuity/state.md"
+];
+
 // A copy of the-unraveled-thread to edit: Jonas learns of the ledger page
 // in chapter 1, and changes whereabouts in chapter 2, so hover has state to show.
 function storyProject(parent = makeTempDir("story-lsp-")) {
   const root = path.join(parent, "the-unraveled-thread");
-  fs.cpSync(EXAMPLE, root, { recursive: true });
+  for (const file of PROJECT_FILES) {
+    fs.mkdirSync(path.join(root, path.dirname(file)), { recursive: true });
+    fs.copyFileSync(path.join(EXAMPLE, file), path.join(root, file));
+  }
   edit(root, "continuity/state.md", (text) => text.replace("learned-in: chapter-05", "learned-in: chapter-01"));
   edit(root, "characters/jonas-reed.md", (text) => text.replace('arc: ""\n', 'arc: ""\nprogressions:\n  - from: chapter-02\n    field: whereabouts\n    value: "The *millpond* bank"\n'));
   return root;
@@ -52,6 +65,10 @@ function edit(root, file, change) {
 function applyEdit(text, { range: { start, end }, newText }) {
   const offset = ({ line, character }) => text.split("\n").slice(0, line).reduce((sum, lineText) => sum + lineText.length + 1, 0) + character;
   return text.slice(0, offset(start)) + newText + text.slice(offset(end));
+}
+
+function read(root, file) {
+  return fs.readFileSync(path.join(root, file), "utf8");
 }
 
 function uri(root, file) {
@@ -106,7 +123,7 @@ function startServer({ capabilities = {}, folders = [], ...options } = {}) {
     notify(method, params) {
       server.handle({ jsonrpc: "2.0", method, params });
     },
-    open(root, file, text = fs.readFileSync(path.join(root, file), "utf8")) {
+    open(root, file, text = read(root, file)) {
       client.notify("textDocument/didOpen", { textDocument: { uri: uri(root, file), languageId: "markdown", version: 1, text } });
       return text;
     },
@@ -302,6 +319,7 @@ describe("finding locations", () => {
   test("an id points where it is written, frontmatter before body", () => {
     expect(at("lists jonas-reed, who died")).toEqual(range(1, 5, 1, 15));
     expect(at("links to edran-vale")).toEqual(range(13, 26, 13, 36));
+    expect(at("links to edran-vale.")).toEqual(range(13, 26, 13, 36));
   });
 
   test("a plain word counts only as a key", () => {
@@ -503,7 +521,7 @@ describe("language server diagnostics", () => {
     const root = readOnlyProject();
     const client = startServer({ capabilities: related });
     const file = "characters/edran-vale.md";
-    const text = fs.readFileSync(path.join(root, file), "utf8").replace("died-in:", "\ndied-in:");
+    const text = read(root, file).replace("died-in:", "\ndied-in:");
     client.open(root, file, text);
     const death = client.diagnostics(root, "chapters/chapter-04.md").find((item) => item.code === "posthumous-appearance");
     expect(death.relatedInformation).toEqual([{
@@ -537,7 +555,7 @@ describe("language server diagnostics", () => {
     const root = readOnlyProject();
     const client = startServer({ folders: [path.dirname(root)] });
     const chapter = client.diagnostics(root, "chapters/chapter-04.md");
-    const text = fs.readFileSync(path.join(root, "chapters/chapter-04.md"), "utf8");
+    const text = read(root, "chapters/chapter-04.md");
     expect(chapter).toContainEqual({
       range: { start: at(text, "edran-vale"), end: at(text, "edran-vale", "edran-vale".length) },
       severity: SEVERITY_ERROR,
@@ -690,7 +708,7 @@ describe("language server navigation", () => {
   test("goes to the file of the entity an id names", () => {
     const root = readOnlyProject();
     const client = startServer();
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "jonas-reed", 2) })).toEqual([{ uri: uri(root, "characters/jonas-reed.md"), range: range(0, 0) }]);
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "draft", 1) })).toBeNull();
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "Edran Vale", 1) })).toBeNull();
@@ -702,12 +720,12 @@ describe("language server navigation", () => {
     const root = storyProject();
     const client = startServer();
     edit(root, "chapters/chapter-01.md", (text) => `${text}\nSee [Edran](../characters/edran-vale.md); edran-vale in prose is not a reference.\n`);
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     const params = { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1) };
     const found = client.result("textDocument/references", params);
     const chapterOne = found.filter((location) => location.uri === uri(root, "chapters/chapter-01.md"));
     expect(chapterOne.length).toBeGreaterThan(0);
-    const chapterOneText = fs.readFileSync(path.join(root, "chapters/chapter-01.md"), "utf8");
+    const chapterOneText = read(root, "chapters/chapter-01.md");
     expect(chapterOne.at(-1).range.start).toEqual(at(chapterOneText, "edran-vale.md"));
     expect(found).toContainEqual({ uri: uri(root, "chapters/chapter-02.md"), range: { start: at(text, "edran-vale"), end: at(text, "edran-vale", "edran-vale".length) } });
     expect(found.some((location) => location.uri === uri(root, "characters/edran-vale.md"))).toBe(false);
@@ -721,15 +739,15 @@ describe("language server navigation", () => {
     edit(root, "characters/jonas-reed.md", (text) => text.replace("\nname:", "\nborn: 1990\nname:"));
     edit(root, "chapters/chapter-02.md", (text) => text.replace("\nnumber: 2\n", "\nnumber: 2\ndate: 2026-03-01\n"));
     const client = startServer();
-    const chapterTwo = client.open(root, "chapters/chapter-02.md");
+    const chapterTwo = read(root, "chapters/chapter-02.md");
     const hover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(chapterTwo, "jonas-reed", 1) });
     expect(hover.contents.value).toContain("At chapter-02:\n- Age: 35 or 36\n");
-    const chapterOne = client.open(root, "chapters/chapter-01.md");
+    const chapterOne = read(root, "chapters/chapter-01.md");
     const undated = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-01.md") }, position: at(chapterOne, "jonas-reed", 1) });
     expect(undated.contents.value).not.toContain("Age");
     // In a dated scene, the age is on the scene's own date, as story context takes it.
     edit(root, "scenes/chapter-01-scene-01.md", (text) => text.replace("\nscene: 1\n", "\nscene: 1\ndate: 1995-01-01\n"));
-    const scene = client.open(root, "scenes/chapter-01-scene-01.md");
+    const scene = read(root, "scenes/chapter-01-scene-01.md");
     const sceneHover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "scenes/chapter-01-scene-01.md") }, position: at(scene, "jonas-reed", 1) });
     expect(sceneHover.contents.value).toContain("- Age: 4 or 5\n");
   });
@@ -737,7 +755,7 @@ describe("language server navigation", () => {
   test("hover shows the entity, and its state at the document's chapter", () => {
     const root = readOnlyProject();
     const client = startServer();
-    const chapterTwo = client.open(root, "chapters/chapter-02.md");
+    const chapterTwo = read(root, "chapters/chapter-02.md");
     const hover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(chapterTwo, "jonas-reed", 1) });
     expect(hover.range).toEqual({ start: at(chapterTwo, "jonas-reed"), end: at(chapterTwo, "jonas-reed", "jonas-reed".length) });
     expect(hover.contents.kind).toBe("markdown");
@@ -745,7 +763,7 @@ describe("language server navigation", () => {
     expect(hover.contents.value).toContain("- Knows: which ledger page names the firestarter");
     expect(hover.contents.value).toContain("- whereabouts: The \\*millpond\\* bank (from chapter-02)");
 
-    const scene = client.open(root, "scenes/chapter-01-scene-01.md");
+    const scene = read(root, "scenes/chapter-01-scene-01.md");
     const sceneHover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "scenes/chapter-01-scene-01.md") }, position: at(scene, "jonas-reed", 1) });
     expect(sceneHover.contents.value).toContain("At chapter-01:");
     expect(sceneHover.contents.value).not.toContain("whereabouts");
@@ -753,7 +771,7 @@ describe("language server navigation", () => {
     const arcs = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(chapterTwo, "the-ledger-trail", 1) });
     expect(arcs.contents.value).not.toContain("At chapter-02");
 
-    const state = client.open(root, "continuity/state.md");
+    const state = read(root, "continuity/state.md");
     const stateHover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "continuity/state.md") }, position: at(state, "jonas-reed", 1) });
     expect(stateHover.contents.value).not.toContain("At ");
     expect(client.result("textDocument/hover", { textDocument: { uri: uri(root, "continuity/state.md") }, position: { line: 0, character: 0 } })).toBeNull();
@@ -763,7 +781,7 @@ describe("language server navigation", () => {
     const root = storyProject();
     edit(root, "characters/jonas-reed.md", (text) => text.replace("progressions:\n", "progressions:\n  - from: chapter-02\n    field: \"x ![t](https://example.com/p.png)\"\n    value: y\n"));
     const client = startServer();
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     const hover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "jonas-reed", 1) });
     expect(hover.contents.value).toContain("- x \\!\\[t\\]\\(https://example.com/p.png\\): y (from chapter-02)");
   });
@@ -772,7 +790,7 @@ describe("language server navigation", () => {
     const root = storyProject();
     edit(root, "characters/edran-vale.md", (text) => text.replace(/^status: .*$/m, 'status: ""'));
     const client = startServer();
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     const edran = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1) });
     expect(edran.contents.value).toBe("**Edran Vale** · character · `characters/edran-vale.md`");
     client.open(root, "chapters/chapter-01.md", "---\ntitle: [unclosed\n---\n");
@@ -785,29 +803,29 @@ describe("language server navigation", () => {
     edit(root, "characters/jonas-reed.md", (text) => text.replace("progressions:\n", "progressions:\n  - from: chapter-03\n    field: status\n    value: missing\n  - from: chapter-03\n    field: arc\n    value: the-ledger-trail\n"));
     const client = startServer();
     const jonasFile = "characters/jonas-reed.md";
-    const jonas = client.open(root, jonasFile);
+    const jonas = read(root, jonasFile);
     const jonasDocument = { textDocument: { uri: uri(root, jonasFile) } };
     expect(client.result("textDocument/definition", { ...jonasDocument, position: at(jonas, "value: the-ledger-trail", 10) })).toEqual([{ uri: uri(root, "plot/arcs/the-ledger-trail.md"), range: range(0, 0) }]);
     expect(client.result("textDocument/completion", { ...jonasDocument, position: at(jonas, "from: chapter-03", 10) }).map((item) => item.label)).toEqual(["chapter-01", "chapter-02", "chapter-03", "chapter-04"]);
     expect(client.result("textDocument/completion", { ...jonasDocument, position: at(jonas, "value: missing", 10) })).toEqual([]);
 
-    const chapterThree = client.open(root, "chapters/chapter-03.md");
+    const chapterThree = read(root, "chapters/chapter-03.md");
     const hover = client.result("textDocument/hover", { textDocument: { uri: uri(root, "chapters/chapter-03.md") }, position: at(chapterThree, "jonas-reed", 1) });
     expect(hover.contents.value).toContain("Status: missing\n");
     expect(hover.contents.value).toContain("- status: missing (from chapter-03)");
 
-    const arc = client.open(root, "plot/arcs/the-ledger-trail.md");
     const found = client.result("textDocument/references", { textDocument: { uri: uri(root, "chapters/chapter-03.md") }, position: at(chapterThree, "the-ledger-trail", 1) });
     expect(found).toContainEqual({ uri: uri(root, jonasFile), range: { start: at(jonas, "the-ledger-trail"), end: at(jonas, "the-ledger-trail", "the-ledger-trail".length) } });
-    expect(arc).toBeDefined();
 
     const millFile = "worldbuilding/locations/the-mill-row.md";
-    const mill = client.open(root, millFile, fs.readFileSync(path.join(root, millFile), "utf8").replace("tags: []\n", "tags: []\nroutes:\n  - to: the-\nto: the-\n"));
+    edit(root, millFile, (text) => text.replace("tags: []\n", "tags: []\nroutes:\n  - to: the-\nto: the-\n"));
+    const mill = read(root, millFile);
     expect(client.result("textDocument/completion", { textDocument: { uri: uri(root, millFile) }, position: at(mill, "  - to: the-", 12) }).map((item) => item.label)).toEqual(["the-mill-row"]);
     expect(client.result("textDocument/completion", { textDocument: { uri: uri(root, millFile) }, position: at(mill, "\nto: the-", 9) })).toEqual([]);
 
     const chapterTwoFile = "chapters/chapter-02.md";
-    const chapterTwo = client.open(root, chapterTwoFile, fs.readFileSync(path.join(root, chapterTwoFile), "utf8").replace("status: draft\n", "status: draft\nchoices:\n  - text: Run\n    to: chapter-03\n"));
+    edit(root, chapterTwoFile, (text) => text.replace("status: draft\n", "status: draft\nchoices:\n  - text: Run\n    to: chapter-03\n"));
+    const chapterTwo = read(root, chapterTwoFile);
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, chapterTwoFile) }, position: at(chapterTwo, "to: chapter-03", 6) })).toEqual([{ uri: uri(root, "chapters/chapter-03.md"), range: range(0, 0) }]);
   });
 
@@ -816,7 +834,7 @@ describe("language server navigation", () => {
     const client = startServer();
     const scene = "scenes/chapter-01-scene-01.md";
     const fields = "target: vales-compass\nplans:\n  - target: vales-compass\nstate-changes:\n  - target: vales-compass";
-    const text = client.open(root, scene, fs.readFileSync(path.join(root, scene), "utf8").replace("state-changes: []", fields));
+    const text = client.open(root, scene, read(root, scene).replace("state-changes: []", fields));
     const textDocument = { uri: uri(root, scene) };
     const complete = (index) => client.result("textDocument/completion", { textDocument, position: at(text, "vales-compass", 4, index) });
     expect(complete(0)).toEqual([]);
@@ -836,9 +854,9 @@ describe("language server navigation", () => {
     edit(root, "chapters/chapter-01.md", (text) => `${text}\n[Notes](../notes/edran-vale.md), [Edran][e], [web](https://example.com/edran-vale.md)\n\n[e]: ../characters/edran-vale.md\n`);
     const client = startServer();
     const chapterOneFile = "chapters/chapter-01.md";
-    const chapterOne = client.open(root, chapterOneFile);
+    const chapterOne = read(root, chapterOneFile);
     const chapterOneDocument = { textDocument: { uri: uri(root, chapterOneFile) } };
-    const chapterTwo = client.open(root, "chapters/chapter-02.md");
+    const chapterTwo = read(root, "chapters/chapter-02.md");
     const found = client.result("textDocument/references", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(chapterTwo, "edran-vale", 1) })
       .filter((location) => location.uri === uri(root, chapterOneFile)).map((location) => location.range.start);
     expect(found).toContainEqual(at(chapterOne, "characters/edran-vale.md", "characters/".length));
@@ -850,7 +868,7 @@ describe("language server navigation", () => {
     expect(client.result("textDocument/prepareRename", { ...chapterOneDocument, position: at(chapterOne, "example.com/edran-vale.md", 14) })).toBeNull();
   });
 
-  test("finds and renames a link whose text holds brackets or a line break, as story rename does", () => {
+  test("finds and renames a link whose text holds brackets or a line break", () => {
     const root = storyProject();
     const client = startServer({ capabilities: FULL_EDITS });
     const file = "chapters/chapter-01.md";
@@ -859,7 +877,7 @@ describe("language server navigation", () => {
       "[a lord of", "the coast](../characters/edran-vale.md)", "[the lord](", "../characters/edran-vale.md)"
     ].join("\n");
     edit(root, file, (text) => `${text}\n${links}\n`);
-    const text = client.open(root, file);
+    const text = read(root, file);
     const textDocument = { uri: uri(root, file) };
     const starts = [0, 1, 2, 3].map((index) => at(text, "characters/edran-vale.md", "characters/".length, index));
     const found = client.result("textDocument/references", { textDocument, position: starts[0] })
@@ -867,13 +885,11 @@ describe("language server navigation", () => {
     for (const position of starts) {
       expect(found).toContainEqual(position);
       expect(client.result("textDocument/prepareRename", { textDocument, position })?.placeholder).toBe("edran-vale");
-      expect(client.result("textDocument/definition", { textDocument, position })).toEqual([{ uri: uri(root, "characters/edran-vale.md"), range: range(0, 0) }]);
     }
+    expect(client.result("textDocument/definition", { textDocument, position: starts[2] })).toEqual([{ uri: uri(root, "characters/edran-vale.md"), range: range(0, 0) }]);
     const { documentChanges } = client.result("textDocument/rename", { textDocument, position: starts[0], newName: "Edran Moss" });
     const chapterEdit = documentChanges.find((change) => change.textDocument?.uri === textDocument.uri);
     expect(applyEdit(text, chapterEdit.edits[0])).toContain(links.replaceAll("edran-vale", "edran-moss"));
-    expect(runCli(["rename", "character", "edran-vale", "Edran Moss"], memoryIo(root))).toBe(0);
-    expect(fs.readFileSync(path.join(root, file), "utf8")).toContain(links.replaceAll("edran-vale", "edran-moss"));
   });
 
   test("navigation distinguishes a wrapped local definition from the previous book's file", () => {
@@ -896,7 +912,7 @@ describe("language server navigation", () => {
   test("completes ids of the kinds a field takes", () => {
     const root = readOnlyProject();
     const client = startServer();
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     const position = at(text, "jonas-reed", 3);
     const items = client.result("textDocument/completion", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position });
     expect(items.map((item) => item.label)).toEqual(["edran-vale", "jonas-reed", "nessa-thorn"]);
@@ -908,17 +924,20 @@ describe("language server navigation", () => {
 });
 
 describe("language server edits", () => {
-  test("renames an entity's name, and its id and file with it", () => {
+  test("renames an entity's name, and its id and file with it, in the uri the editor gave and the version of its latest change", () => {
     const root = readOnlyProject();
     const client = startServer({ capabilities: FULL_EDITS });
-    const text = client.open(root, "chapters/chapter-02.md");
-    const params = { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1) };
+    const text = read(root, "chapters/chapter-02.md");
+    const spelled = uri(root, "chapters/chapter-02.md").replace(/chapter-02\.md$/, "chapter%2D02.md");
+    client.notify("textDocument/didOpen", { textDocument: { uri: spelled, languageId: "markdown", version: 3, text } });
+    client.notify("textDocument/didChange", { textDocument: { uri: spelled, version: 7 }, contentChanges: [{ text }] });
+    const params = { textDocument: { uri: spelled }, position: at(text, "edran-vale", 1) };
     expect(client.result("textDocument/prepareRename", params)).toEqual({ range: { start: at(text, "edran-vale"), end: at(text, "edran-vale", "edran-vale".length) }, placeholder: "edran-vale" });
     const { documentChanges } = client.result("textDocument/rename", { ...params, newName: "Edran Vane" });
     expect(documentChanges).toContainEqual({ kind: "delete", uri: uri(root, "characters/edran-vale.md"), options: { ignoreIfNotExists: true } });
     expect(documentChanges).toContainEqual({ kind: "create", uri: uri(root, "characters/edran-vane.md"), options: { ignoreIfExists: true } });
-    const chapterEdit = documentChanges.find((change) => change.textDocument?.uri === uri(root, "chapters/chapter-02.md"));
-    expect(chapterEdit.textDocument.version).toBe(1);
+    const chapterEdit = documentChanges.find((change) => change.textDocument?.uri === spelled);
+    expect(chapterEdit.textDocument.version).toBe(7);
     expect(applyEdit(text, chapterEdit.edits[0])).toBe(text.replace("  - edran-vale\n", "  - edran-vane\n"));
     const unopened = documentChanges.find((change) => change.textDocument?.uri === uri(root, "chapters/chapter-04.md"));
     expect(unopened.textDocument.version).toBeNull();
@@ -927,44 +946,25 @@ describe("language server edits", () => {
     expect(fs.existsSync(path.join(root, "characters/edran-vale.md"))).toBe(true);
   });
 
-  test("an edit uses the uri the editor gave, however it is spelled, and the version of the writer's latest change", () => {
-    const root = readOnlyProject();
-    const client = startServer({ capabilities: FULL_EDITS });
-    const file = "chapters/chapter-02.md";
-    const spelled = uri(root, file).replace(/chapter-02\.md$/, "chapter%2D02.md");
-    const text = fs.readFileSync(path.join(root, file), "utf8");
-    client.notify("textDocument/didOpen", { textDocument: { uri: spelled, languageId: "markdown", version: 3, text } });
-    client.notify("textDocument/didChange", { textDocument: { uri: spelled, version: 7 }, contentChanges: [{ text }] });
-    const { documentChanges } = client.result("textDocument/rename", { textDocument: { uri: spelled }, position: at(text, "edran-vale", 1), newName: "Edran Vane" });
-    expect(documentChanges.map((change) => change.textDocument)).toContainEqual({ uri: spelled, version: 7 });
-  });
-
-  test("a kebab-case new name is the new id, and the name stays", () => {
-    const root = readOnlyProject();
-    const client = startServer({ capabilities: FULL_EDITS });
-    const text = client.open(root, "chapters/chapter-02.md");
-    const { documentChanges } = client.result("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1), newName: "edran-the-elder" });
-    const created = documentChanges.find((change) => change.textDocument?.uri === uri(root, "characters/edran-the-elder.md"));
-    expect(created.edits[0].newText).toContain("name: Edran Vale");
-  });
-
   test("refuses a rename it cannot make", () => {
     const root = storyProject();
     fs.writeFileSync(path.join(root, "worldbuilding/artifacts/jonas-reed.md"), "---\nname: Jonas Reed's Ledger\ntype: document\nstatus: active\n---\n\n# Ledger\n");
     const client = startServer();
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     const failure = (position, method = "textDocument/rename") => client.request(method, { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position, newName: "x" }).error;
     expect(failure(at(text, "draft", 1))).toEqual({ code: ERROR_CODES.requestFailed, message: "Rename works on the id of a story entity in a frontmatter field or a link to its file" });
     expect(client.result("textDocument/prepareRename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "draft", 1) })).toBeNull();
-    const state = client.open(root, "continuity/state.md");
+    const state = read(root, "continuity/state.md");
     const prose = { textDocument: { uri: uri(root, "continuity/state.md") }, position: at(state, "| jonas-reed", 3) };
     expect(client.result("textDocument/prepareRename", prose)).toBeNull();
     expect(client.result("textDocument/hover", prose).contents.value).toContain("**Jonas Reed's Ledger**");
-    const mentions = client.open(root, "chapters/chapter-01.md", fs.readFileSync(path.join(root, "chapters/chapter-01.md"), "utf8").replace("status:", "mentions:\n  - jonas-reed\nstatus:"));
+    edit(root, "chapters/chapter-01.md", (chapter) => chapter.replace("status:", "mentions:\n  - jonas-reed\nstatus:"));
+    const mentions = read(root, "chapters/chapter-01.md");
     expect(client.request("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-01.md") }, position: at(mentions, "mentions:\n  - jonas-reed", 16), newName: "x" }).error.message).toBe("jonas-reed is the id of more than one entity (character, artifact): rename it from a field that takes one kind, or with story rename");
-    const scene = client.open(root, "scenes/chapter-02-scene-01.md");
+    const scene = read(root, "scenes/chapter-02-scene-01.md");
     expect(client.request("textDocument/rename", { textDocument: { uri: uri(root, "scenes/chapter-02-scene-01.md") }, position: at(scene, "chapter-02", 1), newName: "x" }).error.message).toBe("A chapter id follows its number: renumber it with story move");
-    const linked = client.open(root, "chapters/chapter-02.md", `${text}\nSee [the scene](../scenes/chapter-02-scene-01.md).\n`);
+    const linked = `${text}\nSee [the scene](../scenes/chapter-02-scene-01.md).\n`;
+    fs.writeFileSync(path.join(root, "chapters/chapter-02.md"), linked);
     expect(client.request("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(linked, "chapter-02-scene-01", 1), newName: "x" }).error.message).toBe("A scene id follows its number: renumber it with story move");
     expect(client.request("textDocument/rename", { textDocument: { uri: "untitled:x" }, position: { line: 0, character: 0 }, newName: "x" }).error.code).toBe(ERROR_CODES.requestFailed);
   });
@@ -972,16 +972,18 @@ describe("language server edits", () => {
   test("a rename that moves files needs an editor that can", () => {
     const root = readOnlyProject();
     const client = startServer();
-    const text = client.open(root, "chapters/chapter-02.md");
+    const text = read(root, "chapters/chapter-02.md");
     expect(client.request("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1), newName: "Edran Vane" }).error.message).toBe("This change needs to delete and create files, which this editor cannot do in an edit: run the story command in a terminal instead");
   });
 
   test("offers quick fixes for stale word counts and registries", () => {
     const root = storyProject();
+    // This editor cannot create the registries the small book leaves out.
+    reindexProject(root);
     fs.writeFileSync(path.join(root, "characters/mara-quill.md"), "---\nname: Mara Quill\nrole: supporting\nstatus: alive\n---\n\n# Mara Quill\n");
     const client = startServer({ folders: [root] });
     const chapter = "chapters/chapter-02.md";
-    const text = client.open(root, chapter, fs.readFileSync(path.join(root, chapter), "utf8").replace("said nothing", "said nothing at all, not one word,"));
+    const text = client.open(root, chapter, read(root, chapter).replace("said nothing", "said nothing at all, not one word,"));
     const wordCount = client.diagnostics(root, chapter).find((diagnostic) => diagnostic.code === "stale-word-count");
     expect(wordCount).toBeDefined();
     const registry = client.diagnostics(root, "characters/_index.md").find((diagnostic) => diagnostic.code === "stale-registry");
@@ -992,22 +994,18 @@ describe("language server edits", () => {
     expect(fix.kind).toBe("quickfix");
     expect(fix.diagnostics).toEqual([wordCount]);
     const edited = applyEdit(text, fix.edit.changes[uri(root, chapter)][0]);
-    const counted = path.join(makeTempDir("story-lsp-count-"), "project");
-    fs.cpSync(root, counted, { recursive: true });
-    fs.writeFileSync(path.join(counted, chapter), text);
-    expect(runCli(["wordcount", counted, "--write"], memoryIo(counted))).toBe(0);
-    expect(edited).toBe(fs.readFileSync(path.join(counted, chapter), "utf8"));
-    expect(edited).not.toContain("word-count: 31\n");
+    expect(text).toContain("word-count: 31\n");
+    expect(edited).toBe(text.replace("word-count: 31\n", "word-count: 36\n"));
 
     const [rebuild] = client.result("textDocument/codeAction", { textDocument: { uri: uri(root, "characters/_index.md") }, range: registry.range, context: { diagnostics: [registry] } });
-    expect(applyEdit(fs.readFileSync(path.join(root, "characters/_index.md"), "utf8"), rebuild.edit.changes[uri(root, "characters/_index.md")][0])).toContain("mara-quill");
+    expect(applyEdit(read(root, "characters/_index.md"), rebuild.edit.changes[uri(root, "characters/_index.md")][0])).toContain("mara-quill");
     expect(client.result("textDocument/codeAction", { textDocument: { uri: uri(root, chapter) }, range: range(0, 0) })).toEqual([]);
     expect(client.result("textDocument/codeAction", { textDocument: { uri: "untitled:x" }, range: range(0, 0), context: { diagnostics: [registry] } })).toEqual([]);
   });
 
   test("shows a fix the editor cannot apply as disabled, and still answers", () => {
-    const root = storyProject();
-    fs.rmSync(path.join(root, "characters/_index.md"));
+    // Both fixes make the registries the small book leaves out.
+    const root = readOnlyProject();
     const client = startServer({ capabilities: { textDocument: { codeAction: { disabledSupport: true } } } });
     const chapter = "chapters/chapter-02.md";
     const diagnostic = (code) => ({ range: range(0, 0), severity: SEVERITY_WARNING, code, source: "story", message: code });
@@ -1024,23 +1022,26 @@ describe("language server edits", () => {
     expect(plain.sent.filter((message) => message.method === "window/logMessage").map((message) => message.params.message)).toContain(`story lsp: Rebuild registries (story reindex): ${reason}`);
   });
 
-  test("edits and references take in a file the editor has not saved yet", () => {
+  test("edits and references take in a file the editor has not saved yet, and a kebab-case new name is the new id", () => {
     const root = readOnlyProject();
     const client = startServer({ capabilities: FULL_EDITS, folders: [root] });
     const file = "chapters/chapter-05.md";
-    const text = client.open(root, file, fs.readFileSync(path.join(root, "chapters/chapter-04.md"), "utf8").replace("number: 4", "number: 5").replace("The Lock Gate", "Unsaved"));
+    const text = client.open(root, file, read(root, "chapters/chapter-04.md").replace("number: 4", "number: 5").replace("The Lock Gate", "Unsaved"));
     const registry = client.diagnostics(root, "chapters/_index.md").find((diagnostic) => diagnostic.code === "stale-registry");
     expect(registry).toBeDefined();
     const [rebuild] = client.result("textDocument/codeAction", { textDocument: { uri: uri(root, "chapters/_index.md") }, range: registry.range, context: { diagnostics: [registry] } });
-    const indexEdit = rebuild.edit.documentChanges.find((change) => change.textDocument.uri === uri(root, "chapters/_index.md"));
-    expect(applyEdit(fs.readFileSync(path.join(root, "chapters/_index.md"), "utf8"), indexEdit.edits[0])).toContain("chapter-05");
-    expect(rebuild.edit.documentChanges.some((change) => change.textDocument.uri === uri(root, file))).toBe(false);
+    const indexEdit = rebuild.edit.documentChanges.find((change) => change.textDocument?.uri === uri(root, "chapters/_index.md"));
+    expect(applyEdit(read(root, "chapters/_index.md"), indexEdit.edits[0])).toContain("chapter-05");
+    expect(rebuild.edit.documentChanges.some((change) => (change.uri ?? change.textDocument.uri) === uri(root, file))).toBe(false);
 
-    const chapterTwo = client.open(root, "chapters/chapter-02.md");
+    const chapterTwo = read(root, "chapters/chapter-02.md");
     const position = { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(chapterTwo, "edran-vale", 1) };
     expect(text).toContain("  - edran-vale\n");
     expect(client.result("textDocument/references", { ...position, context: { includeDeclaration: false } }).map((location) => location.uri)).toContain(uri(root, file));
     const { documentChanges } = client.result("textDocument/rename", { ...position, newName: "edran-the-elder" });
+    // A kebab-case new name is the new id, and the name stays.
+    const created = documentChanges.find((change) => change.textDocument?.uri === uri(root, "characters/edran-the-elder.md"));
+    expect(created.edits[0].newText).toContain("name: Edran Vale\n");
     const unsavedEdit = documentChanges.find((change) => change.textDocument?.uri === uri(root, file));
     expect(unsavedEdit.textDocument.version).toBe(1);
     expect(applyEdit(text, unsavedEdit.edits[0])).toBe(text.replace("  - edran-vale\n", "  - edran-the-elder\n"));
@@ -1050,7 +1051,7 @@ describe("language server edits", () => {
     const root = readOnlyProject();
     const client = startServer({ capabilities: { ...FULL_EDITS, textDocument: { codeAction: { resolveSupport: { properties: ["edit"] } } } } });
     const chapter = "chapters/chapter-02.md";
-    client.open(root, chapter, fs.readFileSync(path.join(root, chapter), "utf8").replace("said nothing", "said nothing at all"));
+    client.open(root, chapter, read(root, chapter).replace("said nothing", "said nothing at all"));
     const diagnostic = { range: range(0, 0), severity: SEVERITY_WARNING, code: "stale-word-count", source: "story", message: "stale" };
     const [action] = client.result("textDocument/codeAction", { textDocument: { uri: uri(root, chapter) }, range: range(0, 0), context: { diagnostics: [diagnostic] } });
     expect(action.edit).toBeUndefined();

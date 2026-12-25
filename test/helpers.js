@@ -1,10 +1,9 @@
 import { afterAll, expect, spyOn } from "bun:test";
 import { Buffer } from "node:buffer";
-import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { PassThrough } from "node:stream";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { TEMPORARY_FILE_PATTERN } from "../src/files.js";
@@ -234,29 +233,6 @@ export function compiledStory(run = execFileSync) {
     }
     return path.join(dir, "story.js");
   };
-}
-
-// Compare multiple formats under real Node processes. Each worker owns a
-// separate copy so the CLI never competes for the same book lock. Wait for
-// all children before afterEach removes the projects, even on error.
-export async function nodeBuilds(root, jobs) {
-  const run = promisify(execFile);
-  const env = { ...process.env, NODE_COMPILE_CACHE: makeTempDir("node-cache-") };
-  const queue = jobs.values();
-  const worker = async () => {
-    const book = path.join(makeTempDir(), path.basename(root));
-    fs.cpSync(root, book, { recursive: true, filter: (file) => file !== path.join(root, "dist") });
-    for (const { cli, args, name, check } of queue) {
-      const out = path.join(book, "dist", name);
-      const { stderr } = await run("node", [cli, "build", book, ...args, "--out", out], { env });
-      check(out, stderr);
-    }
-  };
-  const count = Math.min(jobs.length, 4, os.availableParallelism());
-  const results = await Promise.allSettled(Array.from({ length: count }, worker));
-  for (const result of results) {
-    if (result.status === "rejected") throw result.reason;
-  }
 }
 
 // Windows' node and npm, for driving the default runners of
@@ -613,8 +589,11 @@ export function expectLinearGrowthFresh(timeRun, size, { limit = HANG_LIMIT_MS }
     }
     const quarter = checked(size / 4);
     const base = checked(0);
-    if (first.work - base.work < 6 * Math.max(quarter.work - base.work, 0) + 12
-      && first.wall - base.wall < 7 * Math.max(quarter.wall - base.wall, 0) + 50) {
+    // A stall in the fixed cost must not hide a slow larger run.
+    const work = Math.min(base.work, quarter.work);
+    const wall = Math.min(base.wall, quarter.wall);
+    if (first.work - work < 6 * (quarter.work - work) + 12
+      && first.wall - wall < 7 * (quarter.wall - wall) + 50) {
       return;
     }
   }

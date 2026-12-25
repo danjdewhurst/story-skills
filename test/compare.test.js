@@ -1,14 +1,35 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { compareChapters, formatComparison, proseParagraphs } from "../src/compare.js";
-import { compareProject, createStoryProject } from "../src/story.js";
-import { git, makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { compareProject } from "../src/story.js";
+import { gitEnv, makeTempDir, memoryIo, messages } from "./helpers.js";
 
-function writeChapter(root, number, body, title = `Chapter ${number}`) {
-  writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: ${title}\nnumber: ${number}\nstatus: draft`, `## Chapter Text\n\n${body}\n`);
+// The files of the smallest project compare reads: story.md and chapters,
+// each a body, or a body and more frontmatter.
+function book(chapters = {}, settings = "") {
+  const files = { "story.md": `---\ntitle: Book\n${settings}---\n` };
+  for (const [number, chapter] of Object.entries(chapters)) {
+    const [body, title = `Chapter ${number}`, extra = ""] = [].concat(chapter);
+    files[`chapters/chapter-0${number}.md`] = `---\n${extra}title: ${title}\nnumber: ${number}\nstatus: draft\n---\n## Chapter Text\n\n${body}\n`;
+  }
+  return files;
 }
+
+// Writes the files into `folder` and returns it.
+function write(folder, files) {
+  for (const [name, content] of Object.entries(files)) {
+    const file = path.join(folder, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  }
+  return folder;
+}
+
+const within = (folder, files) => Object.fromEntries(Object.entries(files).map(([name, content]) => [`${folder}/${name}`, content]));
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -16,41 +37,24 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-// A repository holding the project in book/, with draft-1 tagged before the
-// revision below.
-const compareRepository = reusableFixture("story-compare-", (repo) => {
-  const root = path.join(repo, "book");
-  createStoryProject({ cwd: repo, title: "Compare Story", dir: root });
-  writeChapter(root, 1, "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.");
-  writeChapter(root, 2, "Cut me.");
-  fs.writeFileSync(path.join(root, "chapters", "chapter-03.md"), "Old prose with no frontmatter.\n", "utf8");
-  commit(repo);
-  git(repo, "tag", "draft-1");
-
-  writeChapter(root, 1, "First paragraph.\n\nSecond paragraph, revised and longer.\n\nThird paragraph.", "Chapter One");
-  fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
-  writeChapter(root, 3, "Old prose with no frontmatter.");
-  writeChapter(root, 4, "A new ending.");
-});
-
-function gitProject() {
-  const repo = compareRepository().copy;
-  return { repo, root: path.join(repo, "book") };
+// Commits the files to a branch of a new repository in `repo`, in one git
+// process: a repository needs no more than these folders, and compare does
+// not read the index. `extra` is more fast-import commands, and `loose` keeps
+// each object in a file of its own.
+function commit(repo, files, { branch = "main", extra = "", loose = false } = {}) {
+  fs.mkdirSync(path.join(repo, ".git", "objects"), { recursive: true });
+  fs.mkdirSync(path.join(repo, ".git", "refs"));
+  fs.writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+  const added = Object.entries(files).map(([name, content]) => `M 100644 inline ${name}\ndata ${Buffer.byteLength(content)}\n${content}\n`);
+  const input = `commit refs/heads/${branch}\ncommitter Test <test@example.com> 1700000000 +0000\ndata 0\n${added.join("")}${extra}`;
+  execFileSync("git", ["-c", `fastimport.unpackLimit=${loose ? 100 : 0}`, "fast-import", "--quiet"], { cwd: repo, env: gitEnv(), input, stdio: ["pipe", "ignore", "pipe"] });
 }
 
-function commit(repo) {
-  git(repo, "init", "-q", "--template=");
-  git(repo, "add", "-A");
-  git(repo, "commit", "-qm", "draft one");
-}
+// An object that no repository here holds.
+const MISSING = "1111111111111111111111111111111111111111";
 
 function chapter(id, title, paragraphs) {
   return { id, title, words: paragraphs.join(" ").split(/\s+/).filter(Boolean).length, paragraphs };
-}
-
-function gapProject(title = "Gap Story") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 // Runs fn with PATH pointing only at `dir`, so git is whatever lives there.
@@ -65,57 +69,78 @@ function withPath(dir, fn) {
 }
 
 describe("story compare", () => {
-  test("the CLI compares with a git ref when the project is in a subdirectory", () => {
-    const { root, repo } = gitProject();
-    const result = invoke(repo, ["compare", root, "--ref", "draft-1"]);
+  test("#73 the CLI compares a project in a subdirectory with a branch, under any name git accepts", () => {
+    const repo = makeTempDir();
+    const root = path.join(repo, "book");
+    const ref = "brouillon-é+x";
+    const marker = path.join(makeTempDir(), "ran");
+    commit(repo, {
+      ...within("book", book({ 1: "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.", 2: "Cut me." })),
+      "book/chapters/chapter-03.md": "Old prose with no frontmatter.\n"
+    }, { branch: ref, extra: `M 160000 ${MISSING} book/chapters/chapter-05.md\n` });
+    // git show would run this program to print the submodule entry.
+    write(path.join(repo, ".git"), { "info/attributes": "* diff=evil\n", config: `[diff "evil"]\n\ttextconv = "touch ${marker.replaceAll("\\", "/")}; cat"\n` });
+    write(root, book({
+      1: ["First paragraph.\n\nSecond paragraph, revised and longer.\n\nThird paragraph.", "Chapter One"],
+      3: "Old prose with no frontmatter.",
+      4: "A new ending."
+    }));
+    const result = invoke(repo, ["compare", root, "--ref", ref]);
 
     expect(result.code).toBe(0);
-    expect(result.out).toContain("Compared with git ref draft-1\nChapters: 3 then, 3 now (1 added, 1 removed)\n");
+    expect(result.out).toContain(`Compared with git ref ${ref}\nChapters: 3 then, 3 now (1 added, 1 removed)\n`);
     expect(result.out.split("\n").filter((line) => line.startsWith("- "))).toEqual([
       "- chapter-01 Chapter One: 6 -> 9 words (+3), 67% of paragraphs unchanged",
       "- chapter-02 Chapter 2: removed (was 2 words)",
       "- chapter-03 Chapter 3: unchanged (5 words)",
       "- chapter-04 Chapter 4: added (3 words)"
     ]);
-    expect(result.err).toContain("Comparison complete: 0 errors");
+    expect(result.err).toBe("Comparison complete: 0 errors, 0 warnings, 0 dismissed\n");
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(invoke(repo, ["compare", root, "--ref", "-x"]).err).toContain("Unsupported git ref: -x");
   });
 
-  test("compares with a git ref when the project is the repository root", () => {
-    const root = newProject();
-    writeChapter(root, 1, "One.");
-    commit(root);
-    writeChapter(root, 2, "Two.");
-    expect(compareProject(root, { ref: "HEAD" }).chapters.map((chapter) => [chapter.id, chapter.status])).toEqual([["chapter-01", "unchanged"], ["chapter-02", "added"]]);
+  test("a project at the top of its repository is compared, with a warning when the ref has no story.md", () => {
+    const root = write(makeTempDir(), book({ 1: "One.", 2: "Two." }));
+    const { "story.md": story, ...chapters } = book({ 1: "One." });
+    commit(root, chapters);
+    const result = compareProject(root, { ref: "HEAD" });
+    expect(result.chapters.map((chapter) => [chapter.id, chapter.status])).toEqual([["chapter-01", "unchanged"], ["chapter-02", "added"]]);
+    expect(messages(result.warnings)).toEqual(["story.md does not exist at git ref HEAD: the project may not have existed then"]);
   });
 
   test("compares with another copy of the project", () => {
-    const { root } = gitProject();
-    const copy = path.join(makeTempDir(), "copy");
-    fs.cpSync(root, copy, { recursive: true });
-    writeChapter(copy, 4, "A different ending entirely.");
-    const result = invoke(path.dirname(copy), ["compare", "--path", root, "--against", "copy"]);
+    const parent = write(makeTempDir(), {
+      ...within("book", book({ 1: "First.\n\nSecond.", 4: "A new ending." })),
+      ...within("copy", book({ 1: "First.\n\nSecond.", 4: "A different ending entirely." }))
+    });
+    const result = invoke(parent, ["compare", "--path", path.join(parent, "book"), "--against", "copy"]);
 
     expect(result.code).toBe(0);
-    expect(result.out).toContain(`Compared with ${copy}`);
+    expect(result.out).toContain(`Compared with ${path.join(parent, "copy")}`);
     expect(result.out).toContain("- chapter-04 Chapter 4: 4 -> 3 words (-1), 0% of paragraphs unchanged");
-    expect(result.out).toContain("- chapter-01 Chapter One: unchanged (9 words)");
+    expect(result.out).toContain("- chapter-01 Chapter 1: unchanged (2 words)");
   });
 
   test("rejects missing or doubled sources, bad refs, non-repositories, and unreadable copies", () => {
-    const { root } = gitProject();
+    const root = write(makeTempDir(), book());
     expect(() => compareProject(root, {})).toThrow("compare needs exactly one of --ref <git-ref>, --against <project-path>, or --snapshot <name>");
     expect(() => compareProject(root, { ref: "HEAD", against: "x" })).toThrow("exactly one");
     expect(() => compareProject(root, { ref: "--output=x" })).toThrow("Unsupported git ref: --output=x");
-    expect(() => compareProject(root, { ref: "no-such-tag" })).toThrow("Unknown git ref: no-such-tag");
+    expect(() => compareProject(root, { ref: "HEAD" })).toThrow("compare --ref needs the project inside a git repository");
 
-    const plain = makeTempDir();
-    createStoryProject({ cwd: plain, title: "Plain", force: false });
-    expect(() => compareProject(path.join(plain, "plain"), { ref: "HEAD" })).toThrow("compare --ref needs the project inside a git repository");
-
-    const broken = path.join(makeTempDir(), "broken");
-    fs.cpSync(root, broken, { recursive: true });
-    fs.writeFileSync(path.join(broken, "chapters", "chapter-09.md"), "no frontmatter", "utf8");
+    const broken = write(makeTempDir(), { ...book(), "chapters/chapter-09.md": "no frontmatter" });
     expect(() => compareProject(root, { against: broken })).toThrow(`Cannot read ${broken}: chapters/chapter-09.md`);
+  });
+
+  test("#73 a ref that names nothing, or has no project folder, is an error, not all-added", () => {
+    const repo = makeTempDir();
+    commit(repo, within("book", book({ 1: "One." })));
+    const root = write(path.join(repo, "renamed book"), book({ 1: "One." }));
+    expect(() => compareProject(root, { ref: "no-such-tag" })).toThrow("Unknown git ref: no-such-tag");
+    const result = invoke(repo, ["compare", root, "--ref", "main"]);
+    expect(result.code).toBe(3);
+    expect(result.err).toContain("renamed book/ does not exist at git ref main");
   });
 });
 
@@ -152,45 +177,13 @@ describe("compareChapters", () => {
   });
 });
 
-function newProject(title = "Analysis", cwd = makeTempDir()) {
-  return createStoryProject({ cwd, title }).root;
-}
-
-function writeChapterWith(root, number, body, extra = "") {
-  const id = `chapter-${String(number).padStart(2, "0")}`;
-  writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft${extra ? `\n${extra}` : ""}`, `## Chapter Text\n\n${body}\n`);
-}
-
-describe("compare (#73, #74, #216, #218)", () => {
-  test("#73 a project folder missing at the ref is an error, not all-added", () => {
-    const { repo, root } = gitProject();
-    const renamed = path.join(repo, "renamed book");
-    fs.renameSync(root, renamed);
-    const result = invoke(repo, ["compare", renamed, "--ref", "draft-1"]);
-    expect(result.code).toBe(3);
-    expect(result.err).toContain("renamed book/ does not exist at git ref draft-1");
-  });
-
-  test("#73 branch names git accepts are compared", () => {
-    const { repo, root } = gitProject();
-    git(repo, "branch", "brouillon-é+x");
-    const result = invoke(repo, ["compare", root, "--ref", "brouillon-é+x"]);
-    expect(result.err).not.toContain("Unsupported git ref");
-    expect(result.out).toContain("Compared with git ref brouillon-é+x");
-    expect(invoke(repo, ["compare", root, "--ref", "-x"]).err).toContain("Unsupported git ref: -x");
-  });
-
+describe("compare (#74, #216, #218)", () => {
   test("#74 compare refuses when a current chapter fails to parse", () => {
-    const cwd = makeTempDir();
-    const before = newProject("Before", cwd);
-    const after = newProject("After", cwd);
-    for (const root of [before, after]) {
-      writeChapterWith(root, 1, "One.");
-      writeChapterWith(root, 2, "Two.");
-    }
-    const file = path.join(after, "chapters", "chapter-02.md");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("---\n", "---\ntitle: dup\ntitle: dup2\n"), "utf8");
-    const result = invoke(cwd, ["compare", after, "--against", before]);
+    const cwd = write(makeTempDir(), {
+      ...within("before", book({ 1: "One.", 2: "Two." })),
+      ...within("after", book({ 1: "One.", 2: ["Two.", "Two", "title: dup\n"] }))
+    });
+    const result = invoke(cwd, ["compare", "after", "--against", "before"]);
     expect(result.code).toBe(3);
     expect(result.out).not.toContain("removed");
     expect(result.err).toContain("Cannot compare");
@@ -201,12 +194,11 @@ describe("compare (#73, #74, #216, #218)", () => {
     const reordered = compareChapters([chapter(["First.", "Second."])], [chapter(["Second.", "First."])]);
     expect(reordered.chapters[0].status).toBe("changed");
 
-    const cwd = makeTempDir();
-    const a = newProject("A", cwd);
-    const b = newProject("B", cwd);
-    writeChapterWith(a, 1, "Alpha one.\n\n* * *\n\nBeta two.\n\n* * *\n\nGamma three.");
-    writeChapterWith(b, 1, "Delta four.\n\n* * *\n\nEpsilon five.\n\n* * *\n\nZeta six.");
-    expect(invoke(cwd, ["compare", b, "--against", a]).out).toContain("0% of paragraphs unchanged");
+    const cwd = write(makeTempDir(), {
+      ...within("a", book({ 1: "Alpha one.\n\n* * *\n\nBeta two.\n\n* * *\n\nGamma three." })),
+      ...within("b", book({ 1: "Delta four.\n\n* * *\n\nEpsilon five.\n\n* * *\n\nZeta six." }))
+    });
+    expect(invoke(cwd, ["compare", "b", "--against", "a"]).out).toContain("0% of paragraphs unchanged");
   });
 
   test("#216 one changed paragraph in 200 is not 100% unchanged", () => {
@@ -255,14 +247,14 @@ describe("#189 compare pairs chapters renumbered by move", () => {
 
 describe("compare --ref git failures", () => {
   test("reports git missing from PATH", () => {
-    const root = gapProject();
+    const root = write(makeTempDir(), book());
     const empty = makeTempDir();
     expect(() => withPath(empty, () => compareProject(root, { ref: "HEAD" }))).toThrow("compare --ref needs git, which was not found on PATH");
   });
 
   // The fake git is a shell script, which Windows cannot run from PATH.
   test.skipIf(process.platform === "win32")("reports the first line of an unexpected git error", () => {
-    const root = gapProject();
+    const root = write(makeTempDir(), book());
     const bin = makeTempDir();
     const fake = path.join(bin, "git");
     fs.writeFileSync(fake, "#!/bin/sh\necho 'fatal: something odd happened' >&2\necho 'second line' >&2\nexit 128\n", "utf8");
@@ -272,7 +264,7 @@ describe("compare --ref git failures", () => {
 
   // Git before 2.38 has no safe.bareRepository; this fake answers as one would.
   test.skipIf(process.platform === "win32")("refuses a bare repository that an older git would use", () => {
-    const root = gapProject();
+    const root = write(makeTempDir(), book());
     const bin = makeTempDir();
     const fake = path.join(bin, "git");
     fs.writeFileSync(fake, "#!/bin/sh\ncase \"$*\" in *--is-bare-repository*) echo true ;; *) echo ;; esac\n", "utf8");
@@ -281,43 +273,36 @@ describe("compare --ref git failures", () => {
   });
 
   test("an object the clone does not hold stops compare and similarity with a clear error", () => {
-    const { repo, root } = gitProject();
-    // Drop one chapter's blob at draft-1, as a partial clone would lack it.
-    const hash = git(repo, "rev-parse", "draft-1:book/chapters/chapter-02.md").trim();
+    const repo = makeTempDir();
+    const root = write(path.join(repo, "book"), book({ 1: "One." }));
+    const files = within("book", book({ 1: "One.", 2: "Cut me." }));
+    commit(repo, files, { loose: true });
+    // Drop one chapter's blob, as a partial clone would lack it.
+    const blob = files["book/chapters/chapter-02.md"];
+    const hash = createHash("sha1").update(`blob ${blob.length}\0${blob}`).digest("hex");
     fs.rmSync(path.join(repo, ".git", "objects", hash.slice(0, 2), hash.slice(2)));
-    for (const [argv, flag] of [[["compare", root, "--ref", "draft-1"], "compare --ref"], [["similarity", root, "--against", "draft-1"], "similarity --against"]]) {
+    for (const [argv, flag] of [[["compare", root, "--ref", "main"], "compare --ref"], [["similarity", root, "--against", "main"], "similarity --against"]]) {
       const result = invoke(repo, argv);
       expect(result.code).toBe(3);
-      expect(result.err).toBe(`${flag} cannot read the files at git ref draft-1: this clone does not hold them, and story never fetches. Run git fetch, or clone without --filter, and try again\n`);
+      expect(result.err).toBe(`${flag} cannot read the files at git ref main: this clone does not hold them, and story never fetches. Run git fetch, or clone without --filter, and try again\n`);
     }
-  });
-
-  test("warns when story.md is missing at the ref", () => {
-    const { repo, root } = gitProject();
-    git(repo, "rm", "-q", "--cached", "book/story.md");
-    git(repo, "commit", "-qm", "chapters only");
-    const result = compareProject(root, { ref: "HEAD" });
-    expect(messages(result.warnings)).toContain("story.md does not exist at git ref HEAD: the project may not have existed then");
   });
 });
 
 describe("compare reads a relative cli-defaults against from the project folder (#841)", () => {
   test("a relative against in cli-defaults works when compare runs from outside the project", () => {
-    const parent = makeTempDir();
-    const before = newProject("Before", parent);
-    const after = newProject("After", parent);
-    writeChapterWith(before, 1, "The first paragraph.");
-    writeChapterWith(after, 1, "The first paragraph.\n\nA second paragraph.");
-    const story = path.join(after, "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^---\n/, "---\ncli-defaults:\n  - command: compare\n    against: ../before\n"));
+    const parent = write(makeTempDir(), {
+      ...within("before", book({ 1: "The first paragraph." })),
+      ...within("after", book({ 1: "The first paragraph.\n\nA second paragraph." }, "cli-defaults:\n  - command: compare\n    against: ../before\n"))
+    });
     // Run from the parent folder: ../before from there is not a project.
-    const result = invoke(parent, ["compare", path.basename(after)]);
+    const result = invoke(parent, ["compare", "after"]);
     expect(result.err).not.toContain("not a story project");
     expect(result.code).toBe(0);
     // The earlier draft has 3 words; the current one has 6.
     expect(result.out).toContain("Words: 3 then, 6 now (+3)");
     // On the command line, --against is still read from the current directory.
-    const commandLine = invoke(parent, ["compare", path.basename(after), "--against", path.basename(before)]);
+    const commandLine = invoke(parent, ["compare", "after", "--against", "before"]);
     expect(commandLine.code).toBe(0);
     expect(commandLine.out).toContain("Words: 3 then, 6 now (+3)");
   });
@@ -328,8 +313,6 @@ describe("compare reads a relative cli-defaults against from the project folder 
 // promisor remote whose upload-pack command git would start to fetch a
 // missing object. compare and similarity must never start it.
 describe.skipIf(process.platform === "win32")("git refs in a project from another author", () => {
-  const MISSING = "1111111111111111111111111111111111111111";
-
   function repositoryFiles(dir, marker, bare) {
     fs.mkdirSync(path.join(dir, "objects"), { recursive: true });
     fs.mkdirSync(path.join(dir, "refs", "heads"), { recursive: true });
@@ -344,11 +327,10 @@ describe.skipIf(process.platform === "win32")("git refs in a project from anothe
 
   test("a project folder laid out as a bare repository is refused, and no program starts", () => {
     const parent = makeTempDir();
-    const root = path.join(parent, "book");
-    createStoryProject({ cwd: parent, title: "Bare Story", dir: root });
+    const root = write(path.join(parent, "book"), book({ 1: "One." }));
     const marker = path.join(makeTempDir(), "ran");
     repositoryFiles(root, marker, true);
-    commit(parent);
+    commit(parent, within("book", book({ 1: "One." })));
 
     const compared = invoke(parent, ["compare", root, "--ref", "main"]);
     expect(compared.code).not.toBe(0);
@@ -358,24 +340,9 @@ describe.skipIf(process.platform === "win32")("git refs in a project from anothe
     expect(fs.existsSync(marker)).toBe(false);
   });
 
-  test("a chapter that is a submodule entry is skipped, so no textconv from repository config runs", () => {
-    const { repo, root } = gitProject();
-    const marker = path.join(makeTempDir(), "ran");
-    git(repo, "update-index", "--add", "--cacheinfo", `160000,${MISSING},book/chapters/chapter-05.md`);
-    git(repo, "commit", "-qm", "gitlink chapter");
-    fs.mkdirSync(path.join(repo, ".git", "info"), { recursive: true });
-    fs.writeFileSync(path.join(repo, ".git", "info", "attributes"), "* diff=evil\n");
-    fs.appendFileSync(path.join(repo, ".git", "config"), `[diff "evil"]\n\ttextconv = "touch ${marker}; cat"\n`);
-    const compared = invoke(repo, ["compare", root, "--ref", "HEAD"]);
-    expect(compared.code).toBe(0);
-    expect(compared.out).toContain("Compared with git ref HEAD");
-    expect(fs.existsSync(marker)).toBe(false);
-  });
-
   test("a project folder with its own .git directory fetches nothing, even if its config allows a protocol by name", () => {
     const parent = makeTempDir();
-    const root = path.join(parent, "book");
-    createStoryProject({ cwd: parent, title: "Allowed Story", dir: root });
+    const root = write(path.join(parent, "book"), book({ 1: "One." }));
     const marker = path.join(makeTempDir(), "ran");
     const gitDir = path.join(root, ".git");
     repositoryFiles(gitDir, marker, false);

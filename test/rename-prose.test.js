@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { createStoryProject } from "../src/story.js";
-import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { proseRenames } from "../src/mentions.js";
+import { createStoryProject, scanProject } from "../src/story.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -22,6 +23,10 @@ function character(root, id, frontmatter) {
   writeMarkdown(path.join(root, "characters", `${id}.md`), `${frontmatter}\nrole: supporting\nstatus: alive`, "\n# Character\n");
 }
 
+function location(root, id, frontmatter) {
+  writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `${frontmatter}\ntype: valley`, "\n# Location\n");
+}
+
 const copyEmpty = reusableFixture("story-rename-", (cwd) => path.basename(createStoryProject({ cwd, title: "Prose Rename" }).root));
 function emptyProject() {
   const { copy, value } = copyEmpty();
@@ -30,14 +35,36 @@ function emptyProject() {
 
 function project() {
   const root = emptyProject();
-  character(root, "edran-vale", "name: Captain Edran Vale\naliases:\n  - The Grey Man");
-  writeMarkdown(path.join(root, "worldbuilding", "locations", "vale.md"), "name: Vale\ntype: valley", "\n# Vale\n");
+  edranAndVale(root);
   return root;
+}
+
+function edranAndVale(root) {
+  character(root, "edran-vale", "name: Captain Edran Vale\naliases:\n  - The Grey Man");
+  location(root, "vale", "name: Vale");
 }
 
 function prose(file) {
   return fs.readFileSync(file, "utf8").split("## Chapter Text\n\n")[1];
 }
+
+// What story rename --prose would do to a chapter of `text` in a project
+// that holds only what `entities` writes: the plan the command writes and
+// prints, with `next` the new text of the chapter.
+function planned(entities, text, kind, id, name, options) {
+  const root = makeTempDir("story-prose-");
+  fs.writeFileSync(path.join(root, "story.md"), "---\ntitle: Prose Rename\nschema-version: 2\n---\n");
+  entities(root);
+  const file = chapter(root, 1, text, options);
+  const before = fs.readFileSync(file, "utf8");
+  const plan = proseRenames(scanProject(root), kind, id, name);
+  // Only the chapter's file, from the text it holds.
+  expect([...plan.files?.values() ?? []].map(({ original }) => original)).toEqual(plan.edits?.length > 0 ? [before] : []);
+  const [renamed] = plan.files?.values() ?? [];
+  return { ...plan, next: (renamed?.next ?? before).split("## Chapter Text\n\n")[1] };
+}
+
+const EDRAN = ["character", "edran-vale"];
 
 describe("story rename --prose", () => {
   test("renames the full name, the name without titles, the given name, possessives, and a name wrapped across lines", () => {
@@ -74,149 +101,104 @@ describe("story rename --prose", () => {
     expect(out).toContain("Renamed 3 names in 1 chapter; left 1 alias as written\n");
   });
 
-  test("a name wrapped across a CRLF line break keeps its CRLF line break (#731)", () => {
+  test("a name wrapped after spaces, or between compatibility ideographs that change length, keeps what is around it (#731)", () => {
+    const wrapped = planned(edranAndVale, "Later Edran  \nVale slept.", ...EDRAN, "Mara Holt");
+    expect(wrapped.next).toBe("Later Mara  \nHolt slept.\n");
+    expect(wrapped.edits).toEqual([{ file: "chapters/chapter-01.md", line: 10, endLine: 11, column: 7, from: "Edran  \nVale", to: "Mara  \nHolt" }]);
+
+    const ideographs = planned(edranAndVale, "\ufa6c Edran \u{2f800} waited.", ...EDRAN, "Mara Holt");
+    expect(ideographs.edits).toMatchObject([{ line: 10, column: 3, from: "Edran", to: "Mara" }]);
+    expect(ideographs.next).toBe("\ufa6c Mara \u{2f800} waited.\n");
+  });
+
+  test("a name wrapped across a CRLF line break keeps its CRLF line break, and --id keeps the id (#731)", () => {
     const root = project();
     const file = chapter(root, 1, "Later Edran\nVale slept.\n");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
-    const { code, out } = invoke(root, ["rename", "character", "edran-vale", "Mara Holt", "--prose"]);
+    const { code, out } = invoke(root, ["rename", ...EDRAN, "Mara Holt", "--id", "edran-vale", "--prose"]);
     expect(code).toBe(0);
+    expect(out).toContain("Renamed character edran-vale to edran-vale");
     expect(fs.readFileSync(file, "utf8")).toContain("Later Mara\r\nHolt slept.\r\n");
-    expect(out).toContain("chapters/chapter-01.md:10:7: Edran Vale → Mara Holt (wraps to line 11)\n");
-  });
-
-  test("a name wrapped after spaces keeps the spaces and the line break (#731)", () => {
-    const root = project();
-    const file = chapter(root, 1, "Later Edran  \nVale slept.");
-    const { code, out } = invoke(root, ["rename", "character", "edran-vale", "Mara Holt", "--prose"]);
-    expect(code).toBe(0);
-    expect(prose(file)).toBe("Later Mara  \nHolt slept.\n");
     expect(out).toContain("chapters/chapter-01.md:10:7: Edran Vale → Mara Holt (wraps to line 11)\n");
   });
 
   test("without --prose the text is left alone, and outline chapters are never changed", () => {
     const root = project();
+    character(root, "ann-lee", "name: Ann Lee");
     const drafted = chapter(root, 1, "Edran waited.");
-    const outline = chapter(root, 2, "Edran waited.", { status: "outline" });
-    expect(invoke(root, ["rename", "character", "edran-vale", "Mara Holt"]).code).toBe(0);
+    const outline = chapter(root, 2, "Ann waited.", { status: "outline" });
+    // Another entity has the given name, which only --prose refuses.
+    expect(invoke(root, ["rename", ...EDRAN, "Ann Marsh"]).code).toBe(0);
     expect(prose(drafted)).toBe("Edran waited.\n");
-    expect(invoke(root, ["rename", "character", "mara-holt", "Ilse Marrow", "--prose"]).out).toContain("No names to rename in chapter prose\n");
-    expect(prose(outline)).toBe("Edran waited.\n");
-  });
-
-  test("--dry-run lists every replacement, writes nothing, and matches the real run", () => {
-    const root = project();
-    const file = chapter(root, 1, "Edran Vale smiled.\n\nEdran left.");
-    const before = fs.readFileSync(file, "utf8");
-    const preview = invoke(root, ["rename", "character", "edran-vale", "Mara Holt", "--prose", "--dry-run"]);
-    expect(preview.code).toBe(0);
-    expect(fs.readFileSync(file, "utf8")).toBe(before);
-    expect(preview.out).toBe([
-      "chapters/chapter-01.md:10:1: Edran Vale → Mara Holt",
-      "chapters/chapter-01.md:12:1: Edran → Mara",
-      "Renamed 2 names in 1 chapter",
-      "update  chapters/_index.md",
-      "update  chapters/chapter-01.md",
-      "update  characters/_index.md",
-      "delete  characters/edran-vale.md",
-      "create  characters/mara-holt.md",
-      "update  worldbuilding/_index.md",
-      "Dry run: story rename would make 6 changes; nothing was written",
-      ""
-    ].join("\n"));
-    const real = invoke(root, ["rename", "character", "edran-vale", "Mara Holt", "--prose", "--json"]);
-    const envelope = JSON.parse(real.out);
-    expect(envelope.data.prose).toEqual({
-      edits: [
-        { file: "chapters/chapter-01.md", line: 10, endLine: 10, column: 1, from: "Edran Vale", to: "Mara Holt" },
-        { file: "chapters/chapter-01.md", line: 12, endLine: 12, column: 1, from: "Edran", to: "Mara" }
-      ],
-      aliases: 0,
-      shared: 0,
-      review: []
-    });
-    expect(prose(file)).toBe("Mara Holt smiled.\n\nMara left.\n");
+    expect(invoke(root, ["rename", "character", "ann-lee", "Ilse Marrow", "--prose"]).out).toContain("No names to rename in chapter prose\n");
+    expect(prose(outline)).toBe("Ann waited.\n");
   });
 
   test("renames CJK names and names written in decomposed Unicode", () => {
-    const root = emptyProject();
-    character(root, "li-ming", "name: 李明");
-    character(root, "jose", "name: José");
-    const file = chapter(root, 1, "李明说，李明的猫睡了。José's hat fell.");
-    expect(invoke(root, ["rename", "character", "li-ming", "王芳", "--id", "wang-fang", "--prose"]).code).toBe(0);
-    expect(invoke(root, ["rename", "character", "jose", "Iñigo", "--prose"]).code).toBe(0);
-    expect(prose(file)).toBe("王芳说，王芳的猫睡了。Iñigo's hat fell.\n");
+    const names = (root) => {
+      character(root, "li-ming", "name: 李明");
+      character(root, "jose", "name: Jos\u00e9");
+    };
+    const text = "李明说，李明的猫睡了。Jose\u0301's hat fell.";
+    expect(planned(names, text, "character", "li-ming", "王芳").next).toBe("王芳说，王芳的猫睡了。Jose\u0301's hat fell.\n");
+    expect(planned(names, text, "character", "jose", "Iñigo").next).toBe("李明说，李明的猫睡了。Iñigo's hat fell.\n");
   });
 
   test("keeps the case of a first letter that differs from the name, and renames a location without its article", () => {
-    const root = project();
-    writeMarkdown(path.join(root, "worldbuilding", "locations", "the-hollow.md"), "name: The Hollow\ntype: valley", "\n# The Hollow\n");
-    const file = chapter(root, 1, "The Hollow was cold; they left the Hollow. Hollow winds blew.");
-    expect(invoke(root, ["rename", "location", "the-hollow", "The Deep", "--prose"]).code).toBe(0);
-    expect(prose(file)).toBe("The Deep was cold; they left the Deep. Deep winds blew.\n");
+    const hollow = (root) => location(root, "the-hollow", "name: The Hollow");
+    expect(planned(hollow, "The Hollow was cold; they left the Hollow. Hollow winds blew.", "location", "the-hollow", "The Deep").next).toBe("The Deep was cold; they left the Deep. Deep winds blew.\n");
   });
 
-  test("keeps the id when --id names it, and still renames the prose", () => {
-    const root = project();
-    const file = chapter(root, 1, "Edran nodded.");
-    const { code, out } = invoke(root, ["rename", "character", "edran-vale", "Arlo Vale", "--id", "edran-vale", "--prose"]);
-    expect(code).toBe(0);
-    expect(out).toContain("Renamed character edran-vale to edran-vale");
-    expect(prose(file)).toBe("Arlo nodded.\n");
-  });
-
-  test("refuses a new name or given name another entity has, changing nothing", () => {
+  test("refuses a new name or given name another entity has, changing nothing, and chapters and scenes", () => {
     const root = project();
     character(root, "ann-lee", "name: Ann Lee");
     const file = chapter(root, 1, "Edran nodded.");
     const before = fs.readFileSync(file, "utf8");
-    const whole = invoke(root, ["rename", "character", "edran-vale", "Vale", "--prose"]);
+    const whole = invoke(root, ["rename", ...EDRAN, "Vale", "--prose"]);
     expect(whole.code).toBe(4);
     expect(whole.err).toContain("\"Vale\" is already a name of location vale, so --prose would give two entities one name in the text");
-    const given = invoke(root, ["rename", "character", "edran-vale", "Ann Marsh", "--prose"]);
-    expect(given.code).toBe(4);
-    expect(given.err).toContain("\"Ann\" is already a name of character ann-lee");
+    const titled = invoke(root, ["rename", "chapter", "chapter-01", "Slack Water", "--prose"]);
+    expect(titled.code).toBe(2);
+    expect(titled.err).toContain("--prose does not apply to a chapter");
     expect(fs.readFileSync(file, "utf8")).toBe(before);
     expect(fs.existsSync(path.join(root, "characters", "edran-vale.md"))).toBe(true);
-    // Without --prose the name is the writer's call, as before.
-    expect(invoke(root, ["rename", "character", "edran-vale", "Ann Marsh"]).code).toBe(0);
+    expect(proseRenames(scanProject(root), ...EDRAN, "Ann Marsh")).toEqual({ clash: { name: "Ann", kind: "character", id: "ann-lee" } });
   });
 
   test("refuses a name the prose would share with a cut character or with another name's title-less form", () => {
-    const root = project();
-    writeMarkdown(path.join(root, "characters", "old-tom.md"), "name: Tom Reed\nrole: minor\nstatus: cut\naliases:\n  - Tommo", "\n# Tom\n");
-    writeMarkdown(path.join(root, "worldbuilding", "locations", "the-deep.md"), "name: The Deep\ntype: sea", "\n# The Deep\n");
-    writeMarkdown(path.join(root, "worldbuilding", "locations", "the-hollow.md"), "name: The Hollow\ntype: valley", "\n# The Hollow\n");
-    chapter(root, 1, "Edran nodded.");
-    const cut = invoke(root, ["rename", "character", "edran-vale", "Tommo", "--prose"]);
-    expect(cut.code).toBe(4);
-    expect(cut.err).toContain("\"Tommo\" is already a name of character old-tom");
+    const names = (root) => {
+      edranAndVale(root);
+      writeMarkdown(path.join(root, "characters", "old-tom.md"), "name: Tom Reed\nrole: minor\nstatus: cut\naliases:\n  - Tommo", "\n# Tom\n");
+      location(root, "the-deep", "name: The Deep");
+      location(root, "the-hollow", "name: The Hollow");
+    };
+    expect(planned(names, "Edran nodded.", ...EDRAN, "Tommo").clash).toEqual({ name: "Tommo", kind: "character", id: "old-tom" });
     // "Old" is a title word, so the prose would also call it "Deep".
-    const stripped = invoke(root, ["rename", "location", "the-hollow", "Old Deep", "--prose"]);
-    expect(stripped.code).toBe(4);
-    expect(stripped.err).toContain("\"Deep\" is already a name of location the-deep");
+    expect(planned(names, "Edran nodded.", "location", "the-hollow", "Old Deep").clash).toEqual({ name: "Deep", kind: "location", id: "the-deep" });
   });
 
   test("allows a name whose unchanged given name, or first word, another entity shares", () => {
-    const root = project();
-    character(root, "ann-lee", "name: Ann Lee");
-    character(root, "ann-moss", "name: Ann Moss");
-    character(root, "mara-holt", "name: Mara Holt");
-    const file = chapter(root, 1, "Ann Lee waved from Vale.");
-    expect(invoke(root, ["rename", "character", "ann-lee", "Ann Leigh", "--prose"]).code).toBe(0);
-    expect(invoke(root, ["rename", "location", "vale", "Mara Point", "--prose"]).code).toBe(0);
-    expect(prose(file)).toBe("Ann Leigh waved from Mara Point.\n");
+    const names = (root) => {
+      edranAndVale(root);
+      character(root, "ann-lee", "name: Ann Lee");
+      character(root, "ann-moss", "name: Ann Moss");
+      character(root, "mara-holt", "name: Mara Holt");
+    };
+    const text = "Ann Lee waved from Vale.";
+    expect(planned(names, text, "character", "ann-lee", "Ann Leigh").next).toBe("Ann Leigh waved from Vale.\n");
+    expect(planned(names, text, "location", "vale", "Mara Point").next).toBe("Ann Lee waved from Mara Point.\n");
   });
 
   test("never doubles a title the prose adds, and does not lower-case a new name that drops an article", () => {
-    const root = emptyProject();
-    character(root, "edran-vale", "name: Edran Vale");
-    writeMarkdown(path.join(root, "worldbuilding", "locations", "hollow.md"), "name: Hollow\ntype: valley", "\n# Hollow\n");
-    writeMarkdown(path.join(root, "worldbuilding", "locations", "the-marsh.md"), "name: The Marsh\ntype: fen", "\n# The Marsh\n");
-    const file = chapter(root, 1, "Captain Edran Vale crossed the Hollow and the Marsh.");
-    expect(invoke(root, ["rename", "character", "edran-vale", "Captain Mara Holt", "--prose"]).code).toBe(0);
-    expect(invoke(root, ["rename", "location", "hollow", "The Deep", "--prose"]).code).toBe(0);
-    expect(invoke(root, ["rename", "location", "the-marsh", "Fenwick", "--prose"]).code).toBe(0);
-    expect(prose(file)).toBe("Captain Mara Holt crossed the Deep and Fenwick.\n");
+    const names = (root) => {
+      character(root, "edran-vale", "name: Edran Vale");
+      location(root, "hollow", "name: Hollow");
+      location(root, "the-marsh", "name: The Marsh");
+    };
+    const text = "Captain Edran Vale crossed the Hollow and the Marsh.";
+    expect(planned(names, text, ...EDRAN, "Captain Mara Holt").next).toBe("Captain Mara Holt crossed the Hollow and the Marsh.\n");
+    expect(planned(names, text, "location", "hollow", "The Deep").next).toBe("Captain Edran Vale crossed the Deep and the Marsh.\n");
+    expect(planned(names, text, "location", "the-marsh", "Fenwick").next).toBe("Captain Edran Vale crossed the Hollow and Fenwick.\n");
   });
 
   test("leaves a name two entities share as written, with a warning", () => {
@@ -232,9 +214,8 @@ describe("story rename --prose", () => {
   });
 
   test("leaves link and image targets, HTML tags, URLs, and reference definitions as written, and lists a reference's text", () => {
-    const root = emptyProject();
-    character(root, "ines-holt", "name: Ines Holt");
-    const file = chapter(root, 1, [
+    const names = (root) => character(root, "ines-holt", "name: Ines Holt");
+    const plan = planned(names, [
       "![Ines](img/Ines.png) waved. [Ines](https://en.wikipedia.org/wiki/Ines_Holt) wrote from <https://example.com/Ines>, Ines@example.com.",
       "<img src=\"img/Ines.png\" alt=\"Ines\"> <a href=\"Ines.html\">Ines</a> smiled.",
       "",
@@ -242,18 +223,14 @@ describe("story rename --prose", () => {
       "",
       "[ines holt]: files/ines.md",
       "[ines]: https://example.com/Ines"
-    ].join("\n"));
-    const { code, out } = invoke(root, ["rename", "character", "ines-holt", "Ruth Holt", "--prose"]);
-    expect(code).toBe(0);
-    const line = "She opened [Ines Holt]'s file and [Ines][] waved, said Ines.";
-    expect(out).toContain([
-      "Renamed 4 names in 1 chapter",
-      "Left 2 matches as written; check each and rename it by hand if it is the name:",
-      `chapters/chapter-01.md:13:13: Ines Holt (also the label of a reference link): ${line}`,
-      `chapters/chapter-01.md:13:36: Ines (also the label of a reference link): ${line}`,
-      ""
-    ].join("\n"));
-    expect(prose(file)).toBe([
+    ].join("\n"), "character", "ines-holt", "Ruth Holt");
+    expect(plan.edits).toHaveLength(4);
+    const excerpt = "She opened [Ines Holt]'s file and [Ines][] waved, said Ines.";
+    expect(plan.review).toEqual([
+      { file: "chapters/chapter-01.md", line: 13, column: 13, text: "Ines Holt", excerpt, reason: "reference-label" },
+      { file: "chapters/chapter-01.md", line: 13, column: 36, text: "Ines", excerpt, reason: "reference-label" }
+    ]);
+    expect(plan.next).toBe([
       "![Ruth](img/Ines.png) waved. [Ruth](https://en.wikipedia.org/wiki/Ines_Holt) wrote from <https://example.com/Ines>, Ines@example.com.",
       "<img src=\"img/Ines.png\" alt=\"Ines\"> <a href=\"Ines.html\">Ruth</a> smiled.",
       "",
@@ -266,53 +243,66 @@ describe("story rename --prose", () => {
   });
 
   test("leaves an address in any script as written", () => {
-    const root = emptyProject();
-    character(root, "ines-holt", "name: Ines Holt");
+    const names = (root) => character(root, "ines-holt", "name: Ines Holt");
     const addresses = "https://example.org/A東京/Ines www.東京.jp/Ines Ines@東京.jp https://ja.wikipedia.org/wiki/東京（Ines） Ines@ตัวอย่าง.ไทย Ines@उदाहरण.भारत Jose\u0301.Ines@example.com --https://example.com/Ines 1.http://example.com/Ines --www.東京.jp/Ines --Ines@example.org ...Ines@example.org --ftp://a.org/Ines";
-    const file = chapter(root, 1, `Ines wrote ${addresses} twice.`);
-    expect(invoke(root, ["rename", "character", "ines-holt", "Ruth Holt", "--prose"]).code).toBe(0);
-    expect(prose(file)).toBe(`Ruth wrote ${addresses} twice.\n`);
+    expect(planned(names, `Ines wrote ${addresses} twice.`, "character", "ines-holt", "Ruth Holt").next).toBe(`Ruth wrote ${addresses} twice.\n`);
   });
 
   test("never renames an initial as a given name, nor writes one", () => {
-    const root = project();
-    character(root, "j-r-dunn", "name: J. R. Dunn\naliases:\n  - J");
-    character(root, "ines-holt", "name: Ines Holt");
-    const file = chapter(root, 1, "J. R. Dunn wrote the letter J. J smiled. Ines Holt waved, and Ines's horse neighed. Edran nodded.");
-    expect(invoke(root, ["rename", "character", "j-r-dunn", "Kim Dunn", "--prose"]).out).toContain("Renamed 1 name in 1 chapter; left 2 aliases as written\n");
+    const names = (root) => {
+      edranAndVale(root);
+      character(root, "j-r-dunn", "name: J. R. Dunn\naliases:\n  - J");
+      character(root, "ines-holt", "name: Ines Holt");
+    };
+    const dunn = planned(names, "J. R. Dunn wrote the letter J. J smiled.", "character", "j-r-dunn", "Kim Dunn");
+    expect(dunn.next).toBe("Kim Dunn wrote the letter J. J smiled.\n");
+    expect(dunn.edits).toHaveLength(1);
+    expect(dunn.aliases).toBe(2);
     // A new given name that is an initial gives the new name without its
     // titles, as the full name does.
-    expect(invoke(root, ["rename", "character", "ines-holt", "Dr K. Holt", "--prose"]).code).toBe(0);
-    expect(invoke(root, ["rename", "character", "edran-vale", "K. Vale", "--prose"]).code).toBe(0);
-    expect(prose(file)).toBe("Kim Dunn wrote the letter J. J smiled. K. Holt waved, and K. Holt's horse neighed. K. Vale nodded.\n");
+    expect(planned(names, "Ines Holt waved, and Ines's horse neighed.", "character", "ines-holt", "Dr K. Holt").next).toBe("K. Holt waved, and K. Holt's horse neighed.\n");
+    expect(planned(names, "Edran nodded.", ...EDRAN, "K. Vale").next).toBe("K. Vale nodded.\n");
   });
 
-  test("lists a one-word match that may be an ordinary word instead of rewriting it", () => {
+  test("--dry-run lists every replacement and each match left for the writer with its reason, writes nothing, and matches the real run", () => {
     const root = project();
-    character(root, "may-dunn", "name: May Dunn");
+    character(root, "may-dunn", "name: May Dunn\naliases:\n  - Maisie");
     character(root, "rose-hale", "name: Rose Hale");
-    const file = chapter(root, 1, "\"May I come in?\" May Dunn asked. It was late in May.\u001b]52;c;eA==\u0007\n\nShe cut a rose. Rose from her chair, she told Rose.");
+    const file = chapter(root, 1, "\"May I come in?\" May Dunn asked. It was late in May.\u001b]52;c;eA==\u0007\n\nShe cut a rose. Rose from her chair, she told Rose.\n\n[May Dunn][] sang. Maisie bowed, and Maisie left.\n\n[may dunn]: files/may.md");
     const before = fs.readFileSync(file, "utf8");
     const preview = invoke(root, ["rename", "character", "may-dunn", "June Dunn", "--prose", "--dry-run"]);
     expect(preview.code).toBe(0);
     expect(fs.readFileSync(file, "utf8")).toBe(before);
     // A control character in the line prints as U+FFFD.
-    const excerpt = "\"May I come in?\" May Dunn asked. It was late in May.�]52;c;eA==�";
-    expect(preview.out).toStartWith([
+    const excerpt = "\"May I come in?\" May Dunn asked. It was late in May.\ufffd]52;c;eA==\ufffd";
+    const reference = "[May Dunn][] sang. Maisie bowed, and Maisie left.";
+    expect(preview.out).toBe([
       "chapters/chapter-01.md:10:18: May Dunn → June Dunn",
-      "Renamed 1 name in 1 chapter",
-      "Left 2 matches as written; check each and rename it by hand if it is the name:",
+      "Renamed 1 name in 1 chapter; left 2 aliases as written",
+      "Left 3 matches as written; check each and rename it by hand if it is the name:",
       `chapters/chapter-01.md:10:2: May (may be an ordinary word): ${excerpt}`,
       `chapters/chapter-01.md:10:49: May (may be an ordinary word): ${excerpt}`,
+      `chapters/chapter-01.md:14:2: May Dunn (also the label of a reference link): ${reference}`,
       "update  chapters/_index.md",
+      "update  chapters/chapter-01.md",
+      "update  characters/_index.md",
+      "create  characters/june-dunn.md",
+      "delete  characters/may-dunn.md",
+      "update  worldbuilding/_index.md",
+      "Dry run: story rename would make 6 changes; nothing was written",
       ""
     ].join("\n"));
     const real = JSON.parse(invoke(root, ["rename", "character", "may-dunn", "June Dunn", "--prose", "--json"]).out);
-    expect(real.data.prose.edits.map((edit) => edit.to)).toEqual(["June Dunn"]);
-    expect(real.data.prose.review).toEqual([
-      { file: "chapters/chapter-01.md", line: 10, column: 2, text: "May", excerpt, reason: "ordinary-word" },
-      { file: "chapters/chapter-01.md", line: 10, column: 49, text: "May", excerpt, reason: "ordinary-word" }
-    ]);
+    expect(real.data.prose).toEqual({
+      edits: [{ file: "chapters/chapter-01.md", line: 10, endLine: 10, column: 18, from: "May Dunn", to: "June Dunn" }],
+      aliases: 2,
+      shared: 0,
+      review: [
+        { file: "chapters/chapter-01.md", line: 10, column: 2, text: "May", excerpt, reason: "ordinary-word" },
+        { file: "chapters/chapter-01.md", line: 10, column: 49, text: "May", excerpt, reason: "ordinary-word" },
+        { file: "chapters/chapter-01.md", line: 14, column: 2, text: "May Dunn", excerpt: reference, reason: "reference-label" }
+      ]
+    });
     // "Rose" opening a sentence in a chapter that also says "a rose".
     const rose = invoke(root, ["rename", "character", "rose-hale", "Iris Hale", "--prose"]);
     expect(rose.out).toContain([
@@ -321,34 +311,15 @@ describe("story rename --prose", () => {
       "chapters/chapter-01.md:12:17: Rose (may be an ordinary word): She cut a rose. Rose from her chair, she told Rose.",
       ""
     ].join("\n"));
-    expect(prose(file)).toBe("\"May I come in?\" June Dunn asked. It was late in May.\u001b]52;c;eA==\u0007\n\nShe cut a rose. Rose from her chair, she told Iris.\n");
+    expect(prose(file)).toBe("\"May I come in?\" June Dunn asked. It was late in May.\u001b]52;c;eA==\u0007\n\nShe cut a rose. Rose from her chair, she told Iris.\n\n[May Dunn][] sang. Maisie bowed, and Maisie left.\n\n[may dunn]: files/may.md\n");
   });
 
   test("renames a one-word name that is a month, and a name written in lower case that opens a sentence", () => {
-    const root = project();
-    character(root, "april", "name: April");
-    expect(invoke(root, ["add", "term", "aether"]).code).toBe(0);
-    const file = chapter(root, 1, "April smiled. Later April left. It was April.\n\nThe aether hummed. Aether flowed.");
-    const april = invoke(root, ["rename", "character", "april", "Iris", "--prose"]);
-    expect(april.out).toContain("Renamed 3 names in 1 chapter\n");
-    expect(invoke(root, ["rename", "term", "aether", "ether", "--prose"]).out).toContain("Renamed 2 names in 1 chapter\n");
-    expect(prose(file)).toBe("Iris smiled. Later Iris left. It was Iris.\n\nThe ether hummed. Ether flowed.\n");
-  });
-
-  test("renames a name between compatibility ideographs that change length", () => {
-    const root = project();
-    const file = chapter(root, 1, "\ufa6c Edran \u{2f800} waited.");
-    const { code, out } = invoke(root, ["rename", "character", "edran-vale", "Mara Holt", "--prose"]);
-    expect(code).toBe(0);
-    expect(out).toContain("chapters/chapter-01.md:10:3: Edran → Mara\nRenamed 1 name in 1 chapter\n");
-    expect(prose(file)).toBe("\ufa6c Mara \u{2f800} waited.\n");
-  });
-
-  test("is refused for chapters and scenes", () => {
-    const root = project();
-    chapter(root, 1, "Text.");
-    const { code, err } = invoke(root, ["rename", "chapter", "chapter-01", "Slack Water", "--prose"]);
-    expect(code).toBe(2);
-    expect(err).toContain("--prose does not apply to a chapter");
+    const names = (root) => {
+      character(root, "april", "name: April");
+      writeMarkdown(path.join(root, "glossary", "terms", "aether.md"), "term: aether", "\n# aether\n");
+    };
+    expect(planned(names, "April smiled. Later April left. It was April.", "character", "april", "Iris").next).toBe("Iris smiled. Later Iris left. It was Iris.\n");
+    expect(planned(names, "The aether hummed. Aether flowed.", "term", "aether", "ether").next).toBe("The ether hummed. Ether flowed.\n");
   });
 });

@@ -8,8 +8,8 @@ import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
 import { MAX_READ_BYTES, MAX_UNDO_LINE_BYTES, TEMPORARY_FILE_PATTERN, UNDO_LOG, contentHash, removeFile, withUndoLog, writeFile } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
-import { interruptedChange, undoInterruptedChange } from "../src/undo.js";
-import { createEntity, createStoryProject, mergeChapters, moveEntity, removeEntity, renameEntity, splitChapter, validateProject } from "../src/story.js";
+import { assertNoInterruptedChange, interruptedChange, undoInterruptedChange } from "../src/undo.js";
+import { createStoryProject, mergeChapters, moveEntity, removeEntity, renameEntity, splitChapter, validateProject } from "../src/story.js";
 import { collectStories } from "../src/collect.js";
 import { makeTempDir, memoryIo, otherLivePid, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
@@ -36,17 +36,16 @@ function snapshot(root) {
   return files;
 }
 
-function copy(root) {
-  const target = path.join(makeTempDir(), path.basename(root));
-  fs.cpSync(root, target, { recursive: true });
-  return target;
+function edit(root, file, change) {
+  const full = path.join(root, file);
+  fs.writeFileSync(full, change(fs.readFileSync(full, "utf8")), "utf8");
 }
 
-function setProse(root, id, text) {
-  const file = path.join(root, "chapters", `${id}.md`);
-  const markdown = fs.readFileSync(file, "utf8");
-  fs.writeFileSync(file, `${markdown.slice(0, markdown.indexOf("## Chapter Text"))}## Chapter Text\n\n${text}`, "utf8");
+function writeChapter(root, number, title, text) {
+  writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: ${title}\nnumber: ${number}\ncharacters:\n  - mara-quill\nstatus: draft`, `\n# Chapter ${number}: ${title}\n\n## Chapter Text\n\n${text}`);
 }
+
+const MARA = "characters/mara-quill.md";
 
 // Three chapters with a character in each, two scenes in chapter 2 with a
 // scene break between their text, a clue planted in chapter 2 and paid off
@@ -54,34 +53,25 @@ function setProse(root, id, text) {
 // style-sheet.md samples that name chapters 2 and 3, so each command changes several files.
 const copyBook = reusableFixture("story-undo-", (cwd) => {
   const root = createStoryProject({ cwd, title: "Undo Book" }).root;
-  createEntity(root, { kind: "character", name: "Mara Quill" });
-  for (const name of ["One", "Two", "Three"]) {
-    createEntity(root, { kind: "chapter", name, status: "draft", characters: ["mara-quill"] });
+  writeMarkdown(path.join(root, MARA), "name: Mara Quill\nrole: supporting\nstatus: alive", "\n# Mara Quill\n");
+  writeChapter(root, 1, "One", "Mara woke.\n");
+  writeChapter(root, 2, "Two", "Mara walked to the quay.\n\n* * *\n\nThe boat was late.\n");
+  writeChapter(root, 3, "Three", "The ferry crossed.\n");
+  for (const [scene, title] of [[1, "The Quay"], [2, "The Boat"]]) {
+    writeMarkdown(path.join(root, "scenes", `chapter-02-scene-0${scene}.md`), `title: ${title}\nchapter: chapter-02\nscene: ${scene}\ncharacters:\n  - mara-quill\nstatus: outline`, `\n# ${title}\n`);
   }
-  setProse(root, "chapter-01", "Mara woke.\n");
-  setProse(root, "chapter-02", "Mara walked to the quay.\n\n* * *\n\nThe boat was late.\n");
-  setProse(root, "chapter-03", "The ferry crossed.\n");
-  createEntity(root, { kind: "scene", name: "The Quay", chapter: "chapter-02", characters: ["mara-quill"] });
-  createEntity(root, { kind: "scene", name: "The Boat", chapter: "chapter-02", characters: ["mara-quill"] });
-  createEntity(root, { kind: "clue", name: "The Ticket", planted: "chapter-02", payoff: "chapter-03", status: "paid-off", characters: ["mara-quill"] });
-  const story = path.join(root, "story.md");
-  const text = fs.readFileSync(story, "utf8");
-  const end = text.indexOf("\n---\n", 4);
+  writeMarkdown(path.join(root, "continuity", "clues", "the-ticket.md"), "title: The Ticket\nstatus: paid-off\nplanted: chapter-02\npayoff: chapter-03\ncharacters:\n  - mara-quill", "\n# The Ticket\n");
   const queries = ["queries:", "  - name: with-mara", "    kind: chapters", "    where: [characters=mara-quill]", "  - name: quay", "    kind: scenes", "    where: [chapter=chapter-02]"];
-  fs.writeFileSync(story, `${text.slice(0, end)}\n${queries.join("\n")}${text.slice(end)}`, "utf8");
-  const style = path.join(root, "style-sheet.md");
-  fs.writeFileSync(style, fs.readFileSync(style, "utf8").replace("type: style-sheet\n", "type: style-sheet\nsamples:\n  - chapters/chapter-02.md\n  - chapters/chapter-03.md\n"), "utf8");
-  expect(runCli(["wordcount", "--write", "--path", root], memoryIo(root))).toBe(0);
+  edit(root, "story.md", (text) => text.replace("\n---\n", `\n${queries.join("\n")}\n---\n`));
+  edit(root, "style-sheet.md", (text) => text.replace("type: style-sheet\n", "type: style-sheet\nsamples:\n  - chapters/chapter-02.md\n  - chapters/chapter-03.md\n"));
+  expect(invoke(root, ["reindex"]).code).toBe(0);
+  expect(invoke(root, ["wordcount", "--write"]).code).toBe(0);
   return path.basename(root);
 });
 
-function copied(make) {
-  const { copy: folder, value } = make();
-  return path.join(folder, value);
-}
-
 function book() {
-  return copied(copyBook);
+  const { copy, value } = copyBook();
+  return path.join(copy, value);
 }
 
 // book() with a fourth chapter, made branching: chapter 1 leads to chapter
@@ -89,35 +79,28 @@ function book() {
 // or merge rewrites the choice into chapter 4.
 function branching() {
   const root = book();
-  createEntity(root, { kind: "chapter", name: "Four", status: "draft", characters: ["mara-quill"] });
-  setProse(root, "chapter-04", "They landed.\n");
-  const file = path.join(root, "chapters", "chapter-01.md");
-  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\nstatus: /, "\nchoices:\n  - text: Take the ferry\n    to: chapter-02\n  - text: Walk the coast\n    to: chapter-04\nstatus: "), "utf8");
-  expect(runCli(["wordcount", "--write", "--path", root], memoryIo(root))).toBe(0);
+  writeChapter(root, 4, "Four", "They landed.\n");
+  edit(root, "chapters/chapter-01.md", (text) => text.replace(/\nstatus: /, "\nchoices:\n  - text: Take the ferry\n    to: chapter-02\n  - text: Walk the coast\n    to: chapter-04\nstatus: "));
   return root;
 }
 
 // A collection collected once from three sibling story projects, then
 // changed so the next collect rewrites one chapter, moves another, and
-// removes a third. The stories stay where they are, so a copy of the
-// collection collects from them (`sourceRoot`).
-let shelfCollection = null;
+// removes a third.
 function shelf() {
   const parent = makeTempDir();
-  const titles = ["Low Tide", "Salt", "Lantern"];
-  for (const title of titles) {
-    const story = createStoryProject({ cwd: parent, title }).root;
-    createEntity(story, { kind: "chapter", name: title, status: "draft" });
-    setProse(story, "chapter-01", `${title} begins.\n`);
+  for (const title of ["Low Tide", "Salt", "Lantern"]) {
+    const story = path.join(parent, title.toLowerCase().replace(" ", "-"));
+    writeMarkdown(path.join(story, "story.md"), `title: ${title}\nschema-version: 2\nstatus: drafting`, `\n# ${title}\n`);
+    writeChapter(story, 1, title, `${title} begins.\n`);
+    edit(story, "chapters/chapter-01.md", (text) => text.replace("characters:\n  - mara-quill\n", ""));
   }
   const root = createStoryProject({ cwd: parent, title: "Shelf" }).root;
-  const storyPath = path.join(root, "story.md");
-  const withStories = (list) => fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(/^stories:\n(?: {2}- .*\n)*/m, "").replace(/^title: Shelf\n/m, `title: Shelf\nstories:\n${list.map((entry) => `  - ../${entry}\n`).join("")}`), "utf8");
+  const withStories = (list) => edit(root, "story.md", (text) => text.replace(/^stories:\n(?: {2}- .*\n)*/m, "").replace(/^title: Shelf\n/m, `title: Shelf\nstories:\n${list.map((entry) => `  - ../${entry}\n`).join("")}`));
   withStories(["low-tide", "salt", "lantern"]);
   expect(collectStories(root).stories).toHaveLength(3);
-  setProse(path.join(parent, "salt"), "chapter-01", "Salt changed.\n");
+  edit(path.join(parent, "salt"), "chapters/chapter-01.md", (text) => text.replace("Salt begins.", "Salt changed."));
   withStories(["salt", "lantern"]);
-  shelfCollection = root;
   return root;
 }
 
@@ -130,7 +113,7 @@ const COMMANDS = {
   move: { run: (root) => moveEntity(root, { kind: "chapter", id: "chapter-02", number: "5" }), argv: ["move", "chapter", "chapter-02", "--number", "5"], name: "story move chapter chapter-02 --number 5" },
   rename: { run: (root) => renameEntity(root, { kind: "character", id: "mara-quill", name: "Mara Tide" }), argv: ["rename", "character", "mara-quill", "Mara Tide"], name: "story rename character mara-quill 'Mara Tide'" },
   remove: { run: (root) => removeEntity(root, { kind: "character", id: "mara-quill" }), argv: ["remove", "character", "mara-quill"], name: "story remove character mara-quill" },
-  collect: { run: (root) => collectStories(root, { sourceRoot: shelfCollection }), name: "story collect", fixture: shelf },
+  collect: { run: (root) => collectStories(root), name: "story collect", fixture: shelf },
   "merge in a branching book": { run: (root) => mergeChapters(root, { id: "chapter-02", next: "chapter-03" }), name: "story merge chapter-02 chapter-03", fixture: branching }
 };
 
@@ -142,7 +125,7 @@ const POSIX = process.platform !== "win32";
 // what it is about to hold, written and flushed to disk, and the log's own
 // name flushed to its folder; the folder is flushed again once the finished
 // run deletes the log. `reached`, when given, is called just before each
-// change.
+// change with its file and the temporary file a rename would put there.
 function stoppedAt(root, at, run, reached = () => {}) {
   const real = { openSync: fs.openSync, writeFileSync: fs.writeFileSync, fsyncSync: fs.fsyncSync, renameSync: fs.renameSync, rmSync: fs.rmSync };
   const log = path.join(root, UNDO_LOG);
@@ -152,7 +135,7 @@ function stoppedAt(root, at, run, reached = () => {}) {
   let named = false;
   let deleted = null;
   let count = 0;
-  const change = (file, after) => {
+  const change = (file, after, temporary = null) => {
     const name = path.basename(String(file));
     if (!String(file).startsWith(root) || name === UNDO_LOG || TEMPORARY_FILE_PATTERN.test(name)) {
       return;
@@ -161,7 +144,7 @@ function stoppedAt(root, at, run, reached = () => {}) {
     expect(last).toMatchObject({ path: path.relative(root, String(file)).split(path.sep).join("/"), after });
     expect({ unflushed, named }).toEqual({ unflushed: false, named: POSIX });
     count += 1;
-    reached();
+    reached(String(file), temporary);
     if (count === at) {
       throw new Error("killed");
     }
@@ -194,7 +177,7 @@ function stoppedAt(root, at, run, reached = () => {}) {
     return result;
   };
   fs.renameSync = (from, to) => {
-    change(to, contentHash(fs.readFileSync(from)));
+    change(to, contentHash(fs.readFileSync(from)), String(from));
     return real.renameSync(from, to);
   };
   fs.rmSync = (file, options) => {
@@ -226,52 +209,112 @@ function withoutTemporary(files) {
   return Object.fromEntries(Object.entries(files).filter(([file]) => !TEMPORARY_FILE_PATTERN.test(path.posix.basename(file))));
 }
 
-// book() with its split stopped at the fifth change, and with its merge
-// stopped at the fourth.
-const stoppedBook = (command, at) => reusableFixture("story-undo-", (cwd) => {
-  const from = book();
-  const root = path.join(cwd, path.basename(from));
-  fs.cpSync(from, root, { recursive: true });
-  stoppedAt(root, at, () => COMMANDS[command].run(root));
-  return path.basename(root);
-});
-const copyStoppedSplit = stoppedBook("split", 5);
-const copyStoppedMerge = stoppedBook("merge", 4);
+// book() with a command stopped at the eighth change of a split or the
+// fourth of a merge, and what it held before.
+const stoppedBook = (command, at) => {
+  let original;
+  const make = reusableFixture("story-undo-", (cwd) => {
+    const from = book();
+    original = snapshot(from);
+    const root = path.join(cwd, path.basename(from));
+    fs.cpSync(from, root, { recursive: true });
+    stoppedAt(root, at, () => COMMANDS[command].run(root));
+    return path.basename(root);
+  });
+  return () => {
+    const { copy, value } = make();
+    return { root: path.join(copy, value), original };
+  };
+};
+const stoppedSplit = stoppedBook("split", 8);
+const stoppedMerge = stoppedBook("merge", 4);
+
+// The changes an undo log lists, as { path, after, before, mode }.
+function loggedChanges(root) {
+  return fs.readFileSync(path.join(root, UNDO_LOG), "utf8").trimEnd().split("\n").slice(1).map((line) => JSON.parse(line));
+}
+
+// A folder with just enough of a project for a command to find its log.
+function smallProject() {
+  const root = makeTempDir();
+  writeMarkdown(path.join(root, "story.md"), "title: Small\nschema-version: 2", "\n# Small\n");
+  writeChapter(root, 1, "One", "Mara woke.\n");
+  return root;
+}
+
+const unreadable = `${UNDO_LOG} is not an undo log story can read (line 2), so nothing was changed. Delete it, then check the project with story validate and story links`;
 
 describe("undo logs (#604)", () => {
   for (const [command, { run, name, fixture: make = book }] of Object.entries(COMMANDS)) {
     test(`${command} stopped at any change is put back whole`, () => {
       const root = make();
+      const textOf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+      const put = (file, text) => (text === null ? fs.rmSync(file, { force: true }) : fs.writeFileSync(file, text));
+      const kept = fs.existsSync(path.join(root, MARA));
+      if (kept) {
+        fs.chmodSync(path.join(root, MARA), 0o600);
+      }
       const original = snapshot(root);
-      // The project as a kill at each change would leave it, but without
-      // the lock of the command, which here goes on.
+      const originalText = (file) => original[path.relative(root, file).split(path.sep).join("/")] ?? null;
+      // What a kill at each change would leave: the files changed before it,
+      // the log, and the temporary file of the change itself.
       const kills = [];
-      stoppedAt(root, 0, () => run(root), () => {
-        const killed = copy(root);
-        fs.rmSync(path.join(killed, LOCK_FILE), { force: true });
-        kills.push(killed);
+      const changed = new Map();
+      let last = null;
+      const log = path.join(root, UNDO_LOG);
+      stoppedAt(root, 0, () => run(root), (file, temporary) => {
+        if (last !== null) {
+          changed.set(last, textOf(last));
+        }
+        last = file;
+        kills.push(new Map([...changed, [log, textOf(log)], ...(temporary === null ? [] : [[temporary, textOf(temporary)]])]));
       });
+      changed.set(last, textOf(last));
       expect(kills.length).toBeGreaterThan(2);
-      expect(fs.existsSync(path.join(root, UNDO_LOG))).toBe(false);
+      expect(fs.existsSync(log)).toBe(false);
       // The run changed the files that name what it changed: the saved
       // queries, which name the character and chapter 2, and a branching
       // book's choices.
-      const changed = Object.entries(snapshot(root)).filter(([file, text]) => original[file] !== text).map(([file]) => file);
+      const names = [...changed].filter(([file, text]) => originalText(file) !== text).map(([file]) => path.relative(root, file).split(path.sep).join("/"));
       if (["rename", "move", "merge"].includes(command)) {
-        expect(changed).toContain("story.md");
+        expect(names).toContain("story.md");
       }
       if (["split", "move", "merge"].includes(command)) {
-        expect(changed).toContain("style-sheet.md");
+        expect(names).toContain("style-sheet.md");
       }
       if (make === branching) {
-        expect(changed).toContain("chapters/chapter-01.md");
+        expect(names).toContain("chapters/chapter-01.md");
       }
-      for (const [index, killed] of kills.entries()) {
-        expect(interruptedChange(killed)).toEqual({ command: name });
+      // Every change was logged: with the logged ones put back, nothing differs.
+      for (const file of changed.keys()) {
+        put(file, originalText(file));
+      }
+      expect(snapshot(root)).toEqual(original);
+
+      // One project takes on each state in turn. The undo writes only files
+      // the log names; the last check covers the others.
+      for (const [index, state] of kills.entries()) {
+        for (const [file, text] of state) {
+          put(file, text);
+        }
+        expect(interruptedChange(root)).toEqual({ command: name });
         // The first line is in the log before its change is made.
-        expect({ index, putBack: undoInterruptedChange(killed).files.length > 0 }).toEqual({ index, putBack: index > 0 });
-        expect({ index, files: withoutTemporary(snapshot(killed)) }).toEqual({ index, files: original });
+        expect({ index, putBack: undoInterruptedChange(root).files.length > 0 }).toEqual({ index, putBack: index > 0 });
+        for (const file of changed.keys()) {
+          expect({ index, file, text: textOf(file) }).toEqual({ index, file, text: originalText(file) });
+        }
+        // A file the change deleted comes back with its own permissions.
+        if (POSIX && kept && state.get(path.join(root, MARA)) === null) {
+          expect(fs.statSync(path.join(root, MARA)).mode & 0o777).toBe(0o600);
+        }
+        for (const file of state.keys()) {
+          if (TEMPORARY_FILE_PATTERN.test(path.basename(file))) {
+            fs.rmSync(file);
+          }
+        }
       }
+      expect(kills.some((state) => state.get(path.join(root, MARA)) === null)).toBe(command === "rename" || command === "remove");
+      expect(snapshot(root)).toEqual(original);
     });
   }
 
@@ -312,43 +355,60 @@ describe("undo logs (#604)", () => {
     expect(withoutTemporary(snapshot(root))).toEqual(original);
   });
 
-  test("a log whose one change was never made puts nothing back", () => {
-    const root = book();
-    const original = snapshot(root);
-    const chapter = "chapters/chapter-02.md";
-    const text = fs.readFileSync(path.join(root, chapter), "utf8");
-    fs.writeFileSync(path.join(root, UNDO_LOG), `${JSON.stringify({ command: COMMANDS.split.name })}\n${JSON.stringify({ path: chapter, after: contentHash("never written\n"), before: text, mode: 0o644 })}\n`);
-    expect(validateProject(root).errors.map((finding) => finding.code)).toContain("interrupted-change");
-    expect(undoInterruptedChange(root)).toEqual({ command: COMMANDS.split.name, files: [] });
-    expect(snapshot(root)).toEqual(original);
-  });
-
-  test("the same command run again puts the change back first and says so, and its dry run previews that", () => {
-    const clean = book();
-    expect(invoke(clean, COMMANDS.split.argv).code).toBe(0);
-    const root = copied(copyStoppedSplit);
+  test("the same command run again puts the change back first and says so, also when it then fails, and its dry run previews that", () => {
+    const { root } = stoppedSplit();
     const stopped = snapshot(root);
-    const files = undoInterruptedChange(copy(root)).files;
+    // Every file it had changed: the last change logged was never made.
+    const files = [...new Set(loggedChanges(root).slice(0, -1).map((change) => change.path))];
 
     const preview = invoke(root, [...COMMANDS.split.argv, "--dry-run"]);
     expect(preview.code).toBe(0);
     expect(preview.err).toStartWith(`note: story split chapter-02 --at 1 stopped part way, so this would first put back the ${files.length} files it had changed\nwarning: `);
     // The log is the command's own bookkeeping, not a change it lists.
+    expect(preview.out).toContain("chapters/chapter-02.md");
     expect(preview.out).not.toContain(UNDO_LOG);
-    const json = JSON.parse(invoke(root, [...COMMANDS.split.argv, "--dry-run", "--json"]).out).data;
-    expect(json.undone).toEqual({ command: COMMANDS.split.name, files });
-    expect(json.changes.map((change) => change.path)).not.toContain(UNDO_LOG);
     expect(snapshot(root)).toEqual(stopped);
 
-    const rerun = invoke(root, COMMANDS.split.argv);
+    const rerun = invoke(root, [...COMMANDS.split.argv, "--json"]);
     expect(rerun.code).toBe(0);
-    expect(rerun.err).toStartWith(`note: story split chapter-02 --at 1 stopped part way, so this first put back the ${files.length} files it had changed\nwarning: `);
-    expect(rerun.out).toStartWith("Split chapter chapter-02: the rest is chapter-03");
+    const { undone, newId, changes } = JSON.parse(rerun.out).data;
+    expect(undone).toEqual({ command: COMMANDS.split.name, files });
+    expect(newId).toBe("chapter-03");
+    expect(changes.length).toBeGreaterThan(0);
+    expect(changes.map((change) => change.path)).not.toContain(UNDO_LOG);
+
+    // Another rerun, whose first change after the put-back fails.
+    const { root: clean, original } = stoppedSplit();
+    const real = { renameSync: fs.renameSync, rmSync: fs.rmSync };
+    let putBack = false;
+    fs.rmSync = (file, options) => {
+      putBack ||= file === path.join(clean, UNDO_LOG);
+      return real.rmSync(file, options);
+    };
+    fs.renameSync = (from, to) => {
+      if (putBack) {
+        throw Object.assign(new Error("EIO"), { code: "EIO" });
+      }
+      return real.renameSync(from, to);
+    };
+    let error = null;
+    try {
+      COMMANDS.split.run(clean);
+    } catch (caught) {
+      error = caught;
+    } finally {
+      Object.assign(fs, real);
+    }
+    expect(error.message).toEndWith(": EIO");
+    expect(error.hint).toBe(`${COMMANDS.split.name} had stopped part way, so the ${files.length} files it changed were put back first`);
+    expect(snapshot(clean)).toEqual(original);
+    // The first rerun made what a split of the untouched book makes.
+    COMMANDS.split.run(clean);
     expect(snapshot(root)).toEqual(snapshot(clean));
   });
 
   test("the log of another command, or of the same one with other arguments, is refused rather than put back", () => {
-    const root = copied(copyStoppedSplit);
+    const { root } = stoppedSplit();
     const stopped = snapshot(root);
     const refusal = (command) => `${COMMANDS.split.name} stopped part way, and ${UNDO_LOG} holds what it changed, so ${command} would build on a change made only in part; nothing was changed. Run story doctor --fix to put those files back first, or run ${COMMANDS.split.name} again to finish it`;
     // Putting the split back first would make this remove a different
@@ -361,60 +421,8 @@ describe("undo logs (#604)", () => {
     expect(snapshot(root)).toEqual(stopped);
   });
 
-  test("a rerun that fails after it put the change back says so", () => {
-    const original = snapshot(book());
-    const root = copied(copyStoppedSplit);
-    const { renameSync } = fs;
-    let renames = 0;
-    fs.renameSync = (from, to) => {
-      renames += 1;
-      return renameSync(from, to);
-    };
-    let files;
-    try {
-      files = undoInterruptedChange(copy(root)).files;
-    } finally {
-      fs.renameSync = renameSync;
-    }
-    // The rerun's first rename after the put-back fails.
-    const putBack = renames;
-    renames = 0;
-    fs.renameSync = (from, to) => {
-      renames += 1;
-      if (renames > putBack) {
-        throw Object.assign(new Error("EIO"), { code: "EIO" });
-      }
-      return renameSync(from, to);
-    };
-    let error = null;
-    try {
-      COMMANDS.split.run(root);
-    } catch (caught) {
-      error = caught;
-    } finally {
-      fs.renameSync = renameSync;
-    }
-    expect(error.message).toEndWith(": EIO");
-    expect(error.hint).toBe(`${COMMANDS.split.name} had stopped part way, so the ${files.length} files it changed were put back first`);
-    expect(snapshot(root)).toEqual(original);
-  });
-
-  test("a repair preview omits positions from the restored copy", () => {
-    const root = book();
-    const file = path.join(root, "characters/mara-quill.md");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^---\n/, "---\ndied-in: chapter-01\n"));
-    stoppedAt(root, 4, () => COMMANDS.rename.run(root));
-    const preview = invoke(root, ["doctor", "--fix", "--dry-run", "--json"]);
-    const errors = JSON.parse(preview.out).diagnostics.filter((d) => d.code === "posthumous-appearance");
-    expect(errors.length).toBeGreaterThan(0);
-    expect(errors.every((d) => !("locations" in d))).toBe(true);
-  });
-
   test("while the log is there, validate reports it, other write commands are refused, and doctor --fix puts the change back", () => {
-    const root = book();
-    expect(invoke(root, ["snapshot", "First"]).code).toBe(0);
-    const original = snapshot(root);
-    stoppedAt(root, 4, () => COMMANDS.merge.run(root));
+    const { root, original } = stoppedMerge();
     expect(validateProject(root).errors.filter((finding) => finding.code === "interrupted-change")).toEqual([{
       code: "interrupted-change",
       message: `${COMMANDS.merge.name} stopped part way, and ${UNDO_LOG} holds what it changed: run story doctor --fix to put those files back, or run ${COMMANDS.merge.name} again to finish it`,
@@ -438,38 +446,45 @@ describe("undo logs (#604)", () => {
     const manuscript = path.join(makeTempDir(), "draft.md");
     fs.writeFileSync(manuscript, "# Undo Book\n\n## Chapter 1\n\nNew words.\n");
     expect(invoke(parent, ["import", manuscript, "--title", "Undo Book", "--dir", folder, "--force"])).toEqual({ code: 4, out: "", err: refusal("import --force") });
+    // So are the commands that write output, a --dry-run too (#723).
+    for (const argv of [["export"], ["export", "--dry-run"], ["build"], ["build", "--dry-run"], ["synopsis"], ["diagram", "arcs", "--out", "arcs.mmd"], ["diagram", "arcs", "--out", "arcs.mmd", "--dry-run"]]) {
+      expect(invoke(root, argv)).toEqual({ code: 4, out: "", err: refusal(argv[0]) });
+    }
     // Reading commands still run.
     expect(invoke(root, ["wordcount"]).code).toBe(0);
     expect(invoke(root, ["doctor"]).out).toContain("Fix validation errors");
     expect(snapshot(root)).toEqual(stopped);
 
-    const preview = invoke(root, ["doctor", "--fix", "--dry-run"]);
-    expect(preview.out).toMatch(/^Repairs \(dry run; nothing was written\):\n- Put back an interrupted change \(interrupted-change\): \d+ changes\n/);
-    expect(preview.out).not.toContain(UNDO_LOG);
-    expect(snapshot(root)).toEqual(stopped);
-
-    const fixed = invoke(root, ["doctor", "--fix", "--json"]);
-    expect(fixed.code).toBe(0);
-    const { repairs, stopped: why } = JSON.parse(fixed.out).data.fix;
+    // The preview's checks read the restored copy, so what they find has no
+    // positions in the project.
+    const mara = fs.readFileSync(path.join(root, MARA), "utf8");
+    edit(root, MARA, (text) => text.replace("status: alive", "status: deceased\ndied-in: chapter-01"));
+    const edited = snapshot(root);
+    const preview = JSON.parse(invoke(root, ["doctor", "--fix", "--dry-run", "--json"]).out);
+    const posthumous = preview.diagnostics.filter((finding) => finding.code === "posthumous-appearance");
+    expect(posthumous.length).toBeGreaterThan(0);
+    expect(posthumous.every((finding) => !("locations" in finding))).toBe(true);
+    const { repairs, stopped: why } = preview.data.fix;
     expect(why).toBeNull();
     expect(repairs.map((repair) => [repair.command, repair.codes])).toEqual([["undo", ["interrupted-change"]]]);
+    expect(repairs[0].changes.length).toBeGreaterThan(0);
     expect(repairs[0].changes.map((change) => change.path)).not.toContain(UNDO_LOG);
-    expect(snapshot(root)).toEqual(original);
-    expect(invoke(root, ["reindex"]).code).toBe(0);
-  });
+    expect(snapshot(root)).toEqual(edited);
+    fs.writeFileSync(path.join(root, MARA), mara);
 
-  test("export, build, synopsis, and diagram --out are refused while the log is there, a --dry-run too, and write nothing (#723)", () => {
-    const root = copied(copyStoppedMerge);
-    const stopped = snapshot(root);
-    const refusal = (command) => `${COMMANDS.merge.name} stopped part way, and ${UNDO_LOG} holds what it changed, so story ${command} would build on a change made only in part; nothing was changed. Run story doctor --fix to put those files back first, or run ${COMMANDS.merge.name} again to finish it\n`;
-    expect(invoke(root, ["export"])).toEqual({ code: 4, out: "", err: refusal("export") });
-    expect(invoke(root, ["export", "--dry-run"])).toEqual({ code: 4, out: "", err: refusal("export") });
-    expect(invoke(root, ["build"])).toEqual({ code: 4, out: "", err: refusal("build") });
-    expect(invoke(root, ["build", "--dry-run"])).toEqual({ code: 4, out: "", err: refusal("build") });
-    expect(invoke(root, ["synopsis"])).toEqual({ code: 4, out: "", err: refusal("synopsis") });
-    expect(invoke(root, ["diagram", "arcs", "--out", "arcs.mmd"])).toEqual({ code: 4, out: "", err: refusal("diagram") });
-    expect(invoke(root, ["diagram", "arcs", "--out", "arcs.mmd", "--dry-run"])).toEqual({ code: 4, out: "", err: refusal("diagram") });
-    expect(snapshot(root)).toEqual(stopped);
+    // Its other repairs are chosen from the project the undo puts back: a
+    // character added by hand, so no registry lists it, needs one.
+    writeMarkdown(path.join(root, "characters", "ilse.md"), "name: Ilse\nrole: supporting\nstatus: alive", "# Ilse\n");
+    const fixed = invoke(root, ["doctor", "--fix"]);
+    expect(fixed.code).toBe(0);
+    expect(fixed.out).toMatch(/^Repairs:\n- Put back an interrupted change \(interrupted-change\): \d+ changes\n(?: {2}.*\n)+- story reindex \(stale-registry\): 1 change\n {2}update {2}characters\/_index\.md\n\n/);
+    expect(fixed.out).not.toContain(UNDO_LOG);
+    const registry = "characters/_index.md";
+    const { "characters/ilse.md": added, [registry]: listed, ...others } = snapshot(root);
+    expect(added).toContain("name: Ilse");
+    expect(listed).toContain("(ilse.md)");
+    expect({ ...others, [registry]: original[registry] }).toEqual(original);
+    expect(invoke(root, ["reindex"]).code).toBe(0);
   });
 
   test.skipIf(!POSIX)("a link at the log's path refuses nothing, and is left as it is (#723)", () => {
@@ -484,13 +499,13 @@ describe("undo logs (#604)", () => {
   });
 
   test("the log of a command still running is its own: it is not reported, refused, or put back", () => {
-    const root = copied(copyStoppedMerge);
+    const { root } = stoppedMerge();
     const lock = path.join(root, LOCK_FILE);
     fs.writeFileSync(lock, `${otherLivePid()}\n${os.hostname()}\n${new Date().toISOString()}\n`);
     const stopped = snapshot(root);
     expect(interruptedChange(root)).toBeNull();
     expect(validateProject(root).errors.map((finding) => finding.code)).not.toContain("interrupted-change");
-    expect(invoke(root, ["reindex", "--dry-run"]).code).toBe(0);
+    expect(() => assertNoInterruptedChange(root, "story reindex")).not.toThrow();
     const preview = invoke(root, ["doctor", "--fix", "--dry-run"]);
     expect(preview.out).not.toContain("Put back an interrupted change");
     expect(invoke(root, [...COMMANDS.merge.argv, "--dry-run"]).err).not.toContain("note:");
@@ -500,20 +515,10 @@ describe("undo logs (#604)", () => {
     expect(interruptedChange(root)).toEqual({ command: COMMANDS.merge.name });
   });
 
-  test("doctor --fix chooses its other repairs from the project the undo puts back", () => {
-    const root = copied(copyStoppedMerge);
-    // Added by hand, so no registry lists it.
-    writeMarkdown(path.join(root, "characters", "ilse.md"), "name: Ilse\nrole: supporting\nstatus: alive", "# Ilse\n");
-    const fixed = invoke(root, ["doctor", "--fix", "--json"]);
-    expect(JSON.parse(fixed.out).data.fix.repairs.map((repair) => [repair.command, repair.codes])).toEqual([["undo", ["interrupted-change"]], ["reindex", ["stale-registry"]]]);
-    expect(fs.readFileSync(path.join(root, "characters", "_index.md"), "utf8")).toContain("(ilse.md)");
-    expect(fs.existsSync(path.join(root, "chapters", "chapter-02.md"))).toBe(true);
-  });
-
   test("a file edited since the change stopped is never overwritten, and deleting the log keeps the project as it is", () => {
-    const root = copied(copyStoppedSplit);
+    const { root } = stoppedSplit();
     const log = path.join(root, UNDO_LOG);
-    const lines = fs.readFileSync(log, "utf8").trimEnd().split("\n").slice(1).map((line) => JSON.parse(line));
+    const lines = loggedChanges(root);
     const edited = lines.find((line) => typeof line.before === "string").path;
     fs.appendFileSync(path.join(root, edited), "Edited since.\n");
     const before = snapshot(root);
@@ -539,15 +544,10 @@ describe("undo logs (#604)", () => {
     expect(validateProject(root).errors.map((finding) => finding.code)).not.toContain("interrupted-change");
   });
 
-  test("a file saved while the change is put back is left as saved, and running it again finishes once that save is undone", () => {
-    const root = book();
-    const original = snapshot(root);
-    stoppedAt(root, 8, () => COMMANDS.split.run(root));
-    const probe = copy(root);
-    const files = undoInterruptedChange(probe).files;
-    // The first file written back, and one put back after it.
-    const first = files.find((file) => fs.existsSync(path.join(probe, file)));
-    const later = files[files.indexOf(first) + 1];
+  test("a put-back stopped part way, by a file saved meanwhile, which is left as saved, or for good, is finished by running it again", () => {
+    const { root, original } = stoppedSplit();
+    // The first two files written back.
+    const [first, later] = loggedChanges(root).filter((change) => typeof change.before === "string").map((change) => change.path);
     const target = path.join(root, later);
     const held = fs.readFileSync(target, "utf8");
     const spy = whileWriting(path.join(root, first), () => fs.appendFileSync(target, "Saved meanwhile.\n"));
@@ -559,31 +559,7 @@ describe("undo logs (#604)", () => {
     expect(fs.readFileSync(target, "utf8")).toBe(`${held}Saved meanwhile.\n`);
     expect(interruptedChange(root)).toEqual({ command: COMMANDS.split.name });
     fs.writeFileSync(target, held);
-    undoInterruptedChange(root);
-    expect(snapshot(root)).toEqual(original);
-  });
 
-  test.skipIf(!POSIX)("a file the change deleted comes back with its own permissions", () => {
-    const root = book();
-    const file = path.join(root, "characters", "mara-quill.md");
-    fs.chmodSync(file, 0o600);
-    const original = snapshot(root);
-    // The first change after the rename deletes the old file.
-    stoppedAt(root, 0, () => COMMANDS.rename.run(root), () => {
-      if (!fs.existsSync(file)) {
-        throw new Error("killed");
-      }
-    });
-    expect(fs.existsSync(file)).toBe(false);
-    undoInterruptedChange(root);
-    expect(snapshot(root)).toEqual(original);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-  });
-
-  test("a put-back stopped part way is finished by running it again", () => {
-    const root = book();
-    const original = snapshot(root);
-    stoppedAt(root, 8, () => COMMANDS.split.run(root));
     // The put-back's own writes keep no log, so it is stopped by hand.
     const { renameSync } = fs;
     let renames = 0;
@@ -605,7 +581,7 @@ describe("undo logs (#604)", () => {
   });
 
   test.skipIf(!POSIX)("a file the log names through a folder that leads outside the project is never read or changed", () => {
-    const root = book();
+    const root = smallProject();
     const outside = makeTempDir();
     fs.writeFileSync(path.join(outside, "secret.md"), "a guess\n");
     fs.symlinkSync(outside, path.join(root, "ext"));
@@ -619,13 +595,13 @@ describe("undo logs (#604)", () => {
   });
 
   test("a log story cannot read, or that names a file no command of its own writes, puts nothing back", () => {
-    const root = book();
+    const root = smallProject();
     const original = snapshot(root);
     const log = path.join(root, UNDO_LOG);
     const header = JSON.stringify({ command: COMMANDS.split.name, started: "2026-10-07T09:00:00.000Z" });
     const chapter = "chapters/chapter-01.md";
     const text = fs.readFileSync(path.join(root, chapter), "utf8");
-    const unreadable = [
+    const lines = [
       "{",
       "[]",
       JSON.stringify({ path: ".git/config", after: null, before: "[core]\n" }),
@@ -643,10 +619,15 @@ describe("undo logs (#604)", () => {
       // Longer than any file story reads, so not a file story logged.
       JSON.stringify({ path: chapter, after: null, before: "x".repeat(MAX_READ_BYTES + 1) })
     ];
-    for (const line of unreadable) {
+    for (const line of lines) {
       fs.writeFileSync(log, `${header}\n${line}\n`);
-      expect(() => undoInterruptedChange(root)).toThrow(`${UNDO_LOG} is not an undo log story can read (line 2), so nothing was changed. Delete it, then check the project with story validate and story links`);
+      expect(() => undoInterruptedChange(root)).toThrow(unreadable);
     }
+    // A log whose one change was never made puts nothing back.
+    fs.writeFileSync(log, `${header}\n${JSON.stringify({ path: chapter, after: contentHash("never written\n"), before: text, mode: 0o644 })}\n`);
+    expect(validateProject(root).errors.map((finding) => finding.code)).toContain("interrupted-change");
+    expect(undoInterruptedChange(root)).toEqual({ command: COMMANDS.split.name, files: [] });
+    expect(snapshot(root)).toEqual(original);
     // The rename marker is a file a rename writes.
     fs.writeFileSync(log, `${header}\n${JSON.stringify({ path: ".story-rename.tmp", after: null, before: null })}\n`);
     expect(undoInterruptedChange(root)).toEqual({ command: COMMANDS.split.name, files: [] });
@@ -684,13 +665,15 @@ describe("undo logs (#604)", () => {
   });
 
   test("a line longer than any line story logs is refused, by the command and its dry run alike", () => {
-    const root = book();
+    const root = smallProject();
     const original = snapshot(root);
     const log = path.join(root, UNDO_LOG);
-    fs.writeFileSync(log, `${JSON.stringify({ command: COMMANDS.split.name })}\n${"x".repeat(MAX_UNDO_LINE_BYTES + 1)}\n`);
-    const refusal = `${UNDO_LOG} is not an undo log story can read (line 2), so nothing was changed. Delete it, then check the project with story validate and story links\n`;
-    expect(invoke(root, [...COMMANDS.split.argv, "--dry-run"])).toEqual({ code: 3, out: "", err: refusal });
-    expect(invoke(root, COMMANDS.split.argv)).toEqual({ code: 3, out: "", err: refusal });
+    const header = `${JSON.stringify({ command: COMMANDS.split.name })}\n`;
+    fs.writeFileSync(log, header);
+    fs.truncateSync(log, header.length + MAX_UNDO_LINE_BYTES + 1);
+    fs.appendFileSync(log, "\n");
+    expect(invoke(root, [...COMMANDS.split.argv, "--dry-run"])).toEqual({ code: 3, out: "", err: `${unreadable}\n` });
+    expect(invoke(root, COMMANDS.split.argv)).toEqual({ code: 3, out: "", err: `${unreadable}\n` });
     fs.rmSync(log);
     expect(snapshot(root)).toEqual(original);
   });

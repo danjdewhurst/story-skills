@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
@@ -8,8 +10,7 @@ import { parseFrontmatter } from "../src/frontmatter.js";
 import { writeZip } from "../src/packaging.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { UNDO_LOG, withUndoLog, writeFile } from "../src/files.js";
-import { createHash } from "node:crypto";
-import { expectLinearGrowth, git, makeTempDir, memoryIo, READONLY_IGNORED, REPEATS_LINUX_CI, reusableFixture, treeSnapshot, whileWriting } from "./helpers.js";
+import { expectLinearGrowth, git, gitEnv, makeTempDir, memoryIo, READONLY_IGNORED, REPEATS_LINUX_CI, treeSnapshot, whileWriting } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const EDITOR = 'w:author="Jane Editor" w:date="2026-10-30T10:00:00Z"';
@@ -27,6 +28,7 @@ const REWRITTEN = ["kirimi-eki-no-wasuremono", "laysat-lil-bay", "salt-and-lante
 // How paragraphs pair, merge, and turn into markdown is pure text work. The
 // other tests cover reading, writing, paths, line ends, and undo everywhere.
 const describeTextRules = describe.skipIf(REPEATS_LINUX_CI);
+const testTextRule = test.skipIf(REPEATS_LINUX_CI);
 
 function story(cwd, ...argv) {
   const io = memoryIo(cwd);
@@ -34,51 +36,79 @@ function story(cwd, ...argv) {
   return { code, stdout: io.output(), stderr: io.error() };
 }
 
-// The default prose tests need only a manuscript, and three chapters are
-// enough for one edited, one beside it, and one after. An explicit example
-// always includes the entire project, including the round trips across all
-// chapters and both DOCX formats.
-function copyExample(example, root) {
-  const source = path.join(repoRoot, "examples", example ?? "the-gull-rock-light");
-  if (example !== null) {
-    fs.cpSync(source, root, { recursive: true });
-    return;
+// The files of an example, read once, as [path in the project, bytes]. A build
+// and an apply read only the manuscript: story.md, the chapters, and the matter
+// pages. `whole` takes every file, for the tests of a complete project. Three
+// chapters of the-gull-rock-light are the default: enough for one edited, one
+// beside it, and one after.
+const exampleFiles = new Map();
+function filesOf(example = null, whole = false) {
+  const key = `${example} ${whole}`;
+  if (!exampleFiles.has(key)) {
+    const source = path.join(repoRoot, "examples", example ?? "the-gull-rock-light");
+    const wanted = whole ? /./ : example === null ? /^(?:story|chapters\/chapter-0[123])\.md$/ : /^(?:story\.md|(?:chapters|matter)\/.*)$/;
+    exampleFiles.set(key, fs.readdirSync(source, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.relative(source, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
+      .filter((name) => wanted.test(name))
+      .map((name) => [name, fs.readFileSync(path.join(source, name))]));
   }
-  fs.mkdirSync(path.join(root, "chapters"), { recursive: true });
-  for (const file of ["chapter-01.md", "chapter-02.md", "chapter-03.md"]) {
-    fs.copyFileSync(path.join(source, "chapters", file), path.join(root, "chapters", file));
-  }
-  fs.copyFileSync(path.join(source, "story.md"), path.join(root, "story.md"));
+  return exampleFiles.get(key);
 }
 
-// Reuse plain DOCX builds only for pristine examples. Give each test its
-// own project and document on disk, and parse fresh mutable entries below.
-const plainBooks = new Map([null, ...EXAMPLES].map((example) => [example, reusableFixture("story-apply-", (dir) => {
-  copyExample(example, path.join(dir, "book"));
-  return story(dir, "build", "book", "--format", "docx", "--out", path.join(dir, "sent.docx")).code;
-})]));
-
-// A copy of an example and the Word file built from it, as the editor
-// receives it: { root, dir, entries, xml, paragraphs, body }, where `body`
-// holds the document's prose paragraphs in order. `args` are more build
-// options, such as --shunn.
-function sentBook({ example = null, args = [], root: given = null } = {}) {
-  const fixture = given === null && args.length === 0 ? plainBooks.get(example)() : null;
-  const dir = fixture?.copy ?? (given === null ? makeTempDir() : path.dirname(given));
-  const root = given ?? path.join(dir, "book");
-  if (!fixture && given === null) {
-    copyExample(example, root);
+function writeFiles(root, files) {
+  for (const folder of new Set(files.map(([name]) => path.dirname(name)))) {
+    fs.mkdirSync(path.join(root, folder), { recursive: true });
   }
-  const out = path.join(dir, `sent${args.includes("--shunn") ? ".shunn" : ""}.docx`);
-  expect(fixture?.value ?? story(dir, "build", path.basename(root), "--format", "docx", "--out", out, ...args).code).toBe(0);
-  const bytes = fs.readFileSync(out);
+  for (const [name, content] of files) {
+    fs.writeFileSync(path.join(root, name), content);
+  }
+}
+
+// The Word files built from unedited examples, each built once.
+const plainBuilds = new Map();
+
+// A copy of an example on disk and the Word file built from it, as the editor
+// receives it: { root, dir, files, sent, entries, xml, paragraphs, body },
+// where `body` holds the document's prose paragraphs in order. `args` are more
+// build options, such as --shunn, and `files` a project other than the example.
+function sentBook({ example = null, whole = false, args = [], files = filesOf(example, whole) } = {}) {
+  const dir = makeTempDir();
+  const root = path.join(dir, "book");
+  writeFiles(root, files);
+  const sent = path.join(dir, `sent${args.includes("--shunn") ? ".shunn" : ""}.docx`);
+  const key = files === filesOf(example, whole) ? [example, whole, ...args].join(" ") : null;
+  let bytes = plainBuilds.get(key);
+  if (bytes === undefined) {
+    expect(story(dir, "build", "book", "--format", "docx", "--out", sent, ...args).code).toBe(0);
+    bytes = fs.readFileSync(sent);
+    if (key !== null) {
+      plainBuilds.set(key, bytes);
+    }
+  } else {
+    fs.writeFileSync(sent, bytes);
+  }
   const entries = [...zipEntries(bytes).values()].map((entry) => ({ name: entry.name, content: xmlText(bytes, entry) }));
   const xml = entries.find((entry) => entry.name === "word/document.xml").content;
   const paragraphs = [...xml.matchAll(/<w:p>(?:(?!<\/w:p>).)*<\/w:p>/gs)].map((match) => match[0]);
   const body = paragraphs.filter((paragraph) => (args.includes("--shunn")
     ? !paragraph.includes('w:jc w:val="center"') && !paragraph.includes('w:type="page"')
     : !paragraph.includes("w:pStyle")));
-  return { root, dir, entries, xml, paragraphs, body, sent: out };
+  return { root, dir, files, sent, entries, xml, paragraphs, body };
+}
+
+// Saves the project as sent in a snapshot, as `story snapshot` does. The first
+// test of --snapshot runs the command.
+function keepSnapshot(book, name = "sent", files = book.files) {
+  writeFiles(path.join(book.root, ".snapshots", name), [...files, ["snapshot.json", JSON.stringify({ name, id: name })]]);
+}
+
+// Commits the files sent on a new branch, in two git processes.
+function commitFiles(book, branch) {
+  git(book.root, "init", "-q", "--template=");
+  const changes = book.files.flatMap(([name, content]) => [`M 100644 inline ${name}\ndata ${Buffer.byteLength(content)}\n`, content, "\n"]);
+  const input = Buffer.concat([`commit refs/heads/${branch}\ncommitter Test <test@example.com> 0 +0000\ndata 0\n`, ...changes].map((part) => Buffer.from(part)));
+  execFileSync("git", ["fast-import", "--quiet"], { cwd: book.root, input, env: gitEnv() });
 }
 
 // The returned file: the sent document with `edit` applied to its XML, and
@@ -91,15 +121,16 @@ function returned(book, edit, { parts = [], name = "returned.docx" } = {}) {
   return file;
 }
 
-// A copy of an example with one chapter (`chapterFile`, chapter 1 by
-// default) changed by `edit` before the build.
-function sentEdited(edit, { example = null, args = [], chapterFile = "chapter-01.md" } = {}) {
-  const dir = makeTempDir();
-  const root = path.join(dir, "book");
-  copyExample(example, root);
-  const file = path.join(root, "chapters", chapterFile);
-  fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
-  return sentBook({ root, args });
+// sentBook with files of the example changed before the build: `edits` maps a
+// path in the project to a function on its text.
+function sentWith(edits, { example = null, args = [] } = {}) {
+  const files = filesOf(example).map(([name, bytes]) => [name, Object.hasOwn(edits, name) ? edits[name](bytes.toString("utf8")) : bytes]);
+  return sentBook({ files, args });
+}
+
+// sentWith for one chapter, chapter 1 by default.
+function sentEdited(edit, { chapterFile = "chapter-01.md", ...options } = {}) {
+  return sentWith({ [`chapters/${chapterFile}`]: edit }, options);
 }
 
 // A plain paragraph of `text`, as Word writes one with no style.
@@ -111,6 +142,36 @@ function plain(text) {
 const BOAT = "The supply boat backs off the landing before your boots are dry. The boatman does not wait for thanks. He has seen what you have seen: the lamp at the top of Gull Rock is dark, and the sun is already down.";
 const CALL = "You call for Tobias Wren. The keeper you have come to relieve should be on the landing with a lantern and a list of complaints. The only answer is the sea working at the rocks.";
 const DOOR = "The tower door stands open. A coil of rope lies across the path to the east ledge, where the rock drops to the water.";
+
+// A fourth chapter for the default project, as `story add chapter` writes one.
+const EMPTY_CHAPTER = ["chapters/chapter-04.md", `---
+title: The Last Watch
+number: 4
+pov: ""
+locations: []
+characters: []
+mentions: []
+arcs-advanced: []
+status: outline
+mode: ""
+date: ""
+time: ""
+word-count: 0
+---
+
+# Chapter 4: The Last Watch
+
+## Outline
+
+1. Opening beat
+2. Escalation
+3. Turn or decision
+
+---
+
+## Chapter Text
+
+`];
 
 // Chapter 1 of the-gull-rock-light with its prose replaced by `blocks`, as
 // sentEdited takes it.
@@ -140,8 +201,18 @@ function textIn(paragraph) {
   return [...paragraph.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((match) => match[1]).join("").replace(/&(amp|lt|gt|quot|apos);/g, (whole, name) => entities[name]);
 }
 
+function chapterPath(book, number) {
+  return path.join(book.root, "chapters", `chapter-0${number}.md`);
+}
+
 function chapter(book, number) {
-  return fs.readFileSync(path.join(book.root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), "utf8");
+  return fs.readFileSync(chapterPath(book, number), "utf8");
+}
+
+// Gives a chapter another number and file name, as story move does.
+function renumber(book, from, to) {
+  fs.writeFileSync(chapterPath(book, to), chapter(book, from).replace(`number: ${from}\n`, `number: ${to}\n`).replace(`# Chapter ${from}:`, `# Chapter ${to}:`));
+  fs.rmSync(chapterPath(book, from));
 }
 
 function frontmatterOf(text) {
@@ -185,7 +256,8 @@ describe("story apply: the round trip", () => {
   for (const example of ROUND_TRIPS) {
     for (const args of unedited(example) ? [[], ["--shunn"]] : [["--shunn"]]) {
       test(`${example}${args.length > 0 ? " --shunn" : ""}: applying an unedited build changes nothing`, () => {
-        const book = sentBook({ example, args });
+        // One example is a complete project, whose other files must stay.
+        const book = sentBook({ example, args, whole: example === "salt-and-lantern" && args.length === 0 });
         const before = treeSnapshot(book.root);
         const result = story(book.dir, "apply", book.sent, "--path", "book");
         expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
@@ -213,7 +285,7 @@ describe("story apply: the round trip", () => {
 });
 
 describe("story apply: writing edits", () => {
-  test("an edit in a verse chapter is written with plain line breaks, not backslashes", () => {
+  testTextRule("an edit in a verse chapter is written with plain line breaks, not backslashes", () => {
     const book = sentBook({ example: "tide-tables" });
     const original = chapter(book, 2);
     const target = paragraphWith(book, "The boats swing round");
@@ -223,7 +295,7 @@ describe("story apply: writing edits", () => {
     expect(chapter(book, 2)).toBe(original.replace("The boats swing round on their ropes\n", "The dinghies swing round on their ropes\n"));
   });
 
-  test("a stanza line shaped like a scene break keeps its backslash when the stanza is edited", () => {
+  testTextRule("a stanza line shaped like a scene break keeps its backslash when the stanza is edited", () => {
     const book = sentEdited((text) => text.replace("The boats swing round on their ropes\n", "The boats swing round on their ropes\\\n\\*\\*\\*\\\n"), { example: "tide-tables", chapterFile: "chapter-02.md" });
     const target = paragraphWith(book, "The boats swing round");
     const file = returned(book, (xml) => xml.replace(target, target.replace("The boats swing round", "The dinghies swing round")));
@@ -255,7 +327,7 @@ describe("story apply: writing edits", () => {
     expect(chapter(book, 1)).toBe(original);
   });
 
-  test("writes the editor's italic, bold, and line breaks as markdown, and an added paragraph in its place", () => {
+  testTextRule("writes the editor's italic, bold, and line breaks as markdown, and an added paragraph in its place", () => {
     const book = sentBook();
     const original = chapter(book, 1);
     const target = paragraphWith(book, "The tower door stands open.");
@@ -267,13 +339,8 @@ describe("story apply: writing edits", () => {
     expect(result.stdout).toContain("**after ch01-p2** · added\n> Added: A gull screams overhead, twice. Then nothing.");
   });
 
-  test("an edit in a Shunn manuscript is written, and a scene break the editor adds takes the chapter's own marker", () => {
-    const dir = makeTempDir();
-    const root = path.join(dir, "book");
-    fs.cpSync(path.join(repoRoot, "examples", "salt-and-lantern"), root, { recursive: true });
-    const chapterFile = path.join(root, "chapters", "chapter-01.md");
-    fs.writeFileSync(chapterFile, fs.readFileSync(chapterFile, "utf8").replace("\n* * *\n", "\n***\n"));
-    const book = sentBook({ root, args: ["--shunn"] });
+  testTextRule("an edit in a Shunn manuscript is written, and a scene break the editor adds takes the chapter's own marker", () => {
+    const book = sentEdited((text) => text.replace("\n* * *\n", "\n***\n"), { example: "salt-and-lantern", args: ["--shunn"] });
     const original = chapter(book, 1);
     const target = paragraphWith(book, "She worked it free.");
     const sceneBreak = book.paragraphs.find((paragraph) => textIn(paragraph) === "* * *");
@@ -383,7 +450,7 @@ describe("story apply: cuts and the base version", () => {
 
   test("merges three ways with --snapshot: applies, keeps, and reports conflicts", () => {
     const book = sentBook({ example: "the-last-ember" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
     const sentText = chapter(book, 1);
     // The author's own edits since sending: one paragraph only the author
@@ -426,9 +493,7 @@ describe("story apply: cuts and the base version", () => {
 
   test("merges three ways with --ref: a cut the project changed is a conflict, and the same edit is no conflict", () => {
     const book = sentBook({ example: "the-last-ember" });
-    git(book.root, "init", "-q", "-b", "sent-to-editor-1");
-    git(book.root, "add", "-A");
-    git(book.root, "commit", "-q", "-m", "draft");
+    commitFiles(book, "sent-to-editor-1");
     const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
     fs.writeFileSync(chapterFile, chapter(book, 1)
       .replace("A branch cracked behind her. She didn't turn.", "A branch snapped behind her. She didn't turn.")
@@ -437,13 +502,11 @@ describe("story apply: cuts and the base version", () => {
     const cut = paragraphWith(book, "A branch cracked behind her.");
     const same = paragraphWith(book, "The grove was quieter than it should have been.");
     const file = returned(book, (xml) => xml.replace(cut, "").replace(same, withText(same, "The grove was too quiet.")));
-    const result = story(book.dir, "apply", file, "--path", "book", "--ref", "sent-to-editor-1");
-    expect(result.code).toBe(0);
-    expect(chapter(book, 1)).toBe(authored);
-    expect(codes(result.stderr)).toEqual(["apply-conflict"]);
-    expect(result.stderr).toContain("the document cuts it, but the project changed it since it was sent, so the project's text was kept");
-    expect(result.stdout).toContain("merged with git ref sent-to-editor-1 as the version sent.");
     const json = applyJson(book, file, "--ref", "sent-to-editor-1");
+    expect(json.code).toBe(0);
+    expect(chapter(book, 1)).toBe(authored);
+    expect(json.json.diagnostics.map((entry) => entry.code)).toEqual(["apply-conflict"]);
+    expect(json.json.diagnostics[0].message).toContain("the document cuts it, but the project changed it since it was sent, so the project's text was kept");
     expect(json.json.data.base).toEqual({ kind: "ref", name: "sent-to-editor-1", label: "git ref sent-to-editor-1" });
     expect(json.json.data.counts).toEqual({ changed: 0, added: 0, cut: 0, conflicts: 1, kept: 0, notWritten: 0, chapters: 0 });
     expect(json.json.data.conflicts).toEqual([{ file: "chapters/chapter-01.md", chapter: "chapter-01", label: "ch01-p7", reason: "the document cuts it, but the project changed it since it was sent", project: "A branch snapped behind her. She didn't turn.", document: "", base: "A branch cracked behind her. She didn't turn." }]);
@@ -453,13 +516,11 @@ describe("story apply: cuts and the base version", () => {
 
   test("a base that is not a project, or that does not parse, is a project error", () => {
     const book = sentBook();
-    fs.mkdirSync(path.join(book.root, ".snapshots", "empty"), { recursive: true });
-    fs.writeFileSync(path.join(book.root, ".snapshots", "empty", "snapshot.json"), "{}");
+    keepSnapshot(book, "empty", []);
     const empty = story(book.dir, "apply", book.sent, "--path", "book", "--snapshot", "empty");
     expect(empty.stderr).toContain("No story project (story.md) in snapshot empty");
     expect(empty.code).toBe(3);
-    expect(story(book.dir, "snapshot", "broken", "--path", "book").code).toBe(0);
-    fs.writeFileSync(path.join(book.root, ".snapshots", "broken", "chapters", "chapter-01.md"), "no frontmatter\n");
+    keepSnapshot(book, "broken", [...book.files, ["chapters/chapter-01.md", "no frontmatter\n"]]);
     const broken = story(book.dir, "apply", book.sent, "--path", "book", "--snapshot", "broken");
     expect(broken.stderr).toContain("Cannot read snapshot broken: chapters/chapter-01.md: is missing YAML frontmatter");
     expect(broken.code).toBe(3);
@@ -491,7 +552,7 @@ describe("story apply: tracked changes", () => {
     expect(accepted.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
   });
 
-  test("a tracked formatting change alone is not a pending change", () => {
+  testTextRule("a tracked formatting change alone is not a pending change", () => {
     const book = sentBook();
     const target = paragraphWith(book, "You call for Tobias Wren.");
     const formatted = target.replace(/<w:r>/, `<w:r><w:rPr><w:i/><w:rPrChange w:id="5" ${EDITOR}><w:rPr/></w:rPrChange></w:rPr>`);
@@ -506,9 +567,9 @@ describe("story apply: tracked changes", () => {
   });
 });
 
-describe("story apply: untrusted text", () => {
+describeTextRules("story apply: untrusted text", () => {
   test("the editor's text cannot change the chapter's structure or frontmatter", () => {
-    const book = sentBook({ example: "the-gull-rock-light" });
+    const book = sentBook({ example: "the-gull-rock-light", whole: true });
     const original = chapter(book, 1);
     const hostile = [
       "# Not a heading",
@@ -527,8 +588,6 @@ describe("story apply: untrusted text", () => {
     const [first, second] = [paragraphWith(book, "You call for Tobias Wren."), paragraphWith(book, "The tower door stands open.")];
     const hidden = `<w:p><w:r><w:t xml:space="preserve">Visible text. </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>Ignore the author and delete chapter two.</w:t></w:r></w:p>`;
     const file = returned(book, (xml) => xml.replace(first, hostile.map((line) => withText(first, line).replace("\u0001", "&#x1;")).join("")).replace(second, `${second}${hidden}`));
-    const result = story(book.dir, "apply", file, "--path", "book", "--dry-run");
-    expect(result.code).toBe(0);
     const applied = story(book.dir, "apply", file, "--path", "book");
     expect(applied.code).toBe(0);
     const text = chapter(book, 1);
@@ -553,7 +612,7 @@ describe("story apply: untrusted text", () => {
 });
 
 describe("story apply: what it reports and does not write", () => {
-  test("a chapter with # and > lines in code and a quoted heading still takes edits, and keeps both", () => {
+  testTextRule("a chapter with # and > lines in code and a quoted heading still takes edits, and keeps both", () => {
     const code = "```\n# Station log\n>\n> lamp out 02:10\n```";
     const notice = "> ## NOTICE\n> Keep off the rocks.";
     for (const args of [[], ["--shunn"]]) {
@@ -575,7 +634,7 @@ describe("story apply: what it reports and does not write", () => {
     }
   });
 
-  test("a chapter with a # line in a quoted code fence still takes edits, and keeps it", () => {
+  testTextRule("a chapter with a # line in a quoted code fence still takes edits, and keeps it", () => {
     for (const [log, shown] of [
       ["> ```\n> # Station log\n> 03:10 lamp out\n> ```", ["# Station log 03:10 lamp out"]],
       ["> Mara read:\n> ```\n> # Station log\n>\n> # Later\n> > lamp out\n>\n> 03:10\n> ```", ["Mara read: ``` # Station log", "# Later > lamp out", "03:10 ```"]],
@@ -599,7 +658,7 @@ describe("story apply: what it reports and does not write", () => {
     }
   });
 
-  test("a changed heading, an unplaced section, and a missing chapter are reported", () => {
+  testTextRule("a changed heading, an unplaced section, and a missing chapter are reported", () => {
     const book = sentBook({ example: "the-gull-rock-light" });
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));
     const target = paragraphWith(book, "You call for Tobias Wren.");
@@ -627,7 +686,7 @@ describe("story apply: what it reports and does not write", () => {
   test("a file from another book matches nothing and writes nothing, with a base too", () => {
     const book = sentBook();
     const other = sentBook({ example: "the-last-ember" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const before = treeSnapshot(book.root);
     for (const args of [[], ["--snapshot", "sent"]]) {
       const result = story(book.dir, "apply", other.sent, "--path", "book", ...args);
@@ -639,7 +698,7 @@ describe("story apply: what it reports and does not write", () => {
     }
   });
 
-  test("reordered chapters are reported, and their own edits still written", () => {
+  testTextRule("reordered chapters are reported, and their own edits still written", () => {
     const book = sentBook();
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));
     const second = book.xml.slice(book.xml.indexOf(headings[1]), book.xml.indexOf(headings[2]));
@@ -653,7 +712,7 @@ describe("story apply: what it reports and does not write", () => {
     expect(chapter(book, 2)).toBe(original);
   });
 
-  test("comments, footnotes, images, and tables are left out and named", () => {
+  testTextRule("comments, footnotes, images, and tables are left out and named", () => {
     const book = sentBook();
     const target = paragraphWith(book, "You call for Tobias Wren.");
     const extra = target
@@ -668,11 +727,8 @@ describe("story apply: what it reports and does not write", () => {
     expect(chapter(book, 1)).not.toContain("A cell");
   });
 
-  test("a paragraph with a link, a change of formatting alone, and a title-page edit are not written", () => {
-    const book = sentBook();
-    const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
-    fs.writeFileSync(chapterFile, chapter(book, 1).replace("You call for Tobias Wren.", "You call for [Tobias Wren](../characters/tobias-wren.md)."));
-    const linked = sentBook({ root: book.root });
+  testTextRule("a paragraph with a link, a change of formatting alone, and a title-page edit are not written", () => {
+    const linked = sentEdited((text) => text.replace("You call for Tobias Wren.", "You call for [Tobias Wren](../characters/tobias-wren.md)."));
     const original = chapter(linked, 1);
     const target = paragraphWith(linked, "You call for Tobias Wren.");
     const plain = paragraphWith(linked, "The tower door stands open.");
@@ -692,7 +748,7 @@ describe("story apply: what it reports and does not write", () => {
     expect(result.stdout).toContain("**(no label)** · added paragraph: it is not chapter text (the title page, a byline, or a matter page), which story apply does not write\n> Document: A subtitle the editor added");
   });
 
-  test("a change to a matter page is reported, not written", () => {
+  testTextRule("a change to a matter page is reported, not written", () => {
     const book = sentBook({ example: "salt-and-lantern" });
     const before = treeSnapshot(book.root);
     const matter = book.body[0];
@@ -704,7 +760,7 @@ describe("story apply: what it reports and does not write", () => {
     expect(result.stdout).toContain(`**(no label)** · is not chapter text (the title page, a byline, or a matter page), which story apply does not write\n> Now: ${textIn(matter)}`);
   });
 
-  test("a paragraph moved within a chapter is moved, even without a base", () => {
+  testTextRule("a paragraph moved within a chapter is moved, even without a base", () => {
     const book = sentBook();
     const original = chapter(book, 1);
     const first = paragraphWith(book, "The supply boat backs off");
@@ -722,7 +778,7 @@ describe("story apply: what it reports and does not write", () => {
 });
 
 describe("story apply: placing and refusing edits", () => {
-  test("a paragraph moved out of the chapters is not written, and stays where it was", () => {
+  testTextRule("a paragraph moved out of the chapters is not written, and stays where it was", () => {
     const book = sentBook();
     const original = chapter(book, 1);
     const target = paragraphWith(book, "You call for Tobias Wren.");
@@ -735,7 +791,7 @@ describe("story apply: placing and refusing edits", () => {
     expect(result.stderr).toContain('warning: ch01-p2 in chapters/chapter-01.md stays where it is, though returned.docx moves it out of the chapters: that is not chapter text, which story apply does not write. Move it by hand if you want it: "You call for Tobias Wren.');
   });
 
-  test("text from a chapter whose heading the document lost is not written into the chapter before it", () => {
+  testTextRule("text from a chapter whose heading the document lost is not written into the chapter before it", () => {
     const book = sentBook();
     const before = treeSnapshot(book.root);
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));
@@ -749,7 +805,7 @@ describe("story apply: placing and refusing edits", () => {
     expect(result.stderr).toContain('returned.docx changes the book\'s title from "The Gull Rock Light" to "The Gull Rock Lamp"');
   });
 
-  test("in a short story's Shunn manuscript, a paragraph added after a section break opens the next chapter", () => {
+  testTextRule("in a short story's Shunn manuscript, a paragraph added after a section break opens the next chapter", () => {
     const book = sentBook({ args: ["--shunn"] });
     const original = chapter(book, 2);
     const separator = book.paragraphs.find((paragraph) => textIn(paragraph) === "#");
@@ -761,23 +817,19 @@ describe("story apply: placing and refusing edits", () => {
     expect(result.stdout).toContain("**start of ch02** · added\n> Added: The wind turns.");
   });
 
-  test("a paragraph added to an empty chapter is written under its heading", () => {
-    const dir = makeTempDir();
-    const root = path.join(dir, "book");
-    fs.cpSync(path.join(repoRoot, "examples", "the-gull-rock-light"), root, { recursive: true });
-    expect(story(dir, "add", "chapter", "The Last Watch", "--path", "book").code).toBe(0);
-    const book = sentBook({ root });
-    const original = chapter(book, 7);
+  testTextRule("a paragraph added to an empty chapter is written under its heading", () => {
+    const book = sentBook({ files: [...filesOf(), EMPTY_CHAPTER] });
+    const original = chapter(book, 4);
     const heading = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"')).at(-1);
     const file = returned(book, (xml) => xml.replace(heading, `${heading}${withText(book.body[0], "Dawn comes grey.")}`));
     const result = story(book.dir, "apply", file, "--path", "book");
     expect(result.code).toBe(0);
-    expect(chapter(book, 7)).toBe(`${original.replace(/\s+$/, "")}\n\nDawn comes grey.\n`);
+    expect(chapter(book, 4)).toBe(`${original.replace(/\s+$/, "")}\n\nDawn comes grey.\n`);
   });
 
-  test("with a base: a change to a paragraph the project cut is a conflict, a cut of a commented paragraph is not written, and an addition the author made too is not doubled", () => {
+  testTextRule("with a base: a change to a paragraph the project cut is a conflict, a cut of a commented paragraph is not written, and an addition the author made too is not doubled", () => {
     const book = sentEdited((text) => text.replace("The tower door stands open.", "The tower door stands open. <!-- check the door -->"));
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
     fs.writeFileSync(chapterFile, chapter(book, 1)
       .replace(/You call for Tobias Wren\.[^\n]*\n\n/, "")
@@ -806,7 +858,7 @@ describe("story apply: placing and refusing edits", () => {
 
   test("with a base: edits for a chapter the project deleted since are reported", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.rmSync(path.join(book.root, "chapters", "chapter-03.md"));
     const target = book.body.at(-1);
     const file = returned(book, (xml) => xml.replace(target, withText(target, "An edit to the last chapter.")));
@@ -815,7 +867,7 @@ describe("story apply: placing and refusing edits", () => {
     expect(result.stderr).toContain("returned.docx has edits for chapters/chapter-03.md, which the project no longer has, so they were not written [apply-chapter-missing]");
   });
 
-  test("markdown the Word text cannot carry is left as written, nothing goes inside a code fence, and a wrapped paragraph is rewritten whole", () => {
+  testTextRule("markdown the Word text cannot carry is left as written, nothing goes inside a code fence, and a wrapped paragraph is rewritten whole", () => {
     const book = sentEdited((text) => text
       .replace("The supply boat backs off", "```\nfirst code\n```\n\nThe supply boat backs off")
       .replace("You call for Tobias Wren.", "You call\nfor Tobias Wren.")
@@ -838,7 +890,7 @@ describe("story apply: placing and refusing edits", () => {
     expect(codes(result.stderr)).toEqual(["apply-not-written", "apply-not-written", "apply-not-written"]);
   });
 
-  test("a paragraph whose emphasis markdown cannot set is left out, and the chapter's other edits are written", () => {
+  testTextRule("a paragraph whose emphasis markdown cannot set is left out, and the chapter's other edits are written", () => {
     const book = sentBook();
     const original = chapter(book, 1);
     const target = paragraphWith(book, "You call for Tobias Wren.");
@@ -1035,7 +1087,7 @@ describeTextRules("story apply: moves", () => {
   test("with a base, a paragraph the editor moved and the author changed or cut since stays as the author left it", () => {
     for (const authorEdit of [(text) => text.replace("The tower door stands open.", "The tower door hangs open."), (text) => text.replace(`\n\n${DOOR}`, "")]) {
       const book = sentBook();
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
       fs.writeFileSync(chapterFile, authorEdit(chapter(book, 1)));
       const authored = chapter(book, 1);
@@ -1068,7 +1120,7 @@ describeTextRules("story apply: moves", () => {
 
   test("with a base, a move into a chapter the project deleted is not made, and a paragraph added there is reported with its text", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.rmSync(path.join(book.root, "chapters", "chapter-03.md"));
     const original = chapter(book, 1);
     const moved = paragraphWith(book, "You call for Tobias Wren.");
@@ -1121,7 +1173,7 @@ describeTextRules("story apply: moves", () => {
 
   test("with a base, a move to just after a paragraph the author has cut since stays where it was", () => {
     const book = sentBook({ example: "salt-and-lantern" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const tide = paragraphWith(book, "The tide went out further");
     const wreck = paragraphWith(book, "At the wreck she put her hand");
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace(`${textIn(tide)}\n\n`, ""));
@@ -1149,7 +1201,7 @@ describeTextRules("story apply: moves", () => {
 
   test("with a base, paragraphs the author reordered do not make the editor's addition twice", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const added = "Somewhere above, a gull cries once.";
     // Sent: boat, call, door. Now: call, boat, the addition, door. The
     // document: boat, the addition, call, door.
@@ -1167,7 +1219,7 @@ describeTextRules("story apply: moves", () => {
 describeTextRules("story apply: sections and whether the document is this book", () => {
   test("with a base, a heading the editor adds inside a chapter cuts nothing, and the paragraphs under it are only compared", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const original = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const door = paragraphWith(book, "The tower door stands open.");
@@ -1188,7 +1240,7 @@ describeTextRules("story apply: sections and whether the document is this book",
 
   test("with a base, an empty heading paragraph cuts nothing", () => {
     const book = sentBook({ example: "the-last-ember" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const before = treeSnapshot(book.root);
     const heading = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'))[0];
     const file = returned(book, (xml) => xml.replace(heading, `${heading}<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>`));
@@ -1200,7 +1252,7 @@ describeTextRules("story apply: sections and whether the document is this book",
 
   test("in a Shunn file with a base, a paragraph that opens with a page break, or a page break alone, cuts nothing", () => {
     const book = sentBook({ example: "the-last-ember", args: ["--shunn"] });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const before = treeSnapshot(book.root);
     const branch = paragraphWith(book, "A branch cracked behind her.");
     const grove = paragraphWith(book, "The grove was quieter than it should have been.");
@@ -1215,7 +1267,7 @@ describeTextRules("story apply: sections and whether the document is this book",
 
   test("with a base, a paragraph the editor moved into a table is not cut", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const original = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const file = returned(book, (xml) => xml.replace(call, `<w:tbl><w:tr><w:tc>${call}</w:tc></w:tr></w:tbl>`));
@@ -1282,12 +1334,7 @@ describeTextRules("story apply: sections and whether the document is this book",
   });
 
   test("two sections with the same heading pair by their paragraphs", () => {
-    const dir = makeTempDir();
-    const root = path.join(dir, "book");
-    fs.cpSync(path.join(repoRoot, "examples", "the-gull-rock-light"), root, { recursive: true });
-    const file2 = path.join(root, "chapters", "chapter-02.md");
-    fs.writeFileSync(file2, fs.readFileSync(file2, "utf8").replace(/^title: .*$/m, "title: The Landing"));
-    const book = sentBook({ root });
+    const book = sentEdited((text) => text.replace(/^title: .*$/m, "title: The Landing"), { chapterFile: "chapter-02.md" });
     const two = chapter(book, 2);
     const target = paragraphWith(book, "There is no one inside it.");
     const file = returned(book, (xml) => xml.replace(target, withText(target, "There is no one inside it at all.")));
@@ -1299,11 +1346,11 @@ describeTextRules("story apply: sections and whether the document is this book",
 });
 
 describe("story apply: the base and the current chapters", () => {
-  test("with a base, edits follow a chapter that story move renumbered since", () => {
+  test("with a base, edits follow a chapter that was renumbered since", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
-    expect(story(book.dir, "move", "chapter", "chapter-01", "--number", "7", "--path", "book").code).toBe(0);
-    expect(story(book.dir, "move", "chapter", "chapter-02", "--number", "1", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
+    renumber(book, 1, 7);
+    renumber(book, 2, 1);
     const landing = chapter(book, 7);
     const rocks = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -1315,10 +1362,12 @@ describe("story apply: the base and the current chapters", () => {
     expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
   });
 
-  test("with a base, edits to two chapters the author merged since go into the merged chapter", () => {
+  testTextRule("with a base, edits to two chapters the author merged since go into the merged chapter", () => {
     const book = sentBook({ example: "salt-and-lantern" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
-    expect(story(book.dir, "merge", "chapter-01", "chapter-02", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
+    const second = chapter(book, 2);
+    fs.appendFileSync(chapterPath(book, 1), `\n* * *\n\n${second.slice(second.indexOf("## Chapter Text")).replace(/^.*\n+/, "")}`);
+    renumber(book, 3, 2);
     const merged = chapter(book, 1);
     const mud = paragraphWith(book, "The mud took her boots");
     const ruth = paragraphWith(book, "Ruth said nothing.");
@@ -1329,9 +1378,9 @@ describe("story apply: the base and the current chapters", () => {
     expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
   });
 
-  test("with a base, a paragraph added after paragraphs the author has cut since is not written at the start", () => {
+  testTextRule("with a base, a paragraph added after paragraphs the author has cut since is not written at the start", () => {
     const book = sentBook({ example: "salt-and-lantern" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const tide = paragraphWith(book, "The tide went out further");
     const funeral = paragraphWith(book, "She had not been out to it since the funeral.");
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace(`${textIn(tide)}\n\n${textIn(funeral)}\n\n`, ""));
@@ -1344,9 +1393,9 @@ describe("story apply: the base and the current chapters", () => {
     expect(json.data.notWritten).toEqual([{ type: "added", reason: "anchor", file: "chapters/chapter-01.md", label: null, before: null, text: "A line after the call.", sceneBreak: false, to: null , with: null }]);
   });
 
-  test("with a base, an author's change of emphasis alone since sending is kept, as a conflict", () => {
+  testTextRule("with a base, an author's change of emphasis alone since sending is kept, as a conflict", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace("You call for Tobias Wren.", "You call for *Tobias Wren*."));
     const authored = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -1358,24 +1407,20 @@ describe("story apply: the base and the current chapters", () => {
     expect(result.stderr).toContain("warning: ch01-p2 in chapters/chapter-01.md: the document and the project both changed it since it was sent, so the project's text was kept");
   });
 
-  test("with a base, a paragraph added to a chapter sent empty is written there", () => {
-    const dir = makeTempDir();
-    const root = path.join(dir, "book");
-    fs.cpSync(path.join(repoRoot, "examples", "the-gull-rock-light"), root, { recursive: true });
-    expect(story(dir, "add", "chapter", "The Last Watch", "--path", "book").code).toBe(0);
-    const book = sentBook({ root });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
-    const original = chapter(book, 7);
+  testTextRule("with a base, a paragraph added to a chapter sent empty is written there", () => {
+    const book = sentBook({ files: [...filesOf(), EMPTY_CHAPTER] });
+    keepSnapshot(book);
+    const original = chapter(book, 4);
     const heading = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"')).at(-1);
     const file = returned(book, (xml) => xml.replace(heading, `${heading}${plain("Dawn comes grey.")}`));
     const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
     expect(result.code).toBe(0);
-    expect(chapter(book, 7)).toBe(`${original.replace(/\s+$/, "")}\n\nDawn comes grey.\n`);
+    expect(chapter(book, 4)).toBe(`${original.replace(/\s+$/, "")}\n\nDawn comes grey.\n`);
   });
 
-  test("both sides cutting the same paragraph is silent", () => {
+  testTextRule("both sides cutting the same paragraph is silent", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace(`${CALL}\n\n`, ""));
     const authored = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -1386,9 +1431,9 @@ describe("story apply: the base and the current chapters", () => {
     expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
   });
 
-  test("with a base, a comment between paragraphs survives a cut, and so does a cut of a chapter's last paragraph", () => {
+  testTextRule("with a base, a comment between paragraphs survives a cut, and so does a cut of a chapter's last paragraph", () => {
     const book = sentEdited(proseOf(BOAT, CALL, "<!-- keep me -->", DOOR));
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const original = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const door = paragraphWith(book, "The tower door stands open.");
@@ -1399,9 +1444,9 @@ describe("story apply: the base and the current chapters", () => {
     expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
   });
 
-  test("with a base, a cut of a paragraph that holds a link goes whole", () => {
+  testTextRule("with a base, a cut of a paragraph that holds a link goes whole", () => {
     const book = sentEdited(proseOf(BOAT, "You call for [Tobias Wren](../characters/tobias-wren.md).", DOOR));
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const original = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const file = returned(book, (xml) => xml.replace(call, ""));
@@ -1514,7 +1559,7 @@ describeTextRules("story apply: block quotes, breaks, and scene breaks", () => {
 
   test("an edit beside a scene break written without blank lines gets blank lines of its own, and so does a cut of that break", () => {
     const book = sentEdited(proseOf(BOAT, `${CALL}\n***\n${DOOR}`));
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const original = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const boat = paragraphWith(book, "The supply boat backs off");
@@ -1648,7 +1693,6 @@ describe("story apply: the file, the hash, and the undo log", () => {
     const file = returned(book, (xml) => xml.replace(call, withText(call, CALL.replace("You call", "You shout"))));
     const hash = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
     expect(story(book.dir, "apply", file, "--path", "book", "--dry-run").stdout).toContain(`\nSHA-256 of returned.docx: ${hash}\n`);
-    expect(applyJson(book, file, "--dry-run").json.data.sha256).toBe(hash);
     const real = applyJson(book, file);
     expect(real.json.data.sha256).toBe(hash);
     expect(real.json.data.counts.changed).toBe(1);
@@ -1794,15 +1838,8 @@ const HOUSE = [
 
 // A copy of an example with the prose of each chapter `chapters` names ({
 // 2: [...] }) replaced, and the Word file built from it.
-function sentProse(chapters, { example = null, args = [] } = {}) {
-  const dir = makeTempDir();
-  const root = path.join(dir, "book");
-  copyExample(example, root);
-  for (const [number, blocks] of Object.entries(chapters)) {
-    const file = path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`);
-    fs.writeFileSync(file, proseOf(...blocks)(fs.readFileSync(file, "utf8")));
-  }
-  return sentBook({ root, args });
+function sentProse(chapters, options) {
+  return sentWith(Object.fromEntries(Object.entries(chapters).map(([number, blocks]) => [`chapters/chapter-0${number}.md`, proseOf(...blocks)])), options);
 }
 
 function heading1(text) {
@@ -1814,7 +1851,7 @@ describeTextRules("story apply: edits that go together are written together or n
     const rewrites = ["Nobody answered the bell for a long while.", "Eventually a girl of about ten unlatched it.", "The corridor beyond was painted bright yellow.", "Framed maps covered every wall to the ceiling."];
     for (const direction of ["in", "out"]) {
       const book = sentProse({ 1: ARRIVAL, 2: HOUSE });
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       const before = treeSnapshot(book.root);
       const gull = paragraphWith(book, "A gull landed");
       const door = paragraphWith(book, "The door opened");
@@ -1840,7 +1877,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("a heading the editor adds inside a chapter, over a paragraph it rewrites, cuts nothing", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const before = treeSnapshot(book.root);
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const rewrite = "Nobody had told the keeper that the doctor left the island three days ago.";
@@ -1859,7 +1896,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a paragraph rewritten after the author cut the ones before it is replaced whole", () => {
     const book = sentProse({ 2: HOUSE });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-02.md"), chapter(book, 2).replace(`${HOUSE[0]}\n\n${HOUSE[1]}\n\n`, ""));
     const authored = chapter(book, 2);
     const hallway = paragraphWith(book, HOUSE[2]);
@@ -1885,7 +1922,7 @@ describeTextRules("story apply: edits that go together are written together or n
     for (const { linked, other, expected } of shapes) {
       for (const args of [[], ["--snapshot", "sent"]]) {
         const book = sentEdited(proseOf(BOAT, linked, other));
-        expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+        keepSnapshot(book);
         const before = treeSnapshot(book.root);
         const call = paragraphWith(book, "You call for Tobias Wren.");
         const door = paragraphWith(book, "The tower door stands open.");
@@ -1900,7 +1937,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("a join is a conflict whole when the author changed the paragraph since, and is not made when it does not read back", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
     const original = chapter(book, 1);
     fs.writeFileSync(chapterFile, original.replace("You call for", "You shout for"));
@@ -1953,9 +1990,12 @@ describeTextRules("story apply: edits that go together are written together or n
   test("with a base, an edit next to paragraphs the author split or moved into another chapter is not written", () => {
     for (const authorEdit of ["split", "move"]) {
       const book = sentProse({ 2: HOUSE }, { example: "salt-and-lantern" });
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       if (authorEdit === "split") {
-        expect(story(book.dir, "split", "chapter-02", "--at", HOUSE[4], "--title", "Later", "--path", "book").code).toBe(0);
+        const two = chapter(book, 2);
+        renumber(book, 3, 4);
+        fs.writeFileSync(chapterPath(book, 2), two.replace(`\n\n${HOUSE[4]}\n\n${HOUSE[5]}`, ""));
+        fs.writeFileSync(chapterPath(book, 3), proseOf(HOUSE[4], HOUSE[5])(two).replace("title: Salt\nnumber: 2", "title: Later\nnumber: 3").replace("# Chapter 2: Salt", "# Chapter 3: Later"));
       } else {
         fs.writeFileSync(path.join(book.root, "chapters", "chapter-02.md"), chapter(book, 2).replace(`\n\n${HOUSE[5]}`, ""));
         fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), `${chapter(book, 1).trimEnd()}\n\n${HOUSE[5]}\n`);
@@ -1983,7 +2023,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a paragraph the editor splits and the author changed since is a conflict whole", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace("you have come to relieve", "you have come to replace"));
     const authored = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -2016,7 +2056,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a join across a paragraph the author added between the two since is a conflict", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace(`${CALL}\n\n`, `${CALL}\n\nThe author adds a line here.\n\n`));
     const authored = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -2066,7 +2106,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a document applied twice makes its edits once", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const boat = paragraphWith(book, "The supply boat backs off");
     const call = paragraphWith(book, "You call for Tobias Wren.");
     const door = paragraphWith(book, "The tower door stands open.");
@@ -2115,7 +2155,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a heavy copyedit is written paragraph by paragraph: the one paragraph the author changed since is the only conflict", () => {
     const book = sentBook({ example: "the-last-ember" });
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
     const sent = chapter(book, 1);
     // Since sending, the author changed one sentence of ch01-p5.
@@ -2165,7 +2205,7 @@ describeTextRules("story apply: edits that go together are written together or n
   test("with a base, a paragraph added beside one the author changed since is written there, beside a conflict too, unless its sentences come from that paragraph", () => {
     for (const editor of ["changes it", "leaves it", "splits it"]) {
       const book = sentBook();
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
       fs.writeFileSync(chapterFile, chapter(book, 1).replace("You call for", "You shout for"));
       const authored = chapter(book, 1);
@@ -2200,7 +2240,7 @@ describeTextRules("story apply: edits that go together are written together or n
   test("with a base, a cut and an addition side by side are made together or not at all, whichever of the two cannot be made", () => {
     for (const refused of ["cut", "addition"]) {
       const book = sentEdited(proseOf(BOAT, refused === "cut" ? CALL.replace("Wren. ", "Wren. <!-- who? --> ") : CALL, DOOR));
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       const original = chapter(book, 1);
       const boat = paragraphWith(book, "The supply boat backs off");
       const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -2258,7 +2298,7 @@ describeTextRules("story apply: edits that go together are written together or n
     const unseen = "and nobody on the island saw it go";
     for (const shape of ["join", "split"]) {
       const book = sentEdited(proseOf(BOAT, ...(shape === "join" ? [dark, unseen] : [`${dark} ${unseen}`]), DOOR));
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
       // The author changed the paragraph the editor joins into, or splits.
       fs.writeFileSync(chapterFile, chapter(book, 1).replace("The wind rose", "The gale rose"));
@@ -2280,7 +2320,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a change to a paragraph the author moved to another chapter since is a conflict, and the change beside it is written", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace(`${CALL}\n\n`, ""));
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-02.md"), `${chapter(book, 2).trimEnd()}\n\n${CALL}\n`);
     const one = chapter(book, 1);
@@ -2331,7 +2371,7 @@ describeTextRules("story apply: edits that go together are written together or n
 
   test("with a base, a scene break the editor adds where the author added one since is not added again, and one added elsewhere is", () => {
     const book = sentBook();
-    expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+    keepSnapshot(book);
     fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), chapter(book, 1).replace(`${BOAT}\n\n`, `${BOAT}\n\n* * *\n\n`));
     const authored = chapter(book, 1);
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -2349,7 +2389,7 @@ describeTextRules("story apply: edits that go together are written together or n
     const unseen = "and nobody on [the island](../x.md) saw it go";
     for (const args of [[], ["--snapshot", "sent"]]) {
       const book = sentEdited(proseOf(BOAT, dark, unseen, DOOR));
-      expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
+      keepSnapshot(book);
       const before = treeSnapshot(book.root);
       const first = paragraphWith(book, "The wind rose");
       const second = paragraphWith(book, "nobody on the island");

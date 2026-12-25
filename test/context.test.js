@@ -1,12 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { buildContext, characterStateAt, estimateTokens, formatContext } from "../src/context.js";
 import { chapterChronology } from "../src/chronology.js";
+import { readMarkdown } from "../src/scan-files.js";
 import { createStoryProject, draftingContext, scanProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -30,7 +32,7 @@ function invoke(cwd, argv) {
 
 // Four chapters. Everything set up in chapter 3 or 4 carries a SPOILER marker,
 // so a test drafting chapter 2 can assert none of it leaks.
-const contextBook = reusableFixture("story-context-", (cwd) => {
+function makeBook(cwd) {
   const { root } = createStoryProject({ cwd, title: "Context Book", force: false });
   const storyPath = path.join(root, "story.md");
   fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8")
@@ -107,15 +109,70 @@ const contextBook = reusableFixture("story-context-", (cwd) => {
   thread("clues", "here-clue", "status: planned\nplanted: chapter-02\nred-herring: true", "# C\n\n## Clue\n\nMuddy boots.\n");
   thread("clues", "abandoned-clue", "status: abandoned\nplanted: chapter-01", "# C\n\n## Clue\n\nSPOILER-ABANDONED\n");
   thread("questions", "who-lied", "status: answered\nintroduced: chapter-02\nresolved: chapter-02", "# Q\n\n## Question\n\nWho lied?\n");
+  return root;
+}
+
+// The book is built once and only read. withFiles changes files for one check
+// and puts them back.
+let book;
+afterAll(() => {
+  if (book) {
+    fs.rmSync(book.cwd, { recursive: true, force: true });
+  }
 });
 
 function contextProject() {
-  const cwd = contextBook().copy;
-  return { root: path.join(cwd, "context-book"), cwd };
+  if (!book) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "story-context-"));
+    book = { root: makeBook(cwd), cwd };
+    book.project = scanProject(book.root);
+  }
+  return book;
+}
+
+// Runs `check` with these files of the book replaced, each by a text or by a
+// function of its text, then restores them.
+function withFiles(files, check) {
+  const { root, cwd } = contextProject();
+  const saved = Object.keys(files).map((file) => {
+    const target = path.join(root, file);
+    return [target, fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null];
+  });
+  try {
+    Object.values(files).forEach((text, index) => {
+      const [target, before] = saved[index];
+      fs.writeFileSync(target, typeof text === "string" ? text : text(before), "utf8");
+    });
+    check({ root, cwd });
+  } finally {
+    for (const [target, before] of saved) {
+      if (before === null) {
+        fs.rmSync(target, { force: true });
+      } else {
+        fs.writeFileSync(target, before, "utf8");
+      }
+    }
+  }
+}
+
+// A project of only a story.md.
+function bareProject() {
+  const root = path.join(makeTempDir(), "bare");
+  writeMarkdown(path.join(root, "story.md"), "title: Bare\nschema-version: 2", "# Bare\n");
+  return root;
 }
 
 function contextOf(root, target, options) {
   return draftingContext(root, target, options);
+}
+
+// The context for several targets from one scan of a project.
+function scannedContext(project) {
+  return (target, options) => buildContext(project, target, (file) => readMarkdown(file, project.root).body, options);
+}
+
+function bookContext(target, options) {
+  return scannedContext(contextProject().project)(target, options);
 }
 
 function textOf(context) {
@@ -194,8 +251,7 @@ describe("story context", () => {
   });
 
   test("a scene target sees only the earlier scenes of its own chapter", () => {
-    const { root } = contextProject();
-    const first = textOf(contextOf(root, "chapter-02-scene-01"));
+    const first = textOf(bookContext("chapter-02-scene-01"));
     expect(first).toContain("### Scene 1 of Chapter 2: Chapter 2");
     expect(first).toContain("- Scene: chapter-02 scene 1");
     expect(first).toContain("- On the page: Mara Finn (mara-finn), Edran Vale (edran-vale)");
@@ -209,7 +265,7 @@ describe("story context", () => {
     expect(first).not.toContain("The ledger names the buyer");
     expect(first).not.toContain("possibly in a later scene");
 
-    const second = textOf(contextOf(root, "chapter-02-scene-02"));
+    const second = textOf(bookContext("chapter-02-scene-02"));
     // Learned in this chapter, and no earlier scene records it.
     expect(second).not.toContain("The ledger names the buyer");
     expect(second).not.toContain("possibly in a later scene");
@@ -221,9 +277,7 @@ describe("story context", () => {
   });
 
   test("a scene includes a same-chapter fact only when an earlier scene records it", () => {
-    const { root } = contextProject();
-    const statePath = path.join(root, "continuity", "state.md");
-    fs.writeFileSync(statePath, fs.readFileSync(statePath, "utf8").replace(
+    const state = (text) => text.replace(
       "    knows: The ledger names the buyer\n    learned-in: chapter-02",
       `    knows: The ledger names the buyer
     fact: ledger-buyer
@@ -246,22 +300,23 @@ describe("story context", () => {
     knows: The buyer is the miller
     fact: miller-buyer
     learned-in: chapter-02`
-    ), "utf8");
+    );
 
     // An earlier chapter recording the secret does not make it known in
     // this chapter's first scene: learned-in still says this chapter.
-    const earlier = path.join(root, "scenes", "chapter-01-scene-01.md");
-    fs.writeFileSync(earlier, fs.readFileSync(earlier, "utf8").replace(
+    const earlier = (text) => text.replace(
       "  - loose",
       `  - loose
   - character: mara-finn
     fact: miller-buyer
     knowledge: recorded too early`
-    ), "utf8");
+    );
 
-    writeMarkdown(
-      path.join(root, "scenes", "chapter-02-scene-01.md"),
-      `title: chapter-02 scene 1
+    withFiles({
+      "continuity/state.md": state,
+      "scenes/chapter-01-scene-01.md": earlier,
+      "scenes/chapter-02-scene-01.md": `---
+title: chapter-02 scene 1
 chapter: chapter-02
 scene: 1
 status: draft
@@ -290,12 +345,11 @@ state-changes:
     fact: wrong-id
     knowledge: The door is locked!
   - character: mara-finn
-    knowledge: "  The   window is open.  "`,
-      "# Scene\n\n## Purpose\n\nMara opens the letter.\n"
-    );
-    writeMarkdown(
-      path.join(root, "scenes", "chapter-02-scene-04.md"),
-      `title: chapter-02 scene 4
+    knowledge: "  The   window is open.  "
+---
+# Scene\n\n## Purpose\n\nMara opens the letter.\n`,
+      "scenes/chapter-02-scene-04.md": `---
+title: chapter-02 scene 4
 chapter: chapter-02
 scene: 4
 status: draft
@@ -303,78 +357,82 @@ pov: mara-finn
 state-changes:
   - character: mara-finn
     fact: miller-buyer
-    knowledge: The buyer is the miller`,
-      "# Scene\n\n## Purpose\n\nThe reveal.\n"
-    );
-    writeMarkdown(
-      path.join(root, "scenes", "chapter-02-scene-05.md"),
-      "title: chapter-02 scene 5\nchapter: chapter-02\nscene: 5\nstatus: draft\npov: mara-finn",
-      "# Scene\n\n## Purpose\n\nAfter the reveal.\n"
-    );
+    knowledge: The buyer is the miller
+---
+# Scene\n\n## Purpose\n\nThe reveal.\n`,
+      "scenes/chapter-02-scene-05.md": `---
+title: chapter-02 scene 5
+chapter: chapter-02
+scene: 5
+status: draft
+pov: mara-finn
+---
+# Scene\n\n## Purpose\n\nAfter the reveal.\n`
+    }, ({ root }) => {
+      const contextAt = scannedContext(scanProject(root));
+      const chapter = textOf(contextAt("chapter-02"));
+      expect(chapter).toContain("- The ledger names the buyer (reader-knowledge, learned in this chapter)");
+      expect(chapter).toContain("- The tide chart is wrong. (reader-knowledge, learned in this chapter)");
+      expect(chapter).toContain("- The door is locked (reader-knowledge, learned in this chapter)");
+      expect(chapter).toContain("- The window is open (reader-knowledge, learned in this chapter)");
+      expect(chapter).toContain("- The buyer is the miller (reader-knowledge, learned in this chapter)");
+      expect(chapter).not.toContain("possibly in a later scene");
 
-    const chapter = textOf(contextOf(root, "chapter-02"));
-    expect(chapter).toContain("- The ledger names the buyer (reader-knowledge, learned in this chapter)");
-    expect(chapter).toContain("- The tide chart is wrong. (reader-knowledge, learned in this chapter)");
-    expect(chapter).toContain("- The door is locked (reader-knowledge, learned in this chapter)");
-    expect(chapter).toContain("- The window is open (reader-knowledge, learned in this chapter)");
-    expect(chapter).toContain("- The buyer is the miller (reader-knowledge, learned in this chapter)");
-    expect(chapter).not.toContain("possibly in a later scene");
+      const scene1 = textOf(contextAt("chapter-02-scene-01"));
+      expect(scene1).toContain("- The letter is forged (reader-knowledge, learned in chapter-01)");
+      expect(scene1).toContain("- The mill had two owners (reader-knowledge, pre-existing)");
+      expect(scene1).not.toContain("The ledger names the buyer");
+      expect(scene1).not.toContain("The tide chart is wrong");
+      expect(scene1).not.toContain("The door is locked");
+      expect(scene1).not.toContain("The window is open");
+      expect(scene1).not.toContain("The buyer is the miller");
 
-    const scene1 = textOf(contextOf(root, "chapter-02-scene-01"));
-    expect(scene1).toContain("- The letter is forged (reader-knowledge, learned in chapter-01)");
-    expect(scene1).toContain("- The mill had two owners (reader-knowledge, pre-existing)");
-    expect(scene1).not.toContain("The ledger names the buyer");
-    expect(scene1).not.toContain("The tide chart is wrong");
-    expect(scene1).not.toContain("The door is locked");
-    expect(scene1).not.toContain("The window is open");
-    expect(scene1).not.toContain("The buyer is the miller");
+      const scene2 = textOf(contextAt("chapter-02-scene-02"));
+      expect(scene2).toContain("- The ledger names the buyer (reader-knowledge, learned in this chapter, scene 1)");
+      expect(scene2).toContain("- The tide chart is wrong. (reader-knowledge, learned in this chapter, scene 1)");
+      expect(scene2).toContain("- The door is locked (reader-knowledge, learned in this chapter, scene 1)");
+      expect(scene2).toContain("- The window is open (reader-knowledge, learned in this chapter, scene 1)");
+      expect(scene2).not.toContain("The buyer is the miller");
+      expect(scene2).not.toContain("possibly in a later scene");
 
-    const scene2 = textOf(contextOf(root, "chapter-02-scene-02"));
-    expect(scene2).toContain("- The ledger names the buyer (reader-knowledge, learned in this chapter, scene 1)");
-    expect(scene2).toContain("- The tide chart is wrong. (reader-knowledge, learned in this chapter, scene 1)");
-    expect(scene2).toContain("- The door is locked (reader-knowledge, learned in this chapter, scene 1)");
-    expect(scene2).toContain("- The window is open (reader-knowledge, learned in this chapter, scene 1)");
-    expect(scene2).not.toContain("The buyer is the miller");
-    expect(scene2).not.toContain("possibly in a later scene");
+      const scene4 = textOf(contextAt("chapter-02-scene-04"));
+      expect(scene4).not.toContain("The buyer is the miller");
 
-    const scene4 = textOf(contextOf(root, "chapter-02-scene-04"));
-    expect(scene4).not.toContain("The buyer is the miller");
-
-    const scene5 = textOf(contextOf(root, "chapter-02-scene-05"));
-    expect(scene5).toContain("- The buyer is the miller (reader-knowledge, learned in this chapter, scene 4)");
+      const scene5 = textOf(contextAt("chapter-02-scene-05"));
+      expect(scene5).toContain("- The buyer is the miller (reader-knowledge, learned in this chapter, scene 4)");
+    });
   });
 
   test("a scene with no POV of its own uses its chapter's", () => {
-    const { root } = contextProject();
-    const text = textOf(contextOf(root, "chapter-01-scene-02"));
+    const text = textOf(bookContext("chapter-01-scene-02"));
     expect(text).toContain("- POV: Mara Finn (mara-finn)");
     expect(text).toContain("### Mara Finn (POV)");
     expect(text).toContain("- chapter-01 scene 1: physical cut hand");
   });
 
   test("the target shows its chapter's beat above the hook, for the chapter and its scenes", () => {
-    const { root } = contextProject();
-    const file = path.join(root, "chapters", "chapter-02.md");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("hook: question\n", "hook: question\nbeat: Midpoint\n"), "utf8");
-    expect(textOf(contextOf(root, "chapter-02"))).toContain("- Beat: Midpoint\n- Hook: question\n");
-    expect(textOf(contextOf(root, "chapter-02-scene-01"))).toContain("- Beat: Midpoint\n");
-    expect(textOf(contextOf(root, "chapter-01"))).not.toContain("- Beat:");
+    const beat = (value) => ({ "chapters/chapter-02.md": (text) => text.replace("hook: question\n", `hook: question\nbeat: ${value}\n`) });
+    withFiles(beat("Midpoint"), ({ root }) => {
+      const contextAt = scannedContext(scanProject(root));
+      expect(textOf(contextAt("chapter-02"))).toContain("- Beat: Midpoint\n- Hook: question\n");
+      expect(textOf(contextAt("chapter-02-scene-01"))).toContain("- Beat: Midpoint\n");
+      expect(textOf(contextAt("chapter-01"))).not.toContain("- Beat:");
+    });
     // An escape sequence in a beat cannot reach the terminal.
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("beat: Midpoint", "beat: \"Mid\\u001b[2Jpoint\""), "utf8");
-    expect(textOf(contextOf(root, "chapter-02"))).toContain("- Beat: Mid\ufffd[2Jpoint\n");
+    withFiles(beat("\"Mid\\u001b[2Jpoint\""), ({ root }) => {
+      expect(textOf(contextOf(root, "chapter-02"))).toContain("- Beat: Mid\ufffd[2Jpoint\n");
+    });
   });
 
   test("omitted items name every file they draw on", () => {
-    const { root } = contextProject();
-    const context = contextOf(root, "chapter-02-scene-02", { budget: "1" });
+    const context = bookContext("chapter-02-scene-02", { budget: 1 });
     const sources = new Map(context.omitted.map((entry) => [entry.id, entry.source]));
     expect(sources.get("target:chapter-02-scene-02")).toBe(`${"chapters/chapter-02.md"}, ${"scenes/chapter-02-scene-02.md"}`);
     expect(sources.get("state:mara-finn")).toBe(`${"continuity/state.md"}, ${"scenes/chapter-01-scene-01.md"}`);
   });
 
   test("state.md is used only when it describes a point before the target", () => {
-    const { root } = contextProject();
-    expect(textOf(contextOf(root, "chapter-01"))).not.toContain("As of chapter");
+    expect(textOf(bookContext("chapter-01"))).not.toContain("As of chapter");
   });
 
   test("--scenes limits the earlier scenes, nearest first", () => {
@@ -386,8 +444,7 @@ state-changes:
   });
 
   test("a small budget drops items in priority order and lists them", () => {
-    const { root } = contextProject();
-    const context = contextOf(root, "chapter-02", { budget: "260" });
+    const context = bookContext("chapter-02", { budget: 260 });
     expect(context.estimatedTokens).toBeLessThanOrEqual(260);
     const text = textOf(context);
     expect(text).toContain("## Target");
@@ -397,18 +454,17 @@ state-changes:
       expect(text).toContain(`- ${entry.label}: ${entry.source} (about ${entry.tokens} tokens)`);
     }
     // A later, smaller item can still fit after a bigger one is left out.
-    const tiny = contextOf(root, "chapter-02", { budget: "1" });
+    const tiny = bookContext("chapter-02", { budget: 1 });
     expect(tiny.estimatedTokens).toBe(0);
     expect(textOf(tiny)).not.toContain("## Target");
   });
 
   test("the language contract fits a budget the story essentials do not", () => {
-    const { root } = contextProject();
-    const full = contextOf(root, "chapter-02", { budget: "100000" });
+    const full = bookContext("chapter-02", { budget: 100000 });
     const tokensOf = (id) => full.sections.flatMap((section) => section.items).find((entry) => entry.id === id).tokens;
     expect(tokensOf("story")).toBeGreaterThan(tokensOf("language"));
     const budget = tokensOf("target:chapter-02") + tokensOf("language");
-    const context = contextOf(root, "chapter-02", { budget: String(budget) });
+    const context = bookContext("chapter-02", { budget });
     const essentials = context.sections.find((section) => section.id === "essentials").items;
     expect(essentials.find((entry) => entry.id === "language").included).toBe(true);
     expect(essentials.find((entry) => entry.id === "story").included).toBe(false);
@@ -425,70 +481,77 @@ state-changes:
     expect(ok.out).toContain("of 5000 tokens");
     expect(ok.err).toBe("");
 
-    expect(invoke(cwd, ["context", "--path", root]).err).toContain("Usage: story context <chapter-or-scene-id>");
-    expect(invoke(cwd, ["context", "chapter-09", "--path", root]).err).toContain("Unknown chapter or scene chapter-09");
-    expect(invoke(cwd, ["context", "chapter-02", "--path", root, "--budget", "0"]).err).toContain("Budget must be a positive integer, got 0");
-    expect(invoke(cwd, ["context", "chapter-02", "--path", root, "--scenes", "-1"]).err).toContain("Scenes must be 0 or a positive integer, got -1");
+    for (const [argv, message] of [
+      [[], "Usage: story context <chapter-or-scene-id>"],
+      [["chapter-09"], "Unknown chapter or scene chapter-09"],
+      [["chapter-02", "--budget", "0"], "Budget must be a positive integer, got 0"],
+      [["chapter-02", "--scenes", "-1"], "Scenes must be 0 or a positive integer, got -1"]
+    ]) {
+      const bad = invoke(cwd, ["context", ...argv, "--path", root]);
+      expect(bad.err).toContain(message);
+      expect(bad.code).toBe(2);
+    }
+    const missing = invokeJson(cwd, ["context", "--path", root]);
+    expect(missing.code).toBe(2);
+    expect(missing.envelope.data).toBeNull();
   });
 
   test("unreadable chapters stop the command; other unreadable files are warnings", () => {
-    const { root, cwd } = contextProject();
-    fs.writeFileSync(path.join(root, "characters", "broken.md"), "not frontmatter\n", "utf8");
-    const warned = invoke(cwd, ["context", "chapter-02", "--path", root]);
-    expect(warned.code).toBe(0);
-    expect(warned.err).toContain(`warning: characters/broken.md:`);
-    const json = invokeJson(cwd, ["context", "chapter-02", "--path", root]);
-    expect(json.envelope.diagnostics).toEqual([expect.objectContaining({ severity: "warning", file: "characters/broken.md", code: "context-file-skipped", check: "context" })]);
-
-    fs.writeFileSync(path.join(root, "chapters", "chapter-05.md"), "not frontmatter\n", "utf8");
-    const failed = invoke(cwd, ["context", "chapter-02", "--path", root]);
-    expect(failed.code).toBe(3);
-    expect(failed.err).toContain(`chapters/chapter-05.md`);
+    withFiles({ "characters/broken.md": "not frontmatter\n" }, ({ root, cwd }) => {
+      const warned = invoke(cwd, ["context", "chapter-02", "--path", root]);
+      expect(warned.code).toBe(0);
+      expect(warned.err).toContain(`warning: characters/broken.md:`);
+      const json = invokeJson(cwd, ["context", "chapter-02", "--path", root]);
+      expect(json.envelope.diagnostics).toEqual([expect.objectContaining({ severity: "warning", file: "characters/broken.md", code: "context-file-skipped", check: "context" })]);
+    });
+    withFiles({ "chapters/chapter-05.md": "not frontmatter\n" }, ({ root, cwd }) => {
+      const failed = invoke(cwd, ["context", "chapter-02", "--path", root]);
+      expect(failed.code).toBe(3);
+      expect(failed.err).toContain(`chapters/chapter-05.md`);
+    });
   });
 
   test("a target scene that fails to parse reports the parse error", () => {
-    const { root, cwd } = contextProject();
-    fs.writeFileSync(path.join(root, "scenes", "chapter-02-scene-01.md"), "not frontmatter\n", "utf8");
-    const result = invoke(cwd, ["context", "chapter-02-scene-01", "--path", root]);
-    expect(result.code).toBe(3);
-    expect(result.err).toContain(`scenes/chapter-02-scene-01.md:`);
-    expect(result.err).not.toContain("Unknown chapter or scene");
+    withFiles({ "scenes/chapter-02-scene-01.md": "not frontmatter\n" }, ({ root, cwd }) => {
+      const result = invoke(cwd, ["context", "chapter-02-scene-01", "--path", root]);
+      expect(result.code).toBe(3);
+      expect(result.err).toContain(`scenes/chapter-02-scene-01.md:`);
+      expect(result.err).not.toContain("Unknown chapter or scene");
+    });
   });
 
   test("the starter chapter outline is skipped", () => {
-    const { root, cwd } = contextProject();
-    expect(invoke(cwd, ["add", "chapter", "Fresh", "--path", root]).code).toBe(0);
-    const text = textOf(contextOf(root, "chapter-05"));
-    expect(text).toContain("### Chapter 5: Fresh");
+    const root = bareProject();
+    expect(invoke(root, ["add", "chapter", "Fresh"]).code).toBe(0);
+    expect(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).toContain("Opening beat");
+    const text = textOf(contextOf(root, "chapter-01"));
+    expect(text).toContain("### Chapter 1: Fresh");
     expect(text).not.toContain("Opening beat");
     expect(text).not.toContain("Chapter outline:");
   });
 
   test("a scene of an unknown chapter is refused", () => {
-    const { root } = contextProject();
-    writeMarkdown(path.join(root, "scenes", "chapter-07-scene-01.md"), "title: Orphan\nchapter: chapter-07\nscene: 1\nstatus: outline", "# Orphan\n");
-    expect(() => contextOf(root, "chapter-07-scene-01")).toThrow("Scene chapter-07-scene-01 belongs to unknown chapter chapter-07");
+    withFiles({ "scenes/chapter-07-scene-01.md": "---\ntitle: Orphan\nchapter: chapter-07\nscene: 1\nstatus: outline\n---\n# Orphan\n" }, ({ root, cwd }) => {
+      const result = invoke(cwd, ["context", "chapter-07-scene-01", "--path", root]);
+      expect(result.code).toBe(3);
+      expect(result.err).toBe("Scene chapter-07-scene-01 belongs to unknown chapter chapter-07\n");
+    });
   });
 
   test("a project without a style sheet, POV, or scenes still packs", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Bare", force: false });
+    const root = bareProject();
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Start\nnumber: 1\nstatus: outline", "# Start\n");
-    fs.rmSync(path.join(root, "continuity", "state.md"));
-    const project = scanProject(root);
-    project.styleSheet = null;
-    const context = buildContext(project, "chapter-01", () => "");
-    const text = formatContext(context);
+    const text = textOf(contextOf(root, "chapter-01"));
     expect(text).toContain("### Chapter 1: Start");
     expect(text).not.toContain("POV knowledge");
     expect(text).not.toContain("### Style sheet");
   });
 
   test("a style sheet with an empty body and loose preferred entries", () => {
-    const { root } = contextProject();
-    writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: american\npreferred:\n  - loose\n  - use: only\n  - use: gray\n    avoid: grey", "# Style Sheet\n");
-    const text = textOf(contextOf(root, "chapter-01"));
-    expect(text).toContain("### Style sheet\n- Dialect: american\n- Preferred: gray (not grey)\n\n## ");
+    withFiles({ "style-sheet.md": "---\ntype: style-sheet\ndialect: american\npreferred:\n  - loose\n  - use: only\n  - use: gray\n    avoid: grey\n---\n# Style Sheet\n" }, ({ root }) => {
+      const text = textOf(contextOf(root, "chapter-01"));
+      expect(text).toContain("### Style sheet\n- Dialect: american\n- Preferred: gray (not grey)\n\n## ");
+    });
   });
 });
 
@@ -536,36 +599,35 @@ describe("context helpers", () => {
   });
 
   test("a long Chinese card costs by the character and is left out of a budget that used to hold it", () => {
-    const { root } = contextProject();
-    const cardPath = path.join(root, "characters", "mara-finn.md");
     const han = "字".repeat(1520);
-    fs.writeFileSync(cardPath, fs.readFileSync(cardPath, "utf8").replace("Salt-grey hair.", `Salt-grey hair. ${han}`), "utf8");
-    const context = contextOf(root, "chapter-02");
-    const card = context.sections.find((section) => section.id === "characters").items.find((item) => item.id === "character:mara-finn");
-    expect(card.tokens).toBeGreaterThan(1000);
-    let used = 0;
-    for (const section of context.sections) {
-      for (const item of section.items) {
-        if (item.id === card.id) {
-          const tight = contextOf(root, "chapter-02", { budget: String(used + 10) });
-          expect(tight.omitted.find((entry) => entry.id === card.id).tokens).toBe(card.tokens);
-          expect(tight.estimatedTokens).toBeLessThanOrEqual(used + 10);
-          const text = textOf(tight);
-          expect(text).toContain("## Left out to fit the budget");
-          expect(text).not.toContain(han.slice(0, 32));
-          return;
-        }
-        if (item.included) {
-          used += item.tokens;
+    withFiles({ "characters/mara-finn.md": (text) => text.replace("Salt-grey hair.", `Salt-grey hair. ${han}`) }, ({ root }) => {
+      const contextAt = scannedContext(scanProject(root));
+      const context = contextAt("chapter-02");
+      const card = context.sections.find((section) => section.id === "characters").items.find((item) => item.id === "character:mara-finn");
+      expect(card.tokens).toBeGreaterThan(1000);
+      let used = 0;
+      for (const section of context.sections) {
+        for (const item of section.items) {
+          if (item.id === card.id) {
+            const tight = contextAt("chapter-02", { budget: used + 10 });
+            expect(tight.omitted.find((entry) => entry.id === card.id).tokens).toBe(card.tokens);
+            expect(tight.estimatedTokens).toBeLessThanOrEqual(used + 10);
+            const text = textOf(tight);
+            expect(text).toContain("## Left out to fit the budget");
+            expect(text).not.toContain(han.slice(0, 32));
+            return;
+          }
+          if (item.included) {
+            used += item.tokens;
+          }
         }
       }
-    }
-    throw new Error("missing character card");
+      throw new Error("missing character card");
+    });
   });
 
   test("characterStateAt resolves death and revival at the chapter", () => {
-    const { root } = contextProject();
-    const project = scanProject(root);
+    const { project } = contextProject();
     const chronology = chapterChronology(project);
     const jonas = project.characters.find((character) => character.id === "jonas-reed");
     expect(characterStateAt(jonas, chronology, "chapter-02").status).toBe("alive");
@@ -588,15 +650,16 @@ describe("context helpers", () => {
   });
 
   test("an outline death is not in force in a later chapter", () => {
-    const { root } = contextProject();
-    const death = path.join(root, "chapters", "chapter-04.md");
-    fs.writeFileSync(death, fs.readFileSync(death, "utf8").replace("status: draft", "status: outline"), "utf8");
-    writeMarkdown(path.join(root, "chapters", "chapter-05.md"), "title: Chapter 5\nnumber: 5\nstatus: draft\n", "# Chapter 5\n");
-    const project = scanProject(root);
-    const chronology = chapterChronology(project);
-    const jonas = project.characters.find((character) => character.id === "jonas-reed");
-    expect(characterStateAt(jonas, chronology, "chapter-04").status).toBe("dies in this chapter");
-    expect(characterStateAt(jonas, chronology, "chapter-05").status).toBe("alive");
+    withFiles({
+      "chapters/chapter-04.md": (text) => text.replace("status: draft", "status: outline"),
+      "chapters/chapter-05.md": "---\ntitle: Chapter 5\nnumber: 5\nstatus: draft\n---\n# Chapter 5\n"
+    }, ({ root }) => {
+      const project = scanProject(root);
+      const chronology = chapterChronology(project);
+      const jonas = project.characters.find((character) => character.id === "jonas-reed");
+      expect(characterStateAt(jonas, chronology, "chapter-04").status).toBe("dies in this chapter");
+      expect(characterStateAt(jonas, chronology, "chapter-05").status).toBe("alive");
+    });
   });
 });
 
@@ -616,24 +679,20 @@ describe("story context on the examples", () => {
     expect(text).not.toContain("Nessa");
   });
 
-  test("kirimi chapter 2 prices Japanese prose, and the old 297-token figure leaves text out", () => {
-    const root = path.join(EXAMPLES, "kirimi-eki-no-wasuremono");
-    const context = contextOf(root, "chapter-02");
+  test("kirimi packs the language contract, prices Japanese prose, and the old 297-token figure leaves text out", () => {
+    const contextAt = scannedContext(scanProject(path.join(EXAMPLES, "kirimi-eki-no-wasuremono")));
+    const context = contextAt("chapter-02");
     const text = textOf(context);
     // The knowledge line's "reader-knowledge, " mark is one more spaced word.
     expect(context.estimatedTokens).toBe(906);
     expect(text).toContain("Chapter 2:");
     expect(text).toContain("(estimated at 4 tokens per 3 words in spaced text; 2 per 3 Han or katakana characters, 1 per 2 hiragana, and 1 per Thai, Lao, Khmer, or Burmese word). Later chapters are left out. A fact marked character-knowledge is known in story time; do not reveal it.");
-    const tight = contextOf(root, "chapter-02", { budget: "297" });
+    const tight = contextAt("chapter-02", { budget: 297 });
     expect(tight.estimatedTokens).toBeLessThanOrEqual(297);
     expect(tight.omitted.length).toBeGreaterThan(0);
     expect(textOf(tight)).toContain("## Left out to fit the budget");
-  });
-
-  test("kirimi-eki-no-wasuremono packs the language contract", () => {
-    const root = path.join(EXAMPLES, "kirimi-eki-no-wasuremono");
     for (const target of ["chapter-01", "chapter-03"]) {
-      const text = textOf(contextOf(root, target));
+      const text = textOf(contextAt(target));
       const essentials = text.split("## Story essentials")[1].split(/^## /m)[0];
       expect(essentials).toContain("- Language: ja");
       expect(essentials).toContain("- Writing mode: vertical");
@@ -654,9 +713,9 @@ describe("story context on the examples", () => {
 
 // Progressions on the POV character, a cast member, and the chapter's
 // location. Every change from chapter 3 or later carries a SPOILER marker.
-function progressionProject() {
-  const { root, cwd } = contextProject();
-  writeMarkdown(path.join(root, "characters", "mara-finn.md"), `name: Mara Finn
+const PROGRESSIONS = {
+  "characters/mara-finn.md": `---
+name: Mara Finn
 role: protagonist
 status: alive
 progressions:
@@ -674,8 +733,11 @@ progressions:
     value: SPOILER-PROG-4
   - from: chapter-09
     field: status
-    value: SPOILER-PROG-9`, "# Mara\n");
-  writeMarkdown(path.join(root, "characters", "jonas-reed.md"), `name: Jonas Reed
+    value: SPOILER-PROG-9
+---
+# Mara\n`,
+  "characters/jonas-reed.md": `---
+name: Jonas Reed
 role: supporting
 status: alive
 progressions:
@@ -687,8 +749,11 @@ progressions:
     value: antagonist
   - from: chapter-04
     field: status
-    value: SPOILER-JONAS`, "# Jonas\n");
-  writeMarkdown(path.join(root, "worldbuilding", "locations", "the-mill.md"), `name: The Mill
+    value: SPOILER-JONAS
+---
+# Jonas\n`,
+  "worldbuilding/locations/the-mill.md": `---
+name: The Mill
 type: building
 region: Mill Row
 status: working
@@ -701,40 +766,38 @@ progressions:
     value: the bank
   - from: chapter-04
     field: status
-    value: SPOILER-LOCATION`, "# The Mill\n");
-  return { root, cwd };
-}
+    value: SPOILER-LOCATION
+---
+# The Mill\n`
+};
 
 describe("story context with progressions", () => {
   test("applies progressions up to the target and none after it", () => {
-    const { root, cwd } = progressionProject();
-    const text = textOf(contextOf(root, "chapter-02"));
-    // POV changes sit under its state, the others' on their cards.
-    expect(text).toContain("- From chapter-01: whereabouts the mill loft\n- From this chapter: mood wary");
-    expect(text).toContain("### Jonas Reed\n- Id: jonas-reed\n- Role: antagonist\n- Status: alive\n- Aliases: The Ferryman\n- From chapter-01: aliases The Ferryman\n- From chapter-01: role antagonist");
-    expect(text).toContain("## Where it happens\n\n### The Mill\n- Id: the-mill\n- Type: building\n- Region: Mill Row\n- Status: burned\n- Controlled by: the bank\n- From this chapter: status burned\n- From this chapter: controlled-by the bank");
-    const { out } = invokeJson(cwd, ["context", "chapter-02", "--path", root]);
-    for (const output of [text, out]) {
-      expect(output.split("SPOILER-KNOWLEDGE-3").join("")).not.toContain("SPOILER");
-    }
-    // At chapter 1 the location has not changed yet.
-    const first = textOf(contextOf(root, "chapter-01-scene-01"));
-    expect(first).toContain("- Status: working");
-    expect(first).not.toContain("burned");
-    for (const marker of ["SPOILER-PROG", "SPOILER-JONAS", "SPOILER-LOCATION"]) {
-      expect(first).not.toContain(marker);
-    }
-  });
-
-  test("a scene target shows only its own location", () => {
-    const { root } = progressionProject();
-    expect(textOf(contextOf(root, "chapter-02-scene-01"))).not.toContain("## Where it happens");
+    withFiles(PROGRESSIONS, ({ root, cwd }) => {
+      const contextAt = scannedContext(scanProject(root));
+      const text = textOf(contextAt("chapter-02"));
+      // POV changes sit under its state, the others' on their cards.
+      expect(text).toContain("- From chapter-01: whereabouts the mill loft\n- From this chapter: mood wary");
+      expect(text).toContain("### Jonas Reed\n- Id: jonas-reed\n- Role: antagonist\n- Status: alive\n- Aliases: The Ferryman\n- From chapter-01: aliases The Ferryman\n- From chapter-01: role antagonist");
+      expect(text).toContain("## Where it happens\n\n### The Mill\n- Id: the-mill\n- Type: building\n- Region: Mill Row\n- Status: burned\n- Controlled by: the bank\n- From this chapter: status burned\n- From this chapter: controlled-by the bank");
+      const { out } = invokeJson(cwd, ["context", "chapter-02", "--path", root]);
+      for (const output of [text, out]) {
+        expect(output.split("SPOILER-KNOWLEDGE-3").join("")).not.toContain("SPOILER");
+      }
+      // At chapter 1 the location has not changed yet.
+      const first = textOf(contextAt("chapter-01-scene-01"));
+      expect(first).toContain("- Status: working");
+      expect(first).not.toContain("burned");
+      for (const marker of ["SPOILER-PROG", "SPOILER-JONAS", "SPOILER-LOCATION"]) {
+        expect(first).not.toContain(marker);
+      }
+      // A scene target shows only its own location.
+      expect(textOf(contextAt("chapter-02-scene-01"))).not.toContain("## Where it happens");
+    });
   });
 
   test("a dated status progression is shown", () => {
-    const { root } = progressionProject();
-    const project = scanProject(root);
-    const chronology = chapterChronology(project);
+    const chronology = chapterChronology(contextProject().project);
     const frontmatter = { status: "deceased", progressions: [{ from: "chapter-01", field: "status", value: "deceased" }] };
     expect(characterStateAt({ frontmatter }, chronology, "chapter-02").status).toBe("deceased");
     expect(characterStateAt({ frontmatter: { status: "deceased" } }, chronology, "chapter-02").status).toBe("");
@@ -742,37 +805,22 @@ describe("story context with progressions", () => {
 
   test("the-fall-of-the-citadel keeps chapter 10 and 11 progressions out of chapter 1", () => {
     const root = path.join(EXAMPLES, "the-fall-of-the-citadel");
-    const text = textOf(contextOf(root, "chapter-01"));
+    const context = contextOf(root, "chapter-01");
+    const text = textOf(context);
     expect(text).toContain("### The Ashen Citadel\n- Id: ashen-citadel\n- Type: city\n- Region: Northern Reach\n- Status: thriving");
     for (const later of ["occupied", "sealed and cooling", "Jaw to collarbone", "in hiding with Kael", "From chapter-1"]) {
       expect(text).not.toContain(later);
     }
-    const { envelope } = invokeJson(root, ["context", "chapter-01"]);
-    expect(JSON.stringify(envelope)).not.toContain("occupied");
+    expect(JSON.stringify(context)).not.toContain("occupied");
   });
 
   test("story.md cli-defaults set --budget and --scenes for context", () => {
-    const { root, cwd } = contextProject();
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("themes:", "cli-defaults:\n  - command: context\n    budget: 300\n    scenes: 1\nthemes:"), "utf8");
-    const { envelope } = invokeJson(cwd, ["context", "chapter-02", "--path", root]);
-    expect(envelope.data.budget).toBe(300);
-    expect(envelope.data.sections.find((section) => section.id === "scenes").items.map((entry) => entry.id)).toEqual(["scene:chapter-01-scene-02"]);
-    // The command line wins.
-    expect(invokeJson(cwd, ["context", "chapter-02", "--path", root, "--budget", "5000"]).envelope.data.budget).toBe(5000);
-  });
-
-  test("usage errors and unusable projects use the shared exit codes", () => {
-    const { root, cwd } = contextProject();
-    expect(invoke(cwd, ["context", "--path", root]).code).toBe(2);
-    expect(invoke(cwd, ["context", "chapter-09", "--path", root]).code).toBe(2);
-    expect(invoke(cwd, ["context", "chapter-02", "--path", root, "--budget", "0"]).code).toBe(2);
-    const missing = invokeJson(cwd, ["context", "--path", root]);
-    expect(missing.code).toBe(2);
-    expect(missing.envelope.data).toBeNull();
-    writeMarkdown(path.join(root, "scenes", "chapter-07-scene-01.md"), "title: Orphan\nchapter: chapter-07\nscene: 1\nstatus: outline", "# Orphan\n");
-    expect(invoke(cwd, ["context", "chapter-07-scene-01", "--path", root]).code).toBe(3);
-    fs.writeFileSync(path.join(root, "chapters", "chapter-05.md"), "not frontmatter\n", "utf8");
-    expect(invoke(cwd, ["context", "chapter-02", "--path", root]).code).toBe(3);
+    withFiles({ "story.md": (text) => text.replace("themes:", "cli-defaults:\n  - command: context\n    budget: 300\n    scenes: 1\nthemes:") }, ({ root, cwd }) => {
+      const { envelope } = invokeJson(cwd, ["context", "chapter-02", "--path", root]);
+      expect(envelope.data.budget).toBe(300);
+      expect(envelope.data.sections.find((section) => section.id === "scenes").items.map((entry) => entry.id)).toEqual(["scene:chapter-01-scene-02"]);
+      // The command line wins.
+      expect(invokeJson(cwd, ["context", "chapter-02", "--path", root, "--budget", "5000"]).envelope.data.budget).toBe(5000);
+    });
   });
 });

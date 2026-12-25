@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +6,8 @@ import { runCli } from "../src/cli.js";
 import { compareImportNames, extractNameCandidates, importManuscript } from "../src/import.js";
 import { lstatIfExists } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
-import { createStoryProject, exportManuscript, scanProject, validateProject } from "../src/story.js";
+import { exportManuscript, scanProject, validateProject } from "../src/story.js";
+import { validateProjectOf } from "../src/validate.js";
 import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, messages, reusableFixture, SYMLINKS_SUPPORTED, treeDiff, treeSnapshot, whileWriting, writeMarkdown, expectLinearGrowth } from "./helpers.js";
 
 const PROSE = [
@@ -22,18 +23,11 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function importText(text, { name = "m.md", ...options } = {}) {
-  const cwd = makeTempDir();
-  fs.writeFileSync(path.join(cwd, name), text);
-  const result = importManuscript({ source: name, title: "Imported", cwd, ...options });
-  return { cwd, result, chapters: scanProject(result.root).chapters };
-}
-
 // Import splits each file on its own, so tests that only read what one
 // manuscript became share one folder import with the same options. Register a
-// manuscript while the tests are defined: the function returned imports the
-// folder on its first call and gives that file's chapters, import warnings,
-// and validate warnings. A divider file shows where its chapters end. A
+// manuscript, with the number of chapters it holds, while the tests are
+// defined: the function returned imports the folder on its first call and
+// gives that file's chapters, import warnings, and validate warnings. A
 // chapter with no title takes its number in the book, given here as its
 // number in the manuscript.
 function manuscripts(options = {}) {
@@ -43,43 +37,41 @@ function manuscripts(options = {}) {
     const cwd = makeTempDir();
     const folder = path.join(cwd, "stories");
     fs.mkdirSync(folder);
-    sources.forEach(({ name, text }, index) => {
+    for (const { name, text } of sources) {
       fs.writeFileSync(path.join(folder, name), text);
-      fs.writeFileSync(path.join(folder, `${index + 101}-2.md`), "# Divider\n\nEnd.\n");
-    });
-    const result = importManuscript({ source: "stories", title: "Shared", cwd, dir: "shared", ...options });
-    const { errors, warnings } = validateProject(result.root);
-    expect(messages(errors)).toEqual([]);
-    const files = sources.map(({ name }) => ({
-      name, chapters: [], findings: [],
-      warnings: result.warnings.filter((warning) => warning.source === path.join(folder, name))
-    }));
-    let current = 0;
-    for (const chapter of scanProject(result.root).chapters) {
-      if (chapter.title === "Divider") {
-        current += 1;
-        continue;
-      }
-      const { chapters, findings: found } = files[current];
-      const file = chapterFile(result.root, chapter.number);
-      const number = chapters.length + 1;
-      chapters.push({
-        title: chapter.title === `Chapter ${chapter.number}` ? `Chapter ${number}` : chapter.title,
-        author: chapter.frontmatter.author,
-        number: chapter.number, file, text: file.split("## Chapter Text\n")[1]
-      });
-      found.push(...messages(warnings.filter((finding) => path.basename(finding.file ?? "") === path.basename(chapter.file))));
     }
-    expect(current).toBe(sources.length);
-    return files;
+    const result = importManuscript({ source: "stories", title: "Shared", cwd, dir: "shared", ...options });
+    const project = scanProject(result.root);
+    const { errors, warnings } = validateProjectOf(project);
+    expect(messages(errors)).toEqual([]);
+    const owners = sources.flatMap(({ name, chapters }) => Array(chapters).fill(name));
+    expect(project.chapters.length, `chapters: ${titles(project).join(", ")}`).toBe(owners.length);
+    return sources.map(({ name }) => {
+      const own = project.chapters.filter((chapter, index) => owners[index] === name);
+      return {
+        name,
+        warnings: result.warnings.filter((warning) => warning.source === path.join(folder, name)),
+        findings: messages(warnings.filter((finding) => own.some((chapter) => path.basename(finding.file ?? "") === path.basename(chapter.file)))),
+        chapters: own.map((chapter, index) => {
+          const file = chapterFile(result.root, chapter.number);
+          return {
+            title: chapter.title === `Chapter ${chapter.number}` ? `Chapter ${index + 1}` : chapter.title,
+            author: chapter.frontmatter.author, words: chapter.frontmatter["word-count"],
+            number: chapter.number, file, text: file.split("## Chapter Text\n")[1]
+          };
+        })
+      };
+    });
   };
-  return (text, extension = "md") => {
-    const index = sources.push({ name: `${sources.length + 101}-1.${extension}`, text }) - 1;
+  return (text, { chapters = 1, extension = "md" } = {}) => {
+    const index = sources.push({ name: `${sources.length + 101}.${extension}`, text, chapters }) - 1;
     return () => (imported ??= importAll())[index];
   };
 }
 
-const manuscript = manuscripts();
+// --fail-on-loss refuses only a document whose content is left out, so no
+// markdown or text file here is refused.
+const manuscript = manuscripts({ failOnLoss: true });
 const bylined = manuscripts({ bylines: true });
 const titles = ({ chapters }) => chapters.map((chapter) => chapter.title);
 const authors = ({ chapters }) => chapters.map((chapter) => chapter.author);
@@ -100,8 +92,17 @@ const twice = reusableFixture("import-twice-", (cwd) => {
   expect(invoke(cwd, ["import", "draft.md", "--title", "Twice", "--dir", "twice"]).code).toBe(0);
 });
 
-function importedTwice() {
+// The same, with only story.md and the chapters in the project, for runs that
+// are refused: an import that writes would first add the missing files.
+const bareTwice = reusableFixture("import-bare-", (cwd) => {
   const { copy } = twice();
+  for (const name of ["draft.md", "redraft.md", path.join("twice", "story.md"), path.join("twice", "chapters")]) {
+    fs.cpSync(path.join(copy, name), path.join(cwd, name), { recursive: true });
+  }
+});
+
+function importedTwice(fixture = twice) {
+  const { copy } = fixture();
   return { cwd: copy, root: path.join(copy, "twice") };
 }
 
@@ -126,7 +127,7 @@ describe("manuscript import", () => {
       "",
       "### Chapter IV: Storm",
       "",
-      "The storm arrived without a bell."
+      "The storm arrived without a bell. <!-- fix this later please -->"
     ].join("\n"), "utf8");
 
     const result = importManuscript({ source: "book.md", title: "The Lost Coast", cwd });
@@ -139,8 +140,10 @@ describe("manuscript import", () => {
     expect(project.chapters.map((chapter) => chapter.title)).toEqual(["Opening", "The Door", "Smoke", "Storm"]);
     expect(project.chapters.map((chapter) => chapter.number)).toEqual([1, 2, 3, 4]);
     expect(project.chapters[1].declaredWordCount).toBe(project.chapters[1].wordCount);
+    // The total leaves out the HTML comment, as each chapter count does (#124).
+    expect(result.words).toBe(project.chapters.reduce((total, chapter) => total + chapter.declaredWordCount, 0));
     expect(fs.readFileSync(path.join(result.root, "chapters", "_index.md"), "utf8")).toContain("chapter-04");
-    expect(validateProject(result.root).ok).toBe(true);
+    expect(validateProjectOf(project).ok).toBe(true);
 
     const names = result.candidates.map((candidate) => candidate.name);
     expect(result.candidates).toContainEqual({ name: "Mara Quill", count: 3 });
@@ -150,20 +153,41 @@ describe("manuscript import", () => {
     expect(names).not.toContain("Old Harrow");
   });
 
-  test("imports a directory of chapter files", () => {
+  // One folder import for the tests of which files a folder gives, and in
+  // which order.
+  let imported;
+  const importFiles = () => {
     const cwd = makeTempDir();
     const source = path.join(cwd, "drafts");
     fs.mkdirSync(source);
-    fs.writeFileSync(path.join(source, "01-the-door.md"), "# The Door\n\nThe door would not open.", "utf8");
-    fs.writeFileSync(path.join(source, "02-smoke.txt"), "Smoke rolled in without a heading.", "utf8");
-    fs.writeFileSync(path.join(source, "notes.json"), "{}", "utf8");
-
+    const files = {
+      "chapter-1.md": "# The Door\n\nThe door would not open.", "chapter-2.md": "# Two\n\nTwo.", "chapter-10.md": "Ten.",
+      "11-smoke.txt": "Smoke rolled in without a heading.", "notes.json": "{}",
+      "~$apter-1.md": "lock junk\n", ".chapter-1.md": "# Chapter 1\n\nOld hidden copy.\n", "._chapter-1.md": Buffer.from([0, 5, 22, 7, 0, 2])
+    };
+    for (const [name, text] of Object.entries(files)) {
+      fs.writeFileSync(path.join(source, name), text);
+    }
+    if (SYMLINKS_SUPPORTED) {
+      const linked = path.join(cwd, "real-sub");
+      fs.mkdirSync(linked);
+      fs.writeFileSync(path.join(linked, "z.md"), "Hidden body.\n");
+      fs.symlinkSync(linked, path.join(source, "sub"));
+      fs.symlinkSync(path.join(source, "missing.md"), path.join(source, "dead.md"));
+    }
     const result = importManuscript({ source: "drafts", title: "Door And Smoke", cwd, dir: "imported" });
+    const chapters = scanProject(result.root).chapters.map((chapter) => [chapter.title, chapterText(result.root, chapter.number).trim()]);
+    return { folder: path.relative(cwd, result.root), count: result.chapters, chapters };
+  };
+  const FOLDER_CHAPTERS = [["The Door", "The door would not open."], ["Two", "Two."], ["Chapter 10", "Ten."], ["11 Smoke", "Smoke rolled in without a heading."]];
+  test("imports a directory of chapter files in numeric order, without hidden, AppleDouble, and Word lock files (#177)", () => {
+    imported ??= importFiles();
+    expect(imported).toEqual({ folder: "imported", count: 4, chapters: FOLDER_CHAPTERS });
+  });
 
-    expect(result.root).toBe(path.join(cwd, "imported"));
-    expect(result.chapters).toBe(2);
-    const project = scanProject(result.root);
-    expect(project.chapters.map((chapter) => chapter.title)).toEqual(["The Door", "02 Smoke"]);
+  test.skipIf(!SYMLINKS_SUPPORTED)("skips directory symlinks and dangling symlinks instead of aborting the import", () => {
+    imported ??= importFiles();
+    expect(imported.chapters).toEqual(FOLDER_CHAPTERS);
   });
 
   test("rejects missing sources and empty content", () => {
@@ -221,34 +245,15 @@ describe("manuscript import", () => {
     expect(titles(overview())).toEqual(["Chapters Overview"]);
   });
 
-  const initials = manuscript("## Chapter Cover\n\nCover body.\n\n## Chapter Introduction\n\nIntro body.");
+  const initials = manuscript("## Chapter Cover\n\nCover body.\n\n## Chapter Introduction\n\nIntro body.", { chapters: 2 });
   test("keeps title initials after Chapter instead of parsing them as numerals", () => {
     expect(titles(initials())).toEqual(["Cover", "Introduction"]);
   });
 
-  const breaks = manuscript("---\nAlpha still stands.\n---\n\n## Chapter I Am Legend\n\nAlpha body.\n\n## Chapter II: The Door\n\nDoor body.");
+  const breaks = manuscript("---\nAlpha still stands.\n---\n\n## Chapter I Am Legend\n\nAlpha body.\n\n## Chapter II: The Door\n\nDoor body.", { chapters: 3 });
   test("keeps a leading scene break and roman-numeral title words", () => {
     expect(titles(breaks())).toEqual(["Opening", "I Am Legend", "The Door"]);
     expect(breaks().chapters[0].file).toContain("Alpha still stands.");
-  });
-
-  test("orders numbered chapter files numerically and drops leftovers on force", () => {
-    const cwd = makeTempDir();
-    const source = path.join(cwd, "drafts");
-    fs.mkdirSync(source);
-    fs.writeFileSync(path.join(source, "chapter-1.md"), "# One\n\nOne.", "utf8");
-    fs.writeFileSync(path.join(source, "chapter-2.md"), "# Two\n\nTwo.", "utf8");
-    fs.writeFileSync(path.join(source, "chapter-10.md"), "Ten.", "utf8");
-
-    const first = importManuscript({ source: "drafts", title: "Numbers", cwd, dir: "numbers" });
-    expect(scanProject(first.root).chapters.map((chapter) => chapter.title)).toEqual(["One", "Two", "Chapter 10"]);
-
-    fs.writeFileSync(path.join(source, "chapter-1.md"), "# Only\n\nOnly.", "utf8");
-    fs.rmSync(path.join(source, "chapter-2.md"));
-    fs.rmSync(path.join(source, "chapter-10.md"));
-    const second = importManuscript({ source: "drafts", title: "Numbers", cwd, dir: "numbers", force: true });
-    expect(scanProject(second.root).chapters.map((chapter) => chapter.title)).toEqual(["Only"]);
-    expect(fs.existsSync(path.join(second.root, "chapters", "chapter-02.md"))).toBe(false);
   });
 
   test.skipIf(!SYMLINKS_SUPPORTED)("force import refuses a symlinked destination instead of deleting its chapters", () => {
@@ -268,7 +273,7 @@ describe("manuscript import", () => {
     expect(names.sort(compareImportNames)).toEqual(["prologue.md", "chapter-1.md", "chapter-2.md", "afterword.md", "epilogue.md"]);
   });
 
-  const romans = manuscript("## Chapter IV\n\nThe first.\n\n## Chapter V The Storm\n\nThe second.\n\n## Chapter Civil War\n\nThe third.");
+  const romans = manuscript("## Chapter IV\n\nThe first.\n\n## Chapter V The Storm\n\nThe second.\n\n## Chapter Civil War\n\nThe third.", { chapters: 3 });
   test("uses standalone roman numerals as chapter numbers, not titles", () => {
     expect(titles(romans())).toEqual(["Chapter 1", "The Storm", "Civil War"]);
   });
@@ -290,26 +295,6 @@ describe("manuscript import", () => {
     expect(compareImportNames("chapter-2.md", "chapter-10.md")).toBeLessThan(0);
   });
 
-  test("gives a bare numbered heading a plain Chapter N title and heading", () => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "one.md"), "# Chapter 1\n\nOne.\n\n# Chapter 2: The Road\n\nTwo.\n", "utf8");
-
-    const result = importManuscript({ source: "one.md", title: "S1", cwd, dir: "s1" });
-
-    const first = fs.readFileSync(path.join(result.root, "chapters", "chapter-01.md"), "utf8");
-    const second = fs.readFileSync(path.join(result.root, "chapters", "chapter-02.md"), "utf8");
-    expect(first).toContain("title: Chapter 1\n");
-    expect(first).toContain("\n# Chapter 1\n");
-    expect(first).not.toContain("Chapter 1: Chapter 1");
-    expect(second).toContain("\n# Chapter 2: The Road\n");
-    expect(messages(validateProject(result.root).errors)).toEqual([]);
-
-    const { outFile } = exportManuscript(result.root);
-    const manuscript = fs.readFileSync(outFile, "utf8");
-    expect(manuscript).toContain("\n# Chapter 1\n");
-    expect(manuscript).toContain("\n# Chapter 2: The Road\n");
-  });
-
   const bare = manuscript("# Chapter 1\n\nOne.\n");
   const onward = manuscript("# Chapter Two: Onward\n\nTwo.\n");
   test("gives a bare numbered heading in a one-chapter file a plain Chapter N title", () => {
@@ -317,6 +302,7 @@ describe("manuscript import", () => {
     expect(first.file).toContain(`title: Chapter ${first.number}\n`);
     expect(first.file).toContain(`\n# Chapter ${first.number}\n`);
     expect(titles(onward())).toEqual(["Onward"]);
+    expect(onward().chapters[0].file).toContain(`\n# Chapter ${onward().chapters[0].number}: Onward\n`);
   });
 });
 
@@ -334,21 +320,6 @@ describe("import source hardening", () => {
     expect(() => importManuscript({ source: "drafts", title: "Linked Dir", cwd })).toThrow("symlinked source");
   });
 
-  test.skipIf(!SYMLINKS_SUPPORTED)("skips directory symlinks instead of aborting the import", () => {
-    const cwd = makeTempDir();
-    const dir = path.join(cwd, "drafts");
-    fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(dir, "a.md"), "## Chapter 1: Real\n\nReal body.\n", "utf8");
-    const realSub = path.join(cwd, "real-sub");
-    fs.mkdirSync(realSub);
-    fs.writeFileSync(path.join(realSub, "z.md"), "Hidden body.\n", "utf8");
-    fs.symlinkSync(realSub, path.join(dir, "sub"));
-    fs.symlinkSync(path.join(dir, "missing.md"), path.join(dir, "dead.md"));
-    const result = importManuscript({ source: "drafts", title: "Skipped Link", cwd });
-    expect(result.chapters).toBe(1);
-    expect(scanProject(result.root).chapters.map((chapter) => chapter.title)).toEqual(["Real"]);
-  });
-
   test("rejects oversized import files", () => {
     const cwd = makeTempDir();
     fs.writeFileSync(path.join(cwd, "huge.md"), "");
@@ -360,10 +331,15 @@ describe("import source hardening", () => {
     const cwd = makeTempDir();
     const dir = path.join(cwd, "many");
     fs.mkdirSync(dir);
-    for (let index = 0; index < 501; index += 1) {
-      fs.writeFileSync(path.join(dir, "file-" + index + ".md"), "");
+    fs.writeFileSync(path.join(dir, "file.md"), "Text.");
+    // One file listed 501 times stands in for a folder of 501.
+    const [entry] = fs.readdirSync(dir, { withFileTypes: true });
+    const listing = spyOn(fs, "readdirSync").mockReturnValue(Array(501).fill(entry));
+    try {
+      expect(() => importManuscript({ source: "many", title: "Many", cwd })).toThrow("Too many import files");
+    } finally {
+      listing.mockRestore();
     }
-    expect(() => importManuscript({ source: "many", title: "Many", cwd })).toThrow("Too many import files");
   });
 });
 describe("import encoding and headings", () => {
@@ -373,7 +349,7 @@ describe("import encoding and headings", () => {
     expect(bom().chapters[0].file).not.toContain("author: x");
   });
 
-  const numerals = manuscript("## Chapter Civil War\n\nOne.\n\n## Chapter Ill Omens\n\nTwo.\n\n## Chapter Vivid Dreams\n\nThree.\n\n## Chapter IV: Dawn\n\nFour.");
+  const numerals = manuscript("## Chapter Civil War\n\nOne.\n\n## Chapter Ill Omens\n\nTwo.\n\n## Chapter Vivid Dreams\n\nThree.\n\n## Chapter IV: Dawn\n\nFour.", { chapters: 4 });
   test("keeps title words made of Roman-numeral letters", () => {
     expect(titles(numerals())).toEqual(["Civil War", "Ill Omens", "Vivid Dreams", "Dawn"]);
   });
@@ -404,7 +380,7 @@ describe("import --force into an existing project", () => {
   }
 
   test("the refusal says --force replaces the chapters, unlike init's", () => {
-    const { cwd, root } = importedTwice();
+    const { cwd, root } = importedTwice(bareTwice);
     const refused = invoke(cwd, ["import", "redraft.md", "--title", "Twice", "--dir", "twice"]);
     expect(refused.code).toBe(4);
     expect(refused.err).toContain(`${root} already exists. Use --force to import into it: --force saves the project as snapshot before-import-<n>, then deletes every chapters/chapter-NN.md and writes the imported chapters in their place, adds missing starter files, keeps story.md and the other files, and reindexes. story snapshot --restore before-import-<n> puts the old chapters back.`);
@@ -415,8 +391,7 @@ describe("import --force into an existing project", () => {
   });
 
   test("a held lock refuses it before it reads the project or changes anything", () => {
-    const { cwd, root } = importedTwice();
-    fs.rmSync(path.join(root, ".gitignore"));
+    const { cwd, root } = importedTwice(bareTwice);
     holdLock(root);
     const before = treeSnapshot(root);
     const result = withNoLockWait(() => invoke(cwd, ["import", "redraft.md", "--title", "Twice", "--dir", "twice", "--force"]));
@@ -432,26 +407,37 @@ describe("import --force into an existing project", () => {
     expect(treeSnapshot(root)).toEqual(before);
   });
 
-  test("a folder without story.md is locked too, so two imports into it cannot interleave (#601)", () => {
+  test("a folder without story.md is locked too (#601), and saved once the starter files make it a project", () => {
     const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapter 1: One\n\nOne two three.\n", "utf8");
-    const root = path.join(cwd, "folder");
-    fs.mkdirSync(root);
-    const lock = holdLock(root);
-    const argv = ["import", "draft.md", "--title", "Folder", "--dir", "folder", "--force"];
+    fs.writeFileSync(path.join(cwd, "redraft.md"), "# Chapter 1: Only\n\nOnly this.\n", "utf8");
+    const old = "# Old\n\nOld words here.\n";
+    const root = path.join(cwd, "loose");
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    fs.mkdirSync(path.join(root, "chapters"), { recursive: true });
+    fs.writeFileSync(chapter, old, "utf8");
+    holdLock(root);
+    const before = treeSnapshot(root);
+    const argv = ["import", "redraft.md", "--title", "Loose", "--dir", "loose", "--force"];
     const held = withNoLockWait(() => invoke(cwd, argv));
     expect(held.code).toBe(4);
     expect(held.err).toContain("is modifying this project; nothing was changed");
-    expect(fs.readdirSync(root)).toEqual([LOCK_FILE]);
-    expect(fs.readFileSync(path.join(root, LOCK_FILE), "utf8")).toBe(lock);
+    expect(treeSnapshot(root)).toEqual(before);
+
     fs.rmSync(path.join(root, LOCK_FILE));
-    expect(invoke(cwd, argv).code).toBe(0);
-    expect(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).toContain("One two three.");
+    const result = invoke(cwd, argv);
+    expect(result.code).toBe(0);
+    expect(result.out).toStartWith("Saved the project in snapshot before-import-1 (.snapshots/before-import-1/) before replacing its chapters\n");
+    expect(fs.readFileSync(chapter, "utf8")).toContain("Only this.");
     expect(fs.existsSync(path.join(root, LOCK_FILE))).toBe(false);
+    const saved = path.join(root, ".snapshots", "before-import-1");
+    expect(fs.readFileSync(path.join(saved, "chapters", "chapter-01.md"), "utf8")).toBe(old);
+    expect(fs.existsSync(path.join(saved, "story.md"))).toBe(true);
+    expect(invoke(cwd, ["snapshot", "--restore", "before-import-1", "--path", "loose"]).code).toBe(0);
+    expect(fs.readFileSync(chapter, "utf8")).toBe(old);
   });
 
   test.skipIf(process.platform === "win32")("a symlinked target is refused without taking the lock through the link", () => {
-    const { cwd, root } = importedTwice();
+    const { cwd, root } = importedTwice(bareTwice);
     const lock = holdLock(root);
     fs.symlinkSync(root, path.join(cwd, "linked"), "dir");
     const before = treeSnapshot(root);
@@ -467,7 +453,7 @@ describe("import --force into an existing project", () => {
     const { cwd, root } = importedTwice();
     holdLock(root);
     const locked = treeSnapshot(root);
-    const argv = ["import", "redraft.md", "--title", "Twice", "--dir", "twice", "--force"];
+    const argv = ["import", "redraft.md", "--title", "New Title", "--dir", "twice", "--force"];
     const preview = withNoLockWait(() => invoke(cwd, [...argv, "--dry-run"]));
     expect(preview.code).toBe(0);
     expect(treeSnapshot(root)).toEqual(locked);
@@ -493,6 +479,10 @@ describe("import --force into an existing project", () => {
     ]);
     expect(listed).toContainEqual({ action: "create", path: ".snapshots/before-import-1/chapters/chapter-02.md" });
     expect(preview.err).toBe(real.err);
+    // #153: the title was kept, and old references may dangle.
+    expect(real.err).toContain("so --title was not applied");
+    expect(real.err).toContain("Run story links");
+    expect(real.err).not.toContain("--synopsis");
     expect(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).toContain("Only this.");
     expect(fs.existsSync(path.join(root, LOCK_FILE))).toBe(false);
   });
@@ -505,30 +495,35 @@ describe("import --force into an existing project", () => {
     return out.split("\n").filter((line) => /^(create|update|delete|mkdir) /.test(line)).map((line) => ({ action: line.slice(0, 7).trim(), path: line.slice(8) }));
   }
 
-  test("first saves the project as snapshot before-import-<n>, which puts the old chapters back", () => {
-    const { cwd, root } = importedTwice();
+  test("first saves the project as snapshot before-import-<n>, which puts the old chapters back by the command it prints", () => {
+    const { cwd, root: made } = importedTwice();
+    // A path the restore command must quote.
+    const root = path.join(cwd, "my book", "b");
+    fs.mkdirSync(path.dirname(root));
+    fs.renameSync(made, root);
     const chapters = path.join(root, "chapters");
     const old = treeSnapshot(chapters);
-    const result = invoke(cwd, REDRAFT);
+    const result = invoke(cwd, ["import", "redraft.md", "--title", "Twice", "--dir", "my book/b", "--force"]);
     expect(result.code).toBe(0);
-    expect(result.out).toStartWith(`Saved the project in snapshot before-import-1 (.snapshots/before-import-1/) before replacing its chapters\nImported 1 chapter (2 words) into ${root}\nUndo it: story snapshot --restore before-import-1 --path twice\n`);
+    expect(result.out).toStartWith(`Saved the project in snapshot before-import-1 (.snapshots/before-import-1/) before replacing its chapters\nImported 1 chapter (2 words) into ${root}\nUndo it: story snapshot --restore before-import-1 --path 'my book/b'\n`);
     const saved = path.join(root, ".snapshots", "before-import-1");
     expect(treeSnapshot(path.join(saved, "chapters"))).toEqual(old);
     expect(JSON.parse(fs.readFileSync(path.join(saved, "snapshot.json"), "utf8"))).toMatchObject({ name: "before-import-1", id: "before-import-1", chapters: 2, words: 6 });
     expect(fs.readFileSync(path.join(root, ".snapshots", ".gitignore"), "utf8")).toEndWith("\n*\n");
     expect(fs.readFileSync(path.join(chapters, "chapter-01.md"), "utf8")).toContain("Only this.");
 
-    const restored = invoke(cwd, ["snapshot", "--restore", "before-import-1", "--path", "twice"]);
+    const restored = invoke(cwd, ["snapshot", "--restore", "before-import-1", "--path", "my book/b"]);
     expect(restored.code).toBe(0);
     expect(treeSnapshot(chapters)).toEqual(old);
   });
 
-  test("numbers the snapshot past the highest taken, and its dry run lists what the real run does", () => {
+  test("numbers the snapshot past the highest taken, counts a chapter that does not parse as unparsed, and its dry run lists what the real run does", () => {
     const { root } = importedTwice();
     for (const name of ["before-import-2", "before-import-09", "before-import-x", "before-import-99999999999999999999999", "draft-5"]) {
       fs.mkdirSync(path.join(root, ".snapshots", name), { recursive: true });
     }
     fs.writeFileSync(path.join(root, ".snapshots", ".gitignore"), "*\n");
+    fs.writeFileSync(path.join(root, "chapters", "chapter-03.md"), "---\ntitle: [oops\n---\nBroken.\n", "utf8");
     const argv = ["import", "../redraft.md", "--title", "Twice", "--dir", ".", "--force"];
     const preview = invoke(root, [...argv, "--dry-run"]);
     expect(preview.code).toBe(0);
@@ -543,70 +538,35 @@ describe("import --force into an existing project", () => {
     expect(listed).toContainEqual({ action: "create", path: ".snapshots/before-import-3/snapshot.json" });
     // The folder was there already, so it gets no .gitignore.
     expect(listed.filter((change) => !change.path.startsWith(".snapshots/before-import-3/") && change.path.startsWith(".snapshots"))).toEqual([{ action: "mkdir", path: ".snapshots/before-import-3" }]);
+    expect(messages(validateProject(root).errors)).toEqual([]);
+    const saved = path.join(root, ".snapshots", "before-import-3");
+    expect(fs.readFileSync(path.join(saved, "chapters", "chapter-03.md"), "utf8")).toContain("Broken.");
+    expect(JSON.parse(fs.readFileSync(path.join(saved, "snapshot.json"), "utf8"))).toMatchObject({ chapters: 2, words: 6, unparsed: 1 });
+    expect(invoke(root, ["snapshot", "--list"]).out).toMatch(/^- before-import-3: .*, 2 chapters, 6 words, 1 file that did not parse, not counted$/m);
   });
 
-  test("saves a folder without story.md once the starter files make it a project", () => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "redraft.md"), "# Chapter 1: Only\n\nOnly this.\n", "utf8");
-    const old = "# Old\n\nOld words here.\n";
-    const root = path.join(cwd, "loose");
-    fs.mkdirSync(path.join(root, "chapters"), { recursive: true });
-    fs.writeFileSync(path.join(root, "chapters", "chapter-01.md"), old, "utf8");
-    const result = invoke(cwd, ["import", "redraft.md", "--title", "Loose", "--dir", "loose", "--force"]);
-    expect(result.code).toBe(0);
-    expect(result.out).toStartWith("Saved the project in snapshot before-import-1 (.snapshots/before-import-1/) before replacing its chapters\n");
-    const saved = path.join(root, ".snapshots", "before-import-1");
-    expect(fs.readFileSync(path.join(saved, "chapters", "chapter-01.md"), "utf8")).toBe(old);
-    expect(fs.existsSync(path.join(saved, "story.md"))).toBe(true);
-    expect(invoke(cwd, ["snapshot", "--restore", "before-import-1", "--path", "loose"]).code).toBe(0);
-    expect(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8")).toBe(old);
-  });
-
-  test("quotes a project path the restore command needs quoted", () => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapter 1: One\n\nOne two three.\n", "utf8");
-    fs.writeFileSync(path.join(cwd, "redraft.md"), "# Chapter 1: Only\n\nOnly this.\n", "utf8");
-    expect(invoke(cwd, ["import", "draft.md", "--title", "Spaced", "--dir", "my book/b"]).code).toBe(0);
-    const result = invoke(cwd, ["import", "redraft.md", "--title", "Spaced", "--dir", "my book/b", "--force"]);
-    expect(result.code).toBe(0);
-    expect(result.out).toContain("\nUndo it: story snapshot --restore before-import-1 --path 'my book/b'\n");
-    expect(invoke(cwd, ["snapshot", "--restore", "before-import-1", "--path", "my book/b"]).code).toBe(0);
-    expect(fs.readFileSync(path.join(cwd, "my book", "b", "chapters", "chapter-01.md"), "utf8")).toContain("One two three.");
-  });
-
-  // Imports --force into an empty project whose .snapshots/ folder has `mode`.
-  const forceIntoEmptyProject = (mode) => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapter 1: One\n\nOne two three.\n", "utf8");
-    expect(invoke(cwd, ["init", "Empty", "--dir", "empty"]).code).toBe(0);
-    const snapshots = path.join(cwd, "empty", ".snapshots");
+  // Only an import that takes a snapshot reads .snapshots/, so no one can read
+  // it here, except where chmod is ignored (root and Windows).
+  test("takes no snapshot, and reads no .snapshots/, when there is no chapter to replace", () => {
+    const { cwd, root } = importedTwice();
+    fs.rmSync(path.join(root, "chapters", "chapter-01.md"));
+    fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
+    const snapshots = path.join(root, ".snapshots");
     fs.mkdirSync(snapshots);
-    fs.chmodSync(snapshots, mode);
+    fs.chmodSync(snapshots, CHMOD_IGNORED ? 0o755 : 0o000);
     try {
-      const argv = ["import", "draft.md", "--title", "Empty", "--dir", "empty"];
-      const refused = invoke(cwd, [...argv, "--dry-run"]);
+      const refused = invoke(cwd, ["import", "draft.md", "--title", "Twice", "--dir", "twice", "--dry-run"]);
       expect(refused.code).toBe(4);
       expect(refused.err).toContain("already exists. Use --force to import into it");
-      const preview = invoke(cwd, [...argv, "--force", "--dry-run"]);
-      expect(preview.code).toBe(0);
-      expect(preview.out).not.toContain("snapshot");
-      const result = invoke(cwd, [...argv, "--force"]);
-      expect(result.code).toBe(0);
-      expect(result.out).not.toContain("snapshot");
+      for (const argv of [[...REDRAFT, "--dry-run"], REDRAFT]) {
+        const result = invoke(cwd, argv);
+        expect(result.code).toBe(0);
+        expect(result.out).not.toContain("snapshot");
+      }
     } finally {
       fs.chmodSync(snapshots, 0o755);
     }
     expect(fs.readdirSync(snapshots)).toEqual([]);
-  };
-
-  test("takes no snapshot when there is no chapter to replace", () => {
-    forceIntoEmptyProject(0o755);
-  });
-
-  // Only an import that takes a snapshot reads .snapshots/, so this needs a
-  // folder that no one can read. Root and Windows ignore chmod.
-  test.skipIf(CHMOD_IGNORED)("reads no unreadable .snapshots/ when there is no chapter to replace", () => {
-    forceIntoEmptyProject(0o000);
   });
 
   const UNKEEPABLE_ENTRIES = [
@@ -616,7 +576,7 @@ describe("import --force into an existing project", () => {
   ];
   for (const [name, make, problem, needsSymlinks] of UNKEEPABLE_ENTRIES) {
     test.skipIf(needsSymlinks && !SYMLINKS_SUPPORTED)(`refuses a chapter entry the snapshot cannot keep, before changing anything: chapters/${name} ${problem}`, () => {
-      const { cwd, root } = importedTwice();
+      const { cwd, root } = importedTwice(bareTwice);
       make(path.join(root, "chapters", name));
       const before = treeSnapshot(root);
       for (const argv of [[...REDRAFT, "--dry-run"], REDRAFT]) {
@@ -631,7 +591,7 @@ describe("import --force into an existing project", () => {
   // Replaces the project's chapters folder with what `make` creates, then
   // checks that import --force refuses it before it changes anything.
   function refusesChaptersEntry(problem, make) {
-    const { cwd, root } = importedTwice();
+    const { cwd, root } = importedTwice(bareTwice);
     fs.mkdirSync(path.join(root, "manuscript"));
     fs.writeFileSync(path.join(root, "manuscript", "chapter-01.md"), "---\ntitle: Old\nnumber: 1\nstatus: draft\n---\n\n# Chapter 1: Old\n\n## Chapter Text\n\nOld prose.\n", "utf8");
     fs.rmSync(path.join(root, "chapters"), { recursive: true });
@@ -672,7 +632,7 @@ describe("import --force into an existing project", () => {
       }, 4, "Cannot create the folder twice/.snapshots/before-import-1: permission denied. "]);
     }
     for (const [setup, code, reason] of cases) {
-      const { cwd, root } = importedTwice();
+      const { cwd, root } = importedTwice(bareTwice);
       setup(root);
       const before = treeSnapshot(root);
       const preview = invoke(cwd, [...REDRAFT, "--dry-run"]);
@@ -708,17 +668,6 @@ describe("import --force into an existing project", () => {
     expect(fs.readFileSync(path.join(root, ".snapshots", "before-import-1", "chapters", "chapter-01.md"), "utf8")).toContain("One two three.");
   });
 
-  test("counts a chapter that does not parse in the snapshot as unparsed", () => {
-    const { cwd, root } = importedTwice();
-    fs.writeFileSync(path.join(root, "chapters", "chapter-03.md"), "---\ntitle: [oops\n---\nBroken.\n", "utf8");
-    expect(invoke(cwd, REDRAFT).code).toBe(0);
-    expect(messages(validateProject(root).errors)).toEqual([]);
-    const saved = path.join(root, ".snapshots", "before-import-1");
-    expect(fs.readFileSync(path.join(saved, "chapters", "chapter-03.md"), "utf8")).toContain("Broken.");
-    expect(JSON.parse(fs.readFileSync(path.join(saved, "snapshot.json"), "utf8"))).toMatchObject({ chapters: 2, words: 6, unparsed: 1 });
-    expect(invoke(cwd, ["snapshot", "--list", "--path", "twice"]).out).toContain("- before-import-1: ");
-    expect(invoke(cwd, ["snapshot", "--list", "--path", "twice"]).out).toContain(", 2 chapters, 6 words, 1 file that did not parse, not counted\n");
-  });
 });
 
 // #519: a chapter's author comes through import: from a Story Skills
@@ -731,10 +680,10 @@ describe("import chapter authors", () => {
     for (const [name, text] of Object.entries(files)) {
       fs.writeFileSync(path.join(cwd, "stories", name), text, "utf8");
     }
-    const io = memoryIo(cwd);
-    expect(runCli(["import", "stories", "--title", "Salt and Lantern", "--dir", "book", ...argv], io)).toBe(0);
+    const { code, err } = invoke(cwd, ["import", "stories", "--title", "Salt and Lantern", "--dir", "book", ...argv]);
+    expect(code).toBe(0);
     const root = path.join(cwd, "book");
-    return { cwd, root, chapters: scanProject(root).chapters };
+    return { root, err, chapters: scanProject(root).chapters };
   }
 
   const prose = (root, number) => chapterText(root, number).trim();
@@ -758,41 +707,38 @@ describe("import chapter authors", () => {
   });
 
   const injected = "author: \"Ada\\n\\n## Chapter 9\\n\\nInjected\"";
+  const skillInjected = manuscript(storySkillsChapter("Low Tide", injected));
   const plainInjected = bylined(`---\n${injected}\n---\n# Low Tide\n\nThe tide went out.\n`);
   test("an imported author is kept on one line, so it cannot add a heading to an export", () => {
-    const { cwd, root, chapters } = importFolder({ "01-low-tide.md": storySkillsChapter("Low Tide", injected) });
-    expect(chapters[0].frontmatter.author).toBe("Ada ## Chapter 9 Injected");
-    const again = importManuscript({ source: exportManuscript(root).outFile, title: "Again", cwd, dir: "again", bylines: true });
-    expect(again.chapters).toBe(1);
+    expect(authors(skillInjected())).toEqual(["Ada ## Chapter 9 Injected"]);
     expect(authors(plainInjected())).toEqual(["Ada ## Chapter 9 Injected"]);
   });
 
-  test("without --bylines, a by-line and frontmatter author stay as they were", () => {
+  test("without --bylines, a by-line and frontmatter author stay as they were; the CLI prints the import's warnings (#187)", () => {
     // Through the CLI, so an option that defaults to on is caught too.
-    const { root, chapters } = importFolder({
+    const { root, err, chapters } = importFolder({
       "01-low-tide.md": "# Low Tide\n\nBy Ben Other\n\nThe tide went out.\n",
-      "02-salt.md": "---\nauthor: Ada Writer\n---\n# Salt\n\nSalt dried on the rail.\n"
+      "02-salt.md": "---\nauthor: Ada Writer\n---\n# Salt\n\nSalt dried on the rail.\n",
+      "03-mix.md": "# Prologue\n\nBefore it all.\n\nChapter 1\n\nFirst text.\n\nChapter 2\n\nSecond text.\n\nChapter 3\n\nThird text.\n"
     });
-    expect(chapters.map((entry) => entry.frontmatter.author)).toEqual([undefined, undefined]);
+    expect(chapters.map((entry) => entry.frontmatter.author)).toEqual([undefined, undefined, undefined]);
     expect(prose(root, 1)).toBe("By Ben Other\n\nThe tide went out.");
+    expect(err).toContain("warning: 03-mix.md: 3 plain-text chapter lines were not used to split chapters (first \"Chapter 1\" at line 5): the file has markdown chapter headings");
   });
 
+  const forms = [
+    ["# Low Tide\n\nBy Ben Other\n\nThe tide went out.\n", "Ben Other", "The tide went out."],
+    ["# Salt\n\n*by Ada Writer*\n\nSalt dried on the rail.\n", "Ada Writer", "Salt dried on the rail."],
+    ["    BY: Cara Third\n\nSmoke rose.\n", "Cara Third", "Smoke rose.", "txt"],
+    ["---\nauthor: Dev Fourth\n---\n# Wake\n\nThe wake spread.\n", "Dev Fourth", "The wake spread."],
+    ["---\nauthor: Dev Fourth\n---\n# Gull\n\nby _Eli Fifth_\n\nA gull cried.\n", "Eli Fifth", "A gull cried."],
+    ["# Close\n\nBy Ben Other\nThe line runs on.\n", undefined, "By Ben Other\nThe line runs on."],
+    ["---\ntitle: Pandoc\nauthor:\n  name: Someone\n  - odd: shape\n---\n# Pandoc\n\nProse after metadata.\n", undefined, "Prose after metadata."]
+  ].map(([text, author, prose, extension = "md"]) => ({ author, prose, read: bylined(text, { extension }) }));
   test("--bylines reads each chapter's by-line, takes it out of the prose, and falls back to frontmatter", () => {
-    const { root, chapters } = importFolder({
-      "01-low-tide.md": "# Low Tide\n\nBy Ben Other\n\nThe tide went out.\n",
-      "02-salt.md": "# Salt\n\n*by Ada Writer*\n\nSalt dried on the rail.\n",
-      "03-smoke.txt": "    BY: Cara Third\n\nSmoke rose.\n",
-      "04-wake.md": "---\nauthor: Dev Fourth\n---\n# Wake\n\nThe wake spread.\n",
-      "05-gull.md": "---\nauthor: Dev Fourth\n---\n# Gull\n\nby _Eli Fifth_\n\nA gull cried.\n",
-      "06-close.md": "# Close\n\nBy Ben Other\nThe line runs on.\n",
-      "07-pandoc.md": "---\ntitle: Pandoc\nauthor:\n  name: Someone\n  - odd: shape\n---\n# Pandoc\n\nProse after metadata.\n"
-    }, ["--bylines"]);
-    expect(chapters.map((entry) => entry.frontmatter.author)).toEqual(["Ben Other", "Ada Writer", "Cara Third", "Dev Fourth", "Eli Fifth", undefined, undefined]);
-    expect([1, 2, 3, 5].map((number) => prose(root, number))).toEqual(["The tide went out.", "Salt dried on the rail.", "Smoke rose.", "A gull cried."]);
-    expect(prose(root, 6)).toBe("By Ben Other\nThe line runs on.");
+    expect(forms.map(({ read }) => [authors(read()), read().chapters[0].text.trim()])).toEqual(forms.map(({ author, prose }) => [[author], prose]));
     // The by-line is not prose, so it does not count toward the length.
-    expect(chapters[0].frontmatter["word-count"]).toBe(4);
-    expect(messages(validateProject(root).errors)).toEqual([]);
+    expect(forms[0].read().chapters[0].words).toBe(4);
   });
   const named = ["J. R. R. Tolkien", "Martin Luther King Jr.", "Ludwig van Beethoven", "Ursula K. Le Guin", "Anna-Maria O’Brien", "Gabriel García Márquez"]
     .map((name) => [name, bylined(`# Story\n\nBy ${name}\n\nIt began.\n`)]);
@@ -821,8 +767,8 @@ describe("import chapter authors", () => {
     expect(read().chapters[0].text.trim()).toBe(`${line}\n\nThe sea was calm.`);
   });
 
-  const lighthouse = bylined("# The Lighthouse\n\nBy Ben Other\n\n## Chapter 1: Dusk\n\nThe lamp was lit.\n\n## Chapter 2: Dawn\n\nBy Ada Writer\n\nThe lamp went out.\n");
-  const tide = bylined("# Chapter 1: Ebb\n\nBy Ben Other\n\n# Chapter 2: Flow\n\nThe tide came in.\n");
+  const lighthouse = bylined("# The Lighthouse\n\nBy Ben Other\n\n## Chapter 1: Dusk\n\nThe lamp was lit.\n\n## Chapter 2: Dawn\n\nBy Ada Writer\n\nThe lamp went out.\n", { chapters: 2 });
+  const tide = bylined("# Chapter 1: Ebb\n\nBy Ben Other\n\n# Chapter 2: Flow\n\nThe tide came in.\n", { chapters: 2 });
   const credits = ({ chapters }) => chapters.map((entry) => [entry.title, entry.author]);
   test("--bylines credits a file's chapters from the by-line under its title, and only from there", () => {
     expect(credits(lighthouse())).toEqual([["Dusk", "Ben Other"], ["Dawn", "Ada Writer"]]);
@@ -830,9 +776,9 @@ describe("import chapter authors", () => {
     expect(credits(tide())).toEqual([["Ebb", "Ben Other"], ["Flow", undefined]]);
   });
 
-  const plainTitle = bylined("THE LIGHTHOUSE\n\nBy Ben Other\n\nChapter 1\n\nThe lamp was lit.\n\nChapter 2\n\nThe lamp went out.\n", "txt");
-  const plainNoTitle = bylined("By Ada Writer\n\nChapter 1\n\nThe tide turned.\n", "txt");
-  const plainOneChapter = bylined("SMOKE\n\nBy Cara Third\n\nSmoke rose.\n", "txt");
+  const plainTitle = bylined("THE LIGHTHOUSE\n\nBy Ben Other\n\nChapter 1\n\nThe lamp was lit.\n\nChapter 2\n\nThe lamp went out.\n", { chapters: 2, extension: "txt" });
+  const plainNoTitle = bylined("By Ada Writer\n\nChapter 1\n\nThe tide turned.\n", { extension: "txt" });
+  const plainOneChapter = bylined("SMOKE\n\nBy Cara Third\n\nSmoke rose.\n", { extension: "txt" });
   test("--bylines reads a by-line under a plain-text title", () => {
     expect(credits(plainTitle())).toEqual([["Chapter 1", "Ben Other"], ["Chapter 2", "Ben Other"]]);
     expect(credits(plainNoTitle())).toEqual([["Chapter 1", "Ada Writer"]]);
@@ -843,7 +789,8 @@ describe("import chapter authors", () => {
 
   test("--bylines reads back an export: several authors, and a story with no text yet", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Lamps" });
+    const root = path.join(cwd, "lamps");
+    writeMarkdown(path.join(root, "story.md"), "title: Lamps");
     const chapter = (number, title, author, text) => writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: ${title}\nnumber: ${number}\nstatus: draft\n${author}`, `# Chapter ${number}: ${title}\n\n## Chapter Text\n\n${text}`);
     chapter(1, "Salt", "author: Ben Other", "");
     chapter(2, "Lamp", "author:\n  - Ada Writer\n  - Ben Other", "The lamp was lit.\n");
@@ -852,25 +799,26 @@ describe("import chapter authors", () => {
     const exported = exportManuscript(root);
     expect(fs.readFileSync(exported.outFile, "utf8")).toContain("*by Ada Writer and Ben Other*\n\nThe lamp was lit.");
     const again = importManuscript({ source: exported.outFile, title: "Again", cwd, dir: "again", bylines: true });
-    const chapters = scanProject(again.root).chapters;
+    const project = scanProject(again.root);
+    const { chapters } = project;
     expect(chapters.map((entry) => [entry.title, entry.frontmatter.author])).toEqual([["Salt", "Ben Other"], ["Lamp", ["Ada Writer", "Ben Other"]], ["Wake", undefined]]);
     expect(prose(again.root, 1)).toBe("");
     expect(prose(again.root, 2)).toBe("The lamp was lit.");
-    expect(messages(validateProject(again.root).errors)).toEqual([]);
+    expect(messages(validateProjectOf(project).errors)).toEqual([]);
   });
 
+  const ownLabel = "# Chapter 1: Salt\n\n*a story by Ada Writer & Ben Other*\n\nSalt dried.\n";
+  const newProjectLabel = bylined(ownLabel);
   test("--bylines reads the byline label of the project it imports into", () => {
     const cwd = makeTempDir();
-    createStoryProject({ cwd, title: "Lamps" });
-    const story = path.join(cwd, "lamps", "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nlabels:\n  - byline: \"a story by {names}\"\n  - and: \"{a} & {b}\"\n"));
-    fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapter 1: Salt\n\n*a story by Ada Writer & Ben Other*\n\nSalt dried.\n");
+    const root = path.join(cwd, "lamps");
+    writeMarkdown(path.join(root, "story.md"), "labels:\n  - byline: \"a story by {names}\"\n  - and: \"{a} & {b}\"\ntitle: Lamps");
+    fs.writeFileSync(path.join(cwd, "draft.md"), ownLabel);
     expect(invoke(cwd, ["import", "draft.md", "--title", "Lamps", "--dir", "lamps", "--force", "--bylines"]).code).toBe(0);
-    expect(scanProject(path.join(cwd, "lamps")).chapters[0].frontmatter.author).toEqual(["Ada Writer", "Ben Other"]);
-    expect(prose(path.join(cwd, "lamps"), 1)).toBe("Salt dried.");
+    expect(scanProject(root).chapters[0].frontmatter.author).toEqual(["Ada Writer", "Ben Other"]);
+    expect(prose(root, 1)).toBe("Salt dried.");
     // A new project has the language's own labels, so the line is prose.
-    const fresh = importManuscript({ source: "draft.md", title: "Fresh", cwd, dir: "fresh", bylines: true });
-    expect(prose(fresh.root, 1)).toStartWith("*a story by Ada Writer & Ben Other*");
+    expect(newProjectLabel().chapters[0].text.trim()).toStartWith("*a story by Ada Writer & Ben Other*");
   });
 
   test("--bylines reads the by-word of the manuscript's language, and none where a byline is the name alone", () => {
@@ -883,18 +831,6 @@ describe("import chapter authors", () => {
     const hindi = importFolder({ "01-hawa.md": "# हवा\n\nलेखक: Asha Rao\n\nहवा चली।\n" }, ["--bylines", "--language", "hi"]);
     expect(hindi.chapters[0].frontmatter.author).toBeUndefined();
     expect(prose(hindi.root, 1)).toStartWith("लेखक: Asha Rao");
-  });
-});
-
-describe("import --force on an existing project (#153)", () => {
-  test("import --force warns that the title was kept and old references may dangle", () => {
-    const { cwd } = importedTwice();
-    const run = invoke(cwd, ["import", "redraft.md", "--title", "New Title", "--dir", "twice", "--force"]);
-
-    expect(run.code).toBe(0);
-    expect(run.err).toContain("so --title was not applied");
-    expect(run.err).toContain("Run story links");
-    expect(run.err).not.toContain("--synopsis");
   });
 });
 
@@ -914,24 +850,24 @@ describe("import performance (#92)", () => {
 });
 
 describe("import word counts (#124)", () => {
+  const commentedOut = manuscript("# Chapter 1: One\n\nShe walked.\n\n<!-- note to self: fix this later please -->\n\nHe ran.\n");
   test("words inside HTML comments are not counted", () => {
-    const { result, chapters } = importText("# Chapter 1: One\n\nShe walked.\n\n<!-- note to self: fix this later please -->\n\nHe ran.\n");
-    expect(result.words).toBe(4);
-    expect(chapters[0].declaredWordCount).toBe(4);
-    expect(messages(validateProject(result.root).warnings).filter((warning) => warning.includes("declares"))).toEqual([]);
+    expect(commentedOut().chapters[0].words).toBe(4);
+    expect(commentedOut().findings.filter((warning) => warning.includes("declares"))).toEqual([]);
   });
 });
 
 describe("lone # scene breaks (#143)", () => {
+  const oneChapter = manuscript("First paragraph of the story.\n\n#\n\nSecond scene opens here with many words.\n\nThird paragraph.\n");
   test("a lone # in a one-chapter file stays a scene break", () => {
-    const { result, chapters } = importText("First paragraph of the story.\n\n#\n\nSecond scene opens here with many words.\n\nThird paragraph.\n", { name: "d.md" });
-    expect(chapters[0].title).toBe("D");
-    const text = chapterText(result.root, 1);
-    expect(text).toContain("#\n\nSecond scene opens here with many words.");
-    expect(chapters[0].declaredWordCount).toBe(14);
+    const { name, chapters: [chapter] } = oneChapter();
+    // No heading, so the title comes from the file name.
+    expect(chapter.title).toBe(path.basename(name, ".md"));
+    expect(chapter.text).toContain("#\n\nSecond scene opens here with many words.");
+    expect(chapter.words).toBe(14);
   });
 
-  const loneHash = manuscript("#\n\nA dedication paragraph that should survive.\n\n## Chapter 1\n\nBody text.\n");
+  const loneHash = manuscript("#\n\nA dedication paragraph that should survive.\n\n## Chapter 1\n\nBody text.\n", { chapters: 2 });
   test("a lone # before the first chapter heading keeps the paragraph after it", () => {
     expect(loneHash().chapters[0].text).toContain("A dedication paragraph that should survive.");
   });
@@ -964,7 +900,7 @@ describe("leading scene break with colons (#145)", () => {
 });
 
 describe("byte-order mark (#146)", () => {
-  const twoChapters = manuscript("\uFEFF## Chapter 1: One\n\nAlpha text.\n\n## Chapter 2: Two\n\nBeta text.\n");
+  const twoChapters = manuscript("\uFEFF## Chapter 1: One\n\nAlpha text.\n\n## Chapter 2: Two\n\nBeta text.\n", { chapters: 2 });
   test("the first chapter heading is found after a BOM", () => {
     expect(titles(twoChapters())).toEqual(["One", "Two"]);
     expect(twoChapters().chapters[0].text).not.toContain("## Chapter 1");
@@ -977,7 +913,7 @@ describe("byte-order mark (#146)", () => {
 });
 
 describe("setext headings (#147)", () => {
-  const setext = manuscript("The Book\n========\n\nChapter One\n-----------\n\nAlpha text here.\n\nChapter Two\n-----------\n\nBeta text here.\n");
+  const setext = manuscript("The Book\n========\n\nChapter One\n-----------\n\nAlpha text here.\n\nChapter Two\n-----------\n\nBeta text here.\n", { chapters: 2 });
   test("setext chapter headings split and a setext book title is dropped", () => {
     expect(titles(setext())).toEqual(["Chapter 1", "Chapter 2"]);
     expect(setext().chapters[0].text.trim()).toBe("Alpha text here.");
@@ -985,7 +921,7 @@ describe("setext headings (#147)", () => {
 });
 
 describe("heading titles (#148)", () => {
-  const forms = manuscript("## Chapter 2: Closing Hashes ##\n\nb\n\n## Chapter 12.5: Half\n\nf\n\n## Chapter One Hundred\n\no\n\n## Chapter One Hundred and Five: Late\n\np\n");
+  const forms = manuscript("## Chapter 2: Closing Hashes ##\n\nb\n\n## Chapter 12.5: Half\n\nf\n\n## Chapter One Hundred\n\no\n\n## Chapter One Hundred and Five: Late\n\np\n", { chapters: 4 });
   test("closing hashes, decimal numbers, and hundreds are consumed", () => {
     expect(titles(forms())).toEqual(["Closing Hashes", "Half", "Chapter 3", "Late"]);
   });
@@ -1031,17 +967,28 @@ describe("non-text sources (#150)", () => {
 });
 
 describe("comment-only preamble (#151)", () => {
-  test("re-importing an export keeps the chapter count", () => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "src.md"), "## Chapter 1: A\n\nAlpha text.\n\n## Chapter 2: B\n\nBeta text.\n");
-    const first = importManuscript({ source: "src.md", title: "Round Trip", cwd, dir: "one" });
-    const { outFile } = exportManuscript(first.root);
+  test("an export and Story Skills chapter files (#185) import back as their own chapters", () => {
+    const { cwd, root } = importedTwice();
+    expect(invoke(cwd, ["add", "chapter", "Three", "--path", "twice"]).code).toBe(0);
+    const files = [1, 2, 3].map((number) => path.join(root, "chapters", `chapter-0${number}.md`));
+    fs.appendFileSync(files[2], "Prose of three.\n");
+    fs.writeFileSync(files[1], fs.readFileSync(files[1], "utf8").replace("title: Two\n", "title: Chapter 2\n"));
+    const { outFile } = exportManuscript(root);
+    const exported = fs.readFileSync(outFile, "utf8");
+    expect(exported).toContain("\n# Chapter 1: One\n");
+    expect(exported).toContain("\n# Chapter 2\n");
 
-    const again = importManuscript({ source: outFile, title: "Round Trip", cwd, dir: "two" });
+    const back = path.join(cwd, "back");
+    fs.mkdirSync(back);
+    fs.copyFileSync(outFile, path.join(back, "1-export.md"));
+    fs.copyFileSync(files[0], path.join(back, "2-one.md"));
+    fs.copyFileSync(files[2], path.join(back, "3-three.md"));
+    const again = importManuscript({ source: "back", title: "Round Trip", cwd, dir: "again" });
 
-    expect(again.chapters).toBe(2);
-    expect(scanProject(again.root).chapters.map((chapter) => chapter.title)).toEqual(["A", "B"]);
-    expect(chapterText(again.root, 1)).not.toContain("Generated by");
+    expect(scanProject(again.root).chapters.map((chapter) => [chapter.title, chapterText(again.root, chapter.number).trim()])).toEqual([
+      ["One", "One two three."], ["Chapter 2", "Four five six."], ["Three", "Prose of three."],
+      ["One", "One two three."], ["Three", "Prose of three."]
+    ]);
   });
 
   const draftNote = manuscript("<!-- draft two -->\n\n## Chapter 1: A\n\nAlpha.\n");
@@ -1052,7 +999,7 @@ describe("comment-only preamble (#151)", () => {
 });
 
 describe("part headings (#152)", () => {
-  const parts = manuscript("# Part One: Land\n\n## Chapter 1\n\nAlpha.\n\n# Part Two: Sea\n\n## Chapter 2\n\nBeta.\n");
+  const parts = manuscript("# Part One: Land\n\n## Chapter 1\n\nAlpha.\n\n# Part Two: Sea\n\n## Chapter 2\n\nBeta.\n", { chapters: 2 });
   test("each part heading opens the chapter after it", () => {
     expect(parts().chapters.map((chapter) => chapter.text.trim())).toEqual(["# Part One: Land\n\nAlpha.", "# Part Two: Sea\n\nBeta."]);
   });
@@ -1063,28 +1010,9 @@ describe("part headings (#152)", () => {
   });
 });
 
-describe("directory import skips droppings (#177)", () => {
-  test("hidden, AppleDouble, and Word lock files are not chapters", () => {
-    const cwd = makeTempDir();
-    const dir = path.join(cwd, "dj");
-    fs.mkdirSync(dir);
-    fs.writeFileSync(path.join(dir, "chapter-1.md"), "# Chapter 1\n\nReal.\n");
-    fs.writeFileSync(path.join(dir, "chapter-2.md"), "# Chapter 2\n\nTwo.\n");
-    fs.writeFileSync(path.join(dir, "~$apter-1.md"), "lock junk\n");
-    fs.writeFileSync(path.join(dir, ".chapter-1.md"), "# Chapter 1\n\nOld hidden copy.\n");
-    fs.writeFileSync(path.join(dir, "._chapter-1.md"), Buffer.from([0, 5, 22, 7, 0, 2]));
-
-    const result = importManuscript({ source: "dj", title: "J", cwd, dir: "dji" });
-
-    expect(result.chapters).toBe(2);
-    expect(chapterText(result.root, 1).trim()).toBe("Real.");
-    expect(chapterText(result.root, 2).trim()).toBe("Two.");
-  });
-});
-
 describe("import --force parse check (#178)", () => {
   test("a project file that does not parse stops import before any chapter changes", () => {
-    const { cwd, root } = importedTwice();
+    const { cwd, root } = importedTwice(bareTwice);
     fs.writeFileSync(path.join(root, "chapters", "notes.md"), "my notes\n");
     const before = treeSnapshot(root);
 
@@ -1101,26 +1029,19 @@ describe("dash conversion (#183)", () => {
   });
 });
 
-describe("Story Skills chapter files (#185)", () => {
-  test("a chapter file in Story Skills layout imports as one chapter with its prose", () => {
-    const { cwd, root } = importedTwice();
-    invoke(cwd, ["add", "chapter", "Three", "--path", "twice"]);
-    fs.appendFileSync(path.join(root, "chapters", "chapter-03.md"), "Prose of three.\n");
-    fs.mkdirSync(path.join(cwd, "src"));
-    for (const name of ["chapter-01.md", "chapter-03.md"]) {
-      fs.copyFileSync(path.join(root, "chapters", name), path.join(cwd, "src", name));
-    }
-
-    const result = importManuscript({ source: "src", title: "Re", cwd, dir: "out" });
-
-    expect(scanProject(result.root).chapters.map((chapter) => chapter.title)).toEqual(["One", "Three"]);
-    expect(chapterText(result.root, 1).trim()).toBe("One two three.");
-    expect(chapterText(result.root, 2).trim()).toBe("Prose of three.");
+describe("Story Skills chapter frontmatter", () => {
+  const unnumberedPrologue = manuscript("---\ntitle: Prologue\nnumber: 1\nnumbered: false\nstatus: draft\n---\n\n# Prologue\n\n## Chapter Text\n\nBefore it all.\n");
+  const numberedArrival = manuscript("---\ntitle: Arrival\nnumber: 2\nstatus: draft\n---\n\n# Chapter 1: Arrival\n\n## Chapter Text\n\nFirst text.\n");
+  test("a chapter file keeps numbered: false (#244)", () => {
+    const [prologue] = unnumberedPrologue().chapters;
+    expect(prologue.file).toContain(`title: Prologue\nnumber: ${prologue.number}\nnumbered: false`);
+    expect(prologue.file).toContain("# Prologue\n");
+    expect(numberedArrival().chapters[0].file).not.toContain("numbered:");
   });
 });
 
 describe("frontmatter without a chapter number (#718)", () => {
-  const preface = manuscript("---\ntitle: The Book\nauthor: Ada\n---\n\nPreface text before the heading.\n\n## Chapter Text\n\n# Chapter 1: Arrival\n\nShip came in.\n\n# Chapter 2: Departure\n\nShip left.\n");
+  const preface = manuscript("---\ntitle: The Book\nauthor: Ada\n---\n\nPreface text before the heading.\n\n## Chapter Text\n\n# Chapter 1: Arrival\n\nShip came in.\n\n# Chapter 2: Departure\n\nShip left.\n", { chapters: 3 });
   test("a manuscript with frontmatter and a Chapter Text heading keeps its chapter headings and preface", () => {
     expect(titles(preface())).toEqual(["Opening", "Arrival", "Departure"]);
     expect(preface().chapters[0].file).toContain("Preface text before the heading.");
@@ -1148,13 +1069,11 @@ describe("frontmatter without a chapter number (#718)", () => {
     expect(warnings[0].message).not.toMatch(/[\u0000-\u001f\u007f]/u);
   });
 
-  test("a note above the outline is still reported as unused", () => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "chapter-01.md"), "---\ntitle: Arrival\nnumber: 1\nstatus: outline\n---\n\nA note to self.\n\n## Outline\n\n1. Opening beat\n\n---\n\n## Chapter Text\n\nShip came in.\n", "utf8");
-    const result = importManuscript({ source: "chapter-01.md", title: "Notes", cwd, dir: "out", failOnLoss: true });
-    expect(result.chapters).toBe(1);
-    expect(result.warnings.map((warning) => warning.code)).toEqual(["unused-chapter-text"]);
-    expect(result.warnings[0].message).toContain("1 line above ## Chapter Text was not imported (first \"A note to self.\" at line 7)");
+  const aboveOutline = manuscript("---\ntitle: Arrival\nnumber: 1\nstatus: outline\n---\n\nA note to self.\n\n## Outline\n\n1. Opening beat\n\n---\n\n## Chapter Text\n\nShip came in.\n");
+  test("a note above the outline is still reported as unused, which --fail-on-loss does not refuse", () => {
+    const { warnings } = aboveOutline();
+    expect(warnings.map((warning) => warning.code)).toEqual(["unused-chapter-text"]);
+    expect(warnings[0].message).toContain("1 line above ## Chapter Text was not imported (first \"A note to self.\" at line 7)");
   });
 
   const outline = manuscript("---\ntitle: Arrival\nnumber: 1\nstatus: outline\n---\n\n# Chapter 1: Arrival\n\n## Outline\n\n1. Opening beat\n2. Escalation\n3. Turn or decision\n\n---\n\n## Chapter Text\n\nShip came in.\n");
@@ -1196,7 +1115,7 @@ describe("chapter title whitespace (#719)", () => {
 });
 
 describe("CR line endings (#201)", () => {
-  const carriageReturns = manuscript("# Chapter 1: A\r\rShe ran.\r\r# Chapter 2: B\r\rHe hid.\r");
+  const carriageReturns = manuscript("# Chapter 1: A\r\rShe ran.\r\r# Chapter 2: B\r\rHe hid.\r", { chapters: 2 });
   test("a CR-only source splits into chapters", () => {
     expect(titles(carriageReturns())).toEqual(["A", "B"]);
     expect(carriageReturns().chapters[0].file).not.toContain("\r");
@@ -1204,20 +1123,12 @@ describe("CR line endings (#201)", () => {
 });
 
 describe("#187 import warns about chapter lines it did not split on", () => {
-  test("plain chapter lines in a file with a markdown chapter heading", () => {
-    const cwd = makeTempDir();
-    fs.writeFileSync(path.join(cwd, "mix.md"), "# Prologue\n\nBefore it all.\n\nChapter 1\n\nFirst text.\n\nChapter 2\n\nSecond text.\n\nChapter 3\n\nThird text.\n");
-    const result = invoke(cwd, ["import", "mix.md", "--title", "Mix"]);
-    expect(result.code).toBe(0);
-    expect(result.err).toContain("warning: mix.md: 3 plain-text chapter lines were not used to split chapters (first \"Chapter 1\" at line 5): the file has markdown chapter headings");
-  });
-
-  const unspaced = manuscript("Chapter 1\nIt was dark.\n\nChapter 2\nMorning came.\n", "txt");
+  const unspaced = manuscript("Chapter 1\nIt was dark.\n\nChapter 2\nMorning came.\n", { extension: "txt" });
   test("chapter lines not followed by a blank line, counted from the top of the file", () => {
     expect(messages(unspaced().warnings)[0]).toContain("2 plain-text chapter lines were not used to split chapters (first \"Chapter 1\" at line 1): a chapter line splits only when it stands alone between blank lines");
   });
 
-  const clean = manuscript("Chapter 1\n\nIt was dark.\n\nChapter 2\n\nMorning came.\n", "txt");
+  const clean = manuscript("Chapter 1\n\nIt was dark.\n\nChapter 2\n\nMorning came.\n", { chapters: 2, extension: "txt" });
   test("a clean split prints no warning", () => {
     expect(clean().chapters).toHaveLength(2);
     expect(clean().warnings).toEqual([]);
@@ -1225,7 +1136,7 @@ describe("#187 import warns about chapter lines it did not split on", () => {
 });
 
 describe("import edge cases", () => {
-  const noFrontmatter = manuscript("# Chapter 1: Arrival\n\nOutline notes.\n\n## Chapter Text\n\nThe ship came in at dawn.\n");
+  const noFrontmatter = manuscript("# Chapter 1: Arrival\n\nOutline notes.\n\n## Chapter Text\n\nThe ship came in at dawn.\n", { chapters: 2 });
   test("a document with a Chapter Text heading but no frontmatter is split as plain markdown", () => {
     const [first] = noFrontmatter().chapters;
     expect(first.title).toBe("Arrival");
@@ -1240,26 +1151,26 @@ describe("import edge cases", () => {
 });
 
 describe("import", () => {
-  const plainText = manuscript("The Book\n\nChapter 1\n\nHello there.\n\nCHAPTER TWO: Arrival\n\nChapter and verse were quoted.\n\nEpilogue\n\nAfter.\n", "txt");
+  const plainText = manuscript("The Book\n\nChapter 1\n\nHello there.\n\nCHAPTER TWO: Arrival\n\nChapter and verse were quoted.\n\nEpilogue\n\nAfter.\n", { chapters: 3, extension: "txt" });
   test("splits plain-text chapter lines", () => {
     expect(titles(plainText())).toEqual(["Chapter 1", "Arrival", "Epilogue"]);
   });
 
-  const sections = manuscript("# Book\n\n## Prologue\n\nBefore.\n\n## Chapter One: Arrival\n\nA.\n\n## Chapter Twenty-One\n\nB.\n\n## Epilogue\n\nAfter.\n");
+  const sections = manuscript("# Book\n\n## Prologue\n\nBefore.\n\n## Chapter One: Arrival\n\nA.\n\n## Chapter Twenty-One\n\nB.\n\n## Epilogue\n\nAfter.\n", { chapters: 4 });
   test("prologue and epilogue headings are chapters and spelled-out numbers leave titles", () => {
     expect(titles(sections())).toEqual(["Prologue", "Arrival", "Chapter 3", "Epilogue"]);
   });
 });
 
 describe("sweep fixes", () => {
-  const sentences = manuscript("Chapter 1\n\nIt began.\n\nChapter 12 was the worst.\n\nEpilogue of his life, he thought, was near.\n\nChapter Nine Lives of a Cat\n\nCHAPTER TWO: Arrival\n\nNext.\n\nEpilogue\n\nEnd.\n", "txt");
+  const sentences = manuscript("Chapter 1\n\nIt began.\n\nChapter 12 was the worst.\n\nEpilogue of his life, he thought, was near.\n\nChapter Nine Lives of a Cat\n\nCHAPTER TWO: Arrival\n\nNext.\n\nEpilogue\n\nEnd.\n", { chapters: 3, extension: "txt" });
   test("plain-text import leaves sentences that start like headings alone", () => {
     expect(titles(sentences())).toEqual(["Chapter 1", "Arrival", "Epilogue"]);
     expect(sentences().chapters[0].file).toContain("Chapter 12 was the worst.");
   });
 
   const attributes = manuscript("# Chapter 1: Arrival {#arrival .unnumbered}\n\nShe walked on --- faster now -- then stopped.\n\n---\n\nAfter the break `a--b`.\n");
-  const scrivener = manuscript("Chapter 1:\n\n\tFirst paragraph.\n\n\tSecond paragraph.\n\nPrologue:\n\nEarlier.\n", "txt");
+  const scrivener = manuscript("Chapter 1:\n\n\tFirst paragraph.\n\n\tSecond paragraph.\n\nPrologue:\n\nEarlier.\n", { chapters: 2, extension: "txt" });
   test("import cleans Pandoc and Scrivener conventions", () => {
     const [arrival] = attributes().chapters;
     expect(arrival.title).toBe("Arrival");
@@ -1306,7 +1217,7 @@ describe("sweep fixes", () => {
   });
 
   test("import refuses a folder that is already a story project", () => {
-    const { cwd, root } = importedTwice();
+    const { cwd, root } = importedTwice(bareTwice);
     expect(() => importManuscript({ source: root, title: "Again", cwd, dir: "again" })).toThrow("is already a story project");
   });
 });

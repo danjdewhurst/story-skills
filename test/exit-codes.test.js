@@ -32,16 +32,34 @@ function invokeJson(cwd, argv, stdin) {
 const JSON_COMMANDS = COMMANDS.filter((command) => command.options?.includes("json")).map((command) => command.name);
 
 // A small valid project: one chapter, one character.
-const projectFixture = reusableFixture("story-exit-codes-", (cwd) => {
+const completeFixture = reusableFixture("story-exit-codes-", (cwd) => {
   expect(invoke(cwd, ["init", "Exit Codes", "--dir", "book"]).code).toBe(ok);
   const root = path.join(cwd, "book");
   expect(invoke(root, ["add", "chapter", "One"]).code).toBe(ok);
   expect(invoke(root, ["add", "character", "Mara Quill"]).code).toBe(ok);
 });
 
-function newProject() {
-  return path.join(projectFixture().copy, "book");
+function completeProject() {
+  return path.join(completeFixture().copy, "book");
 }
+
+// The same book without its other registries and starter files, which only
+// validate, check, and migrate miss. Most commands exit as they do in the
+// complete project, and far fewer files are copied, scanned, and removed.
+const smallFixture = reusableFixture("story-exit-codes-", (cwd) => {
+  const complete = completeProject();
+  for (const file of ["story.md", "chapters/_index.md", "chapters/chapter-01.md", "characters/_index.md", "characters/mara-quill.md"]) {
+    const copy = path.join(cwd, "book", file);
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(path.join(complete, file), copy);
+  }
+});
+
+function newProject() {
+  return path.join(smallFixture().copy, "book");
+}
+
+const NEEDS_COMPLETE = ["validate", "check", "migrate"];
 
 // A folder without story.md. It sits inside a temp folder of its own, so
 // the files OK_ARGS writes beside the project (a draft, a reference text, a
@@ -57,13 +75,19 @@ function breakChapter(root) {
   fs.writeFileSync(path.join(root, "chapters", "chapter-01.md"), "---\ntitle: One\ntitle: Again\n---\nText.\n", "utf8");
 }
 
+// A second chapter, for the commands that need one.
+function addChapterTwo(root) {
+  writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Two\nnumber: 2\nstatus: outline\nword-count: 0", "\n## Chapter Text\n");
+}
+
 // A story project beside the book, named in the book's story.md
 // `stories`, so story collect has a story to collect. Nothing is made in a
 // folder without story.md.
 function shelve(root) {
   if (fs.existsSync(path.join(root, "story.md"))) {
-    expect(invoke(path.dirname(root), ["init", "Shelf Story", "--dir", "shelf-story"]).code).toBe(ok);
-    expect(invoke(path.join(path.dirname(root), "shelf-story"), ["add", "chapter", "Shelf"]).code).toBe(ok);
+    const shelf = path.join(path.dirname(root), "shelf-story");
+    writeMarkdown(path.join(shelf, "story.md"), "title: Shelf Story\nschema-version: 2");
+    writeMarkdown(path.join(shelf, "chapters", "chapter-01.md"), "title: Shelf\nnumber: 1\nstatus: outline\nword-count: 0", "\n## Chapter Text\n");
     const story = path.join(root, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title: (.*)\n/m, (line) => `${line}stories:\n  - ../shelf-story\n`), "utf8");
   }
@@ -151,7 +175,7 @@ const OK_ARGS = {
   },
   merge: (cwd) => {
     if (fs.existsSync(path.join(cwd, "story.md"))) {
-      invoke(cwd, ["add", "chapter", "Two"]);
+      addChapterTwo(cwd);
     }
     return ["merge", "chapter-01", "chapter-02"];
   },
@@ -162,6 +186,10 @@ const OK_ARGS = {
   // The server starts and waits for the editor on the memoryIo stdin.
   lsp: () => ["lsp"]
 };
+
+// The commands whose OK_ARGS run cannot succeed twice on one project, so the
+// --json run gets another.
+const ONCE = ["init", "import", "snapshot", "add", "rename", "remove", "move", "split", "merge"];
 
 // The commands whose OK_ARGS run neither changes the project's files nor
 // needs any beside it, so they can share one project.
@@ -215,16 +243,16 @@ const REFUSED = {
     return ["collect"];
   },
   rename: (root) => {
-    invoke(root, ["add", "character", "Tobin Reed"]);
+    writeMarkdown(path.join(root, "characters", "tobin-reed.md"), "name: Tobin Reed\nrole: supporting\nstatus: alive");
     return ["rename", "character", "tobin-reed", "Mara Quill"];
   },
   move: (root) => {
-    invoke(root, ["add", "chapter", "Two"]);
+    addChapterTwo(root);
     return ["move", "chapter", "chapter-01", "--number", "2"];
   },
   // impact refuses what the change it tests refuses, with the same code.
   impact: (root) => {
-    invoke(root, ["add", "chapter", "Two"]);
+    addChapterTwo(root);
     return ["impact", "move", "chapter", "chapter-01", "--number", "2"];
   },
   snapshot: (root) => {
@@ -289,8 +317,10 @@ describe("exit codes", () => {
   });
 
   test("each command that leaves the project's files alone exits 0 on success, with and without --json", () => {
-    const root = newProject();
+    const complete = completeProject();
+    const small = newProject();
     for (const name of READERS) {
+      const root = NEEDS_COMPLETE.includes(name) ? complete : small;
       const argv = OK_ARGS[name]();
       const { code, err } = invoke(root, argv);
       expect({ name, code, err }).toEqual({ name, code: ok, err: expect.not.stringContaining("error:") });
@@ -302,14 +332,15 @@ describe("exit codes", () => {
 
   for (const { name } of COMMANDS.filter((command) => !READERS.includes(command.name))) {
     test(`${name} exits 0 on success, with and without --json`, () => {
-      const root = newProject();
-      const result = invoke(root, OK_ARGS[name](root));
+      const root = NEEDS_COMPLETE.includes(name) ? completeProject() : newProject();
+      const argv = OK_ARGS[name](root);
+      const result = invoke(root, argv);
       expect(result.err).not.toContain("error:");
       expect(result.code).toBe(ok);
 
       if (JSON_COMMANDS.includes(name)) {
-        const again = newProject();
-        expect(invokeJson(again, OK_ARGS[name](again)).code).toBe(ok);
+        const again = ONCE.includes(name) ? newProject() : root;
+        expect(invokeJson(again, again === root ? argv : OK_ARGS[name](again)).code).toBe(ok);
       }
     });
   }
@@ -361,9 +392,11 @@ describe("exit codes", () => {
     for (const [name, args] of Object.entries(FINDINGS_ARGS)) {
       const root = roots[name] ?? broken;
       const { code, err } = invoke(root, args);
-      expect({ name, code, err }).toEqual({ name, code: findings, err: expect.stringContaining(FINDING_ERRORS[name] ?? DUPLICATE_KEY_ERROR) });
+      const line = FINDING_ERRORS[name] ?? DUPLICATE_KEY_ERROR;
+      expect({ name, code, err }).toEqual({ name, code: findings, err: expect.stringContaining(line) });
       const json = invokeJson(root, args);
-      expect({ name, code: json.code, error: json.envelope.diagnostics.some((entry) => entry.severity === "error") }).toEqual({ name, code: findings, error: true });
+      expect({ name, code: json.code, errors: json.envelope.diagnostics.filter((entry) => entry.severity === "error").map((entry) => `error: ${entry.message}`) })
+        .toEqual({ name, code: findings, errors: expect.arrayContaining([expect.stringContaining(line)]) });
     }
   });
 
@@ -424,7 +457,7 @@ describe("exit codes", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a folder migrate cannot create exits 4", () => {
-    const root = newProject();
+    const root = completeProject();
     // Only an upgrade from an older schema restores a missing folder.
     const story = path.join(root, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("schema-version: 2", "schema-version: 1"));
@@ -487,9 +520,11 @@ describe("exit codes", () => {
   });
 
   test("a newer schema-version exits 3 only for migrate; validate and check exit 1", () => {
-    const root = newProject();
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2", "schema-version: 99"), "utf8");
+    const root = completeProject();
+    const small = newProject();
+    for (const storyPath of [path.join(root, "story.md"), path.join(small, "story.md")]) {
+      fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2", "schema-version: 99"), "utf8");
+    }
     for (const args of [["validate"], ["check"]]) {
       const result = invoke(root, args);
       expect(`${result.out}${result.err}`).toContain("story.md uses schema-version 99, newer than this CLI (2)");
@@ -498,7 +533,7 @@ describe("exit codes", () => {
     expect(invoke(root, ["migrate"]).code).toBe(project);
     // report, next, and doctor count the validate error but exit 0, as do the commands that read or build the project.
     for (const args of [["report"], ["next"], ["doctor"], ["synopsis"], ["export"], ["build"]]) {
-      expect(invoke(root, args).code).toBe(ok);
+      expect(invoke(small, args).code).toBe(ok);
     }
   });
 
@@ -662,7 +697,8 @@ describe("exit 1 for the craft commands", () => {
     for (const name of CRAFT) {
       expect({ name, code: invoke(root, [name]).code }).toEqual({ name, code: ok });
     }
-    expect(invoke(root, ["validate"]).code).toBe(findings);
+    const { code, err } = invoke(root, ["validate"]);
+    expect({ code, err }).toEqual({ code: findings, err: expect.stringContaining("error: chapters/_index.md: Duplicate frontmatter key: a (line 3)") });
   });
 });
 

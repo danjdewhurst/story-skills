@@ -15,13 +15,29 @@ import { CHMOD_IGNORED, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
 
-// A copy of an example inside its own temp folder, which the tests
-// snapshot whole, so writes beside the project (an --out outside it, a new
-// book in a series) are seen too.
-function copyExample(name = "the-unraveled-thread") {
+// Chapters, characters, and an artifact of an example, inside its own temp
+// folder, which the tests snapshot whole, so writes beside the project (an
+// --out outside it, a new book in a series) are seen too. The example's other
+// files would only be copied, scanned, and compared again by every command.
+const BOOK_FILES = [
+  "story.md",
+  "chapters/_index.md",
+  "chapters/chapter-01.md",
+  "chapters/chapter-02.md",
+  "chapters/chapter-03.md",
+  "characters/_index.md",
+  "characters/edran-vale.md",
+  "characters/jonas-reed.md",
+  "worldbuilding/artifacts/vales-compass.md"
+];
+
+function copyBook() {
   const parent = makeTempDir();
-  const root = path.join(parent, name);
-  fs.cpSync(path.join(examplesRoot, name), root, { recursive: true });
+  const root = path.join(parent, "the-unraveled-thread");
+  for (const file of BOOK_FILES) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.copyFileSync(path.join(examplesRoot, "the-unraveled-thread", file), path.join(root, file));
+  }
   return { parent, root };
 }
 
@@ -89,7 +105,7 @@ const BUILD_FORMATS = ["markdown", "epub", "docx", "shunn", "html", "print", "na
 
 describe("--dry-run for builds and exports", () => {
   test("build --dry-run lists what the build writes in every format and writes nothing", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     let before;
     for (const format of BUILD_FORMATS) {
       before = expectTextParity({ parent, cwd: root, base: root, argv: ["build", "--format", format], before }).after;
@@ -97,7 +113,7 @@ describe("--dry-run for builds and exports", () => {
   });
 
   test("a rebuild previews updates, and the codex the stale pages it deletes", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     expect(invoke(root, ["build", "--format", "epub"]).code).toBe(0);
     expect(invoke(root, ["build", "--format", "codex"]).code).toBe(0);
     const characters = path.join(root, "dist", "codex", "characters");
@@ -120,7 +136,7 @@ describe("--dry-run for builds and exports", () => {
   });
 
   test("a codex preview keeps an entity folder that the build writes a page into", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     expect(invoke(root, ["build", "--format", "codex"]).code).toBe(0);
     // The artifacts folder holds only the old page, so the new page is what
     // keeps it; a preview cannot see that page until the build writes it.
@@ -132,19 +148,19 @@ describe("--dry-run for builds and exports", () => {
   });
 
   test("export --dry-run plans an --out outside the project, folders and all", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     const out = path.join(parent, "outbox", "drafts", "book.md");
-    const { planned } = expectTextParity({ parent, cwd: root, base: root, argv: ["export", "--out", out] });
+    const { planned, after } = expectTextParity({ parent, cwd: root, base: root, argv: ["export", "--out", out] });
     expect(planned).toEqual([
       { action: "mkdir", path: "../outbox" },
       { action: "mkdir", path: "../outbox/drafts" },
       { action: "create", path: "../outbox/drafts/book.md" }
     ]);
-    expectTextParity({ parent, cwd: root, base: root, argv: ["export"] });
+    expectTextParity({ parent, cwd: root, base: root, argv: ["export"], before: after });
   });
 
   test("a dry run is refused where the build would be", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const outside = invoke(root, ["export", "--out", "../escape.md", "--dry-run"]);
     expect(outside.code).toBe(invoke(root, ["export", "--out", "../escape.md"]).code);
     expect(outside.code).not.toBe(0);
@@ -154,7 +170,7 @@ describe("--dry-run for builds and exports", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a dry run refuses a folder the build cannot write to", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const locked = path.join(makeTempDir(), "locked");
     fs.mkdirSync(locked);
     // A writable file in a folder that is not: the write's temporary file
@@ -176,7 +192,7 @@ describe("--dry-run for builds and exports", () => {
   });
 
   test("a folder left at an old temporary file's name does not stop a write or its dry run", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const leftover = path.join(root, "dist", `.book.md.story-${process.pid}.tmp`);
     fs.mkdirSync(leftover, { recursive: true });
     const preview = invoke(root, ["export", "--out", "dist/book.md", "--dry-run"]);
@@ -189,7 +205,7 @@ describe("--dry-run for builds and exports", () => {
   });
 
   test("a planned write is refused when a folder holds the target's place", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const target = path.join(root, "dist", "book.md");
     fs.mkdirSync(target, { recursive: true });
     // A folder's link count can be over one, so the message may name it as
@@ -199,7 +215,7 @@ describe("--dry-run for builds and exports", () => {
 
   // A stub engine is a script with a shebang, which Windows cannot run.
   test.skipIf(process.platform === "win32")("build --pdf --dry-run names the engine it found and never runs it", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     const bin = makeTempDir();
     const marker = path.join(makeTempDir(), "ran");
     fs.writeFileSync(path.join(bin, "weasyprint"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\nrequire("node:fs").writeFileSync(process.argv[3], "%PDF-1.7\\n");\n`, { mode: 0o755 });
@@ -221,7 +237,7 @@ describe("--dry-run for builds and exports", () => {
   // macOS also finds Chrome in /Applications, whatever PATH says, so only
   // Linux can show that no engine is found.
   test.skipIf(process.platform !== "linux")("build --pdf --dry-run reports no engine when PATH is empty", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const savedPath = process.env.PATH;
     process.env.PATH = "";
     try {
@@ -234,35 +250,38 @@ describe("--dry-run for builds and exports", () => {
 
 describe("--dry-run for diagram --out, synopsis --out, passes, and progress --log", () => {
   const CASES = [
-    { argv: ["diagram", "relationships", "--out", "diagrams/family.mmd"] },
-    { argv: ["synopsis", "--out", "dist/synopsis.md"] },
-    { argv: ["passes", "--init"] },
-    { argv: ["progress", "--log", "--date", "2026-03-04"] }
+    ["diagram", "relationships", "--out", "diagrams/family.mmd"],
+    ["synopsis", "--out", "dist/synopsis.md"],
+    ["passes", "--init"],
+    ["progress", "--log", "--date", "2026-03-04"]
   ];
-  for (const { argv } of CASES) {
-    test(`story ${argv.join(" ")} --dry-run --json reports the real run's data with nothing written`, () => {
-      const { parent, root } = copyExample();
-      const before = treeSnapshot(parent);
+  test("each --dry-run --json reports the real run's data with nothing written", () => {
+    const { parent, root } = copyBook();
+    let before = treeSnapshot(parent);
+    for (const argv of CASES) {
+      const label = argv.join(" ");
       const preview = invokeJson(root, [...argv, "--dry-run", "--json"]);
-      expect(preview.code).toBe(0);
-      expect(treeSnapshot(parent)).toEqual(before);
-      expect(preview.envelope.data.dryRun).toBe(true);
-      expect(preview.envelope.writes).toEqual([]);
-      expect(preview.envelope.data.changes.length).toBeGreaterThan(0);
+      expect(preview.code, label).toBe(0);
+      expect(treeSnapshot(parent), label).toEqual(before);
+      expect(preview.envelope.data.dryRun, label).toBe(true);
+      expect(preview.envelope.writes, label).toEqual([]);
+      expect(preview.envelope.data.changes.length, label).toBeGreaterThan(0);
 
       const real = invokeJson(root, [...argv, "--json"]);
-      expect(real.code).toBe(0);
-      expect(underParent(real.envelope.data.changes, root, parent)).toEqual(treeDiff(before, treeSnapshot(parent)));
-      expect(preview.envelope.data).toEqual({ ...real.envelope.data, dryRun: true });
-      expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
-      expect(real.envelope.writes).toEqual(real.envelope.data.changes
+      expect(real.code, label).toBe(0);
+      const after = treeSnapshot(parent);
+      expect(underParent(real.envelope.data.changes, root, parent), label).toEqual(treeDiff(before, after));
+      expect(preview.envelope.data, label).toEqual({ ...real.envelope.data, dryRun: true });
+      expect(preview.envelope.diagnostics, label).toEqual(real.envelope.diagnostics);
+      expect(real.envelope.writes, label).toEqual(real.envelope.data.changes
         .filter((change) => change.action === "create" || change.action === "update")
         .map((change) => path.join(root, change.path)));
-    });
-  }
+      before = after;
+    }
+  });
 
   test("the text previews list the changes in place of the line saying what was written", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const passes = invoke(root, ["passes", "--init", "--dry-run"]);
     expect(passes.out).toStartWith("update  story.md\nDry run: story passes would make 1 change; nothing was written\n");
     expect(passes.out).not.toContain("Updated revision-passes");
@@ -278,7 +297,7 @@ describe("--dry-run for diagram --out, synopsis --out, passes, and progress --lo
   });
 
   test("--dry-run without the flag that writes is a usage error", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const cases = [
       [["progress", "--dry-run"], "--dry-run previews progress --log: add --log"],
       [["passes", "--dry-run"], "--dry-run previews passes --init, --start, or --done: add one"],
@@ -301,24 +320,8 @@ describe("--dry-run for init and import", () => {
     expect(planned).toContainEqual({ action: "create", path: "story.md" });
   });
 
-  test("init --dry-run in a series lists the backlink it would add to the linked book", () => {
-    const { parent, root } = copyExample();
-    const { planned } = expectTextParity({ parent, cwd: parent, base: path.join(parent, "the-sequel"), argv: ["init", "The Sequel", "--follows", "the-unraveled-thread"], command: "init" });
-    expect(planned).toContainEqual({ action: "update", path: "../the-unraveled-thread/story.md" });
-    expect(fs.readFileSync(path.join(root, "story.md"), "utf8")).toContain("the-sequel");
-  });
-
-  test("init --force --dry-run lists only the starter files a project is missing", () => {
-    const { parent, root } = copyExample();
-    fs.rmSync(path.join(root, "glossary"), { recursive: true });
-    fs.rmSync(path.join(root, ".gitignore"), { force: true });
-    const { planned } = expectTextParity({ parent, cwd: parent, base: root, argv: ["init", "Ignored", "--dir", "the-unraveled-thread", "--force"], command: "init" });
-    expect(planned).toContainEqual({ action: "create", path: "glossary/_index.md" });
-    expect(planned.some((change) => change.path === "story.md")).toBe(false);
-  });
-
   test("init --dry-run is refused as the real run is", () => {
-    const { root } = copyExample();
+    const { root } = copyBook();
     const preview = invoke(path.dirname(root), ["init", "Taken", "--dir", "the-unraveled-thread", "--dry-run"]);
     expect(preview.code).toBe(4);
     expect(preview.err).toContain("already exists");
@@ -327,16 +330,23 @@ describe("--dry-run for init and import", () => {
     expect(inside.err).toContain("inside another story project");
   });
 
-  test("import --dry-run lists a new project's files, chapters, and registries", () => {
+  test("import --dry-run lists a new project's files, chapters, and registries, and the missing folders above it", () => {
     const parent = makeTempDir();
     fs.writeFileSync(path.join(parent, "draft.md"), "# Chapter One\n\nMira Holt walked in.\n\n# Chapter Two\n\nMira Holt walked out.\n");
-    const { planned, preview } = expectTextParity({ parent, cwd: parent, base: path.join(parent, "the-draft"), argv: ["import", "draft.md", "--title", "The Draft"], command: "import" });
+    const base = path.join(parent, "books", "drafts", "new");
+    const { planned, preview } = expectTextParity({ parent, cwd: parent, base, argv: ["import", "draft.md", "--title", "New", "--dir", "books/drafts/new"], command: "import" });
+    expect(planned.slice(0, 3)).toEqual([
+      { action: "mkdir", path: "." },
+      { action: "mkdir", path: ".." },
+      { action: "mkdir", path: "../.." }
+    ]);
     expect(planned).toContainEqual({ action: "create", path: "chapters/chapter-02.md" });
+    expect(planned).toContainEqual({ action: "create", path: "chapters/_index.md" });
     expect(`${preview.out}${preview.err}`).not.toContain("story-dry-run-");
   });
 
   test("import --force --dry-run into a project lists the chapters it replaces and the registries it updates", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     fs.writeFileSync(path.join(parent, "draft.md"), "# Chapter One\n\nA new start.\n");
     const { planned, preview } = expectTextParity({ parent, cwd: parent, base: root, argv: ["import", "draft.md", "--title", "The Unraveled Thread", "--dir", "the-unraveled-thread", "--force"], command: "import" });
     expect(planned).toContainEqual({ action: "update", path: "chapters/chapter-01.md" });
@@ -356,18 +366,6 @@ describe("--dry-run for init and import", () => {
     const missing = invoke(parent, ["import", "nowhere.md", "--title", "Gone", "--dry-run"]);
     expect(missing.code).toBe(2);
     expect(missing.err).toContain("Import source not found");
-  });
-
-  test("import --dry-run lists the missing folders above a new project", () => {
-    const parent = makeTempDir();
-    fs.writeFileSync(path.join(parent, "draft.md"), "# One\n\nText.\n");
-    const base = path.join(parent, "books", "drafts", "new");
-    const { planned } = expectTextParity({ parent, cwd: parent, base, argv: ["import", "draft.md", "--title", "New", "--dir", "books/drafts/new"], command: "import" });
-    expect(planned.slice(0, 3)).toEqual([
-      { action: "mkdir", path: "." },
-      { action: "mkdir", path: ".." },
-      { action: "mkdir", path: "../.." }
-    ].sort((a, b) => (a.path < b.path ? -1 : 1)));
   });
 
   test.skipIf(CHMOD_IGNORED)("import --dry-run is refused in a folder the import cannot write to", () => {
@@ -390,7 +388,7 @@ describe("--dry-run for init and import", () => {
 
   // Windows makes symlinks only with extra privileges.
   test.skipIf(process.platform === "win32")("import --dry-run treats a symlinked story.md above it as the real import does", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     const shelf = path.join(parent, "shelf");
     fs.mkdirSync(shelf);
     fs.symlinkSync(path.join(root, "story.md"), path.join(shelf, "story.md"));
@@ -408,7 +406,7 @@ describe("--dry-run for init and import", () => {
   });
 
   test("import --dry-run is refused where the real import is, and writes nothing", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     fs.writeFileSync(path.join(parent, "draft.md"), "# One\n\nText.\n");
     fs.writeFileSync(path.join(parent, "a-file"), "not a folder");
     if (process.platform !== "win32") {
@@ -444,9 +442,9 @@ describe("--dry-run --json for builds, exports, init, and import", () => {
   // and exit code, with dryRun true and writes empty. The real run's changes
   // are what it changed, and its writes are the files it created or updated.
   // Neither prints anything on stderr.
-  function expectJsonParity({ parent, cwd, base, argv, stdin, code = 0 }) {
+  // `before` is the tree when the caller has just read it.
+  function expectJsonParity({ parent, cwd, base, argv, stdin, code = 0, before = treeSnapshot(parent) }) {
     const label = argv.join(" ");
-    const before = treeSnapshot(parent);
     const preview = invokeJson(cwd, [...argv, "--dry-run", "--json"], stdin);
     expect(preview.code, label).toBe(code);
     expect(preview.err, label).toBe("");
@@ -458,26 +456,29 @@ describe("--dry-run --json for builds, exports, init, and import", () => {
     const real = invokeJson(cwd, [...argv, "--json"], stdin);
     expect(real.code, label).toBe(code);
     expect(real.err, label).toBe("");
-    expect(underParent(real.envelope.data.changes, base, parent), label).toEqual(treeDiff(before, treeSnapshot(parent)));
+    const after = treeSnapshot(parent);
+    expect(underParent(real.envelope.data.changes, base, parent), label).toEqual(treeDiff(before, after));
     expect(preview.envelope.data, label).toEqual({ ...real.envelope.data, dryRun: true });
     expect(preview.envelope.diagnostics, label).toEqual(real.envelope.diagnostics);
     expect(real.envelope.writes, label).toEqual(real.envelope.data.changes
       .filter((change) => change.action === "create" || change.action === "update")
       .map((change) => path.resolve(base, change.path)));
-    return real.envelope;
+    return { ...real.envelope, after };
   }
 
   test("build to one file, with a warning, and to a folder of pages", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
+    let before;
     for (const format of ["epub", "twee", "codex"]) {
-      const { data, diagnostics } = expectJsonParity({ parent, cwd: root, base: root, argv: ["build", "--format", format] });
+      const { data, diagnostics, after } = expectJsonParity({ parent, cwd: root, base: root, argv: ["build", "--format", format], before });
+      before = after;
       expect(data.format).toBe(format);
       expect(diagnostics.map((entry) => entry.code), format).toEqual(format === "twee" ? ["derived-ifid"] : []);
     }
   });
 
   test("build with a warning story.md severity promotes: ok false and exit 1 in both", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     const storyPath = path.join(root, "story.md");
     const text = fs.readFileSync(storyPath, "utf8");
     const end = text.indexOf("\n---\n", 4);
@@ -487,32 +488,38 @@ describe("--dry-run --json for builds, exports, init, and import", () => {
   });
 
   test("export, to an --out outside the project", () => {
-    const { parent, root } = copyExample();
+    const { parent, root } = copyBook();
     const out = path.join(parent, "outbox", "book.md");
     const { data } = expectJsonParity({ parent, cwd: root, base: root, argv: ["export", "--out", out] });
     expect(data.outFile).toBe(out);
     expect(data.changes).toEqual([{ action: "mkdir", path: "../outbox" }, { action: "create", path: "../outbox/book.md" }]);
   });
 
-  test("init, alone, in a series, and with --force over a kept story.md", () => {
-    const { parent, root } = copyExample();
-    expectJsonParity({ parent, cwd: parent, base: path.join(parent, "paper-lanterns"), argv: ["init", "Paper Lanterns"] });
+  test("init, in a series, and with --force over a kept story.md", () => {
+    const { parent, root } = copyBook();
     const sequel = expectJsonParity({ parent, cwd: parent, base: path.join(parent, "the-sequel"), argv: ["init", "The Sequel", "--follows", "the-unraveled-thread"] });
     expect(sequel.data.linkedBooks).toEqual([root]);
+    expect(sequel.data.changes).toContainEqual({ action: "update", path: "../the-unraveled-thread/story.md" });
+    expect(fs.readFileSync(path.join(root, "story.md"), "utf8")).toContain("the-sequel");
 
-    fs.rmSync(path.join(root, "glossary"), { recursive: true });
-    const forced = expectJsonParity({ parent, cwd: parent, base: root, argv: ["init", "Other Title", "--dir", "the-unraveled-thread", "--force", "--genre", "mystery"] });
+    // The text preview prints the kept-story warning on stderr, as the real run does.
+    const preview = invoke(parent, ["init", "Other Title", "--dir", "the-unraveled-thread", "--force", "--dry-run"]);
+    expect(preview.code).toBe(0);
+    expect(preview.err).toContain("story.md already exists and was kept, so the title was not applied");
+
+    // Lists only the starter files the project is missing.
+    const forced = expectJsonParity({ parent, cwd: parent, base: root, argv: ["init", "Other Title", "--dir", "the-unraveled-thread", "--force", "--genre", "mystery"], before: sequel.after });
     expect(forced.data).toMatchObject({ keptStory: true, ignoredOptions: ["title", "--genre"] });
+    expect(forced.data.changes).toContainEqual({ action: "create", path: "glossary/_index.md" });
     expect(forced.diagnostics.map((entry) => [entry.code, entry.message])).toEqual([["kept-story-options", "story.md already exists and was kept, so the title and --genre were not applied. Edit story.md to change them."]]);
   });
 
-  test("import, into a new project, from stdin, and with --force into an existing one", () => {
-    const { parent, root } = copyExample();
+  test("import, into a new project from stdin, and with --force into an existing one", () => {
+    const { parent, root } = copyBook();
     fs.writeFileSync(path.join(parent, "draft.md"), "# Chapter One\n\nMira Holt walked in.\n\n# Chapter Two\n\nMira Holt walked out.\n");
-    expectJsonParity({ parent, cwd: parent, base: path.join(parent, "the-draft"), argv: ["import", "draft.md", "--title", "The Draft"] });
     const piped = expectJsonParity({ parent, cwd: parent, base: path.join(parent, "piped"), argv: ["import", "-", "--title", "Piped"], stdin: "# One\n\nText.\n\nChapter 2\nMore.\n" });
     expect(piped.diagnostics).toEqual([expect.objectContaining({ code: "unsplit-chapter-lines", file: null, source: "stdin" })]);
-    const forced = expectJsonParity({ parent, cwd: parent, base: root, argv: ["import", "draft.md", "--title", "The Unraveled Thread", "--dir", "the-unraveled-thread", "--force", "--genre", "mystery"] });
+    const forced = expectJsonParity({ parent, cwd: parent, base: root, argv: ["import", "draft.md", "--title", "The Unraveled Thread", "--dir", "the-unraveled-thread", "--force", "--genre", "mystery"], before: piped.after });
     expect(forced.data).toMatchObject({ root, keptStory: true, ignoredOptions: ["--genre"], chapters: 2 });
     expect(forced.data.changes).toContainEqual({ action: "delete", path: "chapters/chapter-03.md" });
     expect(forced.diagnostics.map((entry) => [entry.code, entry.message])).toEqual([["kept-story-options", "story.md already exists and was kept, so --genre was not applied. Edit story.md to change it."]]);

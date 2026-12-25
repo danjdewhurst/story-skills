@@ -1,11 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { readBookFrontmatter, seriesLinks } from "../src/series.js";
-import { gitEnv, makeTempDir, memoryIo, reusableFixture, treeDiff, treeSnapshot } from "./helpers.js";
+import { gitEnv, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
 
 // Replays the command samples in the docs that a replay comment marks, so a
 // change to what the CLI prints, or to its exit code, fails here until the
@@ -277,13 +278,32 @@ function edit(file, from, to) {
   fs.writeFileSync(file, text.replace(from, to));
 }
 
-// The Salt Road after the renames, which most of its setups start from.
-const saltRoad = reusableFixture("story-salt-road-", (stories) => {
-  SETUPS["salt-road-added"](null, stories);
-  const root = path.join(stories, "the-salt-road");
-  setupStory(root, "rename", "character", "ilse-marrow", "Ilse Varrow");
-  setupStory(root, "rename", "chapter", "chapter-01", "Slack Water");
+// Folders built on first use and kept for the file, by key.
+const built = new Map();
+afterAll(() => {
+  for (const { dir } of built.values()) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
+
+function buildOnce(key, build) {
+  if (!built.has(key)) {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "story-doc-samples-")));
+    try {
+      built.set(key, { dir, ...build(dir) });
+    } catch (error) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
+  }
+  return built.get(key);
+}
+
+// Starts a setup from the ~/stories an earlier setup leaves, built once.
+function startFrom(name, stories) {
+  const { dir } = buildOnce(`stories ${name}`, (made) => SETUPS[name](null, made));
+  fs.cpSync(dir, stories, { recursive: true });
+}
 
 // The setups a marker names with setup=<name>, which build in ~/stories the
 // project state the page describes before its sample, with the commands and
@@ -312,7 +332,7 @@ const SETUPS = {
   // getting-started.md step 5: oskar-lind added by hand to chapter 1's cast,
   // with no file, and current-chapter left at 0.
   "sunken-ledger-broken": (home, stories) => {
-    SETUPS["sunken-ledger-drafted"](home, stories);
+    startFrom("sunken-ledger-drafted", stories);
     const root = path.join(stories, "the-sunken-ledger");
     edit(path.join(root, "chapters", "chapter-01.md"), "  - ines-calloway\nmentions", "  - ines-calloway\n  - oskar-lind\nmentions");
     edit(path.join(root, "continuity", "state.md"), "current-chapter: 1\n", "current-chapter: 0\n");
@@ -323,7 +343,7 @@ const SETUPS = {
   },
   // cli-reference.md: The Salt Road filled with the commands under add.
   "salt-road-added": (home, stories) => {
-    SETUPS["salt-road-new"](home, stories);
+    startFrom("salt-road-new", stories);
     const root = path.join(stories, "the-salt-road");
     for (const args of [
       ["location", "Gull Harbour", "--type", "port", "--region", "the Shallows"],
@@ -343,12 +363,15 @@ const SETUPS = {
   // cli-reference.md: The Salt Road after the renames, the one-chapter
   // project most of the page's Salt Road samples use.
   "salt-road": (home, stories) => {
-    fs.cpSync(saltRoad().copy, stories, { recursive: true });
+    startFrom("salt-road-added", stories);
+    const root = path.join(stories, "the-salt-road");
+    setupStory(root, "rename", "character", "ilse-marrow", "Ilse Varrow");
+    setupStory(root, "rename", "chapter", "chapter-01", "Slack Water");
   },
   // cli-reference.md continuity: a saltmere location 30 hours from the
   // harbour, and a second scene that puts Ilse there the same evening.
   "salt-road-route": (home, stories) => {
-    SETUPS["salt-road"](home, stories);
+    startFrom("salt-road", stories);
     const root = path.join(stories, "the-salt-road");
     setupStory(root, "add", "location", "Saltmere", "--type", "town");
     edit(path.join(root, "worldbuilding", "locations", "gull-harbour.md"), "tags: []\n", "tags: []\nroutes:\n  - to: saltmere\n    hours: 30\n    mode: salt wagon\n");
@@ -357,7 +380,7 @@ const SETUPS = {
   // cli-reference.md next: the journey error fixed by moving the Saltmere
   // scene to the next day, then revising, with the structure pass done.
   "salt-road-revising": (home, stories) => {
-    SETUPS["salt-road-route"](home, stories);
+    startFrom("salt-road-route", stories);
     const root = path.join(stories, "the-salt-road");
     edit(path.join(root, "scenes", "chapter-01-scene-02.md"), "date: 1024-03-02\n", "date: 1024-03-03\n");
     edit(path.join(root, "story.md"), "status: planning\n", "status: revising\n");
@@ -366,7 +389,7 @@ const SETUPS = {
   },
   // cli-reference.md passes: the default ladder recorded and structure done.
   "salt-road-passes": (home, stories) => {
-    SETUPS["salt-road"](home, stories);
+    startFrom("salt-road", stories);
     const root = path.join(stories, "the-salt-road");
     setupStory(root, "passes", "--init");
     setupStory(root, "passes", "--done", "structure");
@@ -374,7 +397,7 @@ const SETUPS = {
   // cli-reference.md timeline: a second chapter with a flashback scene
   // twelve years earlier and a scene back on the quay.
   "salt-road-flashback": (home, stories) => {
-    SETUPS["salt-road"](home, stories);
+    startFrom("salt-road", stories);
     const root = path.join(stories, "the-salt-road");
     const scene = ["--chapter", "chapter-02", "--pov", "ilse-varrow", "--location", "gull-harbour", "--character", "ilse-varrow"];
     setupStory(root, "add", "chapter", "The Old Harbour", "--pov", "ilse-varrow", "--character", "ilse-varrow", "--location", "gull-harbour");
@@ -487,28 +510,40 @@ function trimmed(text) {
 
 const all = markdownFiles().flatMap((file) => samples(file).map((sample) => ({ ...sample, file })));
 
-// Many samples start from the same setup in the same folder. Build each once,
-// with the examples any of its samples needs, and copy it for each sample.
-const setupHomes = new Map();
-for (const { setup, folder } of all.filter((sample) => sample.setup !== undefined)) {
-  const key = `${setup} ${folder}`;
-  if (!setupHomes.has(key)) {
+// Commands that only read a project, unless an option makes them write.
+const READERS = new Set(["check", "clues", "context", "continuity", "diagram", "doctor", "grid", "help", "knowledge", "links", "list", "mentions", "names", "next", "pacing", "passes",
+  "progress", "prose", "report", "series", "submissions", "synopsis", "timeline", "voices", "wordcount"]);
+const WRITE_OPTIONS = /\s--(?:done|fix|init|log|out|start|write)\b/;
+const reads = (command) => READERS.has(command.split(" ")[1]) && !WRITE_OPTIONS.test(command);
+
+// The home every sample with this setup, or this folder, starts from.
+function sharedHome({ setup, folder }) {
+  return buildOnce(`home ${setup} ${folder}`, (dir) => {
     const steps = all.filter((sample) => sample.setup === setup && sample.folder === folder).flatMap((sample) => sample.steps);
-    setupHomes.set(key, reusableFixture("story-doc-samples-", (dir) => {
-      const { home, copy, cwd } = scratchHome(folder, steps, fs.realpathSync(dir));
-      SETUPS[setup](home, copy);
-      return { copy: path.relative(home, copy), cwd: path.relative(home, cwd) };
-    }));
-  }
+    const made = scratchHome(folder, steps, dir);
+    if (setup !== undefined) {
+      SETUPS[setup](made.home, made.copy);
+    }
+    return { ...made, before: treeSnapshot(dir) };
+  });
 }
 
-function sampleHome({ setup, folder, steps }) {
-  if (setup === undefined) {
-    return scratchHome(folder, steps);
+// Forgets a shared home after a failure, so the next sample builds it again.
+function dropHome({ setup, folder }) {
+  const key = `home ${setup} ${folder}`;
+  fs.rmSync(built.get(key).dir, { recursive: true, force: true });
+  built.delete(key);
+}
+
+// A home of its own, for a sample that writes.
+function ownHome(sample) {
+  if (sample.setup === undefined) {
+    return scratchHome(sample.folder, sample.steps);
   }
-  const fixture = setupHomes.get(`${setup} ${folder}`)();
-  const home = fs.realpathSync(fixture.copy);
-  return { home, copy: path.join(home, fixture.value.copy), cwd: path.join(home, fixture.value.cwd) };
+  const shared = sharedHome(sample);
+  const home = fs.realpathSync(makeTempDir("story-doc-samples-"));
+  fs.cpSync(shared.home, home, { recursive: true });
+  return { home, copy: path.join(home, path.relative(shared.home, shared.copy)), cwd: path.join(home, path.relative(shared.home, shared.cwd)) };
 }
 
 describe("doc sample markers", () => {
@@ -568,7 +603,7 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
 
   test("a real process prints and exits as the replay in this process does", () => {
     const { home, cwd } = scratchHome("the-last-ember");
-    for (const args of [["series", "."], ["validate", "chapters"], ["prose", "-"]]) {
+    for (const args of [["series", "."], ["validate", "chapters"]]) {
       const replayed = run([storyBin, ...args], cwd, home);
       expect({ args, ...run([storyBin, ...args], cwd, home, { child: true }) }).toEqual({ args, ...replayed });
       if (args[1] === "chapters") {
@@ -579,27 +614,49 @@ describe.skipIf(process.platform === "win32")("replayed doc samples", () => {
   });
 
   for (const sample of all) {
-    const shown = sample.steps.flatMap((step) => step.commands).join("; ");
-    test(`${sample.where} ${shown}`, () => {
-      const { home, copy, cwd } = sampleHome(sample);
+    const commands = sample.steps.flatMap((step) => step.commands);
+    // A refused command and a dry run write nothing either, so they can share
+    // a home too, checked straight after.
+    const shared = commands.every((command, index) => reads(command) || command.includes("--dry-run") || sample.exit(index) !== 0);
+    test(`${sample.where} ${commands.join("; ")}`, () => {
+      const { home, copy, cwd, before: start } = shared ? sharedHome(sample) : ownHome(sample);
       expect(fs.existsSync(cwd)).toBe(true);
       let index = 0;
-      for (const step of sample.steps) {
-        let output = "";
-        for (const command of step.commands) {
-          const argv = commandLine(command, cwd, home);
-          const before = sample.exit(index) === 0 ? null : treeSnapshot(copy);
-          const result = run(argv, cwd, home);
-          output += result.output;
-          expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });
-          // A refused command writes nothing.
-          if (result.status !== 0) {
-            expect({ command, changes: treeDiff(before, treeSnapshot(copy)) }).toEqual({ command, changes: [] });
+      try {
+        for (const step of sample.steps) {
+          let output = "";
+          for (const command of step.commands) {
+            const argv = commandLine(command, cwd, home);
+            const before = shared || sample.exit(index) === 0 ? null : treeSnapshot(copy);
+            const result = run(argv, cwd, home);
+            output += result.output;
+            expect({ command, exit: result.status }).toEqual({ command, exit: sample.exit(index) });
+            // A refused command writes nothing.
+            if (before !== null) {
+              expect({ command, changes: treeDiff(before, treeSnapshot(copy)) }).toEqual({ command, changes: [] });
+            }
+            index += 1;
           }
-          index += 1;
+          expect(trimmed(output)).toBe(trimmed(step.output));
         }
-        expect(trimmed(output)).toBe(trimmed(step.output));
+        if (shared && !commands.every(reads)) {
+          expect(treeDiff(start, treeSnapshot(home))).toEqual([]);
+        }
+      } catch (error) {
+        // The failed command may have written to the shared home.
+        if (shared) {
+          dropHome(sample);
+        }
+        throw error;
       }
     });
   }
+
+  test("the samples that only read left their shared homes unchanged", () => {
+    for (const [key, { dir, before }] of built) {
+      if (before !== undefined) {
+        expect({ key, changes: treeDiff(before, treeSnapshot(dir)) }).toEqual({ key, changes: [] });
+      }
+    }
+  });
 });

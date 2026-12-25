@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { deflateRaw } from "../src/deflate.js";
-import { buildBook, createStoryProject } from "../src/story.js";
-import { makeTempDir, nodeBuilds, NODE_ON_PATH, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { buildBook } from "../src/story.js";
+import { makeTempDir, NODE_ON_PATH, readArchiveEntries, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -12,20 +14,19 @@ const UTF8_NAME_FLAG = 0x0800;
 const STORED = 0;
 const DEFLATED = 8;
 
-// `cover` is the bytes of a cover.png, if the book has one.
-function bookProject(cover = null) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Zip Story", force: false });
+// A build needs only story.md and a chapter. `cover` is the bytes of a
+// cover.png, if the book has one, and `fields` more story.md lines.
+function bookProject(cover = null, fields = "") {
+  const root = path.join(makeTempDir(), "zip-story");
+  writeMarkdown(path.join(root, "story.md"), `title: Zip Story\nschema-version: 2\n${cover ? "cover: cover.png\n" : ""}${fields}`);
   writeMarkdown(
     path.join(root, "chapters", "chapter-01.md"),
-    "title: Arrival\nnumber: 1\nstatus: final",
+    "title: Arrival\nnumber: 1\nstatus: final\nauthor: Ben Other",
     // Repetitive prose so deflate has something to work with.
     `## Chapter Text\n\n${"The lamps came on along the harbor wall. ".repeat(60)}\n`
   );
   if (cover) {
     fs.writeFileSync(path.join(root, "cover.png"), cover);
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", "schema-version: 2\ncover: cover.png\n"), "utf8");
   }
   return root;
 }
@@ -101,8 +102,10 @@ describe("zip writer", () => {
   });
 
   // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-  test.skipIf(!NODE_ON_PATH)("bun, node, and the node fallback build the same bytes (#589)", async () => {
-    const root = bookProject(PNG_BYTES);
+  // One node process makes every build. The fallback is a bundle of the same
+  // source (check:fallback compares them).
+  test.skipIf(!NODE_ON_PATH)("bun and node build the same bytes, title-page credits included (#589, #518)", () => {
+    const root = bookProject(PNG_BYTES, "language: de\nauthors:\n  - Ada Writer\n  - Bo Two\neditor: Cara Editor");
     // A long chapter of varied prose, so its entry spans several deflate
     // blocks.
     const words = "lamp harbor wall tide rope keeper gull salt light stair window bell night storm boat".split(" ");
@@ -112,28 +115,26 @@ describe("zip writer", () => {
       return `${Array.from({ length: 6 + (seed % 9) }, (_, index) => words[(seed >> index) % words.length]).join(" ")} ${seed}.`;
     });
     writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Night\nnumber: 2\nstatus: final", `## Chapter Text\n\n${sentences.join(" ")}\n`);
-    const jobs = [];
-    // The fallback is a bundle of the same source (check:fallback compares
-    // them), so each format is built once under Node, by one of the two.
-    const node = path.join(repoRoot, "bin", "story.js");
-    const fallback = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
-    for (const [format, shunn, runner, script] of [["epub", false, "fallback", fallback], ["docx", false, "node", node], ["docx", true, "fallback", fallback]]) {
-      const name = `${shunn ? "shunn" : "book"}.${format}`;
+    const jobs = [["epub", false], ["docx", false], ["docx", true]].map(([format, shunn]) => ({ format, shunn, name: `${shunn ? "shunn" : "book"}.${format}` }));
+    const bun = jobs.map(({ format, shunn, name }) => {
       const bunFile = buildBook(root, { format, shunn, out: `dist/bun-${name}` }).outFile;
-      const bytes = fs.readFileSync(bunFile);
-      const largest = readArchiveEntries(bunFile).reduce((most, entry) => (entry.size > most.size ? entry : most));
+      const entries = readArchiveEntries(bunFile);
+      const largest = entries.reduce((most, entry) => (entry.size > most.size ? entry : most));
       const stats = {};
       deflateRaw(largest.content, { stats });
       expect(stats.blocks.length).toBeGreaterThan(1);
-      jobs.push({
-        cli: script, args: ["--format", format, ...(shunn ? ["--shunn"] : [])],
-        name: `${runner}-${name}`,
-        check(out, stderr) {
-          expect(stderr).not.toContain("Error");
-          expect({ runner, name, same: fs.readFileSync(out).equals(bytes) }).toEqual({ runner, name, same: true });
-        }
-      });
+      if (name === "book.docx") {
+        const document = entries.find((entry) => entry.name === "word/document.xml").content.toString("utf8");
+        expect(document.match(/w:val="(?:Credit|Byline)"/g)).toHaveLength(3);
+        expect(document).toContain("Ada Writer und Bo Two");
+      }
+      return fs.readFileSync(bunFile);
+    });
+    const node = spawnSync("node", ["--input-type=module", "-e", `import { buildBook } from ${JSON.stringify(pathToFileURL(path.join(repoRoot, "src", "story.js")).href)};
+for (const { format, shunn, name } of ${JSON.stringify(jobs)}) buildBook(${JSON.stringify(root)}, { format, shunn, out: "dist/node-" + name });`], { encoding: "utf8" });
+    expect({ status: node.status, stderr: node.stderr }).toEqual({ status: 0, stderr: "" });
+    for (const [index, { name }] of jobs.entries()) {
+      expect({ name, same: fs.readFileSync(path.join(root, "dist", `node-${name}`)).equals(bun[index]) }).toEqual({ name, same: true });
     }
-    await nodeBuilds(root, jobs);
   });
 });

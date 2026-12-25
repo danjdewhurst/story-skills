@@ -98,7 +98,7 @@ describe("git for tests (#561)", () => {
   test("the preload drops GIT_* variables, so the git src/ runs finds the test's repository", () => {
     // As when bun test runs from a git hook in a linked worktree.
     const elsewhere = makeTempDir("elsewhere-");
-    const result = spawnSync(process.execPath, ["test", "--timeout", "60000", "./test/compare.test.js", "-t", "compares with a git ref when the project is the repository root"], {
+    const result = spawnSync(process.execPath, ["test", "--timeout", "60000", "./test/compare.test.js", "-t", "a project at the top of its repository is compared"], {
       cwd: repoRoot,
       encoding: "utf8",
       env: { ...process.env, GIT_DIR: path.join(elsewhere, ".git"), GIT_WORK_TREE: elsewhere }
@@ -216,6 +216,15 @@ test.skipIf(REPEATS_LINUX_CI)("one round settles growth well inside the bounds, 
     return { work: size, wall: size };
   }, 1000);
   expect(calls).toEqual([1000, 250, 0]);
+});
+
+test.skipIf(REPEATS_LINUX_CI)("a stall in the fixed cost does not hide quadratic growth", () => {
+  let stalled = false;
+  expect(() => expectLinearGrowthFresh((size) => {
+    const time = size === 0 && !stalled ? 9_990 : size ** 2;
+    stalled ||= size === 0;
+    return { work: time, wall: time };
+  }, 100)).toThrow();
 });
 
 test("growth returns what the largest run gave", () => {

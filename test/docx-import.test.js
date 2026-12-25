@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { docxMarkdown, MAX_DOCX_PART_BYTES } from "../src/docx.js";
 import { scanComments } from "../src/markdown.js";
 import { crc32, writeZip } from "../src/packaging.js";
-import { declaredZip, expectLinearGrowth, makeTempDir, memoryIo } from "./helpers.js";
+import { declaredZip, expectLinearGrowth, makeTempDir, memoryIo, REPEATS_LINUX_CI, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
@@ -60,6 +60,14 @@ function docxBytes(body, options) {
 function chapterText(file) {
   const text = fs.readFileSync(file, "utf8");
   return text.slice(text.indexOf("## Chapter Text") + "## Chapter Text".length).trim();
+}
+
+function chapterTitle(file) {
+  return fs.readFileSync(file, "utf8").match(/^title: (.*)$/m)[1];
+}
+
+function chapterFiles(root) {
+  return fs.readdirSync(path.join(root, "chapters")).filter((name) => /^chapter-\d+\.md$/.test(name)).sort().map((name) => path.join(root, "chapters", name));
 }
 
 function importCli(cwd, ...argv) {
@@ -331,43 +339,46 @@ describe("docxMarkdown on hand-made zips", () => {
 });
 
 describe("story import of a .docx", () => {
-  test("a built DOCX imports back to the same chapter prose", () => {
-    for (const example of ["the-left-luggage-office", "the-gull-rock-light"]) {
-      const dir = makeTempDir();
-      const docx = path.join(dir, "book.docx");
-      expect(runCli(["build", path.join(repoRoot, "examples", example), "--format", "docx", "--out", docx], memoryIo(dir))).toBe(0);
-      expect(importCli(dir, "book.docx", "--title", "Round Trip", "--dir", "book").code).toBe(0);
-      const chapters = fs.readdirSync(path.join(repoRoot, "examples", example, "chapters")).filter((name) => /^chapter-\d+\.md$/.test(name)).sort();
-      expect(fs.readdirSync(path.join(dir, "book", "chapters")).filter((name) => /^chapter-\d+\.md$/.test(name)).sort()).toEqual(chapters);
-      for (const name of chapters) {
-        const original = scanComments(chapterText(path.join(repoRoot, "examples", example, "chapters", name))).text.replace(/\s+/g, " ").trim();
-        expect({ example, name, text: chapterText(path.join(dir, "book", "chapters", name)).replace(/\s+/g, " ") }).toEqual({ example, name, text: original });
-      }
-    }
+  test("built DOCX files, Shunn's too, import back to the same chapters", () => {
+    const dir = makeTempDir();
+    const drafts = path.join(dir, "drafts");
+    fs.mkdirSync(drafts);
+    const example = (name) => path.join(repoRoot, "examples", name);
+    const build = (name, out, ...options) => expect(runCli(["build", example(name), "--format", "docx", ...options, "--out", path.join(drafts, out)], memoryIo(dir))).toBe(0);
+    build("the-left-luggage-office", "1.docx");
+    build("the-gull-rock-light", "2.docx");
+    build("the-left-luggage-office", "3.docx", "--shunn");
+    expect(importCli(dir, "drafts", "--title", "Round Trip", "--dir", "book").code).toBe(0);
+    const expected = ["the-left-luggage-office", "the-gull-rock-light"].flatMap((name) => chapterFiles(example(name)).map((file) => (
+      { name, file: path.basename(file), text: scanComments(chapterText(file)).text.replace(/\s+/g, " ").trim() })));
+    const imported = chapterFiles(path.join(dir, "book"));
+    // The import splits the Shunn document back into the four chapters, too.
+    expect(imported).toHaveLength(expected.length + 4);
+    expected.forEach((chapter, index) => expect({ ...chapter, text: chapterText(imported[index]).replace(/\s+/g, " ") }).toEqual(chapter));
+    expect(imported.slice(-4).map(chapterTitle)).toEqual(["Opening", "Ticket 4471", "The Other Half", "Closing Time"].map((title, index) => (index === 0 ? title : expect.any(String))));
   });
 
-  test("warns about what a document left out, naming the manuscript", () => {
+  test("splits on a Prologue paragraph and on a bare chapter line with its title on the next line, and reports what it left out", () => {
     const dir = makeTempDir();
-    docxFile(path.join(dir, "draft.docx"), paragraph(run("Chapter 1"), '<w:pStyle w:val="berschrift1"/>') + paragraph(`${run("Text")}<w:r><w:footnoteReference w:id="1"/></w:r>`));
-    const text = importCli(dir, "draft.docx", "--title", "Notes", "--dir", "notes");
-    expect(text.code).toBe(0);
-    expect(text.err).toContain("warning: draft.docx: it has footnotes or endnotes, which the import leaves out [docx-content-left-out]");
-    const json = importCli(dir, "draft.docx", "--title", "Notes", "--dir", "notes-json", "--json");
+    docxFile(path.join(dir, "draft.docx"), paragraph(run("Prologue", "<w:b/>")) + paragraph(`${run("Before it all.")}<w:r><w:footnoteReference w:id="1"/></w:r>`) + paragraph(`<w:r><w:t>Chapter 1</w:t><w:br/><w:t>The Arrival</w:t></w:r>`) + paragraph(run("She came by train.")) + paragraph(run("Epilogue: After")) + paragraph(run("Later.")));
+    const json = importCli(dir, "draft.docx", "--title", "Split", "--dir", "split", "--json");
     expect(json.code).toBe(0);
     expect(JSON.parse(json.out).diagnostics).toEqual([expect.objectContaining({ code: "docx-content-left-out", severity: "warning", file: null, source: path.join(dir, "draft.docx") })]);
+    const chapters = chapterFiles(path.join(dir, "split"));
+    // A section heading keeps its whole text as its title, as in any manuscript.
+    expect(chapters.map(chapterTitle)).toEqual(["Prologue", "The Arrival", '"Epilogue: After"']);
+    expect(chapterText(chapters[1])).toBe("She came by train.");
   });
 
   test("--fail-on-loss refuses a whole folder before --force snapshots or replaces chapters", () => {
     const dir = makeTempDir();
     const source = path.join(dir, "drafts");
     fs.mkdirSync(source);
-    fs.writeFileSync(path.join(source, "01.md"), "The tide rose.");
     const args = ["drafts", "--title", "Notes", "--dir", "notes", "--fail-on-loss"];
-    expect(importCli(dir, ...args).code).toBe(0);
     const root = path.join(dir, "notes");
-    const originalFiles = fs.readdirSync(path.join(root, "chapters")).sort();
-    const chapter = path.join(root, "chapters", "chapter-01.md");
-    const before = fs.readFileSync(chapter, "utf8");
+    writeMarkdown(path.join(root, "story.md"), "title: Notes");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Chapter 1\nnumber: 1\nstatus: draft", "\n## Chapter Text\n\nThe tide rose.\n");
+    const before = treeSnapshot(root);
     fs.writeFileSync(path.join(source, "01.md"), "The tide fell.");
     docxFile(path.join(source, "02.docx"), paragraph(`${run("Text")}<w:r><w:footnoteReference w:id="1"/></w:r>`));
     for (const extra of [[], ["--dry-run"]]) {
@@ -377,22 +388,26 @@ describe("story import of a .docx", () => {
         ok: false, writes: [], data: null,
         diagnostics: [{ code: "write-refused" }, { code: "docx-content-left-out", source: path.join(source, "02.docx") }]
       });
-      expect(fs.readdirSync(path.join(root, "chapters")).sort()).toEqual(originalFiles);
-      expect(fs.readFileSync(chapter, "utf8")).toBe(before);
-      expect(fs.existsSync(path.join(root, ".snapshots"))).toBe(false);
+      expect(treeSnapshot(root)).toEqual(before);
     }
   });
 
-  test("a folder imports its Word documents with its markdown, skipping Word lock files", () => {
+  test("a folder imports its Word documents with its markdown, skipping Word lock files and naming a document that lost content", () => {
     const dir = makeTempDir();
     const source = path.join(dir, "drafts");
     fs.mkdirSync(source);
-    docxFile(path.join(source, "01-arrival.docx"), paragraph(run("Chapter 1: Arrival"), '<w:pStyle w:val="berschrift1"/>') + paragraph(run("She came by the night train.")));
+    docxFile(path.join(source, "01-arrival.docx"), paragraph(run("Chapter 1: Arrival"), '<w:pStyle w:val="berschrift1"/>') + paragraph(`${run("She came by the night train.")}<w:r><w:footnoteReference w:id="1"/></w:r>`));
     fs.writeFileSync(path.join(source, "02-departure.md"), "# Chapter 2: Departure\n\nShe left by the morning one.\n");
     fs.writeFileSync(path.join(source, "~$01-arrival.docx"), "lock");
-    expect(importCli(dir, "drafts", "--title", "Trains", "--dir", "trains").code).toBe(0);
-    expect(chapterText(path.join(dir, "trains", "chapters", "chapter-01.md"))).toBe("She came by the night train.");
-    expect(chapterText(path.join(dir, "trains", "chapters", "chapter-02.md"))).toBe("She left by the morning one.");
+    // Pictures may take a document past the size limit for a text file.
+    fs.writeFileSync(path.join(source, "03-pictures.docx"), rawZip([
+      { name: "word/document.xml", content: documentXml(paragraph(run("Chapter 3")) + paragraph(run("A picture follows."))) },
+      { name: "word/media/image1.png", data: Buffer.alloc(5 * 1024 * 1024) }
+    ]));
+    const result = importCli(dir, "drafts", "--title", "Trains", "--dir", "trains");
+    expect(result.code).toBe(0);
+    expect(result.err).toContain("warning: 01-arrival.docx: it has footnotes or endnotes, which the import leaves out [docx-content-left-out]");
+    expect(chapterFiles(path.join(dir, "trains")).map(chapterText)).toEqual(["She came by the night train.", "She left by the morning one.", "A picture follows."]);
   });
 
   test("a .docx that is not a Word document is a usage error that names the file", () => {
@@ -477,7 +492,8 @@ describe("docxMarkdown after review", () => {
     expect(() => docxMarkdown(zip)).toThrow("two zip entries named word/document.xml");
   });
 
-  test("stops a part that inflates past the part limit", () => {
+  // Bytes in memory that no system reads differently, and slow to deflate.
+  test.skipIf(REPEATS_LINUX_CI)("stops a part that inflates past the part limit", () => {
     const content = Buffer.alloc(MAX_DOCX_PART_BYTES + 1024);
     const zip = rawZip([{ name: "word/document.xml", content: Buffer.alloc(0), method: 8, data: zlib.deflateRawSync(content, { level: 1 }), size: 10 }]);
     expect(() => docxMarkdown(zip)).toThrow("inflates past");
@@ -494,18 +510,7 @@ describe("docxMarkdown after review", () => {
 });
 
 describe("story import of a .docx after review", () => {
-  test("splits the CLI's own Shunn DOCX back into its chapters", () => {
-    const dir = makeTempDir();
-    const example = path.join(repoRoot, "examples", "the-left-luggage-office");
-    expect(runCli(["build", example, "--format", "docx", "--shunn", "--out", path.join(dir, "shunn.docx")], memoryIo(dir))).toBe(0);
-    expect(importCli(dir, "shunn.docx", "--title", "Shunn", "--dir", "book").code).toBe(0);
-    const titles = fs.readdirSync(path.join(dir, "book", "chapters")).filter((name) => /^chapter-\d+\.md$/.test(name)).sort()
-      .map((name) => fs.readFileSync(path.join(dir, "book", "chapters", name), "utf8").match(/^title: (.*)$/m)[1]);
-    expect(titles).toEqual(["Opening", "Ticket 4471", "The Other Half", "Closing Time"].map((title, index) => (index === 0 ? title : expect.any(String))));
-    expect(titles.length).toBe(4);
-  });
-
-  test("refuses a .docx over the file limit, and imports a large one with images", () => {
+  test("refuses a .docx over the file limit", () => {
     const dir = makeTempDir();
     const big = path.join(dir, "big.docx");
     fs.writeFileSync(big, "");
@@ -513,31 +518,16 @@ describe("story import of a .docx after review", () => {
     const refused = importCli(dir, "big.docx", "--title", "Big", "--dir", "big");
     expect(refused.code).toBe(2);
     expect(refused.err).toContain("exceeds the 67108864 byte limit");
-    docxFile(path.join(dir, "pictures.docx"), paragraph(run("Chapter 1")) + paragraph(run("A picture follows.")), { entries: [{ name: "word/media/image1.png", content: Buffer.alloc(6 * 1024 * 1024, 7), stored: true }] });
-    expect(fs.statSync(path.join(dir, "pictures.docx")).size).toBeGreaterThan(5 * 1024 * 1024);
-    expect(importCli(dir, "pictures.docx", "--title", "Pictures", "--dir", "pictures").code).toBe(0);
   });
 
   test("refuses a document whose text is over the text file limit as markdown", () => {
     const dir = makeTempDir();
-    const words = "word ".repeat(1050000);
-    docxFile(path.join(dir, "long.docx"), paragraph(run(words)), { stored: true });
+    // Three bytes a character, so the fewest characters pass the limit.
+    docxFile(path.join(dir, "long.docx"), paragraph(run("漢".repeat(1750000))), { stored: true });
     const result = importCli(dir, "long.docx", "--title", "Long", "--dir", "long");
     expect(result.code).toBe(2);
     expect(result.err).toContain("over the 5242880 byte limit; split it into several documents");
   });
-
-  test("splits on a Prologue paragraph and on a bare chapter line with its title on the next line", () => {
-    const dir = makeTempDir();
-    docxFile(path.join(dir, "draft.docx"), paragraph(run("Prologue", "<w:b/>")) + paragraph(run("Before it all.")) + paragraph(`<w:r><w:t>Chapter 1</w:t><w:br/><w:t>The Arrival</w:t></w:r>`) + paragraph(run("She came by train.")) + paragraph(run("Epilogue: After")) + paragraph(run("Later.")));
-    expect(importCli(dir, "draft.docx", "--title", "Split", "--dir", "split").code).toBe(0);
-    const chapters = fs.readdirSync(path.join(dir, "split", "chapters")).filter((name) => /^chapter-\d+\.md$/.test(name)).sort();
-    const titles = chapters.map((name) => fs.readFileSync(path.join(dir, "split", "chapters", name), "utf8").match(/^title: (.*)$/m)[1]);
-    // A section heading keeps its whole text as its title, as in any manuscript.
-    expect(titles).toEqual(["Prologue", "The Arrival", '"Epilogue: After"']);
-    expect(chapterText(path.join(dir, "split", "chapters", chapters[1]))).toBe("She came by train.");
-  });
-
 });
 
 describe("docxMarkdown after the bot review", () => {

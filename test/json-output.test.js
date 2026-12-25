@@ -6,9 +6,8 @@ import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { err, warn } from "../src/findings.js";
 import { API_VERSION, diagnostic, diagnosticsFrom, failureDiagnostic, resultData, writeJsonResult } from "../src/json.js";
-import { createStoryProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, memoryIo, REPEATS_LINUX_CI, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
@@ -51,9 +50,15 @@ function invokeJson(cwd, argv, stdin) {
   return { ...result, envelope };
 }
 
+// A project of only a story.md, which every command but validate accepts.
+function bareProject(title, fields = "") {
+  const root = path.join(makeTempDir(), "book");
+  writeMarkdown(path.join(root, "story.md"), `title: ${title}\nschema-version: 2\n${fields}`, `# ${title}\n`);
+  return root;
+}
+
 function brokenProject() {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Broken Json", force: false });
+  const root = bareProject("Broken Json");
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: Opening
 number: 1
@@ -65,35 +70,65 @@ characters:
   return root;
 }
 
-describe("--json result envelope", () => {
-  test("every --json command on the examples matches the result schema", () => {
-    for (const [name, commands] of Object.entries(EXAMPLE_COMMANDS)) {
-      const root = path.join(examplesRoot, name);
-      for (const command of commands) {
-        const { envelope } = invokeJson(root, [command, "--json"]);
-        expect(envelope.command).toBe(command);
-        expect(envelope.writes).toEqual([]);
-      }
+// Two drafted chapters with a cast and a knowledge entry, beside an outline
+// and a verse chapter, which coverage leaves out.
+function castProject() {
+  const root = bareProject("Cast");
+  writeMarkdown(path.join(root, "characters", "ada.md"), "name: Ada\nrole: protagonist", "# Ada");
+  const fields = ["status: outline", "status: draft\nverse: true", "status: draft\npov: ada\nmentions: [ada]\ncharacters: [unknown]", "status: draft\npov: ada\ncharacters: [ada]"];
+  fields.forEach((field, index) => {
+    writeMarkdown(path.join(root, "chapters", `chapter-0${index + 1}.md`), `number: ${index + 1}\ntitle: Cast\n${field}`, "## Chapter Text\n\nWords.");
+  });
+  writeMarkdown(path.join(root, "continuity", "state.md"), "knowledge-state:\n  - character: ada\n    knows: The code is red\n    fact: code-colour\n    learned-in: chapter-04", "# State");
+  return root;
+}
+
+function checkExamples(names) {
+  for (const name of names) {
+    for (const command of EXAMPLE_COMMANDS[name]) {
+      const { envelope } = invokeJson(path.join(examplesRoot, name), [command, "--json"]);
+      expect(envelope.command).toBe(command);
+      expect(envelope.writes).toEqual([]);
     }
+  }
+}
+
+describe("--json result envelope", () => {
+  const [first, ...others] = Object.keys(EXAMPLE_COMMANDS);
+
+  test("every --json command on an example matches the result schema", () => {
+    checkExamples([first]);
+  });
+
+  // The same commands on other text: the shape of a result is no system's doing.
+  test.skipIf(REPEATS_LINUX_CI)("the shapes only other examples give match the result schema", () => {
+    checkExamples(others);
   });
 
   test("a title written as a bare number is text in every result, and validate still reports it", () => {
-    const root = path.join(makeTempDir(), "the-unraveled-thread");
-    fs.cpSync(path.join(examplesRoot, "the-unraveled-thread"), root, { recursive: true });
-    const files = ["chapters", "scenes", "continuity/clues", "continuity/questions", "continuity/promises"]
-      .flatMap((folder) => fs.readdirSync(path.join(root, folder)).filter((name) => name.endsWith(".md") && name !== "_index.md").map((name) => `${folder}/${name}`));
-    for (const file of files) {
-      const target = path.join(root, file);
-      fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(/^title: .*$/m, "title: 1984"));
+    const root = bareProject("Numbers");
+    const files = {
+      "chapters/chapter-01.md": "number: 1\nstatus: draft",
+      "scenes/chapter-01-scene-01.md": "chapter: chapter-01\nscene: 1\nstatus: draft\ndate: 2024-01-01",
+      "continuity/clues/key.md": "status: planted\nplanted: chapter-01",
+      "continuity/questions/who.md": "status: open\nintroduced: chapter-01",
+      "continuity/promises/box.md": "status: planted\nplanted: chapter-01"
+    };
+    for (const [file, fields] of Object.entries(files)) {
+      writeMarkdown(path.join(root, file), `title: 1984\n${fields}`, "# 1984\n\n## Chapter Text\n\nWords.\n");
     }
-    for (const argv of [["timeline"], ["prose"], ["clues"], ["context", "chapter-02"], ["report"], ["next"], ["list", "chapters"]]) {
-      expect(invokeJson(root, [...argv, "--json"]).code).toBe(0);
+    for (const argv of [["timeline"], ["prose"], ["clues"], ["report"], ["next"], ["list", "chapters"]]) {
+      const { code, out } = invokeJson(root, [...argv, "--json"]);
+      expect(code).toBe(0);
+      expect(out).not.toMatch(/"title":\s*1984/);
     }
-    expect(invokeJson(root, ["context", "chapter-02", "--json"]).envelope.data.target.title).toBe("1984");
+    const context = invokeJson(root, ["context", "chapter-01", "--json"]);
+    expect(context.code).toBe(0);
+    expect(context.envelope.data.target.title).toBe("1984");
     const { code, envelope } = invokeJson(root, ["validate", "--json"]);
     expect(code).toBe(1);
     const reported = envelope.diagnostics.filter((entry) => entry.code === "field-not-text").map((entry) => entry.file);
-    expect(reported.sort()).toEqual(files.sort());
+    expect(reported.sort()).toEqual(Object.keys(files).sort());
   });
 
   test("a failing check reports ok false, exits 1, and lists diagnostics with their file and check", () => {
@@ -137,13 +172,7 @@ describe("--json result envelope", () => {
   });
 
   test("cast coverage excludes outlines, verse, unknown ids and off-page narrators", () => {
-    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Cast", force: false });
-    writeMarkdown(path.join(root, "characters", "ada.md"), "name: Ada\nrole: protagonist", "# Ada");
-    const fields = ["status: outline", "status: draft\nverse: true", "status: draft\npov: ada\nmentions: [ada]\ncharacters: [unknown]", "status: draft\npov: ada\ncharacters: [ada]"];
-    fields.forEach((field, index) => {
-      writeMarkdown(path.join(root, "chapters", `chapter-0${index + 1}.md`), `number: ${index + 1}\ntitle: Cast\n${field}`, "## Chapter Text\n\nWords.");
-    });
-    writeMarkdown(path.join(root, "continuity", "state.md"), "knowledge-state:\n  - character: ada\n    knows: The code is red\n    fact: code-colour\n    learned-in: chapter-04", "# State");
+    const root = castProject();
     const { envelope } = invokeJson(root, ["continuity", "--json"]);
     expect(envelope.data.coverage.chapters).toEqual([{ id: "chapter-03", cast: [] }, { id: "chapter-04", cast: ["ada"] }]);
     expect(envelope.data.proseReview.targets.map(row => row.id)).toEqual(["chapter-03", "chapter-04"]);
@@ -155,8 +184,7 @@ describe("--json result envelope", () => {
   });
 
   test("dismissed continuity findings carry their exemption", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Dismissed Json", force: false });
+    const root = bareProject("Dismissed Json");
     writeMarkdown(path.join(root, "characters", "edran-vale.md"), "name: Edran Vale\nrole: supporting\nstatus: deceased\ndied-in: chapter-01", "# Edran\n");
     for (const number of [1, 2]) {
       writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\ncharacters:\n  - edran-vale\nstatus: draft\nword-count: 0`, "## Chapter Text\n\nWords.\n");
@@ -194,7 +222,7 @@ describe("--json result envelope", () => {
   });
 
   test("--json before the command still reports failures as JSON", () => {
-    const root = path.join(examplesRoot, "the-last-ember");
+    const root = bareProject("Json First");
     const missing = invokeJson(makeTempDir(), ["--json", "validate"]);
     expect(missing.envelope).toMatchObject({ command: "validate", ok: false, data: null });
 
@@ -239,12 +267,12 @@ describe("--json result envelope", () => {
   });
 
   test("--json=false, --json=off, and options after -- keep the text output", () => {
-    const root = path.join(examplesRoot, "the-last-ember");
-    for (const argv of [["validate", "--json=false"], ["validate", "--json=off"], ["validate", "--json", "--json=no"]]) {
+    const root = bareProject("Json Off");
+    for (const argv of [["links", "--json=false"], ["links", "--json=off"], ["links", "--json", "--json=no"]]) {
       const result = invoke(root, argv);
       expect(result.code).toBe(0);
       expect(result.out).toBe("");
-      expect(result.err).toContain("Project is valid");
+      expect(result.err).toContain("Links are valid");
     }
     const afterDashes = invoke(root, ["validate", "--", "--json"]);
     expect(afterDashes.out).toBe("");
@@ -252,8 +280,7 @@ describe("--json result envelope", () => {
   });
 
   test("progress --log --json reports the file it wrote", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Logged Json", force: false });
+    const root = bareProject("Logged Json");
     const { envelope } = invokeJson(root, ["progress", "--log", "--date", "2026-01-02", "--json"]);
     const file = path.join(root, "progress.md");
     expect(envelope.writes).toEqual([file]);
@@ -263,9 +290,7 @@ describe("--json result envelope", () => {
   });
 
   test("report, pacing, and progress --json for a book counted in characters match the schema", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Zh Json", language: "zh", force: false });
-    fs.writeFileSync(path.join(root, "story.md"), fs.readFileSync(path.join(root, "story.md"), "utf8").replace("language: zh\n", "language: zh\ntarget-characters: 100\n"), "utf8");
+    const root = bareProject("Zh Json", "language: zh\ntarget-characters: 100");
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft\ntarget-characters: 20", "## Chapter Text\n\n你好，世界！她说。\n");
     writeMarkdown(path.join(root, "progress.md"), "type: progress-log\nsessions:\n  - date: 2026-01-01\n    words: 3", "# Progress Log\n");
 
@@ -284,7 +309,7 @@ describe("--json result envelope", () => {
     expect(report.data).toMatchObject({ unit: "characters", targetWords: null, targetCharacters: 100, counts: { words: 6, characterCount: 9 } });
     expect(report.data.chapters[0]).toMatchObject({ wordCount: 6, characterCount: 9 });
 
-    const english = invokeJson(createStoryProject({ cwd, title: "En Json", force: false }).root, ["report", "--json"]).envelope;
+    const english = invokeJson(bareProject("En Json"), ["report", "--json"]).envelope;
     expect(english.data).toMatchObject({ unit: "words", targetCharacters: null, counts: { characterCount: null } });
   });
 
@@ -302,7 +327,7 @@ describe("--json result envelope", () => {
 
   test("prose - and voices - take --json, labelling the passage stdin", () => {
     const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Piped Json", force: false });
+    const root = bareProject("Piped Json");
     writeMarkdown(path.join(root, "characters", "mara-quill.md"), "name: Mara Quill\nrole: supporting\nstatus: alive\nvoice-avoid:\n  - okay", "# Mara\n");
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\npreferred:\n  - use: grey\n    avoid: gray", "# Style Sheet\n");
     const passage = "She felt the gray door give. \"Okay, come in,\" Mara said.\n";
@@ -342,20 +367,20 @@ describe("--json result envelope", () => {
   });
 
   test("every command takes --json, and its help lists it", () => {
-    expect(invoke(makeTempDir(), ["--help"]).out).toContain("--json");
+    const cwd = makeTempDir();
+    expect(invoke(cwd, ["--help"]).out).toContain("--json");
     // lsp speaks JSON-RPC on stdout already, so a result envelope there would
     // break the protocol.
     for (const command of COMMANDS.filter((entry) => entry.name !== "lsp")) {
       expect(command.options).toContain("json");
-      expect(invoke(makeTempDir(), [command.name, "--help"]).out).toContain("--json");
+      expect(invoke(cwd, [command.name, "--help"]).out).toContain("--json");
     }
   });
 });
 
 describe("diagnostic files", () => {
   test("a finding about one chapter or clue names its file", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Filed", force: false });
+    const root = bareProject("Filed");
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft\ndate: 2024-13-40", "## Chapter Text\n\nWords.\n");
     writeMarkdown(path.join(root, "continuity", "clues", "lost-key.md"), "title: Lost Key\nstatus: planted\nplanted: chapter-01", "# Lost Key\n");
     const find = (command, code) => invokeJson(root, [command, "--json"]).envelope.diagnostics.find((entry) => entry.code === code);
@@ -411,14 +436,15 @@ describe("result.schema.json", () => {
   });
 
   test("coverage has a typed cast and knowledge history on both check commands", () => {
+    const root = castProject();
     for (const command of ["continuity", "check"]) {
-      const { envelope } = invokeJson(path.join(examplesRoot, "the-last-ember"), [command, "--json"]);
+      const { envelope } = invokeJson(root, [command, "--json"]);
       const coverage = envelope.data.coverage;
       delete coverage.knowledge[0].learnedIn;
       coverage.chapters[0].cast = 1;
       const errors = validateAgainstSchema(envelope, schema);
       expect(errors).toContain("$.data.coverage.knowledge[0]: missing required learnedIn");
-      expect(errors).toContain("$.data.coverage.chapters[chapter-01].cast: expected array, got integer");
+      expect(errors).toContain("$.data.coverage.chapters[chapter-03].cast: expected array, got integer");
     }
   });
 
