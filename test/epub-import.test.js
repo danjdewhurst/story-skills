@@ -42,11 +42,15 @@ function epubEntries(bodies, { container = CONTAINER, opf, entries = [] } = {}) 
 
 function epubFile(file, bodies, options) {
   writeZip(file, epubEntries(bodies, options));
-  return file;
+}
+
+// A zip in memory, for tests that never read a file.
+function zipBytes(entries) {
+  return declaredZip(entries.map(({ name, content }) => ({ name, content: Buffer.from(content) })));
 }
 
 function epubBytes(bodies, options) {
-  return fs.readFileSync(epubFile(path.join(makeTempDir(), "book.epub"), bodies, options));
+  return zipBytes(epubEntries(bodies, options));
 }
 
 function markdown(bodies, options) {
@@ -113,19 +117,15 @@ describe("epubMarkdown", () => {
       { id: "plate", href: "images/plate.svg", mediaType: "image/svg+xml" }
     ];
     const opf = packageXml(documents, { spine: ["nav", "two", "one", "two", "aside", "plate"] });
-    const bytes = fs.readFileSync((() => {
-      const file = path.join(makeTempDir(), "book.epub");
-      writeZip(file, [
-        { name: "META-INF/container.xml", content: CONTAINER },
-        { name: "OEBPS/content.opf", content: opf },
-        { name: "OEBPS/nav.xhtml", content: xhtml('<nav epub:type="toc"><ol><li>Contents</li></ol></nav>') },
-        { name: "OEBPS/text/one.xhtml", content: xhtml("<p>First in the manifest.</p>") },
-        { name: "OEBPS/text/two b.xhtml", content: xhtml("<p>First in the spine.</p>") },
-        { name: "OEBPS/text/aside.xhtml", content: xhtml("<p>Outside the reading order.</p>") },
-        { name: "OEBPS/images/plate.svg", content: "<svg/>" }
-      ]);
-      return file;
-    })());
+    const bytes = zipBytes([
+      { name: "META-INF/container.xml", content: CONTAINER },
+      { name: "OEBPS/content.opf", content: opf },
+      { name: "OEBPS/nav.xhtml", content: xhtml('<nav epub:type="toc"><ol><li>Contents</li></ol></nav>') },
+      { name: "OEBPS/text/one.xhtml", content: xhtml("<p>First in the manifest.</p>") },
+      { name: "OEBPS/text/two b.xhtml", content: xhtml("<p>First in the spine.</p>") },
+      { name: "OEBPS/text/aside.xhtml", content: xhtml("<p>Outside the reading order.</p>") },
+      { name: "OEBPS/images/plate.svg", content: "<svg/>" }
+    ]);
     const { text, notes } = epubMarkdown(bytes);
     expect(text).toBe("First in the spine.\n\nFirst in the manifest.\n");
     expect(notes.map((note) => note.code)).toEqual(["non-linear", "images"]);
@@ -208,9 +208,7 @@ describe("epubMarkdown", () => {
     const long = (idref) => packageXml([{ id: "d1", href: "text/d1.xhtml" }], { spine: [idref] });
     expect(() => markdown(["<p>Text.</p>"], { opf: long(`${"a".repeat(199)}😀${"b".repeat(50)}`) })).toThrow(`its spine names the item ${"a".repeat(199)}…, which its manifest does not list`);
     expect(() => markdown(["<p>Text.</p>"], { opf: long("c".repeat(250)) })).toThrow(`its spine names the item ${"c".repeat(200)}…, which its manifest does not list`);
-    const noContainer = path.join(makeTempDir(), "book.epub");
-    writeZip(noContainer, [{ name: "mimetype", content: "application/epub+zip" }]);
-    expect(() => epubMarkdown(fs.readFileSync(noContainer))).toThrow("it has no META-INF/container.xml, so it is not an EPUB");
+    expect(() => epubMarkdown(zipBytes([{ name: "mimetype", content: "application/epub+zip" }]))).toThrow("it has no META-INF/container.xml, so it is not an EPUB");
   });
 
   test("never reads a path outside the archive or a URL", () => {
@@ -268,13 +266,21 @@ describe("epubMarkdown", () => {
   });
 
   test("counts the package and the container toward the limit too", () => {
-    // The spine alone fits; with a 20 MB package it does not.
-    const declared = 15 * 1024 * 1024;
-    const parts = [1, 2, 3].map((index) => ({ name: `OEBPS/text/d${index}.xhtml`, content: Buffer.from(xhtml(`<p>Part ${index}.</p>`)), size: declared }));
-    const opf = packageXml(parts.map((_, index) => ({ id: `d${index + 1}`, href: `text/d${index + 1}.xhtml` }))).replace("<metadata/>", `<metadata/><!--${"x".repeat(20 * 1024 * 1024)}-->`);
-    expect(declared * parts.length).toBeLessThan(MAX_EPUB_TEXT_BYTES);
-    const zip = declaredZip([{ name: "META-INF/container.xml", content: Buffer.from(CONTAINER) }, { name: "OEBPS/content.opf", content: Buffer.from(opf) }, ...parts]);
-    expect(() => epubMarkdown(zip)).toThrow(`its parts come to more than the ${MAX_EPUB_TEXT_BYTES} byte limit unpacked`);
+    // The spine, package, and container together come to exactly the limit,
+    // so the documents are read, and found to be damaged. One byte more in
+    // the spine is refused, though the spine and the package alone fit.
+    const opf = packageXml([1, 2].map((index) => ({ id: `d${index}`, href: `text/d${index}.xhtml` })));
+    const book = (extra) => {
+      const spine = MAX_EPUB_TEXT_BYTES - Buffer.byteLength(opf) - Buffer.byteLength(CONTAINER) + extra;
+      const sizes = [Math.floor(spine / 2), Math.ceil(spine / 2)];
+      return declaredZip([
+        { name: "META-INF/container.xml", content: Buffer.from(CONTAINER) },
+        { name: "OEBPS/content.opf", content: Buffer.from(opf) },
+        ...sizes.map((size, index) => ({ name: `OEBPS/text/d${index + 1}.xhtml`, content: Buffer.from(xhtml("<p>Part.</p>")), size }))
+      ]);
+    };
+    expect(() => epubMarkdown(book(0))).toThrow("its zip entry OEBPS/text/d1.xhtml is damaged");
+    expect(() => epubMarkdown(book(1))).toThrow(`its parts come to more than the ${MAX_EPUB_TEXT_BYTES} byte limit unpacked`);
     // A part that says it is larger than the whole limit is refused before
     // it is inflated.
     const container = declaredZip([{ name: "META-INF/container.xml", content: Buffer.from(CONTAINER), size: MAX_EPUB_TEXT_BYTES + 1 }]);
@@ -355,14 +361,22 @@ describe("story import of an .epub", () => {
     expect(refused.err).toContain("exceeds the 67108864 byte limit");
   });
 
-  test.skipIf(!NODE_ON_PATH)("the Node fallback imports an .epub as Bun does", () => {
+  // One Node process reads all three archive formats.
+  test.skipIf(!NODE_ON_PATH)("the Node fallback imports an .epub, a .docx, and an .odt as Bun does", () => {
     const dir = makeTempDir();
-    epubFile(path.join(dir, "book.epub"), ["<h1>Chapter 1: Arrival</h1><p>She came by the <em>night</em> train.</p>"]);
+    const source = path.join(dir, "drafts");
+    fs.mkdirSync(source);
+    epubFile(path.join(source, "01.epub"), ["<h1>Chapter 1: Arrival</h1><p>She came by the <em>night</em> train.</p>"]);
+    writeZip(path.join(source, "02.docx"), [{ name: "word/document.xml", content: '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Chapter 2: Departure</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">She left by the </w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>morning</w:t></w:r><w:r><w:t xml:space="preserve"> one.</w:t></w:r></w:p></w:body></w:document>' }]);
+    writeZip(path.join(source, "03.odt"), [{ name: "content.xml", content: '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:h text:outline-level="1">Chapter 3: Return</text:h><text:p>She came back.</text:p></office:text></office:body></office:document-content>' }]);
     const fallback = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
-    const result = spawnSync("node", [fallback, "import", "book.epub", "--title", "Trains", "--dir", "node"], { cwd: dir, encoding: "utf8" });
+    const result = spawnSync("node", [fallback, "import", "drafts", "--title", "Trains", "--dir", "node"], { cwd: dir, encoding: "utf8" });
     expect(result.status).toBe(0);
-    expect(importCli(dir, "book.epub", "--title", "Trains", "--dir", "bun").code).toBe(0);
-    const chapter = (folder) => fs.readFileSync(path.join(dir, folder, "chapters", "chapter-01.md"), "utf8");
-    expect(chapter("node")).toBe(chapter("bun"));
+    expect(importCli(dir, "drafts", "--title", "Trains", "--dir", "bun").code).toBe(0);
+    const chapter = (folder, number) => path.join(dir, folder, "chapters", `chapter-0${number}.md`);
+    for (const [index, text] of ["She came by the *night* train.", "She left by the *morning* one.", "She came back."].entries()) {
+      expect(fs.readFileSync(chapter("node", index + 1), "utf8")).toBe(fs.readFileSync(chapter("bun", index + 1), "utf8"));
+      expect(chapterText(chapter("node", index + 1))).toBe(text);
+    }
   });
 });

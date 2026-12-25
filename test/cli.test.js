@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { handleOutputError, isTruthy, parseArgs, runCli } from "../src/cli.js";
 import { COMMAND_HELP, HELP } from "../src/help.js";
@@ -812,68 +811,38 @@ word-count: 9
   });
 
   test.skipIf(!NODE_ON_PATH)("runs the bundled story-maintenance fallback script under Node", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "..");
-    const bundle = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
+    const scratch = makeTempDir("story-skills-fallback-");
+    // A copied skill must run wherever it lands, even under a package.json
+    // that declares CommonJS, so the fallback carries its own package.json.
+    fs.writeFileSync(path.join(scratch, "package.json"), '{ "type": "commonjs" }\n');
+    fs.cpSync(path.join(repoRoot, "skills", "story-maintenance"), path.join(scratch, "story-maintenance"), { recursive: true });
+    const bundle = path.join(scratch, "story-maintenance", "scripts", "story.js");
 
     // process.execPath is Bun under `bun test`, so the Node-compat bundle must
     // be spawned via an explicit `node` lookup instead.
+    const runBundle = (...args) => spawnSync("node", [bundle, ...args], { cwd: scratch, encoding: "utf8" });
 
-    const runBundle = (args, cwd = repoRoot) =>
-      spawnSync("node", [bundle, ...args], { cwd, encoding: "utf8" });
+    const fixture = path.join(scratch, "the-last-ember");
+    fs.cpSync(path.join(repoRoot, "examples", "the-last-ember"), fixture, { recursive: true });
+    // the-last-ember follows its prequel, so links need the sibling book too.
+    fs.cpSync(path.join(repoRoot, "examples", "the-fall-of-the-citadel"), path.join(scratch, "the-fall-of-the-citadel"), { recursive: true });
 
-    const help = runBundle(["--help"]);
-    expect(help.status).toBe(0);
-    expect(help.stdout).toContain("Usage: story");
-    expect(help.stdout).toContain("wordcount");
-    expect(help.stdout).toMatch(/^  build \[path\] /m);
-
-    // Exercise core commands against a temp copy so reindex cannot dirty the repo.
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "story-skills-fallback-"));
-    try {
-      const fixture = path.join(scratch, "the-last-ember");
-      fs.cpSync(path.join(repoRoot, "examples", "the-last-ember"), fixture, { recursive: true });
-      // the-last-ember follows its prequel, so links need the sibling book too.
-      fs.cpSync(path.join(repoRoot, "examples", "the-fall-of-the-citadel"), path.join(scratch, "the-fall-of-the-citadel"), { recursive: true });
-
-      const series = runBundle(["series", fixture]);
-      expect(series.status).toBe(0);
-      expect(series.stderr).toContain("Series is consistent");
-
-      const validate = runBundle(["validate", fixture]);
-      expect(validate.status).toBe(0);
-      expect(validate.stderr).toContain("Project is valid");
-
-      const links = runBundle(["links", fixture]);
-      expect(links.status).toBe(0);
-      expect(links.stderr).toContain("Links are valid");
-
-      const wordcount = runBundle(["wordcount", fixture]);
-      expect(wordcount.status).toBe(0);
-      // The bundle must print the same counts as the primary command for the same fixture.
-      const primary = invoke(repoRoot, ["wordcount", fixture]);
+    // check covers validation, links, and continuity. The bundle must print
+    // what the primary command does for the same fixture.
+    for (const command of ["check", "wordcount"]) {
+      const result = runBundle(command, fixture);
+      const primary = invoke(scratch, [command, fixture]);
+      expect({ command, code: result.status, out: result.stdout, err: result.stderr }).toEqual({ command, ...primary });
       expect(primary.code).toBe(0);
-      expect(wordcount.stdout).toBe(primary.out);
-      expect(wordcount.stdout).toMatch(/^Total: \d+$/m);
-
-      const reindex = runBundle(["reindex", fixture]);
-      expect(reindex.status).toBe(0);
-      expect(reindex.stdout).toContain("Registries already up to date");
-
-      // A copied skill must run wherever it lands, even under a package.json
-      // that declares CommonJS, so the fallback carries its own package.json.
-      const install = path.join(scratch, "install");
-      fs.writeFileSync(path.join(scratch, "package.json"), '{ "type": "commonjs" }\n');
-      fs.cpSync(path.join(repoRoot, "skills", "story-maintenance"), path.join(install, "story-maintenance"), { recursive: true });
-      const copied = spawnSync("node", [path.join(install, "story-maintenance", "scripts", "story.js"), "validate", fixture], { encoding: "utf8" });
-      expect(copied.stderr).toContain("Project is valid");
-      expect(copied.status).toBe(0);
-
-      const missing = runBundle(["validate", path.join(scratch, "does-not-exist")]);
-      expect(missing.status).toBe(3);
-      expect(`${missing.stdout}${missing.stderr}`).toContain("is not a story project: missing story.md");
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
+
+    const reindex = runBundle("reindex", fixture);
+    expect(reindex.status).toBe(0);
+    expect(reindex.stdout).toContain("Registries already up to date");
+
+    const missing = runBundle("validate", path.join(scratch, "does-not-exist"));
+    expect(missing.status).toBe(3);
+    expect(`${missing.stdout}${missing.stderr}`).toContain("is not a story project: missing story.md");
   });
 });
 

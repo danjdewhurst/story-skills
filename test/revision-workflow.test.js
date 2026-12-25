@@ -8,17 +8,23 @@ import { writeZip } from "../src/packaging.js";
 import { samplePrefix } from "../src/markdown.js";
 import { compareChapters, paragraphEdits } from "../src/compare.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
+const crossing = reusableFixture("story-skills-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "The Crossing" });
+  writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nI ran.\n\nNobody followed me.\n");
+  writeMarkdown(path.join(root, "chapters/chapter-02.md"), "title: Two\nnumber: 2\nstatus: draft", "## Chapter Text\n\nSilence fell.\n");
+  return path.basename(root);
+});
+
 function draft() {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title: "The Crossing" });
+  const { copy, value } = crossing();
+  const root = path.join(copy, value);
   const file = "chapters/chapter-01.md";
   const first = path.join(root, file);
   const second = path.join(root, "chapters/chapter-02.md");
-  writeMarkdown(first, "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nI ran.\n\nNobody followed me.\n");
-  writeMarkdown(second, "title: Two\nnumber: 2\nstatus: draft", "## Chapter Text\n\nSilence fell.\n");
   function run(...args) {
     const io = memoryIo(root);
     const code = runCli(args, io);

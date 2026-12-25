@@ -21,7 +21,7 @@ import {
   isShortNameOf
 } from "../src/files.js";
 import { computeWordCounts, createEntity, createStoryProject, exportManuscript, validateLinks, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages } from "./helpers.js";
+import { CHMOD_IGNORED, REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
 
 const SRC = path.join(import.meta.dir, "..", "src");
 
@@ -51,8 +51,22 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function safetyProject(title = "Safety") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
+const emptyBook = reusableFixture("story-files-", (cwd) => {
+  createStoryProject({ cwd, title: "Safety" });
+});
+
+function safetyProject() {
+  return path.join(emptyBook().copy, "safety");
+}
+
+const chapterBook = reusableFixture("story-files-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Safety" });
+  createEntity(root, { kind: "chapter", name: "One", number: 1 });
+});
+
+// The same project with an outline chapter 1.
+function chapterProject() {
+  return path.join(chapterBook().copy, "safety");
 }
 
 function readProjectFile(root, file) {
@@ -91,11 +105,6 @@ function thrown(run) {
     return error;
   }
   throw new Error("expected a throw");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 function appendProse(root, file, prose) {
@@ -195,7 +204,9 @@ describe("bounded reads (#548)", () => {
   test("readFilePrefix reads only the start of a file of any size, and refuses what readFileBytes refuses", () => {
     const dir = makeTempDir();
     const page = path.join(dir, "page.html");
-    fs.writeFileSync(page, `<head>${" ".repeat(MAX_READ_BYTES)}</head>`);
+    // Extended rather than written, so the bytes past the start cost nothing.
+    fs.writeFileSync(page, "<head>");
+    fs.truncateSync(page, MAX_READ_BYTES + 1);
     expect(readFilePrefix(page, 6).toString()).toBe("<head>");
     const short = path.join(dir, "short.html");
     fs.writeFileSync(short, "<p>");
@@ -453,7 +464,7 @@ function matchingLines(source, pattern) {
 }
 
 describe("raw reads (#548)", () => {
-  test("src/ reads files only through the guarded reads in src/files.js, apart from the listed exceptions", () => {
+  test.skipIf(REPEATS_LINUX_CI)("src/ reads files only through the guarded reads in src/files.js, apart from the listed exceptions", () => {
     const found = [];
     for (const file of sourceFiles(SRC).sort()) {
       const name = path.relative(SRC, file).split(path.sep).join("/");
@@ -496,8 +507,7 @@ describe("raw reads (#548)", () => {
 
 describe("atomic writes (#190, #197)", () => {
   test.skipIf(process.platform === "win32")("a write that fails partway leaves the chapter whole and names it", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.appendFileSync(chapter, `\n${"The tide came in over the harbour wall. ".repeat(200)}\n`);
     const before = fs.readFileSync(chapter, "utf8");
@@ -561,8 +571,7 @@ describe("atomic writes (#190, #197)", () => {
   });
 
   test("a long name in two-byte characters keeps its temporary name within 255 bytes", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\nThe ember woke.\n");
     // 253 bytes: a name the file system accepts, too long to keep whole in
     // the temporary name.
@@ -600,8 +609,7 @@ describe("atomic writes (#190, #197)", () => {
 
   // Windows makes symlinks only with extra privileges.
   test.skipIf(process.platform === "win32")("a symlink at the old process-id temporary name is never written through", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const outside = path.join(makeTempDir(), "outside.txt");
     fs.writeFileSync(outside, "untouched\n");
     fs.chmodSync(outside, 0o600);
@@ -645,8 +653,7 @@ describe("atomic writes (#190, #197)", () => {
   });
 
   test.skipIf(process.platform === "win32")("a dry run never writes through a symlink the project holds at a temporary name", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\nThe ember woke.\n");
     const outside = path.join(makeTempDir(), "outside.txt");
     fs.writeFileSync(outside, "untouched\n");
@@ -682,8 +689,7 @@ describe("atomic writes (#190, #197)", () => {
   ];
 
   test.each(plantings)("%s at the name a write picks gets a plain refusal, and a rerun writes (#602)", (_kind, plant) => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\nThe ember woke.\n");
     const chapter = readProjectFile(root, "chapters/chapter-01.md");
     const registry = readProjectFile(root, "chapters/_index.md");
@@ -764,8 +770,7 @@ describe("atomic writes (#190, #197)", () => {
   });
 
   test("validate reports a temporary file left by an interrupted write", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     fs.writeFileSync(path.join(root, "chapters", ".chapter-01.md.story-4242.tmp"), "partial");
     fs.writeFileSync(path.join(root, "chapters", ".story-687110.tmp"), "partial");
     fs.writeFileSync(path.join(root, ".story.md.story-9f2c41d07a3b6e85.tmp"), "partial");
@@ -788,8 +793,7 @@ describe("atomic writes (#190, #197)", () => {
 
   // Windows makes symlinks only with extra privileges, and has no FIFOs.
   test.skipIf(process.platform === "win32")("validate reports a symlink or FIFO at a temporary file's name without following it (#602)", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const outsideDir = makeTempDir();
     const outsideFile = path.join(outsideDir, "outside.txt");
     fs.writeFileSync(outsideFile, "untouched\n");
@@ -813,8 +817,7 @@ describe("atomic writes (#190, #197)", () => {
 
 describe("invalid UTF-8 (#195)", () => {
   test("validate reports the file and write commands leave its bytes alone", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.appendFileSync(chapter, Buffer.from([0x0a, 0x93, 0x43, 0x61, 0x66, 0xe9, 0x94, 0x0a]));
     const bytes = fs.readFileSync(chapter);
@@ -953,21 +956,26 @@ describe("generated output and new projects stay out of .git", () => {
     const before = tree();
     const outside = "it is inside a .git folder. Choose a path outside .git";
     const nested = "Refusing to create a story project inside a .git folder";
-    for (const name of [".git::$INDEX_ALLOCATION", ".git:$I30:$INDEX_ALLOCATION", "GIT~1::$INDEX_ALLOCATION", "GIT~1", ".git.", ".g\u200Cit", "\uFEFF.git", ".GI\u200ET"]) {
-      for (const at of [(file) => `${name}/${file}`, (file) => path.join(root, name, file)]) {
-        for (const dryRun of [[], ["--dry-run"]]) {
-          for (const [argv, message] of [
-            [["export", ".", "--out", at("config")], outside],
-            [["build", ".", "--format", "html", "--out", at("config")], outside],
-            [["init", "Inner", "--dir", at("inner")], nested],
-            [["import", manuscript, "--title", "Inner", "--dir", at("inner")], nested]
-          ]) {
-            const label = JSON.stringify([...argv, ...dryRun]);
-            const result = invoke(root, [...argv, ...dryRun]);
-            expect(result.code, label).toBe(4);
-            expect(result.err, label).toContain(message);
-          }
-        }
+    // The test of isGitDirectoryName lists every name. Here one of each kind
+    // (a stream, a short name, a trailing dot, an ignorable character) goes
+    // through each command.
+    for (const [name, absolute, dryRun] of [
+      [".git:$I30:$INDEX_ALLOCATION", false, []],
+      ["GIT~1", true, []],
+      [".git.", false, ["--dry-run"]],
+      [".g\u200Cit", true, ["--dry-run"]]
+    ]) {
+      const at = (file) => (absolute ? path.join(root, name, file) : `${name}/${file}`);
+      for (const [argv, message] of [
+        [["export", ".", "--out", at("config")], outside],
+        [["build", ".", "--format", "html", "--out", at("config")], outside],
+        [["init", "Inner", "--dir", at("inner")], nested],
+        [["import", manuscript, "--title", "Inner", "--dir", at("inner")], nested]
+      ]) {
+        const label = JSON.stringify([...argv, ...dryRun]);
+        const result = invoke(root, [...argv, ...dryRun]);
+        expect(result.code, label).toBe(4);
+        expect(result.err, label).toContain(message);
       }
     }
     expect(readProjectFile(root, ".git/config")).toBe("[core]\n\tbare = false\n");
@@ -985,12 +993,11 @@ describe("generated output and new projects stay out of .git", () => {
     }
     const tree = () => fs.readdirSync(root, { recursive: true }).map(String).sort();
     const before = tree();
-    for (const out of ["story.md::$DATA", "Story.md.", "style-sheet.md ", "progress.md:x", "STYLE-~1.MD", "CHAPTE~1/x.md", "worldb~1/x.md", "chapters::$INDEX_ALLOCATION/chapter-01.md", "chap\u200Cters/x.md", "Chapters./x.md", "\uFEFFplot/s.md"]) {
-      for (const at of [out, path.join(root, out)]) {
-        const result = invoke(root, ["export", ".", "--out", at]);
-        expect(result.code, JSON.stringify(at)).toBe(4);
-        expect(result.err, JSON.stringify(at)).toContain("it is project source");
-      }
+    const outputs = ["story.md::$DATA", "Story.md.", "style-sheet.md ", "progress.md:x", "STYLE-~1.MD", "CHAPTE~1/x.md", "worldb~1/x.md", "chapters::$INDEX_ALLOCATION/chapter-01.md", "chap\u200Cters/x.md", "Chapters./x.md", "\uFEFFplot/s.md"];
+    for (const at of [...outputs, path.join(root, outputs[0]), path.join(root, outputs[5])]) {
+      const result = invoke(root, ["export", ".", "--out", at]);
+      expect(result.code, JSON.stringify(at)).toBe(4);
+      expect(result.err, JSON.stringify(at)).toContain("it is project source");
     }
     for (const kept of ["feedback\u200B/notes.md", "SUBMIS~1/notes.md"]) {
       const result = invoke(root, ["export", ".", "--out", kept]);
@@ -1032,8 +1039,7 @@ describe("generated output and new projects stay out of .git", () => {
 
 describe("sweep fixes", () => {
   test("symlinked exemptions, timeline, and linked story files are never followed", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const outside = path.join(makeTempDir(), "outside.md");
     fs.writeFileSync(outside, "---\nexemptions:\n  - pattern: secret-pattern\n    reason: outside file\n---\n");
     fs.symlinkSync(outside, path.join(root, "continuity", "exemptions.md"));
@@ -1062,8 +1068,7 @@ describe("sweep fixes", () => {
   });
 
   test("--out through a hard link replaces the link instead of the chapter", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     const before = fs.readFileSync(chapter, "utf8");
     const link = path.join(makeTempDir(), "hard.md");
@@ -1086,8 +1091,7 @@ describe("sweep fixes", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("writes keep file permissions and refuse read-only files", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "Some words here.");
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.chmodSync(chapter, 0o444);
@@ -1098,8 +1102,7 @@ describe("sweep fixes", () => {
   });
 
   test("a hard-linked target is replaced, and its other link keeps the old text", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const outDir = makeTempDir();
     const target = path.join(outDir, "book.md");
     fs.writeFileSync(target, "old");
@@ -1110,8 +1113,7 @@ describe("sweep fixes", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a hard-linked target keeps its mode when it is replaced", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const outDir = makeTempDir();
     const target = path.join(outDir, "book.md");
     fs.writeFileSync(target, "old");
@@ -1121,7 +1123,7 @@ describe("sweep fixes", () => {
     expect(fs.statSync(target).mode & 0o777).toBe(0o640);
   });
 
-  test.skipIf(CHMOD_IGNORED)("a failed hard-link replacement leaves no temporary file", async () => {
+  test.skipIf(CHMOD_IGNORED)("a failed hard-link replacement names the target and leaves no temporary file", async () => {
     const { writeFile } = await import("../src/story.js");
     const dir = makeTempDir();
     const target = path.join(dir, "book.md");
@@ -1131,20 +1133,6 @@ describe("sweep fixes", () => {
     try {
       expect(() => writeFile(target, "new")).toThrow(`Cannot replace hard-linked ${target}: EACCES`);
       expect(fs.readdirSync(dir)).toEqual(["book.md"]);
-    } finally {
-      fs.chmodSync(dir, 0o755);
-    }
-  });
-
-  test.skipIf(CHMOD_IGNORED)("a failed hard-link replacement names the target", async () => {
-    const { writeFile } = await import("../src/story.js");
-    const dir = makeTempDir();
-    const target = path.join(dir, "book.md");
-    fs.writeFileSync(target, "old");
-    fs.linkSync(target, path.join(makeTempDir(), "elsewhere.md"));
-    fs.chmodSync(dir, 0o555);
-    try {
-      expect(() => writeFile(target, "new")).toThrow(`Cannot replace hard-linked ${target}: EACCES`);
     } finally {
       fs.chmodSync(dir, 0o755);
     }

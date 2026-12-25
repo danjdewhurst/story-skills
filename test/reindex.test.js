@@ -3,11 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { computeWordCounts, createEntity, createStoryProject, reindexProject, renameEntity, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
 
-function newProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+// A new, empty project whose story id is bugs.
+const blank = reusableFixture("story-reindex-", (dir) => path.basename(createStoryProject({ cwd: dir, title: "Bugs", force: false }).root));
+
+function newProject() {
+  const { copy, value } = blank();
+  return path.join(copy, value);
 }
 
 function editFile(file, edit) {
@@ -26,17 +29,6 @@ function copyExample(name) {
   const root = path.join(makeTempDir(), name);
   fs.cpSync(path.join(EXAMPLES, name), root, { recursive: true });
   return root;
-}
-
-function initProject() {
-  const cwd = makeTempDir();
-  expect(invoke(cwd, ["init", "Safety", "--dir", "p"]).code).toBe(0);
-  return path.join(cwd, "p");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 function appendProse(root, file, prose) {
@@ -115,7 +107,7 @@ describe("damaged registries point at reindex (#199)", () => {
   });
 
   test("a note outside the registries gets no reindex hint", () => {
-    const root = initProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Bo" });
     fs.writeFileSync(path.join(root, "characters", "bo.md"), "# Bo\n");
     expect(() => renameEntity(root, { kind: "character", id: "bo", name: "Bob" })).toThrow(/^(?![\s\S]*reindex)/);
@@ -124,7 +116,7 @@ describe("damaged registries point at reindex (#199)", () => {
 
 describe("registries", () => {
   test("reindex keeps hand-written sections", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "characters", "_index.md");
     fs.appendFileSync(index, "\n## My Notes\n\nKeep this.\n");
     createEntity(root, { kind: "character", name: "Mara" });
@@ -135,7 +127,7 @@ describe("registries", () => {
   });
 
   test("reindex keeps CRLF registries CRLF", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "characters", "_index.md");
     fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace(/\n/g, "\r\n"));
     createEntity(root, { kind: "character", name: "Mara" });
@@ -147,7 +139,7 @@ describe("registries", () => {
 
 describe("sweep fixes", () => {
   test("the chapter total heading never piles up across word-count changes", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     const index = path.join(root, "chapters", "_index.md");
     for (const words of ["one two three", "four", "five six"]) {
@@ -160,7 +152,7 @@ describe("sweep fixes", () => {
   });
 
   test("reindex repairs stale total headings left by 0.10.0", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "chapters", "_index.md");
     fs.appendFileSync(index, "\n## Total Word Count: 4\n\n## Total Word Count: 3\n\n## Notes\n\nKeep.\n");
     reindexProject(root);
@@ -170,7 +162,7 @@ describe("sweep fixes", () => {
   });
 
   test("a custom section above the title does not duplicate the title", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "characters", "_index.md");
     fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("# Characters", "## Preface\n\npre text\n\n# Characters"));
     reindexProject(root);
@@ -180,7 +172,7 @@ describe("sweep fixes", () => {
   });
 
   test("a second section named like a generated one is kept", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "characters", "_index.md");
     fs.appendFileSync(index, "\n## Registry\n\nMy own registry notes.\n");
     reindexProject(root);
@@ -189,7 +181,7 @@ describe("sweep fixes", () => {
   });
 
   test("reindex keeps hand-written sections headed like generated ones with a number", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "characters", "_index.md");
     fs.appendFileSync(index, "\n## Registry: 2\n\nMy registry notes from March.\n\n## Notes\n\n```\n## Family Trees\n```\n\nAfter the fence.\n");
     reindexProject(root);
@@ -200,7 +192,7 @@ describe("sweep fixes", () => {
   });
 
   test("an unclosed fence in a registry section does not duplicate headings", () => {
-    const root = sweepProject();
+    const root = newProject();
     const index = path.join(root, "characters", "_index.md");
     fs.writeFileSync(index, fs.readFileSync(index, "utf8").replace("## Relationship Map", "## My Notes\n\n```\nunclosed fence\n\n## Relationship Map"));
     reindexProject(root);

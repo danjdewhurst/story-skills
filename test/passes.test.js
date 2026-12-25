@@ -4,7 +4,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { DEFAULT_PASSES, formatPasses, nextPass, passChecks, readPasses, updatePasses } from "../src/passes.js";
 import { createEntity, createStoryProject, formatActionReport, projectActions, projectPasses, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, whileWriting, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -12,10 +12,11 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
+const newBook = reusableFixture("story-passes-", (cwd) => path.basename(createStoryProject({ cwd, title: "Revise Me", force: false }).root));
+
 function project() {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Revise Me", force: false });
-  return { root, cwd };
+  const { copy, value } = newBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 function setStoryField(root, text) {
@@ -25,19 +26,12 @@ function setStoryField(root, text) {
 }
 
 function reviewProject(fields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Fixes", force: false });
+  const { root, cwd } = project();
   if (fields !== "") {
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${fields}\n`), "utf8");
+    setStoryField(root, fields);
   }
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
   return { root, cwd };
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("story passes", () => {
@@ -191,7 +185,7 @@ describe("review fixes", () => {
 
 describe("reports and views", () => {
   test("passes notes a custom pass that looks like a typo", () => {
-    const root = sweepProject();
+    const { root } = project();
     const result = projectPasses(root, { done: "strucutre" });
     expect(result.notes).toEqual(["Added custom pass strucutre, which is not in the default ladder; did you mean structure?"]);
     expect(projectPasses(root, { done: "structure" }).notes).toEqual([]);
@@ -205,7 +199,7 @@ describe("reports and views", () => {
 
 describe("sweep fixes", () => {
   test("passes hints use the path the user typed", () => {
-    const root = sweepProject();
+    const { root } = project();
     const typed = path.basename(root);
     expect(invoke(path.dirname(root), ["passes", typed]).out).toContain(`Run story passes ${typed} --init`);
     expect(invoke(path.dirname(root), ["passes", typed, "--start", "structure"]).out).toContain(`mark it with story passes ${typed} --done structure`);

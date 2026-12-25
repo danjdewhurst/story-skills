@@ -5,19 +5,20 @@ import path from "node:path";
 import { shunnHtml, writeDocx } from "../src/packaging.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { buildBook, computeWordCounts, createStoryProject, exportManuscript, splitChapter, validateProject } from "../src/story.js";
-import { makeTempDir, messages, NODE_ON_PATH, readArchiveEntries, readArchiveText, writeMarkdown } from "./helpers.js";
+import { makeTempDir, messages, NODE_ON_PATH, readArchiveEntries, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // Collections and anthologies (#473): a chapter's own `author` and the
 // book's `editor`.
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 
-function project(storyFields = "", title = "Salt Roads") {
-  const cwd = makeTempDir();
-  const created = createStoryProject({ cwd, title, force: false });
-  const storyPath = path.join(created.root, "story.md");
-  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(`title: ${title}\n`, `title: ${title}\n${storyFields}`), "utf8");
-  return created.root;
+const copyProject = reusableFixture("story-authors-", (cwd) => path.basename(createStoryProject({ cwd, title: "Salt Roads" }).root));
+function project(storyFields = "") {
+  const { copy, value } = copyProject();
+  const root = path.join(copy, value);
+  const storyPath = path.join(root, "story.md");
+  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("title: Salt Roads\n", `title: Salt Roads\n${storyFields}`), "utf8");
+  return root;
 }
 
 function chapter(root, number, title, body, fields = "") {

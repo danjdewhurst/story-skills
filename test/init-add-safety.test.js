@@ -17,7 +17,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { otherLivePid, makeTempDir, memoryIo, readArchiveText, writeMarkdown, messages, whileWriting, CHMOD_IGNORED } from "./helpers.js";
+import { otherLivePid, makeTempDir, memoryIo, readArchiveText, writeMarkdown, messages, reusableFixture, whileWriting, CHMOD_IGNORED } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -34,8 +34,13 @@ function setFrontmatterLine(file, pattern, replacement) {
   fs.writeFileSync(file, text.replace(pattern, replacement), "utf8");
 }
 
-function newProject(title = "Refs") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
+const emptyBook = reusableFixture("story-init-add-", (cwd) => {
+  createStoryProject({ cwd, title: "Book" });
+});
+
+// A project as init makes it.
+function newProject() {
+  return path.join(emptyBook().copy, "book");
 }
 
 function read(root, ...parts) {
@@ -53,21 +58,6 @@ function editFile(file, from, to) {
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(from, to), "utf8");
 }
 
-function initProject() {
-  const cwd = makeTempDir();
-  expect(invoke(cwd, ["init", "Safety", "--dir", "p"]).code).toBe(0);
-  return path.join(cwd, "p");
-}
-
-function gapProject(title = "Gap Story") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
-function safetyProject(title = "Safety") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
-}
-
 function listDir(root, dir) {
   return fs.readdirSync(path.join(root, dir)).sort();
 }
@@ -79,11 +69,6 @@ function readOnly(file, run) {
   } finally {
     fs.chmodSync(file, 0o644);
   }
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("init", () => {
@@ -296,8 +281,7 @@ describe("init and the project lock", () => {
 
 describe("add", () => {
   test("rejects unsupported faction, artifact, arc, and scene status", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Enum Checks" });
+    const root = newProject();
     expect(() => createEntity(root, { kind: "faction", name: "Bogus Guild", status: "nonsense" })).toThrow("Unsupported faction status");
     expect(() => createEntity(root, { kind: "artifact", name: "Bogus Blade", status: "nonsense" })).toThrow("Unsupported artifact status");
     expect(() => createEntity(root, { kind: "arc", name: "Bogus Arc", status: "wat" })).toThrow("Unsupported arc status");
@@ -307,8 +291,8 @@ describe("add", () => {
   });
 
   test("promise and clue default to planted status when --planted is given", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Planted Defaults" });
+    const root = newProject();
+    const cwd = path.dirname(root);
     expect(invoke(cwd, ["add", "chapter", "One", "--number", "1", "--path", root]).code).toBe(0);
     expect(invoke(cwd, ["add", "promise", "The warning", "--planted", "chapter-01", "--path", root]).code).toBe(0);
     expect(invoke(cwd, ["add", "clue", "The torn page", "--planted", "chapter-01", "--payoff", "chapter-03", "--path", root]).code).toBe(0);
@@ -328,8 +312,8 @@ describe("add", () => {
   });
 
   test("refuses a name with a line or paragraph separator and writes nothing", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Separators" });
+    const root = newProject();
+    const cwd = path.dirname(root);
     for (const name of ["Sera\u2028Voss", "Sera\u2029Voss"]) {
       const result = invoke(cwd, ["add", "character", name, "--path", root]);
       expect(result.code).toBe(2);
@@ -345,8 +329,8 @@ describe("add", () => {
   });
 
   test("a scene marked sequel: True validates as a boolean", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Booleans" });
+    const root = newProject();
+    const cwd = path.dirname(root);
     expect(invoke(cwd, ["add", "chapter", "One", "--path", root]).code).toBe(0);
     expect(invoke(cwd, ["add", "scene", "Arrival", "--path", root]).code).toBe(0);
     const scene = path.join(root, "scenes", "chapter-01-scene-01.md");
@@ -358,8 +342,7 @@ describe("add", () => {
 
 describe("build paragraphs", () => {
   test("whitespace-only blank lines and CRLF separate paragraphs", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Paragraphs" });
+    const root = newProject();
     const chapterPath = path.join(root, "chapters", "chapter-01.md");
     writeMarkdown(chapterPath, `
 title: One
@@ -382,8 +365,7 @@ word-count: 0
 
 describe("write containment", () => {
   test("does not create directories through a symlink that leaves the root", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Contained" });
+    const root = newProject();
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -426,8 +408,7 @@ describe("forced init containment", () => {
 
 describe("read containment", () => {
   test("reports continuity state read through a symlinked directory outside the root", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Read Contained" });
+    const root = newProject();
     const outside = makeTempDir();
     fs.copyFileSync(path.join(root, "continuity", "state.md"), path.join(outside, "state.md"));
     fs.rmSync(path.join(root, "continuity"), { recursive: true, force: true });
@@ -436,8 +417,8 @@ describe("read containment", () => {
   });
 
   test("refuses writes through a dangling symlinked directory", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Dangling" });
+    const root = newProject();
+    const cwd = path.dirname(root);
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
 title: One
 number: 1
@@ -452,8 +433,7 @@ word-count: 0
 
 describe("validation minimums", () => {
   test("rejects negative target-words, word-count, and current-chapter", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Minimums" });
+    const root = newProject();
     setFrontmatterLine(path.join(root, "story.md"), /^title:/m, "target-words: 0\ntitle:");
     setFrontmatterLine(path.join(root, "continuity", "state.md"), /^current-chapter: 0$/m, "current-chapter: -1");
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `
@@ -608,7 +588,7 @@ describe("#113 init never nests a project inside another", () => {
 
 describe("add warns about references to missing entities (#186)", () => {
   test("each unknown id is named, with the skipped backlink", () => {
-    const root = initProject();
+    const root = newProject();
     createEntity(root, { kind: "location", name: "Gull Harbour" });
     const character = invoke(root, ["add", "character", "Ilse", "--location", "gul-harbour", "--arc", "redemption"]);
     expect(character.code).toBe(0);
@@ -639,7 +619,7 @@ describe("init over an unreadable story.md", () => {
 
 describe("add, rename, and scan limits", () => {
   test("add finishes an interrupted add when the registry is missing", () => {
-    const root = gapProject();
+    const root = newProject();
     const first = createEntity(root, { kind: "character", name: "Mara Quill" });
     fs.rmSync(path.join(root, "characters", "_index.md"));
     const second = createEntity(root, { kind: "character", name: "Mara Quill" });
@@ -651,7 +631,7 @@ describe("add, rename, and scan limits", () => {
 
 describe("interrupted add (#202)", () => {
   test.skipIf(CHMOD_IGNORED)("rerunning an add whose backlink step failed finishes it", () => {
-    const root = safetyProject();
+    const root = newProject();
     createEntity(root, { kind: "location", name: "Port Kestrel" });
     const location = path.join(root, "worldbuilding", "locations", "port-kestrel.md");
     readOnly(location, () => createEntity(root, { kind: "character", name: "Nia Holt", location: "port-kestrel" }));
@@ -664,7 +644,7 @@ describe("interrupted add (#202)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("rerunning an unnumbered scene add does not create a second copy", () => {
-    const root = safetyProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Nessa" });
     createEntity(root, { kind: "chapter", name: "One" });
     createEntity(root, { kind: "scene", name: "Opening", chapter: "chapter-01" });
@@ -679,7 +659,7 @@ describe("interrupted add (#202)", () => {
 
 describe("argument checking", () => {
   test("add names a missing or unknown kind", () => {
-    const root = sweepProject();
+    const root = newProject();
     expect(invoke(path.dirname(root), ["add", "--path", root]).err).toContain("An entity kind is required: expected one of character");
     expect(invoke(path.dirname(root), ["add", "character=Foo", "--path", root]).err).toContain("Unsupported entity kind: character=Foo");
   });
@@ -687,7 +667,7 @@ describe("argument checking", () => {
 
 describe("entity commands", () => {
   test("add question --resolved records an answered question", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     createEntity(root, { kind: "chapter", name: "Three", number: 3 });
     createEntity(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-03" });
@@ -697,7 +677,7 @@ describe("entity commands", () => {
   });
 
   test("add chapter and scene --pov put the POV character in the cast", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara" });
     createEntity(root, { kind: "chapter", name: "One", number: 1, pov: "mara" });
     createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", pov: "mara" });
@@ -727,7 +707,7 @@ describe("sweep fixes", () => {
   });
 
   test("add scene lists its location and cast on the chapter", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara" });
     createEntity(root, { kind: "character", name: "Theo" });
     createEntity(root, { kind: "location", name: "Harbor" });
@@ -740,7 +720,7 @@ describe("sweep fixes", () => {
   });
 
   test("add scene copies only existing characters and locations onto the chapter", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", character: "nobody", location: "nowhere" });
     const chapter = scanProject(root).chapters[0];
@@ -749,14 +729,14 @@ describe("sweep fixes", () => {
   });
 
   test("add scene refuses a chapter that does not exist", () => {
-    const root = sweepProject();
+    const root = newProject();
     expect(() => createEntity(root, { kind: "scene", name: "Dock" })).toThrow("No chapters yet");
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     expect(() => createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-99" })).toThrow("chapter chapter-99 does not exist");
   });
 
   test("add rejects reference ids that can never resolve", () => {
-    const root = sweepProject();
+    const root = newProject();
     expect(() => createEntity(root, { kind: "clue", name: "C", planted: "Chapter 1" })).toThrow('--planted "Chapter 1" must be a kebab-case id (such as chapter-01)');
     expect(() => createEntity(root, { kind: "character", name: "Mara", location: "Port Town" })).toThrow('--location "Port Town" must be a kebab-case id');
     expect(() => createEntity(root, { kind: "chapter", name: "One", pov: "Mara Quill" })).toThrow('--pov "Mara Quill" must be a character id');

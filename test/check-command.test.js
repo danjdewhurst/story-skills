@@ -5,11 +5,10 @@ import { runCli } from "../src/cli.js";
 import { err, warn } from "../src/findings.js";
 import { createStoryProject, uniqueCheckFindings } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
-const examples = fs.readdirSync(examplesRoot).sort().filter((name) => fs.existsSync(path.join(examplesRoot, name, "story.md")));
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -26,16 +25,21 @@ function invokeJson(cwd, argv) {
   return { ...result, envelope };
 }
 
+const opening = reusableFixture("story-check-", (dir) => {
+  const { root } = createStoryProject({ cwd: dir, title: "Check Run", force: false });
+  expect(invoke(root, ["add", "chapter", "Opening"]).code).toBe(0);
+  return path.basename(root);
+});
+
 // A project with one chapter, made as story add makes it: `fields` sets
 // chapter frontmatter fields, written as YAML.
 function project(fields = {}) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Check Run", force: false });
-  expect(invoke(root, ["add", "chapter", "Opening"]).code).toBe(0);
+  const { copy, value } = opening();
+  const root = path.join(copy, value);
   const chapter = path.join(root, "chapters", "chapter-01.md");
   let text = fs.readFileSync(chapter, "utf8");
-  for (const [key, value] of Object.entries(fields)) {
-    text = text.replace(new RegExp(`^${key}: .*$`, "m"), `${key}: ${value}`);
+  for (const [key, field] of Object.entries(fields)) {
+    text = text.replace(new RegExp(`^${key}: .*$`, "m"), `${key}: ${field}`);
   }
   fs.writeFileSync(chapter, text, "utf8");
   return root;
@@ -72,11 +76,13 @@ describe("story check", () => {
   });
 
   test("reports every finding of validate, links, and continuity, in that order", () => {
-    for (const name of examples) {
+    // The examples with findings: errors and warnings, and a dismissed one.
+    for (const name of ["the-unraveled-thread", "the-gull-rock-light"]) {
       const root = path.join(examplesRoot, name);
       const separate = ["validate", "links", "continuity"].map((command) => invoke(root, [command]));
       const check = invoke(root, ["check"]);
       const expected = new Set(separate.flatMap((run) => findingLines(run.err)));
+      expect(expected.size).toBeGreaterThan(0);
       expect(new Set(findingLines(check.err))).toEqual(expected);
       expect(check.code).toBe(separate.some((run) => run.code === 1) ? 1 : 0);
     }

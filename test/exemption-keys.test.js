@@ -7,7 +7,7 @@ import { dismissByExemptions, exemptionFile, exemptionMatches, parseExemptions, 
 import { warn } from "../src/findings.js";
 import { createStoryProject, moveEntity, removeEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -18,8 +18,7 @@ function invoke(cwd, argv) {
 // Two drafted chapters told by ann, who is in neither cast (pov-not-in-cast
 // twice, each with its chapter), with a TODO marker in each (todo-markers
 // twice, from validate, which also warns no-scene-records twice).
-function povProject() {
-  const cwd = makeTempDir();
+const povFixture = reusableFixture("story-keys-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Keys", force: false });
   writeMarkdown(path.join(root, "characters", "ann.md"), "name: Ann\nrole: protagonist\nstatus: alive", "# Ann\n");
   for (const number of [1, 2]) {
@@ -36,7 +35,12 @@ word-count: 0
   fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("current-chapter: 0", "current-chapter: 2"), "utf8");
   expect(invoke(cwd, ["reindex", root]).code).toBe(0);
   expect(invoke(cwd, ["wordcount", root, "--write"]).code).toBe(0);
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function povProject() {
+  const { copy, value } = povFixture();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 function writeLog(root, entries) {

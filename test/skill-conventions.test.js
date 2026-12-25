@@ -7,7 +7,7 @@ import { COMMANDS } from "../src/commands.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { takesValue } from "../src/options.js";
 import { TERM_CATEGORIES } from "../src/scan.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
+import { makeTempDir, memoryIo, NODE_ON_PATH, REPEATS_LINUX_CI } from "./helpers.js";
 
 // Every skill links the shared conventions file and repeats the same short
 // summary, so a skill installed without story-maintenance still has them.
@@ -173,11 +173,10 @@ describe("CLI fallback", () => {
     // process.execPath is Bun under `bun test`. Without node on PATH, the
     // forms still run, under Bun, so the folder they resolve `.` against is
     // still checked.
-    const hasNode = spawnSync("node", ["--version"], { encoding: "utf8" }).status === 0;
-    if (!hasNode) {
+    if (!NODE_ON_PATH) {
       console.warn("node is not on PATH: running the Node fallback forms with Bun instead.");
     }
-    const runtime = hasNode ? "node" : process.execPath;
+    const runtime = NODE_ON_PATH ? "node" : process.execPath;
     for (const script of [path.join(skillsDir, "story-maintenance", "scripts", "story.js"), path.join(repoRoot, "bin", "story.js")]) {
       const result = spawnSync(runtime, [script, "validate", "."], { cwd: project, encoding: "utf8" });
       expect(result.stderr, `${runtime} ${script}`).toContain("Project is valid");
@@ -222,27 +221,35 @@ const OPTION_FRAGMENT = /^--[a-z][\w-]*[ =](?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"]+
 // match is literal text.
 function codeSpans(text) {
   const spans = [];
-  let index = 0;
-  while (index < text.length) {
-    const open = text.slice(index).match(/`+/);
-    if (!open) {
-      break;
+  const runs = [...text.matchAll(/`+/g)];
+  // The runs of each length still ahead, last first, so each is read once.
+  const ahead = new Map();
+  for (const run of runs.toReversed()) {
+    const length = run[0].length;
+    if (!ahead.has(length)) {
+      ahead.set(length, []);
     }
-    const start = index + open.index;
-    const ticks = open[0].length;
-    const close = new RegExp(`(?<!\`)\`{${ticks}}(?!\`)`, "g");
-    close.lastIndex = start + ticks;
-    const end = close.exec(text);
-    if (!end) {
-      index = start + ticks;
+    ahead.get(length).push(run.index);
+  }
+  let index = 0;
+  for (const { index: start, 0: { length: ticks } } of runs) {
+    if (start < index) {
       continue;
     }
-    let content = text.slice(start + ticks, end.index).replace(/\n/g, " ");
+    const closers = ahead.get(ticks);
+    while (closers.at(-1) <= start) {
+      closers.pop();
+    }
+    const end = closers.at(-1);
+    if (end === undefined) {
+      continue;
+    }
+    let content = text.slice(start + ticks, end).replace(/\n/g, " ");
     if (/^ .*\S.* $/.test(content)) {
       content = content.slice(1, -1);
     }
-    spans.push({ start, end: end.index + ticks, content });
-    index = end.index + ticks;
+    index = end + ticks;
+    spans.push({ start, end: index, content });
   }
   return spans;
 }
@@ -365,8 +372,11 @@ function storyCommands(text) {
     prose[prose.length - 1] = line;
   }
   const body = prose.join("\n");
+  let line = 1;
+  let counted = 0;
   for (const span of codeSpans(body)) {
-    const line = body.slice(0, span.start).split("\n").length;
+    line += body.slice(counted, span.start).split("\n").length - 1;
+    counted = span.start;
     const content = oneLine(span.content);
     if (OPTION_FRAGMENT.test(content)) {
       commands.push({ line, command: content, fragment: true });
@@ -493,23 +503,28 @@ describe("user text in story commands", () => {
     ...[...markdownFiles(docsDir), path.join(repoRoot, "README.md")].map((file) => ({ file, strict: false }))
   ];
 
-  test("no story command under skills/, docs/, or the README quotes user text unsafely", () => {
+  // Repository text and pure parsing: the Linux run settles both.
+  test.skipIf(REPEATS_LINUX_CI)("no story command under skills/, docs/, or the README quotes user text unsafely", () => {
     const problems = files.flatMap(({ file, strict }) => fileQuotingProblems(fs.readFileSync(file, "utf8"), strict).map((problem) => `${path.relative(repoRoot, file)} ${problem}`));
     expect(problems).toEqual([]);
   });
 
-  test("every inline story command in each file is inside a code span the parser found", () => {
+  test.skipIf(REPEATS_LINUX_CI)("every inline story command in each file is inside a code span the parser found", () => {
     // Guard against code-span pairing that silently drops a file's later
     // commands: each `story <command> in prose must start inside a span.
     let checked = 0;
+    const missed = [];
     for (const { file } of files) {
       const { prose } = storyCommands(fs.readFileSync(file, "utf8"));
       const spans = codeSpans(prose);
       for (const match of prose.matchAll(/`(?:\$ )?story [a-z]/g)) {
         checked += 1;
-        expect(spans.some((span) => span.start <= match.index && match.index < span.end), `${path.relative(repoRoot, file)} line ${prose.slice(0, match.index).split("\n").length}`).toBe(true);
+        if (!spans.some((span) => span.start <= match.index && match.index < span.end)) {
+          missed.push(`${path.relative(repoRoot, file)} line ${prose.slice(0, match.index).split("\n").length}`);
+        }
       }
     }
+    expect(missed).toEqual([]);
     expect(checked).toBeGreaterThan(1000);
   });
 });
@@ -533,7 +548,8 @@ const namesSkill = (text, name) => new RegExp(`(?<![\\w-])${escapeRegExp(name)}(
 // "map" is not inside "roadmap" but "picture book" is inside "rhyming
 // picture-book text". A plural ending counts: "clues" mentions "clue".
 const plain = (text) => text.toLowerCase().replace(/-/g, " ");
-const withinWords = (inner, outer) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(plain(inner))}(?:e?s)?(?![\\p{L}\\p{N}])`, "u").test(plain(outer));
+// The plain substring test spares most pairs the cost of compiling a pattern.
+const withinWords = (inner, outer) => plain(outer).includes(plain(inner)) && new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(plain(inner))}(?:e?s)?(?![\\p{L}\\p{N}])`, "u").test(plain(outer));
 // Whether a description's NOT clause sends `phrase` to `skill`: one of its
 // parts, each ending at a "(use ...)" note, mentions the phrase and names
 // the skill.
@@ -727,9 +743,11 @@ describe("skill triggers", () => {
 // writes it.
 
 describe("CLI detail in one place", () => {
-  const filesSaying = (phrase) => markdownFiles(skillsDir)
-    .filter((file) => fs.readFileSync(file, "utf8").replace(/\s+/g, " ").includes(phrase))
-    .map((file) => path.relative(skillsDir, file).split(path.sep).join("/"));
+  let texts;
+  const filesSaying = (phrase) => {
+    texts ??= markdownFiles(skillsDir).map((file) => [path.relative(skillsDir, file).split(path.sep).join("/"), fs.readFileSync(file, "utf8").replace(/\s+/g, " ")]);
+    return texts.filter(([, text]) => text.includes(phrase)).map(([file]) => file);
+  };
 
   test("only continuity-checks.md lists the voices attribution and story series rules", () => {
     for (const phrase of ["A name before the verb wins over a name after it", "Two books that share a `book-number`"]) {
@@ -737,11 +755,10 @@ describe("CLI detail in one place", () => {
     }
   });
 
-  // A phrase from each rule list a skill used to copy: voice-style's and
-  // line-editing's voices attribution, premise-workshop's look-alike
-  // thresholds, and series-continuity's story series checks.
-  test("no SKILL.md copies the voices, names, or story series rules", () => {
-    for (const phrase of ["A name before the verb wins over a name after it", "failing that, names exactly one character", "same first four letters", "Two books that share a `book-number`"]) {
+  // More phrases from the rule lists skills used to copy: line-editing's
+  // voices attribution and premise-workshop's look-alike thresholds.
+  test("no SKILL.md copies the voices or names rules", () => {
+    for (const phrase of ["failing that, names exactly one character", "same first four letters"]) {
       expect(filesSaying(phrase).filter((file) => file.endsWith("/SKILL.md")), phrase).toEqual([]);
     }
   });

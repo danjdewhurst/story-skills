@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { createStoryProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -22,9 +22,14 @@ function character(root, id, frontmatter) {
   writeMarkdown(path.join(root, "characters", `${id}.md`), `${frontmatter}\nrole: supporting\nstatus: alive`, "\n# Character\n");
 }
 
+const copyEmpty = reusableFixture("story-rename-", (cwd) => path.basename(createStoryProject({ cwd, title: "Prose Rename" }).root));
+function emptyProject() {
+  const { copy, value } = copyEmpty();
+  return path.join(copy, value);
+}
+
 function project() {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Prose Rename", force: false });
+  const root = emptyProject();
   character(root, "edran-vale", "name: Captain Edran Vale\naliases:\n  - The Grey Man");
   writeMarkdown(path.join(root, "worldbuilding", "locations", "vale.md"), "name: Vale\ntype: valley", "\n# Vale\n");
   return root;
@@ -133,8 +138,7 @@ describe("story rename --prose", () => {
   });
 
   test("renames CJK names and names written in decomposed Unicode", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "CJK", force: false });
+    const root = emptyProject();
     character(root, "li-ming", "name: 李明");
     character(root, "jose", "name: José");
     const file = chapter(root, 1, "李明说，李明的猫睡了。José's hat fell.");
@@ -204,8 +208,7 @@ describe("story rename --prose", () => {
   });
 
   test("never doubles a title the prose adds, and does not lower-case a new name that drops an article", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Titles", force: false });
+    const root = emptyProject();
     character(root, "edran-vale", "name: Edran Vale");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "hollow.md"), "name: Hollow\ntype: valley", "\n# Hollow\n");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "the-marsh.md"), "name: The Marsh\ntype: fen", "\n# The Marsh\n");
@@ -229,8 +232,7 @@ describe("story rename --prose", () => {
   });
 
   test("leaves link and image targets, HTML tags, URLs, and reference definitions as written, and lists a reference's text", () => {
-    const cwd = makeTempDir();
-    const { root } = createStoryProject({ cwd, title: "Links", force: false });
+    const root = emptyProject();
     character(root, "ines-holt", "name: Ines Holt");
     const file = chapter(root, 1, [
       "![Ines](img/Ines.png) waved. [Ines](https://en.wikipedia.org/wiki/Ines_Holt) wrote from <https://example.com/Ines>, Ines@example.com.",
@@ -264,7 +266,7 @@ describe("story rename --prose", () => {
   });
 
   test("leaves an address in any script as written", () => {
-    const { root } = createStoryProject({ cwd: makeTempDir(), title: "Links", force: false });
+    const root = emptyProject();
     character(root, "ines-holt", "name: Ines Holt");
     const addresses = "https://example.org/A東京/Ines www.東京.jp/Ines Ines@東京.jp https://ja.wikipedia.org/wiki/東京（Ines） Ines@ตัวอย่าง.ไทย Ines@उदाहरण.भारत Jose\u0301.Ines@example.com --https://example.com/Ines 1.http://example.com/Ines --www.東京.jp/Ines --Ines@example.org ...Ines@example.org --ftp://a.org/Ines";
     const file = chapter(root, 1, `Ines wrote ${addresses} twice.`);

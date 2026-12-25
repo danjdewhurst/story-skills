@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,7 +18,7 @@ import {
   synopsisBook,
   validateProject
 } from "../src/story.js";
-import { NODE_ON_PATH, expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages } from "./helpers.js";
+import { NODE_ON_PATH, expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
 
 const upper = (text) => mapOutsideLinks(text, (part) => part.toUpperCase());
 const row = (name) => characterIndex("s", [{ id: "a", name, role: "lead", status: "alive" }], new Map(), []).split("\n").find((line) => line.includes("[a]"));
@@ -32,9 +32,10 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function newProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const copyProject = reusableFixture("story-scan-", (cwd) => path.basename(createStoryProject({ cwd, title: "Bugs" }).root));
+function newProject() {
+  const { copy, value } = copyProject();
+  return path.join(copy, value);
 }
 
 function copyExample(name) {
@@ -45,16 +46,6 @@ function copyExample(name) {
 
 function editFile(file, edit) {
   fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")), "utf8");
-}
-
-function gapProject(title = "Gap Story") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("link and URL scans", () => {
@@ -240,19 +231,27 @@ describe("symlinked entity files (#63)", () => {
 
 describe("add, rename, and scan limits", () => {
   test("scanning refuses more markdown files than the limit", () => {
-    const root = gapProject();
+    const root = newProject();
     const nested = path.join(root, "characters", "extra");
     fs.mkdirSync(nested);
-    for (let index = 0; index <= 5000; index += 1) {
-      fs.writeFileSync(path.join(nested, `note-${index}.md`), "", "utf8");
+    fs.writeFileSync(path.join(nested, "note.md"), "", "utf8");
+    // One file, listed 5001 times.
+    const list = fs.readdirSync;
+    const spy = spyOn(fs, "readdirSync").mockImplementation((folder, ...rest) => {
+      const entries = list(folder, ...rest);
+      return folder === nested ? Array(5001).fill(entries[0]) : entries;
+    });
+    try {
+      expect(() => validateProject(root)).toThrow("Too many markdown files in the project: the scan exceeds the 5000 file limit");
+    } finally {
+      spy.mockRestore();
     }
-    expect(() => validateProject(root)).toThrow("Too many markdown files in the project: the scan exceeds the 5000 file limit");
   });
 });
 
 describe("files that fail to parse", () => {
   test("wordcount, reindex, export, and build refuse instead of dropping the file", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     const chapter = path.join(root, "chapters", "chapter-01.md");
     const registry = fs.readFileSync(path.join(root, "chapters", "_index.md"), "utf8");
@@ -266,7 +265,7 @@ describe("files that fail to parse", () => {
   });
 
   test("add and synopsis refuse before writing anything", () => {
-    const root = sweepProject();
+    const root = newProject();
     fs.writeFileSync(path.join(root, "characters", "broken.md"), "# No frontmatter\n");
     expect(() => createEntity(root, { kind: "character", name: "Mara" })).toThrow("Cannot add: fix this file first (story validate reports it):\n- characters/broken.md: is missing YAML frontmatter");
     expect(fs.existsSync(path.join(root, "characters", "mara.md"))).toBe(false);
@@ -275,7 +274,7 @@ describe("files that fail to parse", () => {
   });
 
   test("a broken style sheet does not block reindex", () => {
-    const root = sweepProject();
+    const root = newProject();
     fs.writeFileSync(path.join(root, "style-sheet.md"), "---\n: bad\n---\n");
     // A new character is not in the registry until reindex rebuilds it.
     fs.writeFileSync(path.join(root, "characters", "rowan.md"), "---\nname: Rowan\nrole: supporting\nstatus: alive\nrelationships: []\n---\n# Rowan\n", "utf8");
@@ -285,7 +284,7 @@ describe("files that fail to parse", () => {
   });
 
   test("rename aborts when an entity file or registry has no frontmatter", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara Quill" });
     createEntity(root, { kind: "location", name: "Port", "notable-characters": "mara-quill" });
     const location = path.join(root, "worldbuilding", "locations", "port.md");
@@ -302,7 +301,7 @@ describe("files that fail to parse", () => {
 
 describe("reports and views", () => {
   test("a non-integer chapter number falls back to the file name in views and blocks builds", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 3 });
     const chapter = path.join(root, "chapters", "chapter-03.md");
     fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("number: 3", 'number: "3a"'));

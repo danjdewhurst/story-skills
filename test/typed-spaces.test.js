@@ -64,12 +64,13 @@ describe("typed spaces in builds (#542)", () => {
       "Après.",
       ""
     ].join("\n"));
-    const output = { ...builds(root), shunnPdf: shunnPdfHtml("fr", `«${NBSP}Bonjour${NBSP}», dit-elle. «${NBSP}Ça va${NNBSP}?${NBSP}»`) };
+    const built = builds(root);
+    const output = { ...built, shunnPdf: shunnPdfHtml("fr", `«${NBSP}Bonjour${NBSP}», dit-elle. «${NBSP}Ça va${NNBSP}?${NBSP}»`) };
     for (const [format, text] of Object.entries(output)) {
       expect({ format, guillemets: text.includes(`«${NBSP}Bonjour${NBSP}»`), question: text.includes(`va${NNBSP}?${NBSP}»`) })
         .toEqual({ format, guillemets: true, question: true });
     }
-    for (const [format, text] of Object.entries(builds(root))) {
+    for (const [format, text] of Object.entries(built)) {
       expect({ format, exclamation: text.includes(`Non${NNBSP}!`) }).toEqual({ format, exclamation: true });
     }
   });

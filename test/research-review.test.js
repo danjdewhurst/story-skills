@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -11,11 +11,15 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function project(chapterStatus = "final") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Checked Facts", force: false });
-  createEntity(root, { kind: "chapter", name: "Ward", number: "1", status: chapterStatus });
-  return { root, cwd };
+const wardBook = reusableFixture("story-research-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Checked Facts" });
+  createEntity(root, { kind: "chapter", name: "Ward", number: "1", status: "final" });
+  return path.basename(root);
+});
+
+function project() {
+  const { copy, value } = wardBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 function writeNote(root, id, fields) {
@@ -61,9 +65,11 @@ describe("research accuracy, method, and risk review", () => {
     writeNote(root, "dosage", "status: verified\nsources:\n  - BNF\nrisk:\n  - medical\nreviewed-by:\n  - ward nurse (retired)");
     expect(researchWarnings(root)).toEqual([]);
 
-    const drafting = project("draft");
-    writeNote(drafting.root, "dosage", "status: verified\nsources:\n  - BNF\nrisk:\n  - medical");
-    expect(researchWarnings(drafting.root)).toEqual([]);
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    writeNote(root, "dosage", "status: verified\nsources:\n  - BNF\nrisk:\n  - medical");
+    expect(researchWarnings(root)).not.toEqual([]);
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("status: final", "status: draft"), "utf8");
+    expect(researchWarnings(root)).toEqual([]);
   });
 
   test("validate rejects unknown accuracy, confidence, method, and risk values", () => {

@@ -6,11 +6,12 @@ import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { SEVERITY_LEVELS, applyDefaults, applySeverity, parseCliConfig, readCliConfig, severityCodes } from "../src/config.js";
 import { RETIRED_CODES, warn } from "../src/findings.js";
+import { parseFrontmatter } from "../src/frontmatter.js";
 import { OPTIONS, optionFamily } from "../src/options.js";
 import { PROSE_THRESHOLDS, proseThresholds } from "../src/prose.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
 import { createStoryProject, proseReport, validateProject } from "../src/story.js";
-import { expectLinearGrowth, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowth, makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function invoke(cwd, argv, stdin) {
   const io = memoryIo(cwd);
@@ -38,10 +39,11 @@ function withEnv(env, run) {
   }
 }
 
+const emptyBook = reusableFixture("story-config-", (cwd) => path.basename(createStoryProject({ cwd, title: "Configured" }).root));
+
 function project() {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Configured", force: false });
-  return { root, cwd };
+  const { copy, value } = emptyBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 // Appends lines to the end of story.md frontmatter.
@@ -78,8 +80,8 @@ const LEGACY_CODES = {
 };
 
 // A project that raises every warning LEGACY_CODES names.
-function noisyProject() {
-  const { root, cwd } = project();
+const noisyBook = reusableFixture("story-config-noisy-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Configured" });
   writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\npreferred:\n  - use: grey\n    avoid: gray", "# Style Sheet\n");
   writeMarkdown(path.join(root, "characters", "mara-quill.md"), "name: Mara Quill\nrole: protagonist\nstatus: alive\nvoice-avoid:\n  - okay", "# Mara Quill\n");
   const filler = "She felt the gray water. He saw it slowly and quietly and really suddenly. ".repeat(30);
@@ -92,7 +94,12 @@ function noisyProject() {
   writeChapter(root, 2, "status: draft\nword-count: 1\nhook: question", "Words.");
   writeMarkdown(path.join(root, "continuity", "clues", "lost-key.md"), "title: Lost Key\nstatus: paid-off\npayoff: chapter-02\ncharacters:\n  - mara-quill", "# Lost Key\n");
   writeMarkdown(path.join(root, "continuity", "clues", "wet-boots.md"), "title: Wet Boots\nstatus: paid-off\nplanted: chapter-02\npayoff: chapter-02\ncharacters:\n  - mara-quill", "# Wet Boots\n");
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function noisyProject() {
+  const { copy, value } = noisyBook();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
 // Three chapters where only chapter-02 is reached from chapter-01.
@@ -529,7 +536,9 @@ describe("cli-defaults", () => {
     expect(grid.code).toBe(2);
     expect(JSON.parse(grid.out).diagnostics[0].message).toEndWith(`(story.md cli-defaults set --format ${"x".repeat(40000)})`);
     // An error message holding user text is not searched, so many unclosed [-- cost nothing.
-    const list = expectLinearGrowth((where) => invoke(cwd, ["list", "chapters", "--where", where, "--path", root]), (n) => "[-- ".repeat(n / 4), 400000);
+    const listWhere = (where) => invoke(cwd, ["list", "chapters", "--where", where, "--path", root]);
+    expectLinearGrowth(listWhere, (n) => "[-- ".repeat(n / 4), 100000);
+    const list = listWhere("[-- ".repeat(1000));
     expect(list.code).toBe(2);
     expect(list.err).toStartWith("Cannot read --where [-- [-- ");
   });
@@ -617,11 +626,18 @@ describe("config validation", () => {
   ];
   for (const [yaml, message] of cases) {
     test(message, () => {
-      const { root } = project();
-      configure(root, yaml);
-      expect(messages(validateProject(root).errors)).toEqual([message]);
+      expect(parseCliConfig(parseFrontmatter(`---\n${yaml}\n---\n`).data).errors).toEqual([message]);
     });
   }
+
+  test("validate reports each cli-defaults and severity problem", () => {
+    const { root } = project();
+    configure(root, "cli-defaults:\n  - command: buld\nseverity:\n  - level: error");
+    expect(messages(validateProject(root).errors)).toEqual([
+      "story.md cli-defaults[0] names unknown command buld; did you mean build?",
+      "story.md severity[0] must name a warning"
+    ]);
+  });
 
   test("a valid config passes validate with no findings", () => {
     const { root } = project();

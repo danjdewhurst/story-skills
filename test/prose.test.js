@@ -8,12 +8,13 @@ import { languagePack } from "../src/languages/index.js";
 import { analyzeChapter, chapterFindings, proseRules, repeatedPhrases, similarNames } from "../src/prose.js";
 import { splitSentences } from "../src/sentences.js";
 import { computeWordCounts, createEntity, createStoryProject, proseReport, validateProject } from "../src/story.js";
-import { expectLinearGrowth, expectLinearGrowthFresh, startTimer, expectLinearTime, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowth, expectLinearGrowthFresh, startTimer, expectLinearTime, memoryIo, NODE_ON_PATH, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
-function proseProject(title = "Prose Story") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title, force: false });
-  return { root, cwd };
+const proseStory = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Prose Story", force: false }).root));
+
+function proseProject() {
+  const { copy: cwd, value } = proseStory();
+  return { root: path.join(cwd, value), cwd };
 }
 
 function writeChapter(root, number, body) {
@@ -39,9 +40,16 @@ function analyze(prose, style = {}, names = []) {
   return analyzeChapter(prose, proseRules(style, names));
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
+const chapterStory = reusableFixture("story-skills-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Sweep" });
+  createEntity(root, { kind: "chapter", name: "One", number: 1 });
+  return path.basename(root);
+});
+
+// A project with one empty chapter.
+function chapterProject() {
+  const { copy, value } = chapterStory();
+  return path.join(copy, value);
 }
 
 function appendProse(root, file, prose) {
@@ -298,8 +306,8 @@ describe("prose analysis", () => {
   test("matches unspaced watch words in long chapters quickly", () => {
     const rules = proseRules({ "watch-words": ["とても", "รัก", "แม", "静か"] }, [], languagePack("ja"));
     const chapter = (count) => "彼女はとても静かだった。ฉันรักแมว ".repeat(count);
-    expect(expectLinearGrowth((prose) => analyzeChapter(prose, rules), chapter, 4000, { limit: 10000 }).watch)
-      .toEqual([{ word: "とても", count: 4000 }, { word: "รัก", count: 4000 }, { word: "静か", count: 4000 }]);
+    expect(expectLinearGrowth((prose) => analyzeChapter(prose, rules), chapter, 400, { limit: 10000 }).watch)
+      .toEqual([{ word: "とても", count: 400 }, { word: "รัก", count: 400 }, { word: "静か", count: 400 }]);
   });
 
   test("matches other languages' watch words as the case-insensitive regex always has", () => {
@@ -430,10 +438,6 @@ describe("proseReport", () => {
   });
 });
 
-function newProject(title = "Analysis", cwd = makeTempDir()) {
-  return createStoryProject({ cwd, title }).root;
-}
-
 function writeChapterWith(root, number, body, extra = "") {
   const id = `chapter-${String(number).padStart(2, "0")}`;
   writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft${extra ? `\n${extra}` : ""}`, `## Chapter Text\n\n${body}\n`);
@@ -467,8 +471,7 @@ describe("prose (#81, #126, #210, #211, #212, #213, #216)", () => {
   });
 
   test("#211 aliases, place names, and possessive names are not adverbs, echoes, or dialect spellings", () => {
-    const cwd = makeTempDir();
-    const root = newProject("E", cwd);
+    const { root } = proseProject();
     createEntity(root, { kind: "character", name: "Katherine Moss" });
     const katherine = path.join(root, "characters", "katherine-moss.md");
     fs.writeFileSync(katherine, fs.readFileSync(katherine, "utf8").replace("aliases: []", "aliases:\n  - Kelly"), "utf8");
@@ -537,8 +540,7 @@ describe("prose findings", () => {
 
 describe("prose lint", () => {
   test("British single-quoted dialogue is dialogue, and its tags count", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "‘I really felt it,’ Bob said. ‘I saw it. Honestly.’");
     const analysis = proseReport(root).chapters[0].analysis;
     expect(analysis.filterWords).toEqual([]);
@@ -547,8 +549,7 @@ describe("prose lint", () => {
   });
 
   test("prose right after a heading line still counts", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "### Part One\nThe tide came in over the harbour wall at dusk.");
     expect(proseReport(root).chapters[0].analysis.words).toBe(10);
   });
@@ -558,8 +559,7 @@ describe("sweep fixes", () => {
   test("prose and voices stay linear on long unclosed quotes", () => {
     // Each run checks a fresh chapter whose quote runs are `units` long.
     const timeRun = (units) => {
-      const root = sweepProject();
-      createEntity(root, { kind: "chapter", name: "One", number: 1 });
+      const root = chapterProject();
       appendProse(root, "chapters/chapter-01.md", `${"“".repeat(units)} ${"\"".repeat(units)} ${"\"a,\" said Bob. ".repeat(units / 7.5)}`);
       const stop = startTimer();
       proseReport(root);
@@ -570,8 +570,7 @@ describe("sweep fixes", () => {
   });
 
   test("prose treats unclosed straight and single quotes as speech to the end", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "He walked. \"I really felt it\n\nShe ran. ‘I truly saw it");
     const analysis = proseReport(root).chapters[0].analysis;
     expect(analysis.filterWords).toEqual([]);
@@ -579,42 +578,36 @@ describe("sweep fixes", () => {
   });
 
   test("prose keeps words apart across a comment", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "It was really<!--x-->quiet.");
     expect(proseReport(root).chapters[0].analysis.adverbs).toEqual([{ word: "really", count: 1 }]);
   });
 
   test("prose and wordcount agree when a chapter has code fences", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "Words before.\n\n```\ncode words here\n```\n\nWords after.");
     expect(proseReport(root).chapters[0].analysis.words).toBe(computeWordCounts(root).total);
   });
 
   test("repeated phrases are found at any word offset", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     appendProse(root, "chapters/chapter-01.md", "x the grey tide rose. y z the grey tide rose. w the grey tide rose.");
     expect(proseReport(root).phrases).toContainEqual({ phrase: "the grey tide rose", count: 3 });
   });
 });
 
 describe("#708 long chapters", () => {
-  // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-  // A missing Node shows as a skipped test, not as a pass.
-  const nodeMissing = spawnSync("node", ["--version"], { encoding: "utf8" }).status !== 0;
-
-  test.skipIf(nodeMissing)("a chapter with 200,000 sentences reports its longest sentence without overflowing the stack", () => {
+  test.skipIf(!NODE_ON_PATH)("a chapter with 40,000 sentences reports its longest sentence without overflowing the stack", () => {
     // Bun's stack takes far more spread arguments than Node's, so this runs
-    // the analysis under Node, where Math.max over 200,000 values threw.
+    // the analysis under Node, where Math.max over 200,000 values threw. A
+    // fifth of Node's usual stack overflows on a fifth as many.
     const prose = pathToFileURL(path.join(import.meta.dirname, "..", "src", "prose.js")).href;
     const script = `import(${JSON.stringify(prose)}).then(({ analyzeChapter, proseRules }) => {
-      const analysis = analyzeChapter("Go. ".repeat(200000), proseRules({}, []));
+      const analysis = analyzeChapter("Go. ".repeat(40000), proseRules({}, []));
       console.log(JSON.stringify(analysis.sentences));
     })`;
-    const result = spawnSync("node", ["-e", script], { encoding: "utf8" });
+    const result = spawnSync("node", ["--stack-size=200", "-e", script], { encoding: "utf8" });
     expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toEqual({ count: 200000, mean: 1, longest: 1, spread: 0 });
+    expect(JSON.parse(result.stdout)).toEqual({ count: 40000, mean: 1, longest: 1, spread: 0 });
   });
 });

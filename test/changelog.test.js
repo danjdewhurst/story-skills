@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { expectLinearTime, makeTempDir } from "./helpers.js";
+import { expectLinearTime, makeTempDir, REPEATS_LINUX_CI } from "./helpers.js";
 import { hasVersionSection, promoteUnreleased, unreleasedEntries } from "../scripts/changelog.js";
 import { CHANGELOG_LEAD_LIMIT, checkChangelogEntries, checkChangelogVersion, shownLength } from "../scripts/check-metadata.js";
 import { changelogProblemFor, updateChangelog } from "../scripts/release.js";
@@ -101,7 +101,7 @@ Intro.
     ]);
   });
 
-  test("the repository changelog matches the package version", () => {
+  test.skipIf(REPEATS_LINUX_CI)("the repository changelog matches the package version", () => {
     const version = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8")).version;
     expect(checkChangelogVersion([], version, fs.readFileSync(path.join(repoRoot, "CHANGELOG.md"), "utf8"))).toEqual([]);
   });
@@ -169,7 +169,7 @@ Intro.
     }
   });
 
-  test("the repository changelog keeps every entry's lead short", () => {
+  test.skipIf(REPEATS_LINUX_CI)("the repository changelog keeps every entry's lead short", () => {
     expect(checkChangelogEntries([], fs.readFileSync(path.join(repoRoot, "CHANGELOG.md"), "utf8"))).toEqual([]);
   });
 

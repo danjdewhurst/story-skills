@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { expectLinearGrowth, expectLinearTime, makeTempDir, NODE_ON_PATH, SYMLINKS_SUPPORTED } from "./helpers.js";
+import { expectLinearGrowth, expectLinearTime, makeTempDir, NODE_ON_PATH, REPEATS_LINUX_CI, SYMLINKS_SUPPORTED } from "./helpers.js";
 import { main as compareMain } from "../evals/compare-outputs.js";
-import { MAX_REFERENCE_CHARS, buildSystemPrompt, main as runSkillMain, skillReferences, stripPreamble, unwrapFence } from "../evals/run-skill.js";
+import { MAX_REFERENCE_CHARS, buildSystemPrompt, main as runSkillMain, parseJudgeJson, skillReferences, stripPreamble, unwrapFence } from "../evals/run-skill.js";
 import { characterCount, checkDraft, loadFixture, wordCount } from "../evals/run-evals.js";
 import { main as promptMain, taskReferences } from "../scripts/skill-prompt.js";
 
@@ -181,10 +181,8 @@ describe("run-skill with a stubbed model", () => {
       expect(fs.existsSync(path.join(out, "canon-keeping.claims.json"))).toBe(false);
     }
     // One pass over the reply, however many brackets never close.
-    logs.length = 0;
-    const judged = (judge) => runSkillMain(["--out", makeTempDir("story-run-skill-"), "canon-keeping"], { spawn: modelStub({ judge }).spawn });
-    expect(expectLinearGrowth(judged, (n) => "[ ".repeat(n / 2), 80_000, { limit: 20_000 })).toBe(1);
-    expect(output()).toContain('FAIL judge: judge reply has a "[" that never closes');
+    const unclosed = (judge) => expect(() => parseJudgeJson(judge)).toThrow('judge reply has a "[" that never closes');
+    expectLinearTime(unclosed, (n) => "[ ".repeat(n / 2), { length: 320_000 });
   });
 
   test("a failed draft or judge call stays in the summary and fails the run", () => {
@@ -469,7 +467,7 @@ describe("the reference files a skill loads", () => {
       fs.writeFileSync(path.join(skillsDir, "a", "SKILL.md"), text);
       return skillReferences(path.join(skillsDir, "a"), { skillsDir }).loaded;
     };
-    expect(scan(`\`${"a.md#".repeat(50_000)}`)).toEqual([]);
+    expect(scan(`\`${"a.md#".repeat(100)}`)).toEqual([]);
     expectLinearTime(scan, (n) => `\`${"a.md#".repeat(n / 5)}`, { length: 250_000 });
   });
 
@@ -884,26 +882,27 @@ describe("the checker's prose checks", () => {
     expect(ok("story passes\nstory reindex\n")).toBe(false);
   });
 
-  // Six draft shapes for every fixture can exceed Bun's default timeout.
-  test("every fixture's checks stay fast on long, repetitive drafts", () => {
+  // Only patterns run here, and every system runs them on the same engine.
+  test.skipIf(REPEATS_LINUX_CI)("every fixture's checks stay fast on long, repetitive drafts", () => {
     const fragment =
       'story passes . --start continuity story reindex . story wordcount . --write story add clue "key hour" --planted chapter-01 ' +
       "--characters tomas-reyes, --red-herring it was a who opened the inside the a week I took the bell lamp choose ? “ « ' \" " +
       "status: revised answers who learned-in: since: object-state: knowledge-state: fact: romance 1. no ";
     const reps = Math.ceil(100_000 / fragment.length);
+    const quoteMarks = (count) => `## Chapter Text\n${" 'a “b «c \"d ".repeat(count * 6)}`;
     // The six draft shapes, each built from `count` repeats of its piece.
     const drafts = [
       (count) => `## Chapter Text\n${fragment.repeat(count)}`,
       (count) => `## Chapter Text\n${`${fragment}\n`.repeat(count)}`,
       (count) => `${"---\nstatus: revised\nnumber: 3\n".repeat(count * 4)}## Chapter Text\nI took it.`,
       (count) => "object-state:\n  - x: y\nknowledge-state:\n  - fact: z\n---\n".repeat(count * 3),
-      (count) => `## Chapter Text\n${" 'a “b «c \"d ".repeat(count * 6)}`,
+      quoteMarks,
       (count) => `1. ${"no word ".repeat(50)}romance\n`.repeat(count),
     ];
     // The negation guard in a banned_regex of these two costs JavaScriptCore
     // about ten times more per repeat above about 150 repeats of the
     // quote-mark draft, and the same per repeat from there on. The short
-    // pieces fall below that step, so these compare two drafts above it.
+    // pieces fall below that step, so these compare two such drafts above it.
     const stepped = new Set(["reconcile-diff", "sensitivity-brief"]);
     const fixturesDir = path.join(repoRoot, "evals", "fixtures");
     const names = fs.readdirSync(fixturesDir);
@@ -912,7 +911,7 @@ describe("the checker's prose checks", () => {
       const { checks, inputText } = loadFixture(path.join(fixturesDir, name));
       const run = (draft) => checkDraft(checks, inputText, draft);
       drafts.forEach((makeDraft) => {
-        if (stepped.has(name)) {
+        if (makeDraft === quoteMarks && stepped.has(name)) {
           expectLinearGrowth(run, makeDraft, reps * 4);
         } else {
           expectLinearTime(run, makeDraft, { length: reps });

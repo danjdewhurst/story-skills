@@ -26,42 +26,29 @@ function run(dir) {
 }
 
 describe("check-examples", () => {
-  test("passes valid examples, including the continuity showcase", () => {
-    const result = run(examplesCopy(["kirimi-eki-no-wasuremono", "the-unraveled-thread"]));
-    expect(result.err).toBe("");
-    expect(result.status).toBe(0);
-    expect(result.out).toContain("Examples are valid:");
-    expect(result.out).toContain("kirimi-eki-no-wasuremono: ");
-    expect(result.out).toContain("the-unraveled-thread:");
-    expect(result.out).not.toContain("drafts");
-  });
-
-  test("fails a stale registry and a continuity showcase that drifts", () => {
+  test("passes valid examples, then a fresh run of the same folder reports each change", () => {
     const dir = examplesCopy(["kirimi-eki-no-wasuremono", "the-unraveled-thread"]);
-    fs.writeFileSync(path.join(dir, "kirimi-eki-no-wasuremono", "chapters", "_index.md"), "# Chapters\n");
+    const valid = run(dir);
+    expect(valid.err).toBe("");
+    expect(valid.status).toBe(0);
+    expect(valid.out).toContain("Examples are valid:");
+    expect(valid.out).toContain("kirimi-eki-no-wasuremono: ");
+    expect(valid.out).toContain("the-unraveled-thread:");
+    expect(valid.out).not.toContain("drafts");
+
+    const book = path.join(dir, "kirimi-eki-no-wasuremono");
+    const chapter = path.join(book, "chapters", "chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace(/^hook: .*\n/m, ""));
+    fs.rmSync(path.join(book, "continuity", "exemptions.md"));
+    fs.writeFileSync(path.join(book, "chapters", "_index.md"), "# Chapters\n");
     fs.rmSync(path.join(dir, "the-unraveled-thread", "chapters", "chapter-04.md"));
     const result = run(dir);
     expect(result.status).toBe(1);
-    expect(result.err).toContain("Example validation failed:");
+    expect(result.err).toStartWith("Example validation failed:\n");
+    expect(result.err).toContain("kirimi-eki-no-wasuremono pacing warning: chapter-01 has no hook");
+    expect(result.err).toContain("kirimi-eki-no-wasuremono mentions warning: chapters/chapter-02.md lists character morita-fumi in mentions but never names it");
     expect(result.err).toContain("kirimi-eki-no-wasuremono registry is stale: chapters/_index.md (run story reindex)");
     expect(result.err).toContain("the-unraveled-thread continuity is missing expected error");
-  });
-
-  test("a fresh run reads a changed chapter", () => {
-    const dir = examplesCopy(["kirimi-eki-no-wasuremono"]);
-    expect(run(dir).status).toBe(0);
-    const chapter = path.join(dir, "kirimi-eki-no-wasuremono", "chapters", "chapter-01.md");
-    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace(/^hook: .*\n/m, ""));
-    expect(run(dir).err).toContain("pacing warning: chapter-01 has no hook");
-  });
-
-  test("a fresh run detects a warning after an exemption file disappears", () => {
-    const dir = examplesCopy(["kirimi-eki-no-wasuremono"]);
-    expect(run(dir).status).toBe(0);
-    fs.rmSync(path.join(dir, "kirimi-eki-no-wasuremono", "continuity", "exemptions.md"));
-    const result = run(dir);
-    expect(result.status).toBe(1);
-    expect(result.err).toBe("Example validation failed:\nkirimi-eki-no-wasuremono mentions warning: chapters/chapter-02.md lists character morita-fumi in mentions but never names it; add the name the chapter uses as an alias, or drop the mention");
   });
 
   test("fails a mentions or pacing warning that the example does not exempt", () => {

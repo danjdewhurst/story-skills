@@ -30,11 +30,24 @@ function bookProject(cover = null) {
   return root;
 }
 
+// One book in both formats, read by the tests that only look at its entries.
+let built;
+function builtBook() {
+  if (!built) {
+    const root = bookProject();
+    const epub = buildBook(root, { format: "epub" }).outFile;
+    built = {
+      epubBytes: fs.readFileSync(epub),
+      epub: readArchiveEntries(epub),
+      docx: readArchiveEntries(buildBook(root, { format: "docx" }).outFile)
+    };
+  }
+  return built;
+}
+
 describe("zip writer", () => {
   test("every entry declares its name as UTF-8", () => {
-    const root = bookProject();
-    for (const format of ["epub", "docx"]) {
-      const entries = readArchiveEntries(buildBook(root, { format }).outFile);
+    for (const entries of [builtBook().epub, builtBook().docx]) {
       expect(entries.length).toBeGreaterThan(0);
       for (const entry of entries) {
         expect(entry.flags & UTF8_NAME_FLAG).toBe(UTF8_NAME_FLAG);
@@ -43,7 +56,7 @@ describe("zip writer", () => {
   });
 
   test("the epub mimetype stays stored and first while the rest deflate", () => {
-    const entries = readArchiveEntries(buildBook(bookProject(), { format: "epub" }).outFile);
+    const entries = builtBook().epub;
 
     expect(entries[0].name).toBe("mimetype");
     expect(entries[0].method).toBe(STORED);
@@ -55,24 +68,15 @@ describe("zip writer", () => {
   });
 
   test("the mimetype media type sits at the fixed OCF offset", () => {
-    const buffer = fs.readFileSync(buildBook(bookProject(), { format: "epub" }).outFile);
+    const buffer = builtBook().epubBytes;
     expect(buffer.toString("utf8", 30, 38)).toBe("mimetype");
     expect(buffer.toString("utf8", 38, 58)).toBe("application/epub+zip");
   });
 
   test("docx entries all deflate", () => {
-    const entries = readArchiveEntries(buildBook(bookProject(), { format: "docx" }).outFile);
-    for (const entry of entries) {
+    for (const entry of builtBook().docx) {
       expect(entry.method).toBe(DEFLATED);
     }
-  });
-
-  test("an incompressible cover image is stored rather than grown", () => {
-    const entries = readArchiveEntries(buildBook(bookProject(PNG_BYTES), { format: "epub" }).outFile);
-    const cover = entries.find((entry) => entry.name === "OEBPS/images/cover.png");
-
-    expect(cover.method).toBe(STORED);
-    expect(cover.content.equals(PNG_BYTES)).toBe(true);
   });
 
   test("a cover image is stored without trying to deflate it, even when that would shrink it (#589)", () => {
@@ -103,34 +107,32 @@ describe("zip writer", () => {
     // blocks.
     const words = "lamp harbor wall tide rope keeper gull salt light stair window bell night storm boat".split(" ");
     let seed = 7;
-    const sentences = Array.from({ length: 6000 }, () => {
+    const sentences = Array.from({ length: 4000 }, () => {
       seed = (seed * 48271) % 2147483647;
-      return `${Array.from({ length: 6 + (seed % 9) }, (_, index) => words[(seed >> index) % words.length]).join(" ")} ${seed % 1000}.`;
+      return `${Array.from({ length: 6 + (seed % 9) }, (_, index) => words[(seed >> index) % words.length]).join(" ")} ${seed}.`;
     });
     writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Night\nnumber: 2\nstatus: final", `## Chapter Text\n\n${sentences.join(" ")}\n`);
     const jobs = [];
-    const runners = {
-      node: path.join(repoRoot, "bin", "story.js"),
-      fallback: path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js")
-    };
-    for (const [format, shunn] of [["epub", false], ["docx", false], ["docx", true]]) {
+    // The fallback is a bundle of the same source (check:fallback compares
+    // them), so each format is built once under Node, by one of the two.
+    const node = path.join(repoRoot, "bin", "story.js");
+    const fallback = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
+    for (const [format, shunn, runner, script] of [["epub", false, "fallback", fallback], ["docx", false, "node", node], ["docx", true, "fallback", fallback]]) {
       const name = `${shunn ? "shunn" : "book"}.${format}`;
       const bunFile = buildBook(root, { format, shunn, out: `dist/bun-${name}` }).outFile;
-      const built = fs.readFileSync(bunFile);
+      const bytes = fs.readFileSync(bunFile);
       const largest = readArchiveEntries(bunFile).reduce((most, entry) => (entry.size > most.size ? entry : most));
       const stats = {};
       deflateRaw(largest.content, { stats });
       expect(stats.blocks.length).toBeGreaterThan(1);
-      for (const [runner, script] of Object.entries(runners)) {
-        jobs.push({
-          cli: script, args: ["--format", format, ...(shunn ? ["--shunn"] : [])],
-          name: `${runner}-${name}`,
-          check(out, stderr) {
-            expect(stderr).not.toContain("Error");
-            expect({ runner, name, same: fs.readFileSync(out).equals(built) }).toEqual({ runner, name, same: true });
-          }
-        });
-      }
+      jobs.push({
+        cli: script, args: ["--format", format, ...(shunn ? ["--shunn"] : [])],
+        name: `${runner}-${name}`,
+        check(out, stderr) {
+          expect(stderr).not.toContain("Error");
+          expect({ runner, name, same: fs.readFileSync(out).equals(bytes) }).toEqual({ runner, name, same: true });
+        }
+      });
     }
     await nodeBuilds(root, jobs);
   });

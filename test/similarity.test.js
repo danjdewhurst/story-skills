@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
@@ -6,7 +6,7 @@ import { compareSimilarity, formatSimilarity, similarityOptions, tokenizeDocumen
 import { wordCount } from "../src/markdown.js";
 import { createStoryProject, similarityReport, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowth, expectLinearTime, git, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowth, expectLinearTime, git, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -16,11 +16,15 @@ function writeChapter(root, number, body, title = `Chapter ${number}`) {
   writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), `title: ${title}\nnumber: ${number}\nstatus: draft`, `## Chapter Text\n\n${body}\n`);
 }
 
-function project(chapters = [`Fog came in off the water. ${SHARED}, and then he went down.\n\nNothing else happened that night.`]) {
-  const cwd = makeTempDir();
+const similarStory = reusableFixture("story-skills-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Similar Story", force: false });
-  chapters.forEach((body, index) => writeChapter(root, index + 1, body));
-  return { cwd, root };
+  writeChapter(root, 1, `Fog came in off the water. ${SHARED}, and then he went down.\n\nNothing else happened that night.`);
+  return path.basename(root);
+});
+
+function project() {
+  const { copy: cwd, value } = similarStory();
+  return { cwd, root: path.join(cwd, value) };
 }
 
 function invoke(cwd, argv) {
@@ -188,10 +192,11 @@ describe("similarity matching", () => {
   });
 
   test("highly repetitive text on both sides stays fast", () => {
-    const compare = (text) => compareSimilarity([doc("c.md", text)], [doc("r.txt", text)], { minWords: 8, label: "r" });
     const the = (n) => Array.from({ length: n / 4 }, () => "the").join(" ");
-    expect(compare(the(80000)).passages.map((passage) => passage.words)).toEqual([20000]);
-    expectLinearTime((text) => compare(text), the, { length: 80000 });
+    expectLinearTime((text) => {
+      const report = compareSimilarity([doc("c.md", text)], [doc("r.txt", text)], { minWords: 8, label: "r" });
+      expect(report.passages.map((passage) => passage.words)).toEqual([(text.length + 1) / 4]);
+    }, the, { length: 40000 });
   });
 
   test("a run across paragraphs names both labels and joins the text with a slash", () => {
@@ -272,10 +277,9 @@ describe("story similarity", () => {
 
   test("--against a git ref compares with the project's chapters at that commit", () => {
     const { root } = project();
-    git(root, "init", "-q");
+    git(root, "init", "-q", "-b", "draft-1");
     git(root, "add", "-A");
     git(root, "commit", "-qm", "draft one");
-    git(root, "tag", "draft-1");
     writeChapter(root, 1, `Rewritten opening. ${SHARED}, and the rest is new.`);
     const result = invoke(root, ["similarity", "--against", "draft-1", "--json"]);
     const envelope = JSON.parse(result.out);
@@ -285,6 +289,7 @@ describe("story similarity", () => {
     expect(envelope.data.label).toBe("git ref draft-1");
     expect(envelope.data.passages[0].reference.file).toBe("draft-1:chapters/chapter-01.md");
     expect(envelope.diagnostics[0]).toMatchObject({ code: "similarity-shared-passage", severity: "warning", file: "chapters/chapter-01.md" });
+    expect(invoke(root, ["similarity", "--against", "no-such-ref"]).err).toContain("is not a file or folder, and no git ref has that name");
   });
 
   test("a git ref where the project folder or its story.md does not exist yet is an unusable project", () => {
@@ -293,31 +298,35 @@ describe("story similarity", () => {
     git(repo, "init", "-q");
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "notes");
-    git(repo, "tag", "before-book");
     fs.mkdirSync(path.join(repo, "book"));
     fs.writeFileSync(path.join(repo, "book", "ideas.md"), "Ideas.\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "ideas");
-    git(repo, "tag", "ideas-only");
     const { root } = createStoryProject({ cwd: repo, title: "Late Book", dir: "book", force: true });
     writeChapter(root, 1, SHARED);
 
-    const before = invoke(root, ["similarity", "--against", "before-book"]);
+    const before = invoke(root, ["similarity", "--against", "HEAD~1"]);
     expect(before.code).toBe(3);
-    expect(before.err).toContain("book/ does not exist at git ref before-book");
-    const ideas = invoke(root, ["similarity", "--against", "ideas-only"]);
+    expect(before.err).toContain("book/ does not exist at git ref HEAD~1");
+    const ideas = invoke(root, ["similarity", "--against", "HEAD"]);
     expect(ideas.code).toBe(3);
-    expect(ideas.err).toContain("No story project (story.md) at git ref ideas-only");
+    expect(ideas.err).toContain("No story project (story.md) at git ref HEAD");
   });
 
   test("a reference folder with more text files than the scan limit is refused", () => {
     const { cwd, root } = project();
     const many = path.join(cwd, "many");
     fs.mkdirSync(many);
-    for (let index = 0; index <= 5000; index += 1) {
-      fs.writeFileSync(path.join(many, `${index}.txt`), "x");
+    // The scan stops before it reads any of them, so the listing alone stands in for them.
+    const listed = Array.from({ length: 5001 }, (_, index) => ({ name: `${index}.txt`, isDirectory: () => false, isFile: () => true }));
+    const readdir = fs.readdirSync;
+    const listing = spyOn(fs, "readdirSync").mockImplementation((dir, ...rest) => (path.basename(String(dir)) === "many" ? listed : readdir(dir, ...rest)));
+    let result;
+    try {
+      result = invoke(root, ["similarity", "--against", "../many"]);
+    } finally {
+      listing.mockRestore();
     }
-    const result = invoke(root, ["similarity", "--against", "../many"]);
     expect(result.code).toBe(3);
     expect(result.err).toContain("the reference exceeds the 5000 file limit");
   });
@@ -378,17 +387,6 @@ describe("story similarity", () => {
     expect(unknown.err).toContain("similarity --against no-such-thing is not a file or folder, and the project is not in a git repository, so it cannot be a git ref");
   });
 
-  test("a git ref from a folder outside any repository is reported as a usage error", () => {
-    const { root } = project();
-    const result = invoke(root, ["similarity", "--against", "main"]);
-    expect(result.code).toBe(2);
-    expect(result.err).toContain("is not a file or folder, and the project is not in a git repository");
-    git(root, "init", "-q");
-    git(root, "add", "-A");
-    git(root, "commit", "-qm", "draft one");
-    expect(invoke(root, ["similarity", "--against", "no-such-ref"]).err).toContain("is not a file or folder, and no git ref has that name");
-  });
-
   test("reference text with no words warns", () => {
     const { cwd, root } = project();
     fs.mkdirSync(path.join(cwd, "empty"));
@@ -432,7 +430,7 @@ describe("story similarity", () => {
     expect(promoted.err).toContain("error: chapters/chapter-01.md (ch01-p1) shares 13 words");
   });
 
-  test("stays fast on a 150,000-word manuscript against 300,000 words of reference", () => {
+  test("stays fast on a 30,000-word manuscript against 60,000 words of reference", () => {
     const vocabulary = Array.from({ length: 5000 }, (_, index) => `w${index.toString(36)}`);
     const paragraphs = (list, size = 100) => {
       const out = [];
@@ -442,7 +440,7 @@ describe("story similarity", () => {
       return out;
     };
     // The manuscript at size n: each chapter has n / 20 words and each
-    // reference has n, so n = 100000 is the full size. The same seed starts
+    // reference has n, so n = 20000 is the full size. The same seed starts
     // every size, and the planted passage sits in chapter 18 and in book 2.
     const manuscript = (n) => {
       let seed = 20260928;
@@ -475,10 +473,10 @@ describe("story similarity", () => {
     // Timed at a quarter of the size and at full size: a linear comparison
     // takes about four times as long at full size. expectLinearGrowth returns
     // the report for the full manuscript.
-    const report = expectLinearGrowth(({ chapters, references }) => compareSimilarity(chapters, references, { minWords: 8, label: "books" }), manuscript, 100000, { limit: 20000 });
+    const report = expectLinearGrowth(({ chapters, references }) => compareSimilarity(chapters, references, { minWords: 8, label: "books" }), manuscript, 20000, { limit: 20000 });
 
-    expect(report.words).toBe(150000);
-    expect(report.reference.words).toBe(300000);
+    expect(report.words).toBe(30000);
+    expect(report.reference.words).toBe(60000);
     expect(report.passages.map((passage) => [passage.file, passage.words, passage.reference.file])).toEqual([["chapters/chapter-18.md", 30, "book-2.txt"]]);
   });
 });

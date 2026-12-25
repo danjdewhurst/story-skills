@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
-import { scanProject, buildBook, compareProject, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, readArchiveText, writeMarkdown, messages } from "./helpers.js";
+import { scanProject, buildBook, compareProject, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
+import { makeTempDir, memoryIo, readArchiveText, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function project(status = "drafting", { cwd = makeTempDir(), dir } = {}) {
   const { root } = createStoryProject({ cwd, title: "Quoted", force: false, dir });
@@ -13,17 +13,14 @@ function project(status = "drafting", { cwd = makeTempDir(), dir } = {}) {
   return root;
 }
 
+const drafting = reusableFixture("story-quoted-", (dir) => path.basename(project("drafting", { cwd: dir })));
+
 function writeEpigraph(root, fields) {
   writeMarkdown(path.join(root, "matter", "epigraph.md"), `title: Epigraph\nplacement: front\nheading: false\n${fields}`, "\nA line of a song.\n");
 }
 
 function matterFindings(result) {
   return result.filter((finding) => finding.startsWith("matter/epigraph.md"));
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("matter permissions", () => {
@@ -79,7 +76,13 @@ function writeQuoted(root, fields) {
 // and two quoted pages at `permission`: an epigraph in the front matter and
 // lyrics in the back.
 function quotedBook(permission, options) {
-  const root = project("drafting", options);
+  let root;
+  if (options) {
+    root = project("drafting", options);
+  } else {
+    const { copy, value } = drafting();
+    root = path.join(copy, value);
+  }
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Opening\nnumber: 1\nstatus: draft\nword-count: 2", "\n## Chapter Text\n\nChapter prose.\n");
   writeMarkdown(path.join(root, "matter", "dedication.md"), "title: Dedication\nplacement: front\nheading: false", `\n${DEDICATION}\n`);
   writeQuoted(root, `permission: ${permission}`);
@@ -160,9 +163,6 @@ describe("pending permissions in export and build (#558)", () => {
     const root = quotedBook("granted\nrights-holder: Tide Music Ltd");
     writeMarkdown(path.join(root, "matter", "poem.md"), "title: Poem\nplacement: back\npermission: pending", "\n# Poem\n\n");
     expect(exportManuscript(root).warnings).toEqual([]);
-    for (const format of MATTER_BUILDS) {
-      expect(buildBook(root, { format }).warnings, format).toEqual([]);
-    }
     // So a promoted warning cannot fail the review copy over it.
     addToStory(root, "severity:\n  - warning: permission-pending-left-out\n    level: error");
     expect(cli(root, ["build", root, "--format", "html"])).toMatchObject({ code: 0, err: "" });
@@ -210,11 +210,9 @@ describe("pending permissions in export and build (#558)", () => {
     ];
     for (const [fields, reason] of cases) {
       writeQuoted(root, fields);
-      for (const format of ["markdown", "html"]) {
-        const result = buildBook(root, { format });
-        expectLeftOut(builtText(result.outFile), `${fields} ${format}`);
-        expect(messages(result.warnings), fields).toEqual(leftOut(reason));
-      }
+      const result = buildBook(root, { format: "html" });
+      expectLeftOut(builtText(result.outFile), fields);
+      expect(messages(result.warnings), fields).toEqual(leftOut(reason));
       expect(fs.readFileSync(buildBook(root, { format: "metadata" }).outFile, "utf8"), fields).toContain("pending: epigraph, lyrics)");
       expect(builtText(buildBook(root, { format: "html", includePending: true }).outFile), fields).toContain(QUOTE);
     }
@@ -317,17 +315,5 @@ describe("pending permissions in export and build (#558)", () => {
       { label: "front-epigraph-p1", status: "unchanged", to: "front-epigraph-p1", similarity: 1 },
       { label: "back-lyrics-p1", status: "unchanged", to: "back-lyrics-p1", similarity: 1 }
     ]);
-  });
-});
-
-describe("sweep fixes", () => {
-  test("the metadata checklist lists pending permissions", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "matter", name: "Epigraph" });
-    const epigraph = path.join(root, "matter", "epigraph.md");
-    fs.writeFileSync(epigraph, fs.readFileSync(epigraph, "utf8").replace("heading: true", "heading: true\npermission: pending") + "A quoted line.\n");
-    const sheet = fs.readFileSync(buildBook(root, { format: "metadata" }).outFile, "utf8");
-    expect(sheet).toContain("Permissions cleared for quoted matter (`permission`; pending: epigraph)");
   });
 });

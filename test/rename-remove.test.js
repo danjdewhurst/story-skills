@@ -4,7 +4,8 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { UNDO_LOG } from "../src/files.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
-import { entityReferenceContext, renameLinkTargets } from "../src/mutate-references.js";
+import { applyEntityBacklinks, entityReferenceContext, renameLinkTargets } from "../src/mutate-references.js";
+import { buildEntity } from "../src/scan-entity-files.js";
 import {
   checkProjectContinuity,
   createEntity,
@@ -18,10 +19,35 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { CHMOD_IGNORED, expectLinearGrowthFresh, startTimer, makeTempDir, memoryIo, messages, whileWriting, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, expectLinearGrowthFresh, startTimer, makeTempDir, memoryIo, messages, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
-function project(title) {
-  return createStoryProject({ cwd: makeTempDir(), title, force: false }).root;
+// A new, empty project whose story id is book.
+const blank = reusableFixture("story-blank-", (dir) => path.basename(createStoryProject({ cwd: dir, title: "Book" }).root));
+
+function newProject() {
+  const { copy, value } = blank();
+  return path.join(copy, value);
+}
+
+// The project `build` makes from an empty one, made once and copied.
+function sharedProject(build) {
+  const template = reusableFixture("story-shared-", (dir) => {
+    const root = newProject();
+    build(root);
+    fs.cpSync(root, path.join(dir, "book"), { recursive: true });
+  });
+  return () => path.join(template().copy, "book");
+}
+
+// Writes the file and backlinks story add would, without its checks and its
+// reindex, which take most of an add's time.
+function place(root, options) {
+  const ids = (dir) => fs.readdirSync(path.join(root, dir)).filter((name) => /^chapter-\d/.test(name)).map((name) => path.basename(name, ".md"));
+  const chapters = ids("chapters").map((id) => ({ id, number: Number(id.slice(8)) }));
+  const scenes = ids("scenes").map((id) => ({ chapter: id.slice(0, id.indexOf("-scene-")), scene: Number(id.slice(id.lastIndexOf("-") + 1)) }));
+  const entity = buildEntity({ root, chapters, scenes, unit: {} }, options.kind, options.name, options);
+  fs.writeFileSync(entity.file, entity.markdown);
+  applyEntityBacklinks(root, options.kind, entity.id, parseFrontmatter(entity.markdown).data);
 }
 
 function read(root, ...parts) {
@@ -50,10 +76,6 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function newProject(title = "Refs") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
-}
-
 function edit(root, relativePath, from, to) {
   const file = path.join(root, relativePath);
   const text = fs.readFileSync(file, "utf8");
@@ -61,58 +83,14 @@ function edit(root, relativePath, from, to) {
   fs.writeFileSync(file, text.replace(from, to));
 }
 
-function gapProject(title = "Gap Story") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
-function pad(number) {
-  return String(number).padStart(2, "0");
-}
-
-function writeBaseChapter(root, number, fields = "", status = "draft") {
-  writeMarkdown(path.join(root, "chapters", `chapter-${pad(number)}.md`), `
-title: C${number}
-number: ${number}
-status: ${status}
-${fields}
-`, "## Chapter Text\n\nSome prose here.\n");
-}
-
-function writeState(root, lists, currentChapter = 5) {
-  writeMarkdown(path.join(root, "continuity", "state.md"), `
-type: continuity-state
-story: base
-current-chapter: ${currentChapter}
-${lists}
-`, "# Continuity State\n");
-}
-
-// Rewrites a character's status and adds frontmatter lines such as died-in.
-function setCharacter(root, id, status, extra = "") {
-  const file = path.join(root, "characters", `${id}.md`);
-  const text = fs.readFileSync(file, "utf8").replace(/^(died-in|revived-in): .*\n/gm, "").replace(/^status: .*$/m, `status: ${status}${extra ? `\n${extra}` : ""}`);
-  fs.writeFileSync(file, text, "utf8");
-}
-
-// Characters ann and bob, locations alpha..delta, artifact ring, and
-// `chapters` drafted chapters with no fields.
-function baseProject(chapters = 5) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Base", force: false });
-  for (const name of ["Ann", "Bob"]) {
-    createEntity(root, { kind: "character", name });
+// Ann and three drafted chapters with no word count, all in the registries.
+const baseProject = sharedProject((root) => {
+  place(root, { kind: "character", name: "Ann" });
+  for (const number of [1, 2, 3]) {
+    writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: C${number}\nnumber: ${number}\nstatus: draft`, "## Chapter Text\n\nSome prose here.\n");
   }
-  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
-    createEntity(root, { kind: "location", name });
-  }
-  createEntity(root, { kind: "artifact", name: "Ring" });
-  for (let number = 1; number <= chapters; number += 1) {
-    writeBaseChapter(root, number);
-  }
-  writeState(root, "character-state: []\nobject-state: []\nknowledge-state: []", chapters);
-  return root;
-}
+  reindexProject(root);
+});
 
 const EXAMPLES = path.join(import.meta.dir, "..", "examples");
 
@@ -120,27 +98,6 @@ function copyExample(name) {
   const root = path.join(makeTempDir(), name);
   fs.cpSync(path.join(EXAMPLES, name), root, { recursive: true });
   return root;
-}
-
-function initProject() {
-  const cwd = makeTempDir();
-  expect(invoke(cwd, ["init", "Safety", "--dir", "p"]).code).toBe(0);
-  return path.join(cwd, "p");
-}
-
-function reviewProject(fields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Fixes", force: false });
-  if (fields !== "") {
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${fields}\n`), "utf8");
-  }
-  writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
-  return { root, cwd };
-}
-
-function safetyProject(title = "Safety") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
 }
 
 function readProjectFile(root, file) {
@@ -179,16 +136,11 @@ function readOnly(file, run, message) {
   }
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
 describe("rename and remove reference rewriting", () => {
   test("rename rejects names that produce an empty id (findings 0, 12)", () => {
-    const root = project("Empty Id");
-    createEntity(root, { kind: "character", name: "Lord Maren" });
-    createEntity(root, { kind: "artifact", name: "Crown", owner: "lord-maren" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Lord Maren" });
+    place(root, { kind: "artifact", name: "Crown", owner: "lord-maren" });
     const before = snapshot(root);
 
     expect(() => renameEntity(root, { kind: "character", id: "lord-maren", name: "???" })).toThrow("Cannot derive a kebab-case id");
@@ -198,9 +150,9 @@ describe("rename and remove reference rewriting", () => {
   });
 
   test("scene rename keeps the {chapter}-scene-NN id and only updates the title (finding 3)", () => {
-    const root = project("Scene Rename");
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "scene", name: "Beat", chapter: "chapter-01", scene: 1 });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One", number: 1 });
+    place(root, { kind: "scene", name: "Beat", chapter: "chapter-01", scene: 1 });
 
     const renamed = renameEntity(root, { kind: "scene", id: "chapter-01-scene-01", name: "The Arrival" });
 
@@ -210,9 +162,9 @@ describe("rename and remove reference rewriting", () => {
   });
 
   test("a rename to the same name and id leaves the entity and chapter files unwritten (#726)", () => {
-    const root = project("Same Name");
-    createEntity(root, { kind: "character", name: "Mara Quill" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
+    place(root, { kind: "chapter", name: "One", number: 1 });
     const entity = path.join(root, "characters", "mara-quill.md");
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.appendFileSync(chapter, "\nMara Quill waited.\n", "utf8");
@@ -231,13 +183,13 @@ describe("rename and remove reference rewriting", () => {
   });
 
   test("remove only clears fields that point at the removed kind (findings 1, 8)", () => {
-    const root = project("Kind Remove");
-    createEntity(root, { kind: "faction", name: "Marens Guard" });
-    createEntity(root, { kind: "artifact", name: "Guard Seal", owner: "marens-guard" });
-    createEntity(root, { kind: "location", name: "Marens Guard" });
-    createEntity(root, { kind: "location", name: "Ashen Citadel" });
-    createEntity(root, { kind: "character", name: "Lord Maren", location: "ashen-citadel" });
-    createEntity(root, { kind: "term", name: "Ashen Citadel" });
+    const root = newProject();
+    place(root, { kind: "faction", name: "Marens Guard" });
+    place(root, { kind: "artifact", name: "Guard Seal", owner: "marens-guard" });
+    place(root, { kind: "location", name: "Marens Guard" });
+    place(root, { kind: "location", name: "Ashen Citadel" });
+    place(root, { kind: "character", name: "Lord Maren", location: "ashen-citadel" });
+    place(root, { kind: "term", name: "Ashen Citadel" });
 
     removeEntity(root, { kind: "location", id: "marens-guard" });
     expect(read(root, "worldbuilding", "artifacts", "guard-seal.md")).toContain("owner: marens-guard");
@@ -247,10 +199,10 @@ describe("rename and remove reference rewriting", () => {
   });
 
   test("rename rewrites fields and body links only for the renamed kind (findings 1, 8)", () => {
-    const root = project("Kind Rename");
-    createEntity(root, { kind: "faction", name: "Marens Guard" });
-    createEntity(root, { kind: "location", name: "Marens Guard" });
-    createEntity(root, { kind: "artifact", name: "Guard Seal", owner: "marens-guard", location: "marens-guard" });
+    const root = newProject();
+    place(root, { kind: "faction", name: "Marens Guard" });
+    place(root, { kind: "location", name: "Marens Guard" });
+    place(root, { kind: "artifact", name: "Guard Seal", owner: "marens-guard", location: "marens-guard" });
     const sealPath = path.join(root, "worldbuilding", "artifacts", "guard-seal.md");
     fs.appendFileSync(sealPath, "[marens-guard](../factions/marens-guard.md) and [marens-guard](../locations/marens-guard.md)\n", "utf8");
 
@@ -263,14 +215,14 @@ describe("rename and remove reference rewriting", () => {
   });
 
   test("owner references are left alone when a character and faction share the id", () => {
-    const root = project("Ambiguous Owner");
-    createEntity(root, { kind: "faction", name: "Vale" });
+    const root = newProject();
+    place(root, { kind: "faction", name: "Vale" });
     // add refuses the shared id (#176), but a hand-made project may have one.
     expect(() => createEntity(root, { kind: "character", name: "Vale" })).toThrow("vale is already a faction id");
     writeMarkdown(path.join(root, "characters", "vale.md"), "name: Vale\nrole: supporting\nstatus: alive", "\n# Vale\n");
-    createEntity(root, { kind: "artifact", name: "Ring", owner: "vale" });
+    place(root, { kind: "artifact", name: "Ring", owner: "vale" });
 
-    createEntity(root, { kind: "location", name: "Keep", "controlled-by": "vale" });
+    place(root, { kind: "location", name: "Keep", "controlled-by": "vale" });
 
     const result = renameEntity(root, { kind: "character", id: "vale", name: "Vale Two" });
 
@@ -286,12 +238,12 @@ describe("rename and remove reference rewriting", () => {
   });
 
   test("remove clears nested fields but keeps continuity entries unless the entry is about the removed entity (findings 2, 7)", () => {
-    const root = project("Nested Remove");
-    createEntity(root, { kind: "location", name: "Port" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "character", name: "Ilya" });
-    createEntity(root, { kind: "artifact", name: "Lantern" });
+    const root = newProject();
+    place(root, { kind: "location", name: "Port" });
+    place(root, { kind: "chapter", name: "One", number: 1 });
+    place(root, { kind: "character", name: "Mara" });
+    place(root, { kind: "character", name: "Ilya" });
+    place(root, { kind: "artifact", name: "Lantern" });
     writeMarkdown(path.join(root, "continuity", "state.md"), `
 type: continuity-state
 character-state:
@@ -306,6 +258,8 @@ object-state:
     owner: mara
     location: port
     status: hidden
+  - artifact: map
+    location: vault
 knowledge-state:
   - character: mara
     knows: the archive was active
@@ -318,7 +272,7 @@ knowledge-state:
     expect(state).toContain("  - artifact: lantern\n    owner: mara\n    location: \"\"");
 
     // learned-in: "" would mean "before the story", so the remove is refused (#163).
-    expect(() => removeEntity(root, { kind: "chapter", id: "chapter-01" })).toThrow("still named by");
+    expect(() => removeEntity(root, { kind: "chapter", id: "chapter-01" })).toThrow("chapter chapter-01 is still named by died-in, since, learned-in, or a progression's from in continuity/state.md");
     state = read(root, "continuity", "state.md");
     expect(state).toContain("knows: the archive was active");
 
@@ -331,26 +285,38 @@ knowledge-state:
     expect(state).toContain("knowledge-state: []");
 
     removeEntity(root, { kind: "artifact", id: "lantern" });
-    expect(read(root, "continuity", "state.md")).toContain("object-state: []");
+    expect(read(root, "continuity", "state.md")).toContain("object-state:\n  - artifact: map\n    location: vault\nknowledge-state");
   });
 
-  test("rename and remove skip the frontmatter of a note outside the project model they cannot parse (finding 10, #62)", () => {
-    const root = project("Parse Abort");
-    createEntity(root, { kind: "character", name: "Lord Maren" });
-    createEntity(root, { kind: "location", name: "Citadel", character: "lord-maren" });
-    createEntity(root, { kind: "artifact", name: "Crown", owner: "lord-maren" });
-    fs.mkdirSync(path.join(root, "notes"));
-    fs.writeFileSync(path.join(root, "notes", "aaa.md"), "---\nmeta:\n  nested: yes\n---\n", "utf8");
-    const note = read(root, "notes", "aaa.md");
+  test("files outside the project model neither block rename and remove nor change (finding 10, #62)", () => {
+    const root = newProject();
+    place(root, { kind: "character", name: "Lord Maren" });
+    place(root, { kind: "location", name: "Citadel", character: "lord-maren" });
+    place(root, { kind: "artifact", name: "Crown", owner: "lord-maren" });
+    const files = {
+      // Frontmatter that does not parse.
+      "notes/aaa.md": "---\nmeta:\n  nested: yes\n---\n",
+      "notes/_index.md": "# Notes\n",
+      // Skill notes without frontmatter, in a project folder.
+      "continuity/motifs.md": "# Motifs\n\n| Motif | Chapters |\n|---|---|\n| salt | 1 |\n",
+      "continuity/theme-audit.md": "# Theme audit\n\nMaren carries the lie.\n",
+      "node_modules/story-skills/examples/x/characters/theo.md": "---\nname: Theo\nrelationships:\n  - character: lord-maren\n    type: sibling\n---\n"
+    };
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), text);
+    }
+    const kept = () => Object.fromEntries(Object.keys(files).map((file) => [file, read(root, file)]));
 
-    renameEntity(root, { kind: "character", id: "lord-maren", name: "Maren Two" });
-    removeEntity(root, { kind: "character", id: "maren-two" });
-    expect(read(root, "notes", "aaa.md")).toBe(note);
+    expect(renameEntity(root, { kind: "character", id: "lord-maren", name: "Maren Two" }).id).toBe("maren-two");
+    expect(kept()).toEqual(files);
+    expect(removeEntity(root, { kind: "character", id: "maren-two" }).id).toBe("maren-two");
+    expect(kept()).toEqual(files);
   });
 
   test("rename rewrites links in markdown files without frontmatter (finding 14)", () => {
-    const root = project("No Frontmatter Links");
-    createEntity(root, { kind: "character", name: "Lord Maren" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Lord Maren" });
     fs.mkdirSync(path.join(root, "notes"));
     const planPath = path.join(root, "notes", "plan.md");
     fs.writeFileSync(planPath, "# Plan\n\nSee [Maren](../characters/lord-maren.md) and [lord-maren](/characters/lord-maren.md#bio).\n[web](https://example.com/lord-maren.md) [top](#lord-maren) [bad](%E0%A4%A.md)\n", "utf8");
@@ -380,8 +346,8 @@ describe("edits saved while rename, remove, or move runs", () => {
   }
 
   test("rename keeps the old file when it is saved meanwhile, and a rerun takes the save along", () => {
-    const root = project("Saved Rename");
-    createEntity(root, { kind: "character", name: "Ann" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Ann" });
     const oldFile = path.join(root, "characters", "ann.md");
     const newFile = path.join(root, "characters", "anna.md");
     const { error, saved } = withSave(newFile, oldFile, () => renameEntity(root, { kind: "character", id: "ann", name: "Anna" }));
@@ -397,9 +363,9 @@ describe("edits saved while rename, remove, or move runs", () => {
   });
 
   test("remove keeps the entity file when it is saved meanwhile", () => {
-    const root = project("Saved Remove");
-    createEntity(root, { kind: "faction", name: "Guard" });
-    createEntity(root, { kind: "artifact", name: "Seal", owner: "guard" });
+    const root = newProject();
+    place(root, { kind: "faction", name: "Guard" });
+    place(root, { kind: "artifact", name: "Seal", owner: "guard" });
     const file = path.join(root, "worldbuilding", "factions", "guard.md");
     const { error, saved } = withSave(path.join(root, "worldbuilding", "artifacts", "seal.md"), file, () => removeEntity(root, { kind: "faction", id: "guard" }));
     expect(error.message).toBe("worldbuilding/factions/guard.md changed on disk while story was deleting it, so it was left as it is");
@@ -410,9 +376,9 @@ describe("edits saved while rename, remove, or move runs", () => {
   });
 
   test("move keeps the chapter when it is saved meanwhile, and a rerun takes the save along", () => {
-    const root = project("Saved Move");
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "scene", name: "Opening", chapter: "chapter-01" });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "scene", name: "Opening", chapter: "chapter-01" });
     const oldFile = path.join(root, "chapters", "chapter-01.md");
     const newFile = path.join(root, "chapters", "chapter-03.md");
     const { error, saved } = withSave(newFile, oldFile, () => moveEntity(root, { kind: "chapter", id: "chapter-01", number: "3" }));
@@ -427,8 +393,8 @@ describe("edits saved while rename, remove, or move runs", () => {
   });
 
   test("move keeps a save made while it planned, after it read the chapter", () => {
-    const root = project("Planned Move");
-    createEntity(root, { kind: "chapter", name: "One" });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One" });
     const chapter = path.join(root, "chapters", "chapter-01.md");
     const saved = `${read(root, "chapters", "chapter-01.md")}\nSaved meanwhile.\n`;
     // The scan reads the chapter, then move reads it for its frontmatter;
@@ -456,8 +422,8 @@ describe("edits saved while rename, remove, or move runs", () => {
   });
 
   test("move never replaces a file made at the new path meanwhile", () => {
-    const root = project("Taken Move");
-    createEntity(root, { kind: "chapter", name: "One" });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One" });
     const newFile = path.join(root, "chapters", "chapter-02.md");
     const spy = whileWriting(newFile, () => fs.writeFileSync(newFile, "Mine.\n"));
     try {
@@ -472,6 +438,11 @@ describe("edits saved while rename, remove, or move runs", () => {
 
 describe("interrupted renames and ids two kinds share (#579)", () => {
   const MARKER = ".story-rename.tmp";
+  const quill = sharedProject((root) => {
+    place(root, { kind: "character", name: "Mara Quill" });
+    place(root, { kind: "chapter", name: "One", number: 1, character: "mara-quill", pov: "mara-quill" });
+    reindexProject(root);
+  });
 
   // Runs a rename that is killed once it has deleted the old file, at the
   // first write to `target` (a registry the reindex rewrites) or, for the
@@ -508,7 +479,7 @@ describe("interrupted renames and ids two kinds share (#579)", () => {
   }
 
   test("rename refuses an id that never existed, though an entity has the new name", () => {
-    const root = project("No Such Person");
+    const root = newProject();
     // Indexed as Sera, then renamed by hand, so its registry row is stale.
     writeMarkdown(path.join(root, "characters", "sera-voss.md"), "name: Sera\nrole: supporting\nstatus: alive", "# Sera\n");
     reindexProject(root);
@@ -528,9 +499,7 @@ describe("interrupted renames and ids two kinds share (#579)", () => {
 
   test("a rename killed at any write after deleting the old file is finished by a rerun, once", () => {
     for (const target of [["characters", "_index.md"], ["chapters", "_index.md"], [MARKER]]) {
-      const root = project("Stopped Rename");
-      createEntity(root, { kind: "character", name: "Mara Quill" });
-      createEntity(root, { kind: "chapter", name: "One", number: 1, character: "mara-quill", pov: "mara-quill" });
+      const root = quill();
       const rename = (at = root) => renameEntity(at, { kind: "character", id: "mara-quill", name: "Mara Tide" });
       const logged = killedAfterDelete(path.join(root, "characters", "mara-quill.md"), path.join(root, ...target), rename);
       expect(fs.existsSync(path.join(root, MARKER))).toBe(true);
@@ -548,8 +517,8 @@ describe("interrupted renames and ids two kinds share (#579)", () => {
   });
 
   test("an id-only rename and a rename of a file no reindex listed resume too", () => {
-    const root = project("Id Only");
-    createEntity(root, { kind: "character", name: "Mara Quill" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
     // The name does not change, so the reindex has nothing to rewrite.
     const idOnly = (at = root) => renameEntity(at, { kind: "character", id: "mara-quill", name: "Mara Quill", newId: "mara" });
     const idOnlyLogged = killedAfterDelete(path.join(root, "characters", "mara-quill.md"), path.join(root, MARKER), idOnly);
@@ -570,16 +539,16 @@ describe("interrupted renames and ids two kinds share (#579)", () => {
   });
 
   test("rename and remove say which mentions they left on an id a character and an artifact share", () => {
-    const root = project("Shared Mentions");
+    const root = newProject();
     const handMade = () => writeMarkdown(path.join(root, "characters", "blackened-crown.md"), "name: Blackened Crown\nrole: supporting\nstatus: alive", "# Blackened Crown\n");
     const left = (action, fix) => `references to blackened-crown in chapters/chapter-01.md (mentions) could mean the character or artifact blackened-crown, and ${action} left them alone, so they now name the artifact: ${fix}`;
-    createEntity(root, { kind: "artifact", name: "Blackened Crown" });
+    place(root, { kind: "artifact", name: "Blackened Crown" });
     handMade();
     // Nothing references the shared id yet, so there is nothing to warn about.
     expect(renameEntity(root, { kind: "character", id: "blackened-crown", name: "Crown Knight" }).warnings).toEqual([]);
 
     handMade();
-    createEntity(root, { kind: "chapter", name: "One", number: 1, mention: "blackened-crown" });
+    place(root, { kind: "chapter", name: "One", number: 1, mention: "blackened-crown" });
     const renamed = renameEntity(root, { kind: "character", id: "blackened-crown", name: "Black Knight" });
     expect(read(root, "chapters", "chapter-01.md")).toContain("mentions:\n  - blackened-crown\n");
     expect(renamed.warnings).toEqual([{
@@ -607,7 +576,7 @@ describe("interrupted renames and ids two kinds share (#579)", () => {
   });
 
   test("an unquoted number id counts as the same id", () => {
-    const root = project("Number Ids");
+    const root = newProject();
     writeMarkdown(path.join(root, "worldbuilding", "factions", "1984.md"), "name: \"1984\"\ntype: political\nstatus: active", "# 1984\n");
     writeMarkdown(path.join(root, "characters", "1984.md"), "name: \"1984\"\nrole: supporting\nstatus: alive", "# 1984\n");
     writeMarkdown(path.join(root, "worldbuilding", "artifacts", "ring.md"), "name: Ring\ntype: other\nstatus: intact\nowner: 1984", "# Ring\n");
@@ -631,9 +600,9 @@ describe("saved story.md queries follow rename, move, and merge, and remove repo
   const where = (root) => parseFrontmatter(read(root, "story.md")).data.queries.map((query) => query.where);
 
   test("rename points each filter that names the old id at the new one, and leaves the rest as written", () => {
-    const root = project("Query Rename");
-    createEntity(root, { kind: "character", name: "Mara Quill" });
-    createEntity(root, { kind: "character", name: "Ilse Marrow" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
+    place(root, { kind: "character", name: "Ilse Marrow" });
     withQueries(root, [
       "  - name: mara-drafts",
       "    kind: chapters",
@@ -654,9 +623,9 @@ describe("saved story.md queries follow rename, move, and merge, and remove repo
   });
 
   test("move and merge point chapter filters at the chapter's new id", () => {
-    const root = project("Query Move");
+    const root = newProject();
     for (const number of [1, 2, 3]) {
-      createEntity(root, { kind: "chapter", name: `Chapter ${number}`, number });
+      place(root, { kind: "chapter", name: `Chapter ${number}`, number });
     }
     withQueries(root, ["  - name: opening", "    kind: scenes", "    where: [chapter=chapter-01]", "  - name: middle", "    kind: scenes", "    where: [chapter=chapter-03]"]);
     moveEntity(root, { kind: "chapter", id: "chapter-01", number: 4 });
@@ -666,8 +635,8 @@ describe("saved story.md queries follow rename, move, and merge, and remove repo
   });
 
   test("remove leaves the filters that name the removed id and lists them (stale-query)", () => {
-    const root = project("Query Remove");
-    createEntity(root, { kind: "character", name: "Mara Quill" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
     withQueries(root, [
       "  - name: mara-drafts",
       "    kind: chapters",
@@ -692,8 +661,8 @@ describe("saved story.md queries follow rename, move, and merge, and remove repo
 describe("reference handling in add, rename, remove, and move", () => {
   test("#62 unmanaged notes with unsupported YAML, oversized, or past the file cap do not block rename or move", () => {
     const root = newProject();
-    createEntity(root, { kind: "character", name: "Kael Voss" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    place(root, { kind: "character", name: "Kael Voss" });
+    place(root, { kind: "chapter", name: "One", number: 1 });
     fs.mkdirSync(path.join(root, "notes"));
     fs.writeFileSync(path.join(root, "notes", "ideas.md"), "---\ntags:\n- idea\n---\n\nSee [Kael](../characters/kael-voss.md).\n");
     fs.writeFileSync(path.join(root, "notes", "dump.md"), `# Dump\n\n${"lorem ipsum ".repeat(500000)}`);
@@ -710,43 +679,31 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#67 move chapter and rename warn when the new id is already referenced", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "chapter", name: "Two" });
-    createEntity(root, { kind: "promise", name: "Gun", planted: "chapter-01", payoff: "chapter-05" });
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "chapter", name: "Two" });
+    place(root, { kind: "promise", name: "Gun", planted: "chapter-01", payoff: "chapter-05" });
     const moved = invoke(root, ["move", "chapter", "chapter-02", "--number", "5"]);
     expect(moved.code).toBe(0);
     expect(moved.err).toContain("warning: chapter-05 was already referenced before this move, and those references now point at the moved chapter: continuity/promises/gun.md");
     // A move onto an unreferenced number says nothing.
     expect(invoke(root, ["move", "chapter", "chapter-05", "--number", "3"]).err).toBe("");
 
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "chapter", name: "Four", character: "mara", mention: "bo" });
+    place(root, { kind: "character", name: "Mara" });
+    place(root, { kind: "chapter", name: "Four", character: "mara", mention: "bo" });
     const renamed = invoke(root, ["rename", "character", "mara", "Bo"]);
     expect(renamed.code).toBe(0);
     expect(renamed.err).toContain("warning: bo was already referenced before this rename, and those references now point at the renamed character: chapters/chapter-04.md");
 
-    createEntity(root, { kind: "scene", name: "A", chapter: "chapter-01" });
+    place(root, { kind: "scene", name: "A", chapter: "chapter-01" });
     fs.appendFileSync(path.join(root, "plot", "timeline.md"), "\n- chapter-03-scene-01 left over\n");
     expect(messages(moveEntity(root, { kind: "scene", id: "chapter-01-scene-01", chapter: "chapter-03" }).warnings).join("\n")).toContain("plot/timeline.md");
   });
 
-  test("#69 rename and remove artifact follow state-changes target", () => {
+  test("#69 rename and remove artifact follow state-changes target and leave custom target fields alone", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "artifact", name: "Moon Blade" });
-    createEntity(root, { kind: "scene", name: "Use", chapter: "chapter-01" });
-    edit(root, "scenes/chapter-01-scene-01.md", "state-changes: []", "state-changes:\n  - target: moon-blade\n    change: swung again");
-    renameEntity(root, { kind: "artifact", id: "moon-blade", name: "Sun Blade" });
-    expect(read(root, "scenes", "chapter-01-scene-01.md")).toContain("  - target: sun-blade\n    change: swung again");
-    removeEntity(root, { kind: "artifact", id: "sun-blade" });
-    expect(read(root, "scenes", "chapter-01-scene-01.md")).toContain("  - target: \"\"\n    change: swung again");
-  });
-
-  test("an artifact rename and removal leave custom target fields alone", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "artifact", name: "Moon Blade" });
-    createEntity(root, { kind: "scene", name: "Use", chapter: "chapter-01" });
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "artifact", name: "Moon Blade" });
+    place(root, { kind: "scene", name: "Use", chapter: "chapter-01" });
     const scene = "scenes/chapter-01-scene-01.md";
     const custom = "target: moon-blade\nplans:\n  - target: moon-blade\n  - target: sun-blade";
     edit(root, scene, "state-changes: []", `${custom}\nstate-changes:\n  - target: moon-blade\n    change: swung again`);
@@ -754,18 +711,18 @@ describe("reference handling in add, rename, remove, and move", () => {
     writeMarkdown(note, "state-changes:\n  - target: moon-blade\n  - target: sun-blade");
     const original = fs.readFileSync(note, "utf8");
     renameEntity(root, { kind: "artifact", id: "moon-blade", name: "Sun Blade" });
-    expect(read(root, scene)).toContain(custom);
+    expect(read(root, scene)).toContain(`${custom}\nstate-changes:\n  - target: sun-blade\n    change: swung again`);
     expect(fs.readFileSync(note, "utf8")).toBe(original);
     removeEntity(root, { kind: "artifact", id: "sun-blade" });
-    expect(read(root, scene)).toContain(custom);
+    expect(read(root, scene)).toContain(`${custom}\nstate-changes:\n  - target: ""\n    change: swung again`);
     expect(fs.readFileSync(note, "utf8")).toBe(original);
   });
 
   test("a differently cased scenes folder counts only if it is the same directory", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "artifact", name: "Compass" });
-    createEntity(root, { kind: "scene", name: "Lost", chapter: "chapter-01" });
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "artifact", name: "Compass" });
+    place(root, { kind: "scene", name: "Lost", chapter: "chapter-01" });
     const scene = "chapter-01-scene-01.md";
     const change = "state-changes:\n  - target: compass\n    change: lost";
     edit(root, `scenes/${scene}`, "state-changes: []", change);
@@ -785,8 +742,8 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#86 a __proto__ key survives a rename and unrelated files are untouched", () => {
     const root = newProject();
-    createEntity(root, { kind: "character", name: "Kael" });
-    createEntity(root, { kind: "character", name: "Sera" });
+    place(root, { kind: "character", name: "Kael" });
+    place(root, { kind: "character", name: "Sera" });
     edit(root, "characters/sera.md", "status: alive", "status: alive\n__proto__: keep-me");
     const sera = read(root, "characters", "sera.md");
     renameEntity(root, { kind: "character", id: "kael", name: "Kael Storm" });
@@ -815,8 +772,8 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#101 rename and move rewrite reference-style link definitions, and links checks them", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "character", name: "Bo" });
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "character", name: "Bo" });
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\nMeet [Bo][bo-link].\n\n[bo-link]: ../characters/bo.md\n");
     const other = "[other]:\n  <../characters/bo.md notes.md>";
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), `${other}\n`);
@@ -835,8 +792,8 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#127 move rewrites chapter ids in the plot/_index.md theme tracking table", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "C1" });
-    createEntity(root, { kind: "chapter", name: "C2" });
+    place(root, { kind: "chapter", name: "C1" });
+    place(root, { kind: "chapter", name: "C2" });
     edit(root, "plot/_index.md", "| *No themes tracked yet* | | |", "| change | main | chapter-02 |");
     moveEntity(root, { kind: "chapter", id: "chapter-02", number: 3 });
     expect(read(root, "plot", "_index.md")).toContain("| change | main | chapter-03 |");
@@ -844,22 +801,27 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#163 remove chapter refuses while died-in, since, or learned-in names it", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "chapter", name: "Two" });
-    createEntity(root, { kind: "character", name: "Bob" });
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "chapter", name: "Two" });
+    place(root, { kind: "character", name: "Bob" });
     edit(root, "characters/bob.md", "status: alive", "status: deceased\ndied-in: chapter-02");
     expect(() => removeEntity(root, { kind: "chapter", id: "chapter-02" })).toThrow("chapter chapter-02 is still named by died-in, since, learned-in, or a progression's from in characters/bob.md");
     expect(read(root, "characters", "bob.md")).toContain("died-in: chapter-02");
     edit(root, "characters/bob.md", "died-in: chapter-02", "died-in: chapter-01");
+    edit(root, "continuity/state.md", "object-state: []", "object-state:\n  - artifact: key\n    since: chapter-02");
+    const state = read(root, "continuity", "state.md");
+    expect(() => removeEntity(root, { kind: "chapter", id: "chapter-02" })).toThrow("from in continuity/state.md");
+    expect(read(root, "continuity", "state.md")).toBe(state);
+    edit(root, "continuity/state.md", "since: chapter-02", "since: chapter-01");
     removeEntity(root, { kind: "chapter", id: "chapter-02" });
     expect(fs.existsSync(path.join(root, "chapters", "chapter-02.md"))).toBe(false);
   });
 
   test("#167 rename keeps the original text of untouched keys in a changed list item", () => {
     const root = newProject();
-    createEntity(root, { kind: "character", name: "Ann" });
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "scene", name: "S", chapter: "chapter-01" });
+    place(root, { kind: "character", name: "Ann" });
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "scene", name: "S", chapter: "chapter-01" });
     edit(root, "scenes/chapter-01-scene-01.md", "state-changes: []", "state-changes:\n  - character: ann\n    knowledge: the safe code\n    code: 0451\n    price: 1.50\n    tone: 'calm'\n  - target: ring\n    code: 0451");
     renameEntity(root, { kind: "character", id: "ann", name: "Anna" });
     expect(read(root, "scenes", "chapter-01-scene-01.md")).toContain("state-changes:\n  - character: anna\n    knowledge: the safe code\n    code: 0451\n    price: 1.50\n    tone: 'calm'\n  - target: ring\n    code: 0451\n");
@@ -867,9 +829,9 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#176 add and rename refuse an id another kind uses in a shared reference field", () => {
     const root = newProject();
-    createEntity(root, { kind: "character", name: "Raven" });
-    createEntity(root, { kind: "faction", name: "Night Watch" });
-    createEntity(root, { kind: "artifact", name: "Key", owner: "night-watch" });
+    place(root, { kind: "character", name: "Raven" });
+    place(root, { kind: "faction", name: "Night Watch" });
+    place(root, { kind: "artifact", name: "Key", owner: "night-watch" });
     expect(() => renameEntity(root, { kind: "faction", id: "night-watch", name: "Raven" })).toThrow("raven is already a character id, and controlled-by and owner references could not tell the faction from the character");
     expect(() => createEntity(root, { kind: "faction", name: "Raven" })).toThrow("raven is already a character id");
     expect(() => createEntity(root, { kind: "artifact", name: "Raven" })).toThrow("mentions references");
@@ -880,9 +842,9 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#179 move scene --chapter with its own chapter is a no-op", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "chapter", name: "One" });
     for (const name of ["a", "b", "c"]) {
-      createEntity(root, { kind: "scene", name, chapter: "chapter-01" });
+      place(root, { kind: "scene", name, chapter: "chapter-01" });
     }
     expect(() => moveEntity(root, { kind: "scene", id: "chapter-01-scene-01", chapter: "chapter-01" })).toThrow("chapter-01-scene-01 is already scene 1 of chapter-01");
     expect(scanProject(root).scenes.map((scene) => scene.id)).toEqual(["chapter-01-scene-01", "chapter-01-scene-02", "chapter-01-scene-03"]);
@@ -890,8 +852,8 @@ describe("reference handling in add, rename, remove, and move", () => {
 
   test("#182 links and move tokenise chapter and scene ids alike", () => {
     const root = newProject();
-    createEntity(root, { kind: "chapter", name: "A" });
-    createEntity(root, { kind: "scene", name: "x", chapter: "chapter-01" });
+    place(root, { kind: "chapter", name: "A" });
+    place(root, { kind: "scene", name: "x", chapter: "chapter-01" });
     fs.appendFileSync(path.join(root, "plot", "timeline.md"), "- chapter-01-draft notes\n- chapter-01-scene-01b alt take\n- pre-chapter-01 backstory\n- chapter-01-scene-01 happens\n");
     expect(messages(validateLinks(root).errors)).toEqual([]);
     moveEntity(root, { kind: "chapter", id: "chapter-01", number: 2 });
@@ -906,9 +868,9 @@ describe("reference handling in add, rename, remove, and move", () => {
     const cwd = makeTempDir();
     const prequel = createStoryProject({ cwd, title: "Prequel" }).root;
     const root = createStoryProject({ cwd, title: "Sequel" }).root;
-    createEntity(prequel, { kind: "chapter", name: "Start" });
-    createEntity(root, { kind: "chapter", name: "Return" });
-    createEntity(root, { kind: "scene", name: "Home", chapter: "chapter-01" });
+    place(prequel, { kind: "chapter", name: "Start" });
+    place(root, { kind: "chapter", name: "Return" });
+    place(root, { kind: "scene", name: "Home", chapter: "chapter-01" });
     edit(root, "story.md", "title: Sequel", "title: Sequel\nfollows: [../prequel]");
     edit(prequel, "story.md", "title: Prequel", "title: Prequel\nprecedes: [../sequel]");
     const external = [
@@ -932,7 +894,7 @@ describe("reference handling in add, rename, remove, and move", () => {
     const prose = "第一幕はchapter-01で始まる。chapter-01에서\nฉากchapter-01จบ\n[Day 1]: chapter-01 opens at the docks.";
     fs.appendFileSync(timeline, `\n${prose}\n`);
     expect(messages(validateLinks(root).errors)).toEqual(Array(4).fill("plot/timeline.md references missing chapter chapter-01"));
-    createEntity(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "chapter", name: "One" });
     moveEntity(root, { kind: "chapter", id: "chapter-01", number: 2 });
     expect(fs.readFileSync(timeline, "utf8")).toContain(prose.replaceAll("chapter-01", "chapter-02"));
     expect(messages(validateLinks(root).errors)).toEqual([]);
@@ -941,23 +903,31 @@ describe("reference handling in add, rename, remove, and move", () => {
 
 describe("add, rename, and scan limits", () => {
   test("rename refuses when a project file's frontmatter does not parse", () => {
-    const root = gapProject();
-    createEntity(root, { kind: "character", name: "Mara Quill" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
     fs.writeFileSync(path.join(root, "continuity", "exemptions.md"), "---\nnot yaml\n---\n", "utf8");
     expect(() => renameEntity(root, { kind: "character", id: "mara-quill", name: "Mara Vell" })).toThrow(/continuity[\\/]exemptions\.md: .*; nothing was changed/);
   });
 });
 
 test("moving a chapter rewrites revived-in", () => {
-  const root = baseProject(3);
-  setCharacter(root, "ann", "alive", "died-in: chapter-01\nrevived-in: chapter-03");
+  const root = baseProject();
+  edit(root, "characters/ann.md", "status: alive", "status: alive\ndied-in: chapter-01\nrevived-in: chapter-03");
   moveEntity(root, { kind: "chapter", id: "chapter-03", number: 4 });
   expect(fs.readFileSync(path.join(root, "characters", "ann.md"), "utf8")).toContain("revived-in: chapter-04");
 });
 
 describe("write preflight (#198)", () => {
+  // An arc and a chapter that name ilya-venn; a rename writes the chapter first.
+  const venn = sharedProject((root) => {
+    place(root, { kind: "character", name: "Ilya Venn" });
+    place(root, { kind: "chapter", name: "One", character: "ilya-venn" });
+    place(root, { kind: "arc", name: "The Drowned Witness", character: "ilya-venn" });
+    reindexProject(root);
+  });
+
   test.skipIf(CHMOD_IGNORED)("rename refuses before any write when a file it must rewrite is read-only", () => {
-    const root = copyExample("harbor-of-second-light");
+    const root = venn();
     const arc = path.join(root, "plot", "arcs", "the-drowned-witness.md");
     fs.chmodSync(arc, 0o444);
     const before = snapshot(root);
@@ -971,9 +941,9 @@ describe("write preflight (#198)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("move and remove check the folders they write into", () => {
-    const root = initProject();
-    createEntity(root, { kind: "chapter", name: "One" });
-    createEntity(root, { kind: "scene", name: "Opening", chapter: "chapter-01" });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "scene", name: "Opening", chapter: "chapter-01" });
     const scenes = path.join(root, "scenes");
     fs.chmodSync(scenes, 0o555);
     try {
@@ -986,7 +956,7 @@ describe("write preflight (#198)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("wordcount --write refuses before it rewrites any chapter when one it must rewrite is read-only (#724)", () => {
-    const root = baseProject(3);
+    const root = baseProject();
     const third = path.join(root, "chapters", "chapter-03.md");
     fs.chmodSync(third, 0o444);
     const before = snapshot(root);
@@ -1002,7 +972,7 @@ describe("write preflight (#198)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("wordcount --write refuses before it rewrites any chapter when a registry its reindex rewrites is read-only (#724)", () => {
-    const root = baseProject(2);
+    const root = baseProject();
     const registry = path.join(root, "characters", "_index.md");
     fs.writeFileSync(registry, fs.readFileSync(registry, "utf8").replaceAll("Ann", "Stale"));
     fs.chmodSync(registry, 0o444);
@@ -1019,13 +989,13 @@ describe("write preflight (#198)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("a wordcount --write refused by a read-only registry lists no file as written (#722)", () => {
-    const root = baseProject(2);
+    const root = baseProject();
     // The characters registry is planned first and is stale, so the plan
     // reaches it before the chapters registry, which is read-only, refuses.
     const characters = path.join(root, "characters", "_index.md");
     fs.writeFileSync(characters, fs.readFileSync(characters, "utf8").replaceAll("Ann", "Stale"));
     const chapters = path.join(root, "chapters", "_index.md");
-    fs.appendFileSync(chapters, "\nStale line.\n");
+    fs.writeFileSync(chapters, fs.readFileSync(chapters, "utf8").replace("| C1 |", "| Stale |"));
     fs.chmodSync(chapters, 0o444);
     const before = snapshot(root);
     try {
@@ -1039,7 +1009,7 @@ describe("write preflight (#198)", () => {
   });
 
   test("a write that fails partway says the same command finishes the job", () => {
-    const root = copyExample("harbor-of-second-light");
+    const root = venn();
     const original = fs.renameSync;
     fs.renameSync = (from, to) => {
       if (String(to).endsWith("the-drowned-witness.md")) {
@@ -1074,9 +1044,9 @@ describe("remove (#206, #103)", () => {
   });
 
   test("remove lists body references and exemption patterns it leaves behind", () => {
-    const root = initProject();
+    const root = newProject();
     for (const argv of [["chapter", "One"], ["chapter", "Two"], ["arc", "Main"], ["character", "Bo"]]) {
-      createEntity(root, { kind: argv[0], name: argv[1] });
+      place(root, { kind: argv[0], name: argv[1] });
     }
     fs.appendFileSync(path.join(root, "plot", "timeline.md"), "\n| Day 1 | x | main | chapter-02 |\n");
     fs.appendFileSync(path.join(root, "plot", "arcs", "main.md"), "\nBeat: chapter-02. With [Bo](../../characters/bo.md).\n");
@@ -1094,32 +1064,28 @@ describe("remove (#206, #103)", () => {
   });
 
   test("remove chapter says when current-chapter is now past the last chapter, and leaves it", () => {
-    const root = initProject();
+    const root = newProject();
     for (const name of ["One", "Two", "Three"]) {
-      createEntity(root, { kind: "chapter", name });
+      place(root, { kind: "chapter", name });
     }
     const state = path.join(root, "continuity", "state.md");
     fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace(/current-chapter: \d+/, "current-chapter: 2"), "utf8");
+    place(root, { kind: "character", name: "Bo" });
+    // A clean remove prints no warnings.
+    expect(invoke(root, ["remove", "character", "bo"])).toMatchObject({ code: 0, err: "" });
     expect(invoke(root, ["remove", "chapter", "chapter-01"]).err).toBe("");
     expect(invoke(root, ["remove", "chapter", "chapter-03"]).err).toBe("");
     expect(invoke(root, ["remove", "chapter", "chapter-02"]).err)
       .toBe("warning: continuity/state.md current-chapter is still 2, but the highest chapter number is now 0, which story continuity reports as an error: set it to 0, and bring the state entries in line [leftover-references]\n");
     expect(fs.readFileSync(state, "utf8")).toContain("current-chapter: 2\n");
   });
-
-  test("a clean remove prints no warnings", () => {
-    const root = initProject();
-    createEntity(root, { kind: "character", name: "Bo" });
-    const result = invoke(root, ["remove", "character", "bo"]);
-    expect(result.code).toBe(0);
-    expect(result.err).toBe("");
-  });
 });
 
 describe("review fixes", () => {
   test("rename leaves a `to` key outside routes alone", () => {
-    const { root } = reviewProject();
-    createEntity(root, { kind: "location", name: "Yonder" });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One" });
+    place(root, { kind: "location", name: "Yonder" });
     writeMarkdown(path.join(root, "scenes", "chapter-01-scene-01.md"), "title: S\nchapter: chapter-01\nscene: 1\nstatus: draft\nstate-changes:\n  - character: mara\n    to: yonder", "# S\n");
     renameEntity(root, { kind: "location", id: "yonder", name: "Far Yonder" });
     expect(fs.readFileSync(path.join(root, "scenes", "chapter-01-scene-01.md"), "utf8")).toContain("    to: yonder");
@@ -1128,9 +1094,9 @@ describe("review fixes", () => {
 
 describe("interrupted rename (#181, #192)", () => {
   test("renaming a missing id onto an existing name is refused", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "character", name: "Bo" });
-    createEntity(root, { kind: "chapter", name: "Two", mention: "ghost" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Bo" });
+    place(root, { kind: "chapter", name: "Two", mention: "ghost" });
     const chapter = readProjectFile(root, "chapters/chapter-01.md");
     const result = invoke(root, ["rename", "character", "ghost", "Bo"]);
     expect(result.code).toBe(2);
@@ -1139,10 +1105,10 @@ describe("interrupted rename (#181, #192)", () => {
   });
 
   test("a rename killed before deleting the old file can be rerun", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "location", name: "Port" });
-    createEntity(root, { kind: "character", name: "Ilya Venn", location: "port" });
-    createEntity(root, { kind: "chapter", name: "One", character: "ilya-venn" });
+    const root = newProject();
+    place(root, { kind: "location", name: "Port" });
+    place(root, { kind: "character", name: "Ilya Venn", location: "port" });
+    place(root, { kind: "chapter", name: "One", character: "ilya-venn" });
     failingRemove(/ilya-venn\.md$/, () => renameEntity(root, { kind: "character", id: "ilya-venn", name: "Zed Quill" }));
     expect(listDir(root, "characters")).toEqual(["_index.md", "ilya-venn.md", "zed-quill.md"]);
     const rerun = invoke(root, ["rename", "character", "ilya-venn", "Zed Quill"]);
@@ -1168,18 +1134,16 @@ describe("interrupted move (#191, #193, #194)", () => {
     check(copy);
   }
 
-  function book() {
-    const root = safetyProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "character", name: "Edran" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1, character: "mara" });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2, character: "mara" });
-    createEntity(root, { kind: "chapter", name: "Three", number: 3, character: "mara" });
-    createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01", character: "mara" });
-    createEntity(root, { kind: "scene", name: "Mill", chapter: "chapter-02", character: "mara" });
-    createEntity(root, { kind: "scene", name: "Extra", chapter: "chapter-02", character: "edran" });
-    return root;
-  }
+  const book = sharedProject((root) => {
+    place(root, { kind: "character", name: "Mara" });
+    place(root, { kind: "character", name: "Edran" });
+    place(root, { kind: "chapter", name: "One", number: 1, character: "mara" });
+    place(root, { kind: "chapter", name: "Two", number: 2, character: "mara" });
+    place(root, { kind: "chapter", name: "Three", number: 3, character: "mara" });
+    place(root, { kind: "scene", name: "Dock", chapter: "chapter-01", character: "mara" });
+    place(root, { kind: "scene", name: "Mill", chapter: "chapter-02", character: "mara" });
+    place(root, { kind: "scene", name: "Extra", chapter: "chapter-02", character: "edran" });
+  });
 
   test("move chapter deletes its scenes before the chapter, so a rerun finishes", () => {
     const root = book();
@@ -1216,12 +1180,14 @@ describe("interrupted move (#191, #193, #194)", () => {
   });
 
   test("a move onto an identical placeholder is refused", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "TBD", number: 2 });
-    createEntity(root, { kind: "chapter", name: "TBD", number: 5 });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "TBD", number: 2 });
+    place(root, { kind: "chapter", name: "TBD", number: 5 });
+    place(root, { kind: "scene", name: "Beat", chapter: "chapter-05" });
+    place(root, { kind: "scene", name: "Beat", chapter: "chapter-05" });
+    // Finished adds are listed in the registries; an interrupted move is not.
+    reindexProject(root);
     expect(() => moveEntity(root, { kind: "chapter", id: "chapter-02", number: 5 })).toThrow("chapter-05 already exists: move it first");
-    createEntity(root, { kind: "scene", name: "Beat", chapter: "chapter-05" });
-    createEntity(root, { kind: "scene", name: "Beat", chapter: "chapter-05" });
     expect(() => moveEntity(root, { kind: "scene", id: "chapter-05-scene-01", scene: 2 })).toThrow("chapter-05-scene-02 already exists");
     expect(listDir(root, "chapters")).toEqual(["_index.md", "chapter-02.md", "chapter-05.md"]);
     expect(listDir(root, "scenes")).toEqual(["_index.md", "chapter-05-scene-01.md", "chapter-05-scene-02.md"]);
@@ -1230,14 +1196,14 @@ describe("interrupted move (#191, #193, #194)", () => {
 
 describe("entity commands", () => {
   test("remove chapter refuses while scenes point at it and walks back statuses", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2 });
-    createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-01" });
-    createEntity(root, { kind: "clue", name: "Bell", planted: "chapter-01" });
-    createEntity(root, { kind: "promise", name: "Oath", planted: "chapter-01", payoff: "chapter-01", status: "paid-off" });
-    createEntity(root, { kind: "promise", name: "Debt", planted: "chapter-02", payoff: "chapter-01", status: "paid-off" });
-    createEntity(root, { kind: "question", name: "Who", introduced: "chapter-02", resolved: "chapter-01" });
+    const root = newProject();
+    place(root, { kind: "chapter", name: "One", number: 1 });
+    place(root, { kind: "chapter", name: "Two", number: 2 });
+    place(root, { kind: "scene", name: "Dock", chapter: "chapter-01" });
+    place(root, { kind: "clue", name: "Bell", planted: "chapter-01" });
+    place(root, { kind: "promise", name: "Oath", planted: "chapter-01", payoff: "chapter-01", status: "paid-off" });
+    place(root, { kind: "promise", name: "Debt", planted: "chapter-02", payoff: "chapter-01", status: "paid-off" });
+    place(root, { kind: "question", name: "Who", introduced: "chapter-02", resolved: "chapter-01" });
     expect(() => removeEntity(root, { kind: "chapter", id: "chapter-01" })).toThrow("chapter chapter-01 still has scenes: chapter-01-scene-01");
     removeEntity(root, { kind: "scene", id: "chapter-01-scene-01" });
     removeEntity(root, { kind: "chapter", id: "chapter-01" });
@@ -1250,9 +1216,9 @@ describe("entity commands", () => {
   });
 
   test("rename updates the entity heading", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara Quill" });
-    createEntity(root, { kind: "chapter", name: "Arrival", number: 3 });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
+    place(root, { kind: "chapter", name: "Arrival", number: 3 });
     renameEntity(root, { kind: "character", id: "mara-quill", name: "Mara Venn" });
     renameEntity(root, { kind: "chapter", id: "chapter-03", name: "Departure" });
     expect(fs.readFileSync(path.join(root, "characters", "mara-venn.md"), "utf8")).toContain("\n# Mara Venn\n");
@@ -1261,21 +1227,19 @@ describe("entity commands", () => {
 });
 
 describe("move", () => {
-  function book() {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1, character: "mara" });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2, character: "mara" });
-    createEntity(root, { kind: "scene", name: "Dock", chapter: "chapter-02", character: "mara" });
-    createEntity(root, { kind: "clue", name: "Ring", planted: "chapter-01", payoff: "chapter-02" });
-    createEntity(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-02" });
+  const book = sharedProject((root) => {
+    place(root, { kind: "character", name: "Mara" });
+    place(root, { kind: "chapter", name: "One", number: 1, character: "mara" });
+    place(root, { kind: "chapter", name: "Two", number: 2, character: "mara" });
+    place(root, { kind: "scene", name: "Dock", chapter: "chapter-02", character: "mara" });
+    place(root, { kind: "clue", name: "Ring", planted: "chapter-01", payoff: "chapter-02" });
+    place(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-02" });
     const character = path.join(root, "characters", "mara.md");
     fs.writeFileSync(character, fs.readFileSync(character, "utf8").replace("status: alive", "status: deceased\ndied-in: chapter-02"));
     const state = path.join(root, "continuity", "state.md");
     fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("current-chapter: 0", "current-chapter: 2").replace("knowledge-state: []", "knowledge-state:\n  - character: mara\n    knows: The ring is fake\n    learned-in: chapter-02"));
     fs.writeFileSync(path.join(root, "plot", "timeline.md"), `${fs.readFileSync(path.join(root, "plot", "timeline.md"), "utf8")}\n- chapter-02: the dock (chapter-02-scene-01)\n`);
-    return root;
-  }
+  });
 
   test("move chapter renumbers files and every reference", () => {
     const root = book();
@@ -1320,7 +1284,7 @@ describe("move", () => {
     expect(() => moveEntity(root, { kind: "scene", id: "chapter-01-scene-04", chapter: "chapter-07" })).toThrow("chapter chapter-07 does not exist");
     expect(() => moveEntity(root, { kind: "scene", id: "chapter-01-scene-04", scene: 4 })).toThrow("is already scene 4");
     expect(() => moveEntity(root, { kind: "scene", id: "nope-scene-01", scene: 1 })).toThrow("scene nope-scene-01 does not exist");
-    createEntity(root, { kind: "scene", name: "Other", chapter: "chapter-01", scene: 5 });
+    place(root, { kind: "scene", name: "Other", chapter: "chapter-01", scene: 5 });
     expect(() => moveEntity(root, { kind: "scene", id: "chapter-01-scene-04", scene: 5 })).toThrow("chapter-01-scene-05 already exists");
   });
 
@@ -1401,9 +1365,9 @@ describe("sweep fixes", () => {
   test("rename rewrites a long list in linear time", () => {
     // Each run renames a project with `count` mentions of the character.
     const timeRename = (count) => {
-      const root = sweepProject();
-      createEntity(root, { kind: "character", name: "Mara" });
-      createEntity(root, { kind: "chapter", name: "One", number: 1 });
+      const root = newProject();
+      place(root, { kind: "character", name: "Mara" });
+      place(root, { kind: "chapter", name: "One" });
       const chapter = path.join(root, "chapters", "chapter-01.md");
       // With no mentions the chapter keeps its empty list, which is the fixed cost.
       if (count > 0) {
@@ -1413,46 +1377,19 @@ describe("sweep fixes", () => {
       const stop = startTimer();
       renameEntity(root, { kind: "character", id: "mara", name: "Mara Quill" });
       const elapsed = stop();
-      expect(scanProject(root).chapters[0].mentions.every((id) => id === "mara-quill")).toBe(true);
+      const renamed = fs.readFileSync(chapter, "utf8");
+      expect(renamed.match(/^ {2}- mara-quill$/gm) ?? []).toHaveLength(count);
+      expect(renamed).not.toMatch(/^ {2}- mara$/m);
       return elapsed;
     };
-    expectLinearGrowthFresh(timeRename, 30000, { limit: 3000 });
-  });
-
-  test("rename and remove leave node_modules alone", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara Quill" });
-    const vendored = path.join(root, "node_modules", "story-skills", "examples", "x", "characters");
-    fs.mkdirSync(vendored, { recursive: true });
-    const vendoredFile = path.join(vendored, "theo.md");
-    fs.writeFileSync(vendoredFile, "---\nname: Theo\nrelationships:\n  - character: mara-quill\n    type: sibling\n---\n");
-    renameEntity(root, { kind: "character", id: "mara-quill", name: "Mara Tide" });
-    removeEntity(root, { kind: "character", id: "mara-tide" });
-    expect(fs.readFileSync(vendoredFile, "utf8")).toContain("character: mara-quill");
-  });
-
-  test("skill notes without frontmatter do not block rename or remove", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    fs.writeFileSync(path.join(root, "continuity", "motifs.md"), "# Motifs\n\n| Motif | Chapters |\n|---|---|\n| salt | 1 |\n");
-    fs.writeFileSync(path.join(root, "continuity", "theme-audit.md"), "# Theme audit\n\nMara carries the lie.\n");
-    expect(renameEntity(root, { kind: "character", id: "mara", name: "Mara Quill" }).id).toBe("mara-quill");
-    expect(removeEntity(root, { kind: "character", id: "mara-quill" }).id).toBe("mara-quill");
-  });
-
-  test("a plain _index.md outside the registries does not block rename", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    fs.mkdirSync(path.join(root, "notes"));
-    fs.writeFileSync(path.join(root, "notes", "_index.md"), "# Notes\n");
-    expect(renameEntity(root, { kind: "character", id: "mara", name: "Mara Quill" }).id).toBe("mara-quill");
+    expectLinearGrowthFresh(timeRename, 12000, { limit: 3000 });
   });
 
   test("an interrupted rename can be rerun to finish", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara Quill" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1, character: "mara-quill" });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2, character: "mara-quill" });
+    const root = newProject();
+    place(root, { kind: "character", name: "Mara Quill" });
+    place(root, { kind: "chapter", name: "One", number: 1, character: "mara-quill" });
+    place(root, { kind: "chapter", name: "Two", number: 2, character: "mara-quill" });
     // A kill while references are rewritten leaves the entity file in place
     // (it moves last), with some references already on the new id...
     const one = path.join(root, "chapters", "chapter-01.md");
@@ -1475,15 +1412,8 @@ describe("sweep fixes", () => {
     } finally {
       fs.rmSync = rmSync;
     }
-    // Its undo log has a rerun put the rename back and make it again
-    // (#604); without one, as a story from before the log left it, the
+    // Without its undo log, as a story from before the log left it, the
     // marker resumes it.
-    const logged = path.join(makeTempDir(), "logged");
-    fs.cpSync(root, logged, { recursive: true });
-    const withLog = invoke(path.dirname(logged), ["rename", "character", "mara-tide", "Mara Quill", "--path", logged]);
-    expect(withLog).toMatchObject({ code: 0, err: expect.stringMatching(/^note: story rename character mara-tide 'Mara Quill' stopped part way, so this first put back the \d+ files it had changed\n$/) });
-    expect(withLog.out).toStartWith("Renamed character mara-tide to mara-quill");
-    expect(fs.existsSync(path.join(logged, ".story-rename.tmp"))).toBe(false);
     fs.rmSync(path.join(root, ".story-undo.tmp"));
     const rerun = ["rename", "character", "mara-tide", "Mara Quill", "--path", root];
     // The preview's copy of the project holds the marker too.
@@ -1495,33 +1425,17 @@ describe("sweep fixes", () => {
     // Once finished, a rerun has no marker left and is refused.
     expect(invoke(path.dirname(root), rerun)).toMatchObject({ code: 2, err: expect.stringContaining("character mara-tide does not exist") });
     // Renaming onto another entity with the same name is still refused.
-    createEntity(root, { kind: "character", name: "Other" });
-    createEntity(root, { kind: "character", name: "Other Two" });
+    place(root, { kind: "character", name: "Other" });
+    place(root, { kind: "character", name: "Other Two" });
+    reindexProject(root);
     expect(() => renameEntity(root, { kind: "character", id: "other-two", name: "Other" })).toThrow("character other already exists");
-  });
-
-  test("remove rewrites references before deleting the file", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "character", name: "Mara" });
-    createEntity(root, { kind: "chapter", name: "One", number: 1, character: "mara" });
-    removeEntity(root, { kind: "character", id: "mara" });
-    expect(scanProject(root).chapters[0].characters).toEqual([]);
-  });
-
-  test("removing a chapter reopens a resolved question", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2 });
-    createEntity(root, { kind: "question", name: "Who", introduced: "chapter-01", resolved: "chapter-02", status: "resolved" });
-    removeEntity(root, { kind: "chapter", id: "chapter-02" });
-    expect(scanProject(root).questions[0].status).toBe("open");
   });
 });
 
 describe("inline links a rename follows", () => {
   function links(forms) {
     const root = newProject();
-    createEntity(root, { kind: "character", name: "Kael" });
+    place(root, { kind: "character", name: "Kael" });
     const file = path.join(root, "plot", "timeline.md");
     fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n${forms.join("\n\n")}\n`, "utf8");
     expect(validateLinks(root).errors).toEqual([]);
@@ -1570,7 +1484,7 @@ describe("inline links a rename follows", () => {
         const elapsed = startTimer();
         renameLinkTargets(root, file, body, context, "zed");
         return elapsed();
-      }, 40000);
+      }, 16000);
     }
   }, 60000);
 

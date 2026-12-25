@@ -6,13 +6,15 @@ import { chapterChronology } from "../src/chronology.js";
 import { checkContinuity } from "../src/continuity.js";
 import { characterLifeline } from "../src/deaths.js";
 import { createStoryProject, scanProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+
+const emptyBook = reusableFixture("story-progressions-", (cwd) => path.basename(createStoryProject({ cwd, title: "Tidewater" }).root));
 
 // A five-chapter fixture for status progressions. `chapters` maps a chapter
 // number to extra frontmatter (cast, date); every chapter is drafted.
 function fixture({ characters = {}, chapters = {}, scenes = [], state = "" } = {}) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Tidewater", force: false });
+  const { copy: cwd, value } = emptyBook();
+  const root = path.join(cwd, value);
   for (let number = 1; number <= 5; number += 1) {
     writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `
 title: Chapter ${number}

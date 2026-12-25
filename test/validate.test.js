@@ -7,20 +7,29 @@ import { runCli } from "../src/cli.js";
 import { validateLinksOf } from "../src/validate-links.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { buildBook, createEntity, createStoryProject, scanProject, validateLinks, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function newProject(title = "Gull") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const emptyBook = reusableFixture("story-validate-", (cwd) => path.basename(createStoryProject({ cwd, title: "Gull" }).root));
+
+function newProject() {
+  const { copy, value } = emptyBook();
+  return path.join(copy, value);
+}
+
+// A project with an outline chapter-01 that story add made.
+const oneChapterBook = reusableFixture("story-validate-chapter-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Gull" });
+  createEntity(root, { kind: "chapter", name: "One", number: 1 });
+  return path.basename(root);
+});
+
+function chapterProject() {
+  const { copy, value } = oneChapterBook();
+  return path.join(copy, value);
 }
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const examplesRoot = path.join(repoRoot, "examples");
-
-function bugsProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
-}
 
 function copyExample(name) {
   const target = path.join(makeTempDir(), name);
@@ -32,34 +41,8 @@ function editFile(file, edit) {
   fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")), "utf8");
 }
 
-function analysisProject(title = "Analysis", cwd = makeTempDir()) {
-  return createStoryProject({ cwd, title }).root;
-}
-
-function project(title = "Open Issues") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title, force: false });
-  return { cwd, root };
-}
-
 function writeChapter(root, number, body, extra = "status: draft") {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\n${extra}`, `## Chapter Text\n\n${body}\n`);
-}
-
-function reviewProject(fields = "") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Fixes", force: false });
-  if (fields !== "") {
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${fields}\n`), "utf8");
-  }
-  writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
-  return { root, cwd };
-}
-
-function gapProject(title = "Gap Story") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 function writeStory(root, update) {
@@ -67,8 +50,9 @@ function writeStory(root, update) {
   fs.writeFileSync(storyPath, update(fs.readFileSync(storyPath, "utf8")), "utf8");
 }
 
-function safetyProject(title = "Safety") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
+// An entity file with nothing but a name, for checks that look only at ids.
+function writeNamed(root, dir, id) {
+  writeMarkdown(path.join(root, dir, `${id}.md`), `name: ${id}`);
 }
 
 function invoke(cwd, argv) {
@@ -77,15 +61,10 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
 test("cast hints require exactly one character ID one edit away", () => {
   const root = newProject();
-  for (const name of ["Sera Voss", "Mara", "Mira"]) {
-    createEntity(root, { kind: "character", name });
+  for (const id of ["sera-voss", "mara", "mira"]) {
+    writeNamed(root, "characters", id);
   }
   writeMarkdown(path.join(root, "chapters/chapter-01.md"), `
 title: One
@@ -110,7 +89,7 @@ characters: [sera-vos]
 
 test("a broken character file can hide a second match, so cast hints stay off", () => {
   const root = newProject();
-  createEntity(root, { kind: "character", name: "Mara" });
+  writeNamed(root, "characters", "mara");
   fs.writeFileSync(path.join(root, "characters/mira.md"), "---\nname: Mira\n");
   writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\ncharacters: [mera, mira]");
   const errors = validateLinks(root).errors;
@@ -121,9 +100,9 @@ test("a broken character file can hide a second match, so cast hints stay off", 
 
 test("chapter location hints use only locations, even for the same typo in the cast", () => {
   const root = newProject();
-  createEntity(root, { kind: "character", name: "Port" });
-  for (const name of ["Fort", "Vale", "Dale"]) {
-    createEntity(root, { kind: "location", name });
+  writeNamed(root, "characters", "port");
+  for (const id of ["fort", "vale", "dale"]) {
+    writeNamed(root, "worldbuilding/locations", id);
   }
   writeMarkdown(path.join(root, "chapters/chapter-01.md"), `
 title: One
@@ -155,7 +134,7 @@ test("a date-shaped location suggestion stays text in YAML readers that recogniz
 
 test("the location hint limit preserves cached hints and reports every broken reference", () => {
   const root = newProject();
-  createEntity(root, { kind: "location", name: "Gull Rock" });
+  writeNamed(root, "worldbuilding/locations", "gull-rock");
   writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1");
   const project = scanProject(root);
   const [rock] = project.locations;
@@ -172,8 +151,7 @@ test("the location hint limit preserves cached hints and reports every broken re
 
 describe("#112 scheduled chapters in arc bodies", () => {
   test("a planned plot point may name a chapter not yet written", () => {
-    const root = newProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const arc = createEntity(root, { kind: "arc", name: "Main", type: "main" });
     fs.appendFileSync(arc.file, "\n| 1 | Harry sees the lights | act-3 | chapter-09 | planned | |\n");
     expect(messages(validateLinks(root).errors)).toEqual([]);
@@ -193,7 +171,7 @@ describe("#112 scheduled chapters in arc bodies", () => {
 
 describe("#128 missing registry link warning names the file", () => {
   test("the warning names the unlisted file and the fix", () => {
-    const root = bugsProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "\n## Chapter Text\n\nShe climbed.\n");
     writeMarkdown(path.join(root, "worldbuilding", "locations", "harbor.md"), "name: Harbor\ntype: city\nstatus: active", "# Harbor\n");
     const warnings = messages(validateProject(root).warnings);
@@ -207,59 +185,53 @@ describe("#132 validate rejects non-string text fields", () => {
     const root = copyExample("the-last-ember");
     editFile(path.join(root, "chapters", "chapter-01.md"), (text) => text.replace(/^title: .*$/m, "title: 1984"));
     editFile(path.join(root, "characters", "kael-voss.md"), (text) => text.replace(/^name: .*$/m, "name: 7"));
+    // The hint spells the value as the file does.
+    editFile(path.join(root, "characters", "lord-maren.md"), (text) => text.replace(/^name: .*$/m, "name: True # draft"));
+    editFile(path.join(root, "characters", "sera-voss.md"), (text) => text.replace(/^name: .*$/m, "name: 007"));
     const errors = messages(validateProject(root).errors);
     expect(errors).toContain('chapters/chapter-01.md frontmatter field title must be text: quote it as title: "1984"');
     expect(errors).toContain('characters/kael-voss.md frontmatter field name must be text: quote it as name: "7"');
+    expect(errors).toContain('characters/lord-maren.md frontmatter field name must be text: quote it as name: "True"');
+    expect(errors).toContain('characters/sera-voss.md frontmatter field name must be text: quote it as name: "007"');
   });
 
-  test("the quote hint spells the value as the file does", () => {
-    const root = copyExample("the-last-ember");
-    editFile(path.join(root, "chapters", "chapter-01.md"), (text) => text.replace(/^title: .*$/m, "title: True # draft"));
-    editFile(path.join(root, "characters", "kael-voss.md"), (text) => text.replace(/^name: .*$/m, "name: 007"));
-    const errors = messages(validateProject(root).errors);
-    expect(errors).toContain('chapters/chapter-01.md frontmatter field title must be text: quote it as title: "True"');
-    expect(errors).toContain('characters/kael-voss.md frontmatter field name must be text: quote it as name: "007"');
-  });
-
-  test("a numeric or list pronunciation gets one error, not one from each pronunciation check", () => {
+  test("a numeric, true, or list pronunciation gets one error, not one from each pronunciation check", () => {
     const root = copyExample("the-last-ember");
     editFile(path.join(root, "characters", "kael-voss.md"), (text) => text.replace(/^name: .*$/m, "name: \"Kael Voss\"\npronunciation: 42"));
+    editFile(path.join(root, "characters", "lord-maren.md"), (text) => text.replace(/^name: .*$/m, "name: \"Lord Maren\"\npronunciation: true"));
     editFile(path.join(root, "glossary", "terms", "ember-burn.md"), (text) => text.replace(/^(term: .*)$/m, "$1\npronunciation:\n  - one\n  - two"));
     const errors = validateProject(root).errors.map((error) => error.message).filter((message) => message.includes("pronunciation"));
     expect(errors.sort()).toEqual([
       'characters/kael-voss.md frontmatter field pronunciation must be text: quote it as pronunciation: "42"',
+      'characters/lord-maren.md frontmatter field pronunciation must be text: quote it as pronunciation: "true"',
       "glossary/terms/ember-burn.md frontmatter field pronunciation must be text"
     ].sort());
   });
 
-  test("a true or false pronunciation gets one error, quoted as the file should write it", () => {
+  test("validate names every text field the schema rejects a number in", () => {
     const root = copyExample("the-last-ember");
-    editFile(path.join(root, "characters", "kael-voss.md"), (text) => text.replace(/^name: .*$/m, "name: \"Kael Voss\"\npronunciation: true"));
-    const errors = validateProject(root).errors.map((error) => error.message).filter((message) => message.includes("pronunciation"));
-    expect(errors).toEqual(['characters/kael-voss.md frontmatter field pronunciation must be text: quote it as pronunciation: "true"']);
-  });
-
-  test("validate fails wherever the schema rejects a number in a text field", () => {
-    const root = copyExample("the-last-ember");
-    const files = ["story.md", "chapters/chapter-01.md", "characters/kael-voss.md", "worldbuilding/locations/ashen-citadel.md", "glossary/terms/ember-sight.md"]
-      .filter((file) => fs.existsSync(path.join(root, file)));
-    const mismatches = [];
-    for (const file of files) {
-      const fullPath = path.join(root, file);
-      const original = fs.readFileSync(fullPath, "utf8");
-      const keys = Object.entries(parseFrontmatter(original).data)
+    const files = {
+      "story.md": "story",
+      "chapters/chapter-01.md": "chapters[chapter-01]",
+      "characters/kael-voss.md": "characters[kael-voss]",
+      "worldbuilding/locations/ashen-citadel.md": "worldbuilding.locations[ashen-citadel]",
+      "glossary/terms/ember-burn.md": "glossary[ember-burn]"
+    };
+    for (const file of Object.keys(files)) {
+      editFile(path.join(root, file), (text) => Object.entries(parseFrontmatter(text).data)
         .filter(([, value]) => typeof value === "string")
-        .map(([key]) => key);
-      for (const key of keys) {
-        fs.writeFileSync(fullPath, original.replace(new RegExp(`^${key}: .*$`, "m"), `${key}: 7`), "utf8");
-        const schemaRejects = checkProjectSchema(root).some((error) => error.includes("expected string, got integer"));
-        if (schemaRejects && validateProject(root).ok) {
-          mismatches.push(`${file} ${key}`);
-        }
-      }
-      fs.writeFileSync(fullPath, original, "utf8");
+        .reduce((next, [key]) => next.replace(new RegExp(`^${key}: .*$`, "m"), `${key}: 7`), text));
     }
-    expect(mismatches).toEqual([]);
+    const schemaErrors = checkProjectSchema(root);
+    const { errors } = validateProject(root);
+    for (const [file, entity] of Object.entries(files)) {
+      const rejected = schemaErrors
+        .filter((error) => error.startsWith(`$.${entity}.`) && error.endsWith("expected string, got integer"))
+        .map((error) => error.slice(entity.length + 3).split(":")[0]);
+      expect(rejected.length, file).toBeGreaterThan(0);
+      const missed = rejected.filter((key) => !errors.some((error) => error.file === file && error.message.includes(` ${key} must be text`)));
+      expect(missed, file).toEqual([]);
+    }
   });
 
   test("a numeric population is allowed by both", () => {
@@ -272,7 +244,7 @@ describe("#132 validate rejects non-string text fields", () => {
 
 describe("rounding and plurals elsewhere (#216)", () => {
   test("validate says a chapter has no word-count instead of declaring 0", () => {
-    const root = analysisProject();
+    const root = newProject();
     fs.writeFileSync(path.join(root, "chapters", "chapter-01.md"), "---\ntitle: One\nnumber: 1\nstatus: draft\n---\n## Chapter Text\n\nOne two three.\n", "utf8");
     expect(messages(validateProject(root).warnings)).toContain("chapters/chapter-01.md has no word-count (contains 3)");
   });
@@ -280,7 +252,7 @@ describe("rounding and plurals elsewhere (#216)", () => {
 
 describe("#133 [TODO markers in chapter prose", () => {
   test("the first printed marker points back through the outline, links and removed comments", () => {
-    const { root } = project("Tide");
+    const root = newProject();
     const file = "chapters/chapter-01.md";
     const body = [
       "## Outline", "- [TODO plan]", "## Chapter Text", "",
@@ -294,7 +266,7 @@ describe("#133 [TODO markers in chapter prose", () => {
   });
 
   test("validate warns and the metadata checklist names the chapter; comments do not count", () => {
-    const { root } = project("Gull");
+    const root = newProject();
     writeChapter(root, 1, "A boy called Harry Rowe [TODO: check bible] came.\n\n<!-- [TODO: fine here] -->");
     writeChapter(root, 2, "Clean prose.\n\n<!-- [TODO: only a note] -->");
     const report = validateProject(root);
@@ -312,20 +284,21 @@ describe("#133 [TODO markers in chapter prose", () => {
 
 describe("review fixes", () => {
   test("a non-text author is a validation error", () => {
-    const { root } = reviewProject("author: 123");
+    const root = newProject();
+    writeStory(root, (text) => text.replace("schema-version: 2\n", "schema-version: 2\nauthor: 123\n"));
     expect(messages(validateProject(root).errors)).toContain("story.md frontmatter field author must be text");
   });
 });
 
 describe("story.md validation", () => {
   test("an older schema-version is reported", () => {
-    const root = gapProject();
+    const root = newProject();
     writeStory(root, (text) => text.replace(/schema-version: \d+/, "schema-version: 1"));
     expect(messages(validateProject(root).errors)).toContain("story.md schema-version must be 2");
   });
 
   test("a cover that is a directory is not a file", () => {
-    const root = gapProject();
+    const root = newProject();
     fs.mkdirSync(path.join(root, "cover.png"));
     writeStory(root, (text) => text.replace(/^---\n/, "---\ncover: cover.png\n"));
     expect(messages(validateProject(root).errors)).toContain("story.md cover cover.png is not a file");
@@ -334,10 +307,7 @@ describe("story.md validation", () => {
 
 describe("unreadable files name their path once (#383)", () => {
   test("validate names a non-UTF-8, oversized, unreadable, or symlinked file once", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
-    createEntity(root, { kind: "chapter", name: "Two", number: 2 });
-    createEntity(root, { kind: "character", name: "Mara" });
+    const root = chapterProject();
     fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), Buffer.from([0xff]));
     fs.appendFileSync(path.join(root, "characters", "_index.md"), Buffer.from([0xff]));
     fs.writeFileSync(path.join(root, "chapters", "chapter-02.md"), "a".repeat(5 * 1024 * 1024 + 1));
@@ -355,7 +325,7 @@ describe("unreadable files name their path once (#383)", () => {
   });
 
   test.skipIf(CHMOD_IGNORED)("validate names an unreadable file once, by its path", () => {
-    const root = safetyProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara" });
     fs.chmodSync(path.join(root, "characters", "mara.md"), 0o000);
     const errors = messages(validateProject(root).errors);
@@ -366,8 +336,7 @@ describe("unreadable files name their path once (#383)", () => {
   });
 
   test("an unreadable optional registry or timeline is reported once", () => {
-    const root = safetyProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     fs.appendFileSync(path.join(root, "plot", "timeline.md"), Buffer.from([0xff]));
     fs.mkdirSync(path.join(root, "matter"));
     fs.writeFileSync(path.join(root, "matter", "_index.md"), Buffer.from([0x2d, 0xff]));
@@ -384,7 +353,7 @@ describe("unreadable files name their path once (#383)", () => {
 
 describe("project structure", () => {
   test("a fresh project validates after a git round trip drops its empty folders", () => {
-    const root = sweepProject();
+    const root = newProject();
     for (const dir of ["worldbuilding/locations", "worldbuilding/systems", "plot/arcs", "glossary/terms"]) {
       fs.rmSync(path.join(root, dir), { recursive: true });
     }
@@ -403,8 +372,7 @@ describe("project structure", () => {
 
 describe("continuity ledger", () => {
   test("links accept promise and clue chapters scheduled past the last chapter", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     createEntity(root, { kind: "clue", name: "Locket", planted: "chapter-01", payoff: "chapter-05" });
     createEntity(root, { kind: "promise", name: "Duel", planted: "chapter-04", status: "planned" });
     expect(messages(validateLinks(root).errors)).toEqual([]);
@@ -415,8 +383,7 @@ describe("continuity ledger", () => {
 
 describe("sweep fixes", () => {
   test("links accept scheduled chapters below a later outline chapter", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     createEntity(root, { kind: "clue", name: "Locket", planted: "chapter-01", payoff: "chapter-09" });
     createEntity(root, { kind: "promise", name: "Duel", planted: "chapter-07", status: "planned", payoff: "chapter-12" });
     createEntity(root, { kind: "chapter", name: "Finale", number: 20 });
@@ -424,8 +391,7 @@ describe("sweep fixes", () => {
   });
 
   test("links reject chapter-id typos that scheduling would hide", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     expect(() => createEntity(root, { kind: "clue", name: "Locket", planted: "chapter-01", payoff: "chapter-1" })).toThrow("--payoff chapter-1: did you mean chapter-01?");
     expect(() => createEntity(root, { kind: "clue", name: "Zero", planted: "chapter-01", payoff: "chapter-00" })).toThrow("--payoff chapter-00: chapter numbers start at 1");
     // links catches the same typos written by hand.
@@ -439,7 +405,7 @@ describe("sweep fixes", () => {
   });
 
   test("a question may be introduced in a chapter not written yet", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "question", name: "Who", introduced: "chapter-02" });
     expect(messages(validateLinks(root).errors)).toEqual([]);
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
@@ -448,7 +414,7 @@ describe("sweep fixes", () => {
   });
 
   test("pre-0.10.0 relationship pairs warn instead of failing links", () => {
-    const root = sweepProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "characters", "ilya.md"), "name: Ilya\nrole: antagonist\nstatus: alive\nrelationships:\n  - character: theo\n    type: former-supervisor\n  - character: mara\n    type: adversary");
     writeMarkdown(path.join(root, "characters", "theo.md"), "name: Theo\nrole: supporting\nstatus: alive\nrelationships:\n  - character: ilya\n    type: former-supervisor");
     writeMarkdown(path.join(root, "characters", "mara.md"), "name: Mara\nrole: protagonist\nstatus: alive\nrelationships:\n  - character: ilya\n    type: antagonist");
@@ -459,7 +425,7 @@ describe("sweep fixes", () => {
   });
 
   test("parse errors name files by their project path only", () => {
-    const root = sweepProject();
+    const root = newProject();
     fs.writeFileSync(path.join(root, "progress.md"), "no frontmatter\n");
     const errors = messages(validateProject(root).errors);
     expect(errors).toContain("progress.md: is missing YAML frontmatter");
@@ -467,14 +433,13 @@ describe("sweep fixes", () => {
   });
 
   test("an unreadable story.md is reported once", () => {
-    const root = sweepProject();
+    const root = newProject();
     fs.writeFileSync(path.join(root, "story.md"), "no frontmatter\n");
     expect(messages(validateProject(root).errors)).toEqual(["story.md: is missing YAML frontmatter"]);
   });
 
   test("validate reports a bad word count and a list status plainly", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const root = chapterProject();
     const chapter = path.join(root, "chapters", "chapter-01.md");
     fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("word-count: 0", "word-count: many").replace("status: outline", "status:\n  - draft"));
     let result = validateProject(root);
@@ -487,13 +452,13 @@ describe("sweep fixes", () => {
   });
 
   test("an untitled story.md does not set off registry story errors", () => {
-    const root = sweepProject();
+    const root = newProject();
     fs.writeFileSync(path.join(root, "story.md"), "---\nfoo: bar\n---\n");
     expect(messages(validateProject(root).errors).join("\n")).not.toContain("story must be");
   });
 
   test("links rejects a pov that is a name, not an id", () => {
-    const root = sweepProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft\npov: Mara Quill");
     expect(messages(validateLinks(root).errors).join("\n")).toContain("must be kebab-case");
   });

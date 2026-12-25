@@ -4,7 +4,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { createStoryProject, projectActions, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
@@ -23,8 +23,7 @@ function invokeJson(cwd, argv) {
 }
 
 // A project with no errors: a drafted chapter and a character.
-function newProject() {
-  const cwd = makeTempDir();
+const healthyBook = reusableFixture("story-doctor-", (cwd) => {
   expect(invoke(cwd, ["init", "Doctor Fix", "--dir", "book"]).code).toBe(0);
   const root = path.join(cwd, "book");
   expect(invoke(root, ["add", "chapter", "One"]).code).toBe(0);
@@ -32,7 +31,10 @@ function newProject() {
   const chapter = path.join(root, "chapters", "chapter-01.md");
   fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("## Chapter Text\n", "## Chapter Text\n\nMara walked to the harbour in the rain.\n"));
   expect(invoke(root, ["wordcount", "--write"]).code).toBe(0);
-  return root;
+});
+
+function newProject() {
+  return path.join(healthyBook().copy, "book");
 }
 
 // Breaks the project in the ways doctor --fix repairs: a stale word count,

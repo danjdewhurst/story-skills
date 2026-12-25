@@ -3,12 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, knowledgeAtChapter } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function knowledgeProject() {
-  const cwd = makeTempDir();
-  const created = createStoryProject({ cwd, title: "Knowledge", force: false });
-  const root = created.root;
+const knowledgeBook = reusableFixture("story-knowledge-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Knowledge", force: false });
 
   for (let number = 1; number <= 3; number += 1) {
     writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `
@@ -46,8 +44,11 @@ status: alive
     knows: The tide schedule
     learned-in: chapter-01`
   ), "utf8");
+});
 
-  return { root, cwd };
+function knowledgeProject() {
+  const cwd = knowledgeBook().copy;
+  return { root: path.join(cwd, "knowledge"), cwd };
 }
 
 function invoke(cwd, argv) {
@@ -56,45 +57,13 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function pad(number) {
-  return String(number).padStart(2, "0");
-}
-
-function writeBaseChapter(root, number, fields = "", status = "draft") {
-  writeMarkdown(path.join(root, "chapters", `chapter-${pad(number)}.md`), `
-title: C${number}
-number: ${number}
-status: ${status}
-${fields}
-`, "## Chapter Text\n\nSome prose here.\n");
-}
-
-function writeState(root, lists, currentChapter = 5) {
+function writeState(root, lists) {
   writeMarkdown(path.join(root, "continuity", "state.md"), `
 type: continuity-state
-story: base
-current-chapter: ${currentChapter}
+story: knowledge
+current-chapter: 3
 ${lists}
 `, "# Continuity State\n");
-}
-
-// Characters ann and bob, locations alpha..delta, artifact ring, and
-// `chapters` drafted chapters with no fields.
-function baseProject(chapters = 5) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Base", force: false });
-  for (const name of ["Ann", "Bob"]) {
-    createEntity(root, { kind: "character", name });
-  }
-  for (const name of ["Alpha", "Beta", "Gamma", "Delta"]) {
-    createEntity(root, { kind: "location", name });
-  }
-  createEntity(root, { kind: "artifact", name: "Ring" });
-  for (let number = 1; number <= chapters; number += 1) {
-    writeBaseChapter(root, number);
-  }
-  writeState(root, "character-state: []\nobject-state: []\nknowledge-state: []", chapters);
-  return root;
 }
 
 function sweepProject(title = "Sweep") {
@@ -187,22 +156,22 @@ status: alive
 
 describe("story knowledge (#60)", () => {
   test("fails when a chapter does not parse", () => {
-    const root = baseProject(3);
-    writeState(root, "knowledge-state:\n  - character: ann\n    knows: the code\n    learned-in: chapter-02");
-    expect(knowledgeAtChapter(root, "ann", "chapter-03")).toEqual([{ knows: "the code", learnedIn: "chapter-02", audience: "reader" }]);
+    const { root } = knowledgeProject();
+    writeState(root, "knowledge-state:\n  - character: mara-finn\n    knows: the code\n    learned-in: chapter-02");
+    expect(knowledgeAtChapter(root, "mara-finn", "chapter-03")).toEqual([{ knows: "the code", learnedIn: "chapter-02", audience: "reader" }]);
 
     const chapter = path.join(root, "chapters", "chapter-02.md");
     fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace(/^---\n/, ""), "utf8");
-    expect(() => knowledgeAtChapter(root, "ann", "chapter-03")).toThrow("chapters/chapter-02.md");
-    const result = invoke(root, ["knowledge", "ann", "--at", "chapter-02"]);
+    expect(() => knowledgeAtChapter(root, "mara-finn", "chapter-03")).toThrow("chapters/chapter-02.md");
+    const result = invoke(root, ["knowledge", "mara-finn", "--at", "chapter-02"]);
     expect(result.code).toBe(3);
     expect(result.err).toContain("chapters/chapter-02.md");
   });
 
   test("fails on an entry with no knows instead of printing a blank bullet", () => {
-    const root = baseProject(2);
-    writeState(root, "knowledge-state:\n  - character: ann\n    learned-in: chapter-02");
-    expect(() => knowledgeAtChapter(root, "ann", "chapter-02")).toThrow("knowledge-state[0] is missing knows");
+    const { root } = knowledgeProject();
+    writeState(root, "knowledge-state:\n  - character: mara-finn\n    learned-in: chapter-02");
+    expect(() => knowledgeAtChapter(root, "mara-finn", "chapter-02")).toThrow("knowledge-state[0] is missing knows");
   });
 });
 

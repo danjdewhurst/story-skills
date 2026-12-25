@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { TARGETS } from "../scripts/build-binaries.js";
@@ -49,9 +50,16 @@ function writeSkill(root, name, files) {
 const skillMd = (name, description = "Use when testing.") => `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n`;
 
 describe("skill zips for claude.ai and release downloads (#394)", () => {
+  // One build of the repository's skills, which the tests below only read.
+  let out;
+  let written;
+  beforeAll(() => {
+    out = fs.mkdtempSync(path.join(os.tmpdir(), "story-skills-zips-"));
+    written = buildSkillZips(skillsDir, out);
+  });
+  afterAll(() => fs.rmSync(out, { recursive: true, force: true }));
+
   test("each zip holds one skill folder at its top, with every file in it", () => {
-    const out = makeTempDir();
-    const written = buildSkillZips(skillsDir, out);
     const names = skillNames(skillsDir);
     expect(names).toContain("story-maintenance");
     expect(written).toEqual([...names.map((name) => `${name}.zip`), ALL_SKILLS_ZIP]);
@@ -75,8 +83,6 @@ describe("skill zips for claude.ai and release downloads (#394)", () => {
   });
 
   test("all-skills.zip holds every skill folder side by side, so cross-skill links resolve", () => {
-    const out = makeTempDir();
-    buildSkillZips(skillsDir, out);
     const entries = readZip(path.join(out, ALL_SKILLS_ZIP));
     for (const name of skillNames(skillsDir)) {
       expect(entries.has(`${name}/SKILL.md`)).toBe(true);
@@ -85,18 +91,29 @@ describe("skill zips for claude.ai and release downloads (#394)", () => {
   });
 
   test("the zips are byte-identical from one build to the next", () => {
+    const root = makeTempDir();
+    for (const name of ["one", "two"]) {
+      writeSkill(root, name, { "SKILL.md": skillMd(name), "references/a.md": `${name} `.repeat(500), "references/deep/b.md": "note" });
+    }
     const first = makeTempDir();
     const second = makeTempDir();
-    buildSkillZips(skillsDir, first);
-    buildSkillZips(skillsDir, second);
+    buildSkillZips(root, first);
+    // Other file times and another creation order must not reach the zips.
+    for (const name of ["one", "two"]) {
+      const files = listFiles(path.join(root, name)).map((file) => [file, fs.readFileSync(path.join(root, name, file))]);
+      fs.rmSync(path.join(root, name), { recursive: true });
+      writeSkill(root, name, Object.fromEntries(files.reverse()));
+      for (const [file] of files) {
+        fs.utimesSync(path.join(root, name, file), 1e9, 1e9);
+      }
+    }
+    expect(buildSkillZips(root, second)).toEqual(["one.zip", "two.zip", ALL_SKILLS_ZIP]);
     for (const file of fs.readdirSync(first)) {
-      expect(fs.readFileSync(path.join(first, file)).equals(fs.readFileSync(path.join(second, file)))).toBe(true);
+      expect(fs.readFileSync(path.join(first, file)).equals(fs.readFileSync(path.join(second, file))), file).toBe(true);
     }
   });
 
   test.skipIf(!UNZIP_ON_PATH)("unzip accepts the archives when it is installed", () => {
-    const out = makeTempDir();
-    buildSkillZips(skillsDir, out);
     for (const file of ["chapter-writing.zip", "story-maintenance.zip", ALL_SKILLS_ZIP]) {
       const result = spawnSync("unzip", ["-t", path.join(out, file)], { encoding: "utf8" });
       expect(result.status).toBe(0);

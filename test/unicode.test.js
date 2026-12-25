@@ -7,7 +7,7 @@ import { checkProjectContinuity, createStoryProject, mentionsReport, voicesRepor
 import { beatText } from "../src/scan.js";
 import { composedText, displayWidth, graphemeCount, nfc, oneLine } from "../src/unicode.js";
 import { wordMatcher } from "../src/words.js";
-import { makeTempDir, messages, writeMarkdown } from "./helpers.js";
+import { expectLinearTime, makeTempDir, messages, writeMarkdown } from "./helpers.js";
 
 // The same letters in two Unicode forms: NFC writes é and が as one code
 // point, NFD as a base letter and a combining mark.
@@ -156,23 +156,10 @@ describe("one-line text, grapheme counts, and display widths", () => {
   });
 
   // A pattern such as /\s*[\r\n]\s*/ backtracks over every space of a long run
-  // with no line break, so 8 times the spaces cost 64 times the time. These
-  // compare the cost of two lengths with each other, not with a clock.
+  // with no line break.
   test("a long run of spaces costs time in proportion to its length", () => {
-    const cost = (fold, length) => {
-      const text = `a${" ".repeat(length)}b`;
-      let best = Infinity;
-      for (let run = 0; run < 5; run += 1) {
-        const started = performance.now();
-        fold(text);
-        best = Math.min(best, performance.now() - started);
-      }
-      return best;
-    };
     for (const fold of [oneLine, beatText]) {
-      const short = cost(fold, 1 << 12);
-      const long = cost(fold, 1 << 15);
-      expect(long).toBeLessThan(short * 24 + 1);
+      expectLinearTime(fold, (length) => `a${" ".repeat(length)}b`);
     }
   });
 

@@ -4,7 +4,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { checkNames, formatNames, givenName, nameWords } from "../src/names.js";
 import { createEntity, createStoryProject, namesReport, voicesReport } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -12,8 +12,7 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function namesProject() {
-  const cwd = makeTempDir();
+const cast = reusableFixture("story-names-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Names", force: false });
   createEntity(root, { kind: "character", name: "Mara Quill", role: "protagonist" });
   writeMarkdown(path.join(root, "characters", "ilya-venn.md"), "name: Ilya Venn\nrole: minor\nstatus: alive\naliases:\n  - The Gull", "# Ilya\n");
@@ -23,16 +22,17 @@ function namesProject() {
   createEntity(root, { kind: "artifact", name: "Brass Key" });
   createEntity(root, { kind: "system", name: "Rune Craft" });
   createEntity(root, { kind: "term", name: "Tideglass", alias: "Glass" });
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function namesProject() {
+  const { copy, value } = cast();
+  return { root: path.join(copy, value), cwd: copy };
 }
 
-function reviewProject(fields = "") {
+function reviewProject() {
   const cwd = makeTempDir();
   const { root } = createStoryProject({ cwd, title: "Fixes", force: false });
-  if (fields !== "") {
-    const storyPath = path.join(root, "story.md");
-    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\n${fields}\n`), "utf8");
-  }
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
   return { root, cwd };
 }

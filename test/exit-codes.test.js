@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { EXIT_CODES, exitCodeFor, projectError, refusedError, usageError, withDefaultExitCode, withExitCode } from "../src/exit-codes.js";
 import { LOCK_FILE } from "../src/lock.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, memoryIo, reusableFixture, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const { ok, findings, usage, project, refused } = EXIT_CODES;
 
@@ -163,6 +163,10 @@ const OK_ARGS = {
   lsp: () => ["lsp"]
 };
 
+// The commands whose OK_ARGS run neither changes the project's files nor
+// needs any beside it, so they can share one project.
+const READERS = COMMANDS.filter(({ name, writes, project: takesProject }) => writes === undefined && takesProject !== "none" && OK_ARGS[name].length === 0).map(({ name }) => name);
+
 // Commands whose report counts error findings: a chapter that fails to
 // parse (or, for names, a clashing name) exits 1.
 const FINDINGS_ARGS = {
@@ -284,81 +288,112 @@ describe("exit codes", () => {
     }
   });
 
-  for (const command of COMMANDS) {
-    test(`${command.name} exits 0 on success`, () => {
+  test("each command that leaves the project's files alone exits 0 on success, with and without --json", () => {
+    const root = newProject();
+    for (const name of READERS) {
+      const argv = OK_ARGS[name]();
+      const { code, err } = invoke(root, argv);
+      expect({ name, code, err }).toEqual({ name, code: ok, err: expect.not.stringContaining("error:") });
+      if (JSON_COMMANDS.includes(name)) {
+        expect({ name, code: invokeJson(root, argv).code }).toEqual({ name, code: ok });
+      }
+    }
+  });
+
+  for (const { name } of COMMANDS.filter((command) => !READERS.includes(command.name))) {
+    test(`${name} exits 0 on success, with and without --json`, () => {
       const root = newProject();
-      const result = invoke(root, OK_ARGS[command.name](root));
+      const result = invoke(root, OK_ARGS[name](root));
       expect(result.err).not.toContain("error:");
       expect(result.code).toBe(ok);
-    });
 
-    test(`${command.name} exits 2 on a usage error`, () => {
-      const root = newProject();
-      expect(invoke(root, [command.name, "--no-such-flag"]).code).toBe(usage);
-      expect(invoke(root, [command.name, "--path"]).code).toBe(usage);
-      expect(invoke(root, ["help", `${command.name}x`]).code).toBe(usage);
+      if (JSON_COMMANDS.includes(name)) {
+        const again = newProject();
+        expect(invokeJson(again, OK_ARGS[name](again)).code).toBe(ok);
+      }
     });
+  }
 
-    if (command.project !== "none") {
-      test(`${command.name} exits 3 outside a story project`, () => {
-        const empty = emptyFolder();
-        const args = OK_ARGS[command.name](empty);
-        const result = invoke(empty, [...args, "--path", empty]);
+  test("every command exits 2 on a usage error, and changes nothing", () => {
+    const root = newProject();
+    const before = treeSnapshot(root);
+    for (const { name } of COMMANDS) {
+      for (const argv of [[name, "--no-such-flag"], [name, "--path"], ["help", `${name}x`]]) {
+        expect({ argv, code: invoke(root, argv).code }).toEqual({ argv, code: usage });
+      }
+    }
+    expect(treeSnapshot(root)).toEqual(before);
+  });
+
+  for (const { name, project: takesProject } of COMMANDS) {
+    test(`${name} exits 3 outside a story project, and --json reports it and a usage error`, () => {
+      const empty = emptyFolder();
+      const argv = [...OK_ARGS[name](empty), "--path", empty];
+      if (takesProject !== "none") {
+        const result = invoke(empty, argv);
         expect(result.err).toContain("is not a story project: missing story.md");
         expect(result.code).toBe(project);
-      });
-    }
-  }
-
-  for (const [name, args] of Object.entries(FINDINGS_ARGS)) {
-    test(`${name} exits 1 on findings`, () => {
-      const root = newProject();
-      fs.cpSync(root, path.join(root, "..", "clean"), { recursive: true });
-      if (name === "compare") {
-        // compare refuses a broken chapter outright; a broken progress log
-        // is reported as a finding.
-        fs.writeFileSync(path.join(root, "progress.md"), "---\na: 1\na: 2\n---\n", "utf8");
-      } else if (name !== "names") {
-        breakChapter(root);
       }
-      const result = invoke(root, args);
-      expect(result.err).toContain(FINDING_ERRORS[name] ?? DUPLICATE_KEY_ERROR);
-      expect(result.code).toBe(findings);
+      if (JSON_COMMANDS.includes(name)) {
+        const misuse = invokeJson(empty, [name, "--no-such-flag"]);
+        expect(misuse.envelope.diagnostics[0].message).toContain("Unknown option --no-such-flag");
+        expect(misuse.code).toBe(usage);
+
+        // init and import make a project, so --path is a usage error.
+        const missing = invokeJson(empty, argv);
+        expect(missing.envelope.diagnostics[0].message).toContain(takesProject === "none" ? `${name} uses --dir for the target directory` : "is not a story project");
+        expect(missing.code).toBe(takesProject === "none" ? usage : project);
+      }
     });
   }
 
+  // Each command reads the same broken project, as text and as JSON.
+  test("each command that counts errors exits 1 on findings, with and without --json", () => {
+    const broken = newProject();
+    fs.cpSync(broken, path.join(broken, "..", "clean"), { recursive: true });
+    breakChapter(broken);
+    // compare refuses a broken chapter outright, but reports a broken
+    // progress log as a finding.
+    const brokenLog = newProject();
+    fs.cpSync(brokenLog, path.join(brokenLog, "..", "clean"), { recursive: true });
+    fs.writeFileSync(path.join(brokenLog, "progress.md"), "---\na: 1\na: 2\n---\n", "utf8");
+    const roots = { compare: brokenLog, names: newProject() };
+    for (const [name, args] of Object.entries(FINDINGS_ARGS)) {
+      const root = roots[name] ?? broken;
+      const { code, err } = invoke(root, args);
+      expect({ name, code, err }).toEqual({ name, code: findings, err: expect.stringContaining(FINDING_ERRORS[name] ?? DUPLICATE_KEY_ERROR) });
+      const json = invokeJson(root, args);
+      expect({ name, code: json.code, error: json.envelope.diagnostics.some((entry) => entry.severity === "error") }).toEqual({ name, code: findings, error: true });
+    }
+  });
+
   for (const [name, args] of Object.entries(REFUSED)) {
-    test(`${name} exits 4 on a refused write`, () => {
+    test(`${name} exits 4 on a refused write, with and without --json`, () => {
       const root = newProject();
       const argv = args(root);
       const story = fs.readFileSync(path.join(root, "story.md"), "utf8");
-      const result = invoke(root, argv);
-      expect(result.code).toBe(refused);
+      expect(invoke(root, argv).code).toBe(refused);
+      if (JSON_COMMANDS.includes(name)) {
+        const result = invokeJson(root, argv);
+        expect(result.envelope).toMatchObject({ ok: false, data: null, writes: [] });
+        expect(result.envelope.diagnostics).toEqual([expect.objectContaining({ code: "write-refused" })]);
+        expect(result.code).toBe(refused);
+      }
       expect(fs.readFileSync(path.join(root, "story.md"), "utf8")).toBe(story);
     });
   }
 
-  for (const [name, args] of Object.entries(LOCKED)) {
-    test(`${name} exits 4 while another command holds the lock`, () => {
-      const root = newProject();
-      fs.writeFileSync(path.join(root, LOCK_FILE), `${process.pid}\nhost\n`);
-      process.env.STORY_LOCK_WAIT_MS = "0";
-      const result = invoke(root, args);
-      expect(result.err).toContain("is modifying this project");
-      expect(result.code).toBe(refused);
-    });
-  }
-
-  test("passes --start and --done, and snapshot --restore, exit 4 while another command holds the lock", () => {
+  test("every command that changes the project exits 4, and changes nothing, while another command holds the lock", () => {
     const root = newProject();
     expect(invoke(root, ["snapshot", "draft"]).code).toBe(ok);
     fs.writeFileSync(path.join(root, LOCK_FILE), `${process.pid}\nhost\n`);
     process.env.STORY_LOCK_WAIT_MS = "0";
-    for (const args of [["passes", "--start", "structure"], ["passes", "--done", "structure"], ["snapshot", "--restore", "draft"]]) {
-      const result = invoke(root, args);
-      expect(result.err).toContain("is modifying this project");
-      expect(result.code).toBe(refused);
+    const before = treeSnapshot(root);
+    for (const args of [...Object.values(LOCKED), ["passes", "--start", "structure"], ["passes", "--done", "structure"], ["snapshot", "--restore", "draft"]]) {
+      const { code, err } = invoke(root, args);
+      expect({ args, code, err }).toEqual({ args, code: refused, err: expect.stringContaining("is modifying this project") });
     }
+    expect(treeSnapshot(root)).toEqual(before);
   });
 
   test("a run of a write command that only reads neither takes nor waits for the lock", () => {
@@ -513,55 +548,6 @@ describe("exit codes with --json", () => {
     }
   });
 
-  for (const command of COMMANDS.filter((entry) => JSON_COMMANDS.includes(entry.name))) {
-    const { name } = command;
-    test(`${name} --json exits as the text run does: 0, 2, and 3`, () => {
-      const root = newProject();
-      const success = invokeJson(root, OK_ARGS[name](root));
-      expect(success.code).toBe(ok);
-
-      const misuse = invokeJson(root, [name, "--no-such-flag"]);
-      expect(misuse.envelope.diagnostics[0].message).toContain("Unknown option --no-such-flag");
-      expect(misuse.code).toBe(usage);
-
-      // init and import make a project, so --path is a usage error.
-      const empty = emptyFolder();
-      const missing = invokeJson(empty, [...OK_ARGS[name](empty), "--path", empty]);
-      expect(missing.envelope.diagnostics[0].message).toContain(command.project === "none" ? `${name} uses --dir for the target directory` : "is not a story project");
-      expect(missing.code).toBe(command.project === "none" ? usage : project);
-    });
-  }
-
-  for (const [name, args] of Object.entries(REFUSED).filter(([command]) => JSON_COMMANDS.includes(command))) {
-    test(`${name} --json exits 4 on a refused write`, () => {
-      const root = newProject();
-      const argv = args(root);
-      const story = fs.readFileSync(path.join(root, "story.md"), "utf8");
-      const result = invokeJson(root, argv);
-      expect(result.envelope).toMatchObject({ ok: false, data: null, writes: [] });
-      expect(result.envelope.diagnostics).toEqual([expect.objectContaining({ code: "write-refused" })]);
-      expect(result.code).toBe(refused);
-      expect(fs.readFileSync(path.join(root, "story.md"), "utf8")).toBe(story);
-    });
-  }
-
-  for (const [name, args] of Object.entries(FINDINGS_ARGS).filter(([command]) => JSON_COMMANDS.includes(command))) {
-    test(`${name} --json exits 1 on findings`, () => {
-      const root = newProject();
-      if (name === "compare") {
-        // As in the text run: compare refuses a broken chapter outright, so
-        // a broken progress log is the finding.
-        fs.cpSync(root, path.join(root, "..", "clean"), { recursive: true });
-        fs.writeFileSync(path.join(root, "progress.md"), "---\na: 1\na: 2\n---\n", "utf8");
-      } else if (name !== "names") {
-        breakChapter(root);
-      }
-      const result = invokeJson(root, args);
-      expect(result.envelope.diagnostics.some((entry) => entry.severity === "error")).toBe(true);
-      expect(result.code).toBe(findings);
-    });
-  }
-
   test.skipIf(CHMOD_IGNORED)("progress --log --json exits 4 when the log cannot be written", () => {
     const root = newProject();
     const log = path.join(root, "progress.md");
@@ -638,20 +624,19 @@ describe("exit 1 for the craft commands", () => {
   const CRAFT = ["prose", "pacing", "clues", "voices"];
   const PASSAGE = "\"Go,\" Mara said. The tide came in slowly.\n";
 
-  for (const name of CRAFT) {
-    test.skipIf(CHMOD_IGNORED)(`${name} exits 1 for a chapter it cannot read`, () => {
-      const root = newProject();
-      const chapter = path.join(root, "chapters", "chapter-01.md");
-      fs.chmodSync(chapter, 0o000);
-      try {
-        const result = invoke(root, [name]);
-        expect(result.err).toContain("chapters/chapter-01.md: Cannot read: permission denied");
-        expect(result.code).toBe(findings);
-      } finally {
-        fs.chmodSync(chapter, 0o644);
+  test.skipIf(CHMOD_IGNORED)("each exits 1 for a chapter it cannot read", () => {
+    const root = newProject();
+    const chapter = path.join(root, "chapters", "chapter-01.md");
+    fs.chmodSync(chapter, 0o000);
+    try {
+      for (const name of CRAFT) {
+        const { code, err } = invoke(root, [name]);
+        expect({ name, code, err }).toEqual({ name, code: findings, err: expect.stringContaining("chapters/chapter-01.md: Cannot read: permission denied") });
       }
-    });
-  }
+    } finally {
+      fs.chmodSync(chapter, 0o644);
+    }
+  });
 
   test("prose - and voices - exit 0 for a broken chapter or scene, since the passage stands in for them", () => {
     const root = newProject();
@@ -704,31 +689,35 @@ describe("exit 1 for a story.md severity that promotes a craft warning", () => {
     return root;
   }
 
-  // Puts a severity entry at the top of story.md's frontmatter.
-  function promote(root, code) {
+  // Runs `check` with `code` promoted to an error at the top of story.md's
+  // frontmatter, then puts story.md back.
+  function promoted(root, code, check) {
     const story = path.join(root, "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^---\n/, `---\nseverity:\n  - warning: ${code}\n    level: error\n`), "utf8");
+    const text = fs.readFileSync(story, "utf8");
+    fs.writeFileSync(story, text.replace(/^---\n/, `---\nseverity:\n  - warning: ${code}\n    level: error\n`), "utf8");
+    check();
+    fs.writeFileSync(story, text, "utf8");
   }
 
-  for (const [name, extra, code] of WARNINGS) {
-    test(`${name} exits 0 with a ${code} warning, and 1 once story.md promotes it`, () => {
-      const root = warnedProject();
-      const argv = [name, ...extra];
-      const plain = invoke(root, argv);
-      expect(plain.err).toMatch(new RegExp(`^warning: .*\\[${code}\\]$`, "m"));
-      expect(plain.code).toBe(ok);
-      promote(root, code);
-      const promoted = invoke(root, argv);
-      expect(promoted.err).toMatch(new RegExp(`^error: .*\\[${code}\\]$`, "m"));
-      expect(promoted.code).toBe(findings);
-    });
+  test("each exits 0 with a warning, and 1 once story.md promotes it", () => {
+    const root = warnedProject();
+    for (const [name, extra, code] of WARNINGS) {
+      const plain = invoke(root, [name, ...extra]);
+      expect({ name, code: plain.code, err: plain.err }).toEqual({ name, code: ok, err: expect.stringMatching(new RegExp(`^warning: .*\\[${code}\\]$`, "m")) });
+      promoted(root, code, () => {
+        const result = invoke(root, [name, ...extra]);
+        expect({ name, code: result.code, err: result.err }).toEqual({ name, code: findings, err: expect.stringMatching(new RegExp(`^error: .*\\[${code}\\]$`, "m")) });
+      });
+    }
+  });
 
-    test(`${name} exits 3 when story.md severity names an unknown warning`, () => {
-      const root = newProject();
-      promote(root, "no-such-warning");
-      const result = invoke(root, [name, ...extra]);
-      expect(result.err).toContain("story.md severity[0] names unknown warning no-such-warning");
-      expect(result.code).toBe(project);
+  test("each exits 3 when story.md severity names an unknown warning", () => {
+    const root = newProject();
+    promoted(root, "no-such-warning", () => {
+      for (const [name, extra] of WARNINGS) {
+        const { code, err } = invoke(root, [name, ...extra]);
+        expect({ name, code, err }).toEqual({ name, code: project, err: expect.stringContaining("story.md severity[0] names unknown warning no-such-warning") });
+      }
     });
-  }
+  });
 });

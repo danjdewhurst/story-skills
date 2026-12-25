@@ -34,25 +34,15 @@ function invokeJson(cwd, argv) {
   return { ...result, envelope };
 }
 
-// Commands run on a copy of the-unraveled-thread. `prepare` edits the copy
-// first, so the command has something to do.
+// Commands run in turn on one copy of the-unraveled-thread. `prepare` edits
+// the copy first, so the command has something to do.
 const CASES = [
-  { argv: ["rename", "character", "edran-vale", "Edran Vane"] },
   { argv: ["rename", "character", "edran-vale", "Edran Vane", "--prose"] },
-  { argv: ["remove", "character", "jonas-reed"] },
-  { argv: ["move", "chapter", "chapter-01", "--number", "9"] },
-  { argv: ["move", "scene", "chapter-01-scene-01", "--chapter", "chapter-02"] },
-  {
-    argv: ["split", "chapter-02", "--at", "The constable came at dusk."],
-    // The example's state learns something in chapter-05, which has no file:
-    // split refuses to renumber chapter-04 onto it, so it names chapter-04.
-    prepare: (root) => {
-      fs.appendFileSync(path.join(root, "chapters", "chapter-02.md"), "\n\n* * *\n\nThe constable came at dusk.\n");
-      const state = path.join(root, "continuity", "state.md");
-      fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace("learned-in: chapter-05", "learned-in: chapter-04"));
-    }
-  },
+  { argv: ["rename", "character", "edran-vane", "Edran Vale"] },
+  // Before the split, so it moves a scene and warns about merge conflicts,
+  // and leaves the split free to add a chapter-04.
   { argv: ["merge", "chapter-02", "chapter-03"] },
+  { argv: ["remove", "character", "jonas-reed"] },
   { argv: ["add", "character", "Mira Holt", "--location", "the-weavers-loft"] },
   {
     argv: ["reindex"],
@@ -71,34 +61,41 @@ const CASES = [
       const file = path.join(root, "chapters", "chapter-01.md");
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/word-count: \d+/, "word-count: 1"));
     }
-  }
+  },
+  {
+    argv: ["split", "chapter-02", "--at", "The constable came at dusk."],
+    prepare: (root) => fs.appendFileSync(path.join(root, "chapters", "chapter-02.md"), "\n\n* * *\n\nThe constable came at dusk.\n")
+  },
+  // The chapter still has its scene, so the scene file is renamed too.
+  { argv: ["move", "chapter", "chapter-01", "--number", "9"] },
+  { argv: ["move", "scene", "chapter-09-scene-01", "--chapter", "chapter-02"] }
 ];
 
 describe("--dry-run", () => {
-  for (const { argv, prepare } of CASES) {
-    test(`story ${argv.join(" ")} --dry-run changes nothing and lists what the real run then does`, () => {
-      const root = copyExample("the-unraveled-thread");
+  test("each command's --dry-run changes nothing and lists what the real run then does", () => {
+    const root = copyExample("the-unraveled-thread");
+    for (const { argv, prepare } of CASES) {
+      const command = argv.join(" ");
       prepare?.(root);
       const before = snapshot(root);
 
       const preview = invokeJson(root, [...argv, "--dry-run", "--json"]);
-      expect(snapshot(root)).toEqual(before);
-      expect(preview.code).toBe(0);
-      expect(preview.envelope.data.dryRun).toBe(true);
-      expect(preview.envelope.writes).toEqual([]);
-      expect(preview.envelope.data.changes.length).toBeGreaterThan(0);
+      expect(diff(before, snapshot(root)), command).toEqual([]);
+      expect(preview.code, command).toBe(0);
+      expect(preview.envelope.data.dryRun, command).toBe(true);
+      expect(preview.envelope.writes, command).toEqual([]);
+      expect(preview.envelope.data.changes.length, command).toBeGreaterThan(0);
 
       const real = invokeJson(root, [...argv, "--json"]);
-      expect(real.code).toBe(0);
-      const after = snapshot(root);
-      expect(real.envelope.data.changes).toEqual(diff(before, after));
-      expect(preview.envelope.data).toEqual({ ...real.envelope.data, dryRun: true });
-      expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
-      expect(real.envelope.writes).toEqual(real.envelope.data.changes
+      expect(real.code, command).toBe(0);
+      expect(real.envelope.data.changes, command).toEqual(diff(before, snapshot(root)));
+      expect(preview.envelope.data, command).toEqual({ ...real.envelope.data, dryRun: true });
+      expect(preview.envelope.diagnostics, command).toEqual(real.envelope.diagnostics);
+      expect(real.envelope.writes, command).toEqual(real.envelope.data.changes
         .filter((change) => change.action === "create" || change.action === "update")
         .map((change) => path.join(root, change.path)));
-    });
-  }
+    }
+  });
 
   test("a split refused under --dry-run exits 4 with no preview and writes nothing", () => {
     // The example's state learns something in chapter-05, which has no file.
@@ -133,18 +130,18 @@ describe("--dry-run", () => {
   // On a schema-version 1 copy: reindex fills the clue ledger migrate has
   // just created, and glossary/terms is made with its parent folder. With
   // nothing missing, the one change is story.md.
-  for (const [missing, changes] of [[null, "1 change"], ["continuity/clues/_index.md", "2 changes"], ["glossary", "4 changes"]]) {
-    test(`story migrate prints the count its dry run gives, with ${missing ?? "nothing"} missing`, () => {
-      const root = copyExample("the-unraveled-thread");
-      const story = path.join(root, "story.md");
+  test("story migrate prints the count its dry run gives, whatever is missing", () => {
+    const root = copyExample("the-unraveled-thread");
+    const story = path.join(root, "story.md");
+    for (const [missing, changes] of [[null, "1 change"], ["continuity/clues/_index.md", "2 changes"], ["glossary", "4 changes"]]) {
       fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("schema-version: 2", "schema-version: 1"));
       if (missing !== null) {
         fs.rmSync(path.join(root, missing), { recursive: true });
       }
-      expect(invoke(root, ["migrate", "--dry-run"]).out).toEndWith(`Dry run: story migrate would make ${changes}; nothing was written\n`);
-      expect(invoke(root, ["migrate"]).out).toBe(`Migrated project to current schema: ${changes}\n`);
-    });
-  }
+      expect(invoke(root, ["migrate", "--dry-run"]).out, `${missing} missing`).toEndWith(`Dry run: story migrate would make ${changes}; nothing was written\n`);
+      expect(invoke(root, ["migrate"]).out, `${missing} missing`).toBe(`Migrated project to current schema: ${changes}\n`);
+    }
+  });
 
   test("a dry run neither takes nor waits for the project lock", () => {
     const root = copyExample("the-unraveled-thread");
@@ -278,6 +275,10 @@ describe("--dry-run", () => {
       expect(real.envelope.diagnostics.find((d) => d.code === "posthumous-appearance").locations).toHaveLength(2);
       return real.envelope.diagnostics.map(({ locations, ...entry }) => entry);
     };
+    // An image the prose places keeps its first bytes too, so the dry run
+    // checks it as the real run does.
+    fs.appendFileSync(path.join(root, "chapters", "chapter-01.md"), "\n![A map](../map.png)\n");
+    fs.writeFileSync(path.join(root, "map.png"), Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64)]));
     for (const [name, bytes, error] of covers) {
       fs.writeFileSync(storyPath, story.replace("schema-version: 2\n", `schema-version: 2\ncover: ${name}\n`));
       fs.rmSync(path.join(root, name), { force: true });
@@ -289,24 +290,17 @@ describe("--dry-run", () => {
         const preview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]);
         const real = invokeJson(root, ["doctor", "--fix", "--json"]);
         expect(real.envelope.diagnostics.filter((finding) => finding.code === "invalid-cover").map((finding) => finding.message)).toEqual(error === null ? [] : [error]);
+        expect(real.envelope.diagnostics.filter((finding) => finding.code === "invalid-image")).toEqual([]);
         expect(preview.envelope.data.checks).toEqual(real.envelope.data.checks);
         expect(preview.envelope.diagnostics).toEqual(previewDiagnostics(real));
       } finally {
         fs.chmodSync(path.join(root, name), 0o644);
       }
     }
-    // An image the prose places keeps its first bytes too, so the dry run
-    // checks it as the real run does.
-    const chapterPath = path.join(root, "chapters", "chapter-01.md");
-    const chapterText = fs.readFileSync(chapterPath, "utf8");
+    // Images keep their first bytes in a book with no cover too.
     fs.writeFileSync(storyPath, story);
-    fs.writeFileSync(chapterPath, `${chapterText}\n![A map](../map.png)\n`);
-    fs.writeFileSync(path.join(root, "map.png"), Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64)]));
-    const imagePreview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]);
-    const imageReal = invokeJson(root, ["doctor", "--fix", "--json"]);
-    expect(imageReal.envelope.diagnostics.filter((finding) => finding.code === "invalid-image")).toEqual([]);
-    expect(imagePreview.envelope.diagnostics).toEqual(previewDiagnostics(imageReal));
-    fs.writeFileSync(chapterPath, chapterText);
+    const image = previewChanges(root, (copyRoot) => fs.readFileSync(path.join(copyRoot, "map.png")).toString("hex")).result;
+    expect(image).toStartWith("89504e470d0a1a0a");
     // Only the cover and image files keep their first bytes in the scratch copy.
     fs.writeFileSync(storyPath, story.replace("schema-version: 2\n", "schema-version: 2\ncover: cover.webp\n"));
     fs.writeFileSync(path.join(root, ".env"), "API_KEY=secret\n");
@@ -332,9 +326,10 @@ describe("--dry-run", () => {
 
   test("a dry run in a series book sees its linked books, as the real run does, and writes none of them", () => {
     const parent = makeTempDir();
-    for (const name of ["the-last-ember", "the-fall-of-the-citadel", "the-unraveled-thread"]) {
+    for (const name of ["the-last-ember", "the-fall-of-the-citadel"]) {
       fs.cpSync(path.join(examplesRoot, name), path.join(parent, name), { recursive: true });
     }
+    writeMarkdown(path.join(parent, "unlinked-book", "story.md"), "title: Unlinked Book");
     const root = path.join(parent, "the-last-ember");
     const sibling = path.join(parent, "the-fall-of-the-citadel");
     const siblingBefore = snapshot(sibling);

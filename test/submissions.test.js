@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { createStoryProject, shellWord } from "../src/story.js";
 import { SUBMISSION_STATUSES, submissionsReport } from "../src/submissions.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { SYMLINKS_SUPPORTED, expectLinearGrowth, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
+import { SYMLINKS_SUPPORTED, expectLinearGrowth, makeTempDir, memoryIo, reusableFixture, treeDiff, treeSnapshot } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const TODAY = "2026-11-14";
@@ -25,10 +25,13 @@ function json(cwd, argv) {
   return { ...result, envelope };
 }
 
-function project(title = "Query Book") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title, force: false });
-  return { cwd, root };
+const queryBook = reusableFixture("story-submissions-", (cwd) => {
+  createStoryProject({ cwd, title: "Query Book", force: false });
+});
+
+function project() {
+  const cwd = queryBook().copy;
+  return { cwd, root: path.join(cwd, "query-book") };
 }
 
 function writeTracker(root, text) {
@@ -158,7 +161,7 @@ describe("story submissions", () => {
   });
 
   test("reads a short-fiction tracker by its headers and leaves the publication history alone", () => {
-    const { cwd, root } = project("Short Fiction");
+    const { cwd, root } = project();
     writeTracker(root, [
       "---\ntype: submission-tracker\nupdated: 2026-11-01\n---\n\n# Submission Tracker: Short Fiction\n",
       "| Market | Story | Date Sent | Type | Rights Offered | Status | Response Date | Notes |",

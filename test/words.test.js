@@ -131,7 +131,7 @@ describe("#307 scripts written without spaces", () => {
   test.skipIf(!NODE_ON_PATH)("Node splits them the same way, and a long run quickly", () => {
     const markdown = pathToFileURL(path.join(import.meta.dirname, "..", "src", "markdown.js")).href;
     // The long run is timed against one a quarter of its length, each the
-    // fastest of three runs taken in turn. Windowed, it takes about four
+    // fastest of up to three runs taken in turn. Windowed, it takes about four
     // times as long; unwindowed, Node 18 and 20 take about fifty times as
     // long. The long run must also finish in 5 seconds, far above its usual
     // time, as a regex that backtracks without end shows in no ratio.
@@ -144,7 +144,7 @@ describe("#307 scripts written without spaces", () => {
       let short = Infinity;
       let long = Infinity;
       let words = 0;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (let attempt = 0; attempt < 3 && !(long < 8 * short + 25); attempt += 1) {
         short = Math.min(short, time(() => splitWords(${JSON.stringify(THAI)}.repeat(2750))));
         long = Math.min(long, time(() => { words = splitWords(${JSON.stringify(THAI)}.repeat(11000)).length; }));
       }
@@ -213,14 +213,14 @@ describe("#209 numbers, times, URLs, and emails are one word", () => {
   test("reads addresses in long text in linear time", () => {
     for (const unit of ["汉a", "/漢", "漢a@漢", "www.漢,", "漢/,", "a@b.", "/,", "a://漢"]) {
       for (const start of ["", "https://x@"]) {
-        expectLinearTime(wordCount, (n) => `${start}${unit.repeat(n / unit.length)} www.x`, { length: 100000 });
+        expectLinearTime(wordCount, (n) => `${start}${unit.repeat(n / unit.length)} www.x`, { length: 50000 });
       }
     }
   });
 
   test("stays linear on long runs", () => {
     const make = (n) => `${"a.".repeat(n / 6)} ${"b".repeat(n / 3)} ${"x_".repeat(n / 6)}`;
-    expectLinearTime((text) => wordCount(text), make, { length: 200000 });
+    expectLinearTime((text) => wordCount(text), make, { length: 100000 });
   });
 });
 

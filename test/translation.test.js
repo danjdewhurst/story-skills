@@ -7,7 +7,7 @@ import { createStoryProject, scanProject, translationReport, validateLinks, vali
 import { LOCK_FILE } from "../src/lock.js";
 import { assertTranslationLink, buildTranslation, sourceHash, translationLabel, validateTranslationLink } from "../src/translation.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { SYMLINKS_SUPPORTED, makeTempDir, memoryIo, messages, treeSnapshot } from "./helpers.js";
+import { SYMLINKS_SUPPORTED, memoryIo, messages, reusableFixture, treeSnapshot } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -24,10 +24,7 @@ const PROSE = {
 
 // A source book with two chapters, a scene, and a character, and its
 // translation: a copy beside it whose story.md names it.
-function editions() {
-  // The real path, so paths built here match the ones the link resolves
-  // from (a temp folder may sit behind a symlink, as /var does on macOS).
-  const cwd = fs.realpathSync(makeTempDir());
+const bothEditions = reusableFixture("story-translation-", (cwd) => {
   const source = createStoryProject({ title: "The Tide", cwd, dir: "book-en" }).root;
   for (const title of ["One", "Two"]) {
     expect(invoke(source, ["add", "chapter", title]).code).toBe(0);
@@ -41,7 +38,13 @@ function editions() {
   const translation = path.join(cwd, "book-es");
   fs.cpSync(source, translation, { recursive: true });
   setFields(path.join(translation, "story.md"), { language: "es", "translation-of": "../book-en" });
-  return { cwd, source, translation };
+});
+
+function editions() {
+  // The real path, so paths built here match the ones the link resolves
+  // from (a temp folder may sit behind a symlink, as /var does on macOS).
+  const cwd = fs.realpathSync(bothEditions().copy);
+  return { cwd, source: path.join(cwd, "book-en"), translation: path.join(cwd, "book-es") };
 }
 
 function setFields(file, fields) {

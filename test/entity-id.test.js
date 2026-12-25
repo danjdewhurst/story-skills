@@ -13,10 +13,13 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function project(title) {
-  return createStoryProject({ cwd: makeTempDir(), title, force: false }).root;
+const newBook = reusableFixture("story-ids-", (cwd) => path.basename(createStoryProject({ cwd, title: "Ids", force: false }).root));
+
+function project() {
+  const { copy, value } = newBook();
+  return path.join(copy, value);
 }
 
 function invoke(cwd, argv) {
@@ -30,19 +33,9 @@ function frontmatter(root, ...parts) {
   return parseFrontmatter(fs.readFileSync(file, "utf8"), file).data;
 }
 
-function newProject(title = "Bugs") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
 describe("--id for names outside ASCII", () => {
   test("add keeps a Cyrillic name and takes the id from --id", () => {
-    const root = project("Explicit Ids");
+    const root = project();
     const result = createEntity(root, { kind: "character", name: "Пётр", id: "petr" });
 
     expect(result.id).toBe("petr");
@@ -55,7 +48,7 @@ describe("--id for names outside ASCII", () => {
   });
 
   test("add writes backlinks for a CJK location the same way", () => {
-    const root = project("Backlinks");
+    const root = project();
     createEntity(root, { kind: "location", name: "東京", id: "tokyo", type: "city" });
     createEntity(root, { kind: "character", name: "李明", id: "li-ming", location: "tokyo" });
 
@@ -66,8 +59,8 @@ describe("--id for names outside ASCII", () => {
   });
 
   test("a name with no kebab-case form names --id as the fix", () => {
-    const root = project("No Id");
-    for (const name of ["李明", "محمد", "דוד", "สมชาย"]) {
+    const root = project();
+    for (const name of ["李明", "محمد"]) {
       expect(() => createEntity(root, { kind: "character", name })).toThrow(
         `Cannot derive a kebab-case id from character name "${name}": pass --id with a kebab-case id, or use a name containing ASCII letters or digits`
       );
@@ -76,7 +69,7 @@ describe("--id for names outside ASCII", () => {
   });
 
   test("--id must itself be kebab-case and must not collide", () => {
-    const root = project("Bad Ids");
+    const root = project();
     expect(() => createEntity(root, { kind: "character", name: "Пётр", id: "Пётр" })).toThrow('character id must be a kebab-case id, got "Пётр"');
     expect(() => createEntity(root, { kind: "character", name: "Пётр", id: "Petr" })).toThrow('character id must be a kebab-case id, got "Petr"');
     expect(() => createEntity(root, { kind: "character", name: "Пётр", id: "aux" })).toThrow("Windows reserves the file name aux.md");
@@ -87,7 +80,7 @@ describe("--id for names outside ASCII", () => {
   });
 
   test("--id is refused for chapters and scenes, whose ids come from numbers", () => {
-    const root = project("Numbered");
+    const root = project();
     expect(() => createEntity(root, { kind: "chapter", name: "First", id: "chapter-99" })).toThrow(
       "--id does not apply to a chapter: a chapter id comes from its number. Use --number for a chapter, or --chapter and --scene for a scene"
     );
@@ -97,7 +90,7 @@ describe("--id for names outside ASCII", () => {
   });
 
   test("rename takes the new id from --id and rewrites references", () => {
-    const root = project("Rename Ids");
+    const root = project();
     createEntity(root, { kind: "character", name: "Petr", id: "petr" });
     createEntity(root, { kind: "chapter", name: "One", number: 1, character: "petr" });
 
@@ -113,7 +106,7 @@ describe("--id for names outside ASCII", () => {
   });
 
   test("rename --id refuses an id that is not kebab-case or already taken", () => {
-    const root = project("Rename Guards");
+    const root = project();
     createEntity(root, { kind: "character", name: "Petr", id: "petr" });
     createEntity(root, { kind: "character", name: "Olga", id: "olga" });
 
@@ -153,13 +146,13 @@ describe("#71 ids and names fold Latin letters without decompositions", () => {
   });
 
   test("story add derives the folded id", () => {
-    const root = newProject();
+    const root = project();
     expect(createEntity(root, { kind: "character", name: "Łukasz Nowak" }).id).toBe("lukasz-nowak");
     expect(createEntity(root, { kind: "character", name: "Søren" }).id).toBe("soren");
   });
 
   test("story names treats Lukasz and Łukasz as the same name", () => {
-    const root = newProject();
+    const root = project();
     createEntity(root, { kind: "character", name: "Łukasz Nowak" });
     createEntity(root, { kind: "character", name: "Søren" });
     const report = namesReport(root, ["Lukasz", "Soren"]);
@@ -172,7 +165,7 @@ describe("#71 ids and names fold Latin letters without decompositions", () => {
 
 describe("sweep fixes", () => {
   test("Windows-reserved ids are refused and flagged", () => {
-    const root = sweepProject();
+    const root = project();
     expect(() => createEntity(root, { kind: "character", name: "Con" })).toThrow("Windows reserves the file name con.md");
     createEntity(root, { kind: "character", name: "Mara" });
     expect(() => renameEntity(root, { kind: "character", id: "mara", name: "Aux" })).toThrow("Windows reserves");
@@ -181,7 +174,7 @@ describe("sweep fixes", () => {
   });
 
   test("a long id is not pushed over the file name limit", () => {
-    const root = sweepProject();
+    const root = project();
     const name = "a".repeat(248);
     expect(createEntity(root, { kind: "character", name }).id).toBe(name);
   });

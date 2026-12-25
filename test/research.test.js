@@ -4,13 +4,16 @@ import path from "node:path";
 import { checkProjectSchema } from "../scripts/check-schema.js";
 import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, formatProjectReport, projectReport, reindexProject, removeEntity, validateLinks, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
-function researchProject() {
-  const cwd = makeTempDir();
+const copyProject = reusableFixture("story-research-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Research Story", force: false });
   createEntity(root, { kind: "chapter", name: "Low Tide", number: "1" });
-  return { root, cwd };
+  return path.basename(root);
+});
+function researchProject() {
+  const { copy: cwd, value } = copyProject();
+  return { root: path.join(cwd, value), cwd };
 }
 
 function invoke(cwd, argv) {

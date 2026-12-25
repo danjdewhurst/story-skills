@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { git, gitEnv, makeTempDir } from "./helpers.js";
+import { git, gitEnv, makeTempDir, reusableFixture } from "./helpers.js";
 import { CI_WAIT, USAGE, ciVerdict, gateDeps, main, releaseTag, verifyRelease, waitForCi } from "../scripts/publish-gate.js";
 
 // scripts/publish-gate.js guards .github/workflows/publish.yml (#544). The git
@@ -15,9 +15,8 @@ const OTHER = "b".repeat(40);
 // main is 0.9.0, then the 1.0.0 release commit (tagged v1.0.0, and v2.0.0,
 // the wrong version), then a later commit still at 1.0.0. A side branch off
 // the release has v1.0.1, which never reached main.
-function releaseRepo() {
-  const dir = makeTempDir("story-publish-gate-");
-  git(dir, "init", "-q", "-b", "main");
+const copyReleaseRepo = reusableFixture("story-publish-gate-", (dir) => {
+  git(dir, "init", "-q", "--template=", "-b", "main");
   const commit = (version, message = `release ${version}`) => {
     fs.writeFileSync(path.join(dir, "package.json"), `{\n  "name": "story-skills",\n  "version": "${version}"\n}\n`);
     fs.writeFileSync(path.join(dir, "notes.txt"), `${message}\n`);
@@ -34,7 +33,14 @@ function releaseRepo() {
   git(dir, "checkout", "-q", "-b", "side", onMain);
   const offMain = commit("1.0.1");
   git(dir, "tag", "-a", "v1.0.1", "-m", "v1.0.1");
-  return { dir, onMain, later, offMain, retag: (tag, sha) => git(dir, "tag", "-f", "-a", tag, "-m", tag, sha) };
+  return { dir, onMain, later, offMain };
+});
+
+// The one repository, for tests that only read it.
+let shared;
+function releaseRepo() {
+  shared ??= copyReleaseRepo().value;
+  return shared;
 }
 
 function verifyIn(dir, env) {
@@ -152,8 +158,8 @@ describe("verify checks the tagged commit", () => {
   });
 
   test("a tag on a later commit that keeps the version is refused: it is not the release commit", () => {
-    const { dir, later, retag } = releaseRepo();
-    retag("v1.0.0", later);
+    const { copy: dir, value: { later } } = copyReleaseRepo();
+    git(dir, "tag", "-f", "-a", "v1.0.0", "-m", "v1.0.0", later);
     for (const env of [
       { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.0.0", GITHUB_SHA: later },
       { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_REF: "refs/heads/main", GITHUB_SHA: later, TAG_INPUT: "v1.0.0" }
@@ -166,7 +172,7 @@ describe("verify checks the tagged commit", () => {
 
   test("a tag on a commit with no parent is refused", () => {
     const dir = makeTempDir("story-publish-gate-root-");
-    git(dir, "init", "-q", "-b", "main");
+    git(dir, "init", "-q", "--template=", "-b", "main");
     fs.writeFileSync(path.join(dir, "package.json"), '{ "version": "1.0.0" }\n');
     git(dir, "add", "package.json");
     git(dir, "commit", "-q", "-m", "first");

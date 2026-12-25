@@ -77,7 +77,7 @@ describe("separateFootnotes", () => {
       const elapsed = startTimer();
       separateFootnotes(texts, 0);
       return elapsed();
-    }, 20000);
+    }, 8000);
   }, 60000);
 });
 

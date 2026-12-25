@@ -4,7 +4,7 @@ import path from "node:path";
 import { LABEL_KEYS, languagePack } from "../src/languages/index.js";
 import { buildBook, createStoryProject } from "../src/story.js";
 import { UNSPACED_LETTERS } from "../src/words.js";
-import { makeTempDir, writeMarkdown } from "./helpers.js";
+import { makeTempDir, REPEATS_LINUX_CI, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // The languages with translated labels, and Traditional Chinese.
 const TRANSLATED = ["es", "fr", "de", "it", "pt", "pt-PT", "nl", "sv", "pl", "ru", "uk", "tr", "ar", "he", "fa", "hi", "ja", "zh", "ko", "zh-Hant"];
@@ -34,11 +34,10 @@ const DATA_WORDS = new Set(["draft", "alive", "deceased", "hidden", "resolved", 
 // target and deadline, a session log, an untitled chapter, a death, a
 // chapter beat, and a chapter with no point of view. Names and values are invented
 // words, so any English on a page is a label.
-function project(language) {
-  const cwd = makeTempDir();
+const lumo = reusableFixture("story-skills-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Lumo", force: false });
   const storyPath = path.join(root, "story.md");
-  const story = fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nlanguage: ${language}\nauthor: Ada Kiro\ntarget-words: 900\ndeadline: 2030-01-01\n`);
+  const story = fs.readFileSync(storyPath, "utf8").replace("schema-version: 2\n", `schema-version: 2\nlanguage: en\nauthor: Ada Kiro\ntarget-words: 900\ndeadline: 2030-01-01\n`);
   fs.writeFileSync(storyPath, story, "utf8");
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Kai\nnumber: 1\nstatus: draft\npov: mara\ncharacters: [mara, tobo]\nlocations: [vela]\narcs-advanced: [suno, zuzu]\nhook: rapa\nbeat: Kuro\ntarget-words: 100", "## Chapter Text\n\nMara Tobo.\n");
   writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: \"\"\nnumber: 2\nstatus: draft\npov: mara\ncharacters: [mara, kalo]", "## Chapter Text\n\nMara.\n");
@@ -60,8 +59,27 @@ function project(language) {
   writeMarkdown(path.join(root, "continuity", "promises", "fajro.md"), "title: Fajro\nstatus: planted\nplanted: chapter-01\narcs: [suno]\ncharacters: [mara]", "\n# Fajro\n");
   fs.writeFileSync(path.join(root, "continuity", "state.md"), "---\ntype: continuity-state\nknowledge-state:\n  - character: mara\n    knows: sekreto\n    learned-in: chapter-01\n  - character: mara\n    knows: nomo\n---\n\n# Continuity State\n", "utf8");
   fs.writeFileSync(path.join(root, "progress.md"), "---\ntype: progress-log\nsessions:\n  - date: 2020-05-01\n    words: 10\n---\n\n# Progress Log\n", "utf8");
+  return path.basename(root);
+});
+
+function setLanguage(root, language) {
+  const storyPath = path.join(root, "story.md");
+  fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("\nlanguage: en\n", `\nlanguage: ${language}\n`), "utf8");
   return root;
 }
+
+function project(language) {
+  const { copy, value } = lumo();
+  return setLanguage(path.join(copy, value), language);
+}
+
+// A book with no entities, counted in characters.
+const emptyLumo = reusableFixture("story-skills-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Lumo", force: false });
+  const story = path.join(root, "story.md");
+  fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("schema-version: 2\n", "schema-version: 2\nlanguage: en\ncount-unit: characters\ntarget-characters: 900\n"), "utf8");
+  return path.basename(root);
+});
 
 // Every page's text, with tags and their attributes as text too, so a
 // title, an aria-label, and an alt all count.
@@ -90,16 +108,22 @@ function fragments(text) {
 }
 
 // The text of every codex a language shows: the fixture with and without
-// spoilers, and an empty book counted in characters.
+// spoilers, and an empty book counted in characters. Built once a language.
+const builtSites = new Map();
 function everySite(tag) {
+  if (!builtSites.has(tag)) {
+    builtSites.set(tag, buildSites(tag));
+  }
+  return builtSites.get(tag);
+}
+
+function buildSites(tag) {
   const root = project(tag);
   const full = siteText(root);
   fs.rmSync(path.join(root, "dist"), { recursive: true });
   const safe = siteText(root, { spoilers: false });
-  const empty = createStoryProject({ cwd: makeTempDir(), title: "Lumo", force: false }).root;
-  const story = path.join(empty, "story.md");
-  fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("schema-version: 2\n", `schema-version: 2\nlanguage: ${tag}\ncount-unit: characters\ntarget-characters: 900\n`), "utf8");
-  return [full, safe, siteText(empty)];
+  const { copy, value } = emptyLumo();
+  return [full, safe, siteText(setLanguage(path.join(copy, value), tag))];
 }
 
 const word = (fragment) => new RegExp(`(?<![\\p{L}\\p{N}-])${fragment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}-])`, "u");
@@ -125,8 +149,9 @@ describe("codex labels", () => {
     expect(missing).toEqual([]);
   });
 
+  // The words on a page come from the language packs, on any system.
   for (const tag of TRANSLATED) {
-    test(`a codex in ${tag} keeps no English label`, () => {
+    test.skipIf(REPEATS_LINUX_CI)(`a codex in ${tag} keeps no English label`, () => {
       const labels = languagePack(tag).labels;
       const own = CODEX_KEYS.map((key) => labels[key]).join("\n");
       const english = new Set(CODEX_KEYS.flatMap((key) => fragments(languagePack("en").labels[key])));
@@ -169,7 +194,7 @@ describe("codex labels", () => {
     hi: { masculine: ["स्वामी"], neutral: ["स्वामित्व"] }
   };
   for (const [tag, { masculine, neutral }] of Object.entries(GENDERED)) {
-    test(`a codex in ${tag} says nothing about a character in the masculine`, () => {
+    test.skipIf(REPEATS_LINUX_CI)(`a codex in ${tag} says nothing about a character in the masculine`, () => {
       const text = everySite(tag).join("\n");
       expect({ tag, masculine: masculine.filter((form) => word(form).test(text)) }).toEqual({ tag, masculine: [] });
       expect({ tag, missing: neutral.filter((form) => !text.includes(form)) }).toEqual({ tag, missing: [] });

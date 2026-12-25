@@ -5,7 +5,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { VERSION } from "../src/version.js";
 import { cliUpdateHint, compareVersions, parseVersion } from "../src/workflows.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -14,11 +14,15 @@ function invoke(cwd, argv) {
 }
 
 // A repository (marked by a .git folder) with a story project in book/.
-function newRepo() {
-  const repo = makeTempDir();
+const pinnedRepo = reusableFixture("story-pins-", (repo) => {
   fs.mkdirSync(path.join(repo, ".git"));
-  expect(invoke(repo, ["init", "Pinned", "--dir", "book"]).code).toBe(0);
-  return { repo, root: path.join(repo, "book") };
+  return invoke(repo, ["init", "Pinned", "--dir", "book"]).code;
+});
+
+function newRepo() {
+  const { copy, value } = pinnedRepo();
+  expect(value).toBe(0);
+  return { repo: copy, root: path.join(copy, "book") };
 }
 
 function writeWorkflow(dir, name, text) {
@@ -284,27 +288,25 @@ describe("story doctor workflow pins", () => {
     writeWorkflow(root, "story-checks.yml", `env:\n  STORY_VERSION: "${newer}"\n`);
     const repoDir = path.resolve(import.meta.dir, "..");
     expect(spawnHint(path.join(repoDir, "skills", "story-maintenance", "scripts", "story.js"), root)).toBe("update the Story Skills plugin or skills, which carry this bundled CLI (see Update the skills in docs/getting-started.md)");
-    // bin/story.js runs the same src/workflows.js as this test.
-    expect(spawnHint(path.join(repoDir, "bin", "story.js"), root)).toBe(cliUpdateHint(newer));
   });
 
   // The runtime reports a module's real path, which on Windows can differ
   // from a temporary folder's 8.3 short name.
-  test.skipIf(process.platform === "win32")("names the update command for a copy of the CLI where each install puts it (#536)", () => {
+  test.skipIf(process.platform === "win32")("names the update command for a copy of the CLI in a dependency and in a clone (#536)", () => {
     const { root } = newRepo();
     writeWorkflow(root, "story-checks.yml", `env:\n  STORY_VERSION: "${newer}"\n`);
     const base = fs.realpathSync(makeTempDir());
     const novel = path.join(base, "novel");
     fs.mkdirSync(novel);
     fs.writeFileSync(path.join(novel, "package.json"), "{}\n");
-    expect(spawnHint(copyCli(path.join(novel, "node_modules", "story-skills")), root)).toBe(`update the story-skills dependency in ${novel}/package.json to ${newer}`);
-    expect(spawnHint(copyCli(path.join(base, "lib", "node_modules", "story-skills")), root)).toBe(`update it with npm install -g story-skills@${newer}`);
+    const installed = path.join(novel, "node_modules", "story-skills");
+    expect(spawnHint(copyCli(installed), root)).toBe(`update the story-skills dependency in ${novel}/package.json to ${newer}`);
+    // The same files as a clone. The unit test above covers the other places.
     const clone = path.join(base, "story-skills");
-    const script = copyCli(clone);
-    expect(spawnHint(script, root)).toBe(`update it to ${newer} (see Update or pin the CLI in docs/getting-started.md)`);
+    fs.renameSync(installed, clone);
     fs.mkdirSync(path.join(clone, ".git"));
     fs.writeFileSync(path.join(clone, ".git", "HEAD"), "ref: refs/heads/main\n");
-    expect(spawnHint(script, root)).toBe(`update the clone in ${clone} with git pull`);
+    expect(spawnHint(path.join(clone, "bin", "story.js"), root)).toBe(`update the clone in ${clone} with git pull`);
   });
 
   test.skipIf(process.platform === "win32")("follows a symlinked binary into Homebrew's Cellar (#536)", () => {
@@ -453,8 +455,9 @@ describe("story doctor workflow pins", () => {
     const { root } = newRepo();
     writeWorkflow(root, "story-checks.yml", `env:\n  STORY_VERSION: "${older}"\n`);
     writeWorkflow(root, "review-copy.yml", `env:\n  STORY_VERSION: "${newer}"\n`);
-    expect(invoke(root, ["doctor", "--fix", "--dry-run"]).out).toContain("Update workflow CLI version");
-    expect(invoke(root, ["doctor", "--fix", "--dry-run"]).out).toContain("Update local CLI version");
+    const fixed = invoke(root, ["doctor", "--fix", "--dry-run"]).out;
+    expect(fixed).toContain("Update workflow CLI version");
+    expect(fixed).toContain("Update local CLI version");
     const json = JSON.parse(invoke(root, ["doctor", "--json"]).out);
     expect(json.data.actions.filter((item) => item.title === "Update workflow CLI version")).toHaveLength(1);
     expect(json.data.actions.filter((item) => item.title === "Update local CLI version")).toEqual([

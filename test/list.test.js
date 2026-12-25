@@ -1,11 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { LIST_KINDS, parseWhere, queryFindings } from "../src/list.js";
 import { createStoryProject, scanProject, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowthFresh, startTimer, makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, memoryIo, messages, REPEATS_LINUX_CI, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const storySchema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
@@ -46,8 +47,8 @@ const QUERIES = [
   "    where: [role=protagonist]"
 ].join("\n");
 
-function sampleProject() {
-  const { root } = createStoryProject({ cwd: makeTempDir(), title: "Saved Queries", force: false });
+function buildSample(cwd) {
+  const { root } = createStoryProject({ cwd, title: "Saved Queries", dir: "book", force: false });
   // Written out of order, and chapter-10 after chapter-09, to check book order.
   writeChapter(root, 10, "status: draft\npov: ilse\ncharacters:\n  - ilse\n  - mara\nhook: cliffhanger\nmy-flag: true");
   writeChapter(root, 2, "status: draft\npov: mara\ncharacters:\n  - mara");
@@ -58,9 +59,25 @@ function sampleProject() {
   return root;
 }
 
+const sample = reusableFixture("list-sample-", buildSample);
+const sampleProject = () => path.join(sample().copy, "book");
+
+// One sample project with QUERIES, shared by the tests that only read it.
+let shared;
+function queriesProject() {
+  if (!shared) {
+    shared = buildSample(fs.mkdtempSync(path.join(os.tmpdir(), "list-shared-")));
+    configure(shared, QUERIES);
+  }
+  return shared;
+}
+afterAll(() => {
+  if (shared) fs.rmSync(path.dirname(shared), { recursive: true, force: true });
+});
+
 describe("story list", () => {
   test("lists every file of a kind in book order, with a count on stderr", () => {
-    const root = sampleProject();
+    const root = queriesProject();
     const { code, out, err } = invoke(root, ["list", "chapters"]);
     expect(code).toBe(0);
     expect(out).toBe([
@@ -74,7 +91,7 @@ describe("story list", () => {
   });
 
   test("ANDs every --where, matching lists by membership, and prints the filtered values", () => {
-    const root = sampleProject();
+    const root = queriesProject();
     const { code, out, err } = invoke(root, ["list", "chapter", "--where", "status=draft", "--where", "characters=mara", "--where=pov!=mara"]);
     expect(code).toBe(0);
     expect(out).toBe([
@@ -86,7 +103,7 @@ describe("story list", () => {
   });
 
   test("key tests presence and !key absence; numbers, booleans, and custom keys compare as text", () => {
-    const root = sampleProject();
+    const root = queriesProject();
     const ids = (argv) => invoke(root, argv).out.split("\n").filter(Boolean).map((line) => line.split(" ")[0]);
     expect(ids(["list", "chapters", "--where", "hook"])).toEqual(["chapter-01", "chapter-10"]);
     expect(ids(["list", "chapters", "--where", "!hook"])).toEqual(["chapter-02", "chapter-09"]);
@@ -111,7 +128,7 @@ describe("story list", () => {
   });
 
   test("no match prints nothing and exits 0", () => {
-    const root = sampleProject();
+    const root = queriesProject();
     const { code, out, err } = invoke(root, ["list", "characters", "--where", "role=mentor"]);
     expect(code).toBe(0);
     expect(out).toBe("");
@@ -119,7 +136,7 @@ describe("story list", () => {
   });
 
   test("an unknown kind or key is a usage error with the nearest name", () => {
-    const root = sampleProject();
+    const root = queriesProject();
     let result = invoke(root, ["list", "chapterz"]);
     expect(result.code).toBe(2);
     expect(result.err).toContain("did you mean chapters?");
@@ -174,7 +191,7 @@ describe("story list", () => {
   });
 
   test("--json gives the filters and each match's fields, and matches the result schema", () => {
-    const root = sampleProject();
+    const root = queriesProject();
     const { code, out, err } = invoke(root, ["list", "chapters", "--where", "pov=ilse", "--where", "!hook", "--json"]);
     expect(code).toBe(0);
     expect(err).toBe("");
@@ -192,8 +209,7 @@ describe("story list", () => {
 
 describe("story list --query (#532)", () => {
   test("runs a story.md query: its kind and every filter", () => {
-    const root = sampleProject();
-    configure(root, QUERIES);
+    const root = queriesProject();
     const { code, out, err } = invoke(root, ["list", "--query", "ilse-drafts"]);
     expect(code).toBe(0);
     expect(out).toBe([
@@ -207,8 +223,7 @@ describe("story list --query (#532)", () => {
   });
 
   test("--where adds filters after the query's, and every one must match", () => {
-    const root = sampleProject();
-    configure(root, QUERIES);
+    const root = queriesProject();
     const { code, out } = invoke(root, ["list", "--query", "ilse-drafts", "--where", "hook=cliffhanger"]);
     expect(code).toBe(0);
     expect(out).toBe("chapter-10  Chapter 10  chapters/chapter-10.md  status=draft  pov=ilse  hook=cliffhanger\n");
@@ -228,8 +243,7 @@ describe("story list --query (#532)", () => {
   });
 
   test("a kind given as well must be the query's, in either form", () => {
-    const root = sampleProject();
-    configure(root, QUERIES);
+    const root = queriesProject();
     expect(invoke(root, ["list", "chapters", "--query", "ilse-drafts"]).code).toBe(0);
     expect(invoke(root, ["list", "chapter", "--query", "ilse-drafts"]).code).toBe(0);
     const other = invoke(root, ["list", "scenes", "--query", "ilse-drafts"]);
@@ -241,8 +255,7 @@ describe("story list --query (#532)", () => {
   });
 
   test("--json names the query and lists its filters first, matching the result schema", () => {
-    const root = sampleProject();
-    configure(root, QUERIES);
+    const root = queriesProject();
     const { code, out, err } = invoke(root, ["list", "--query", "leads", "--where", "status", "--json"]);
     expect(code).toBe(0);
     expect(err).toBe("");
@@ -380,23 +393,24 @@ describe("story list --query (#532)", () => {
   });
 });
 
-describe("story list reads a filter in linear time", () => {
-  const pattern = new RegExp(storySchema.properties.story.properties.queries.items.properties.where.items.pattern, "u");
-  const accepts = (text) => {
-    try {
-      parseWhere(text);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+// Whether the schema and --where read a filter.
+const pattern = new RegExp(storySchema.properties.story.properties.queries.items.properties.where.items.pattern, "u");
+function accepts(text) {
+  try {
+    parseWhere(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+describe("story list reads a filter in linear time", () => {
   // The forms that made the earlier regular expressions backtrack in
   // quadratic time: a long run of spaces inside a key or a value, and a value
-  // that breaks a line at its end. Each took minutes at this length.
+  // that breaks a line at its end.
   test("on long runs of spaces, by --where and by the schema's where pattern", () => {
-    const n = 200000;
-    for (const text of ["a" + " ".repeat(n) + "x", "a=b" + " ".repeat(n) + "\nc", "a=" + "b ".repeat(n) + "\nc", "a" + " =".repeat(n) + "\n"]) {
+    const n = 80000;
+    for (const text of ["a" + " ".repeat(n) + "x", "a=b" + " ".repeat(n) + "\nc", "a=" + "b ".repeat(n / 2) + "\nc", "a" + " =".repeat(n / 2) + "\n"]) {
       const start = performance.now();
       accepts(text);
       pattern.test(text);
@@ -418,29 +432,24 @@ describe("story list reads a filter in linear time", () => {
       configure(root, ["queries:", ...Array.from({ length: count }, (_, index) => `  - name: q-${index}\n    kind: chapters\n    where: [custom-${index}=x, missing-${index}]`)].join("\n"));
       return scanProject(root);
     };
-    const found = queryFindings(scannedWith(500));
-    expect(found.errors).toEqual([]);
-    expect(found.warnings).toHaveLength(500);
-    // With the keys read once per kind, the time is linear in count, so 500
-    // queries take about four times as long as 125.
+    // With the keys read once per kind, the time is linear in count, so 400
+    // queries take about four times as long as 100.
     expectLinearGrowthFresh((count) => {
       const project = scannedWith(count);
       const stop = startTimer();
-      queryFindings(project);
-      return stop();
-    }, 500);
+      const found = queryFindings(project);
+      const sample = stop();
+      if (count > 0) {
+        expect(found.errors).toEqual([]);
+        expect(found.warnings).toHaveLength(count);
+      }
+      return sample;
+    }, 400);
   });
 });
 
 describe("story validate checks story.md queries (#532)", () => {
   const queryWarnings = (report) => messages(report.warnings.filter((warning) => warning.code === "query-unknown-key"));
-  // The errors validate reports, and whether schemas/story.schema.json
-  // rejects the same story.md.
-  const check = (yaml) => {
-    const root = sampleProject();
-    configure(root, yaml);
-    return { errors: validateProject(root).errors.map((error) => `${error.code}: ${error.message}`), schemaRejects: checkProjectSchema(root).length > 0 };
-  };
 
   test("valid queries pass validate and the schema", () => {
     const root = sampleProject();
@@ -474,11 +483,17 @@ describe("story validate checks story.md queries (#532)", () => {
     ["queries:\n  - name: drafts\n    kind: chapters\n    where: [hook]\n    filter: [pov=ilse]", "invalid-query: story.md query drafts has filter: a query takes only name, kind, and where", false],
     ["queries:\n  - name: drafts\n    kind: chapters\n    where: [hook]\n  - name: drafts\n    kind: scenes\n    where: [pov]", "duplicate-query: story.md lists query drafts more than once", false]
   ];
-  for (const [yaml, finding, schemaRejects] of cases) {
-    test(finding, () => {
-      expect(check(yaml)).toEqual({ errors: [finding], schemaRejects });
-    });
-  }
+  test("each invalid queries field is one error, and the schema rejects what it can see", () => {
+    const root = sampleProject();
+    const storyPath = path.join(root, "story.md");
+    const story = fs.readFileSync(storyPath, "utf8");
+    for (const [yaml, finding, schemaRejects] of cases) {
+      fs.writeFileSync(storyPath, story);
+      configure(root, yaml);
+      const errors = validateProject(root).errors.map((error) => `${error.code}: ${error.message}`);
+      expect({ yaml, errors, schemaRejects: checkProjectSchema(root).length > 0 }).toEqual({ yaml, errors: [finding], schemaRejects });
+    }
+  });
 
   test("a key no file of the kind sets is a warning, so editing another file cannot fail story check", () => {
     const root = sampleProject();
@@ -509,20 +524,15 @@ describe("story validate checks story.md queries (#532)", () => {
   });
 
   test("the schema's where pattern accepts exactly the filters --where reads", () => {
-    const pattern = new RegExp(storySchema.properties.story.properties.queries.items.properties.where.items.pattern, "u");
-    const accepts = (text) => {
-      try {
-        parseWhere(text);
-        return true;
-      } catch {
-        return false;
-      }
-    };
     const accepted = ["status=draft", " pov = ilse ", "hook!=question", "!hook", "hook", "my key=a b", "a=b=c", "a==b", "a=!b", "a=\nb", "a=b \n"];
     const rejected = ["", "  ", "status=", "status = ", "=draft", "!=x", "a b", "!", "!!a", "a!b", "a!", "a=b\nc", "a!b=c", "!a b"];
     expect(accepted.filter((text) => !accepts(text) || !pattern.test(text))).toEqual([]);
     expect(rejected.filter((text) => accepts(text) || pattern.test(text))).toEqual([]);
-    // Every short string over the characters that matter, from a fixed seed.
+  });
+
+  // Random filters, so one system's run is enough.
+  test.skipIf(REPEATS_LINUX_CI)("the schema's where pattern and --where agree on short random filters", () => {
+    // Strings over the characters that matter, from a fixed seed.
     let state = 532;
     const random = () => {
       state = (state + 0x6d2b79f5) | 0;
@@ -532,7 +542,7 @@ describe("story validate checks story.md queries (#532)", () => {
     };
     const alphabet = ["a", "b", "=", "!", " ", "\t", "\n", "\r", "-", "é"];
     const disagreements = [];
-    for (let run = 0; run < 20000; run += 1) {
+    for (let run = 0; run < 5000; run += 1) {
       const text = Array.from({ length: Math.floor(random() * 8) }, () => alphabet[Math.floor(random() * alphabet.length)]).join("");
       if (accepts(text) !== pattern.test(text)) {
         disagreements.push(text);

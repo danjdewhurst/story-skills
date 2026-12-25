@@ -5,7 +5,7 @@ import { runCli } from "../src/cli.js";
 import { analyzeChapter, proseRules } from "../src/prose.js";
 import { createEntity, createStoryProject, validateProject, voicesReport } from "../src/story.js";
 import { buildVoices, formatVoices, quotedSpans, splitOpenSpeech } from "../src/voices.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -30,18 +30,24 @@ status: draft
 `, `## Chapter Text\n\n${paragraphs.join("\n\n")}\n`);
 }
 
-function voiceProject() {
-  const cwd = makeTempDir();
+const voiceBook = reusableFixture("story-voices-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Voices", force: false });
   writeCharacter(root, "mara-quill", "Mara Quill", "aliases:\n  - The Diver\nvoice-words:\n  - tide\n  - reckon\nvoice-avoid:\n  - okay");
   writeCharacter(root, "tom-reed", "Tom Reed");
   writeCharacter(root, "old-cut", "Oldcut", "", "cut");
-  return { root, cwd };
+});
+
+function voiceProject() {
+  const cwd = voiceBook().copy;
+  return { root: path.join(cwd, "voices"), cwd };
 }
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
+const emptyBook = reusableFixture("story-voices-", (cwd) => {
+  createStoryProject({ cwd, title: "Sweep" });
+});
+
+function newProject() {
+  return path.join(emptyBook().copy, "sweep");
 }
 
 function appendProse(root, file, prose) {
@@ -146,10 +152,6 @@ describe("story voices", () => {
   });
 });
 
-function newProject(title = "Analysis", cwd = makeTempDir()) {
-  return createStoryProject({ cwd, title }).root;
-}
-
 function writeChapterWith(root, number, body, extra = "") {
   const id = `chapter-${String(number).padStart(2, "0")}`;
   writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft${extra ? `\n${extra}` : ""}`, `## Chapter Text\n\n${body}\n`);
@@ -233,7 +235,7 @@ describe("sentence and speech edge cases", () => {
 
 describe("sweep fixes", () => {
   test("voices says a voice word is missing only from attributed lines", () => {
-    const root = sweepProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "characters", "mara.md"), "name: Mara\nrole: protagonist\nstatus: alive\nvoice-words:\n  - reckon");
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     appendProse(root, "chapters/chapter-01.md", Array.from({ length: 5 }, () => "\"Fine,\" Mara said.").join("\n\n"));
@@ -242,7 +244,7 @@ describe("sweep fixes", () => {
   });
 
   test("voices leaves a pronoun-tagged line unattributed", () => {
-    const root = sweepProject();
+    const root = newProject();
     writeMarkdown(path.join(root, "characters", "tam.md"), "name: Tam\nrole: minor\nstatus: alive");
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     appendProse(root, "chapters/chapter-01.md", "\u2018It\u2019s nothing,\u2019 she said, holding it the way Tam used to hold shells.");
@@ -251,7 +253,7 @@ describe("sweep fixes", () => {
   });
 
   test("voices only treats a pronoun as a tag next to a quote", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara" });
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     appendProse(root, "chapters/chapter-01.md", [
@@ -263,7 +265,7 @@ describe("sweep fixes", () => {
   });
 
   test("voices sees a pronoun tag across an ellipsis or bracket", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara" });
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     appendProse(root, "chapters/chapter-01.md", "\"Hold on\"\u2026 she said, and Mara looked away.\n\n\"Wait\" (she said) and Mara nodded.");
@@ -276,7 +278,7 @@ describe("sweep fixes", () => {
   });
 
   test("two-letter given names are matched in attributions", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Al Reed" });
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     appendProse(root, "chapters/chapter-01.md", "\"Hi,\" Al said.");

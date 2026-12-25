@@ -8,7 +8,7 @@ import { LOCK_FILE } from "../src/lock.js";
 import { createEntity, createStoryProject } from "../src/story.js";
 import { MAX_MANIFEST_BYTES, listSnapshots, nextSnapshotId, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "../src/snapshots.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { CHMOD_IGNORED, git, makeTempDir, memoryIo, treeSnapshot, whileWriting, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, git, makeTempDir, memoryIo, reusableFixture, treeSnapshot, whileWriting, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -63,8 +63,7 @@ function writeChapter(root, number, body) {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft`, `## Chapter Text\n\n${body}\n`);
 }
 
-function project() {
-  const cwd = makeTempDir();
+const snapshotBook = reusableFixture("story-snapshot-", (cwd) => {
   const root = path.join(cwd, "book");
   createStoryProject({ cwd, title: "Snapshot Story", dir: root });
   createEntity(root, { kind: "character", name: "Ada Quill" });
@@ -72,7 +71,11 @@ function project() {
   writeChapter(root, 2, "Cut me later.");
   invoke(cwd, ["reindex", root]);
   invoke(cwd, ["wordcount", root, "--write"]);
-  return { cwd, root };
+});
+
+function project() {
+  const cwd = snapshotBook().copy;
+  return { cwd, root: path.join(cwd, "book") };
 }
 
 // The --json result, checked against the result schema.
@@ -215,9 +218,9 @@ describe("story snapshot", () => {
     const { root } = project();
     // Linux allows long paths and control characters in names. Each control
     // takes six bytes in JSON, so a few hundred real files exercise the limit.
-    const dir = path.join(root, ...Array(9).fill("a" + "\u0001".repeat(180)));
+    const dir = path.join(root, ...Array(9).fill("\u0001".repeat(255)));
     fs.mkdirSync(dir, { recursive: true });
-    for (let i = 0; i < 550; i++) fs.writeFileSync(path.join(dir, i + ".md"), "Note.");
+    for (let i = 0; i < 360; i++) fs.writeFileSync(path.join(dir, `${"\u0001".repeat(240)}${i}.md`), "Note.");
     snapshotProject(root, { name: "Long paths" });
     const manifest = path.join(root, ".snapshots", "long-paths", "snapshot.json");
     expect(fs.statSync(manifest).size).toBeGreaterThan(MAX_READ_BYTES);
@@ -483,8 +486,9 @@ describe("story snapshot --force", () => {
 describe("story snapshot --restore", () => {
   // The project changed after "Draft One": chapter 1 rewritten, chapter 2
   // deleted, chapter 3 and a note added, plus files a restore never touches.
-  function revised() {
-    const { cwd, root } = project();
+  const revisedBook = reusableFixture("story-snapshot-", (cwd) => {
+    fs.cpSync(project().cwd, cwd, { recursive: true });
+    const root = path.join(cwd, "book");
     invoke(cwd, ["snapshot", "Draft One", "--path", root]);
     writeChapter(root, 1, "Rewritten opening.");
     fs.rmSync(path.join(root, "chapters", "chapter-02.md"));
@@ -495,7 +499,11 @@ describe("story snapshot --restore", () => {
     fs.writeFileSync(path.join(root, "dist", "book.md"), "built\n");
     fs.writeFileSync(path.join(root, "cover.png"), "not markdown\n");
     writeMarkdown(path.join(root, "spinoff", "story.md"), "title: Spinoff");
-    return { cwd, root };
+  });
+
+  function revised() {
+    const cwd = revisedBook().copy;
+    return { cwd, root: path.join(cwd, "book") };
   }
 
   test("saves the project first, writes the snapshot back, and deletes markdown files it lacks", () => {
@@ -570,8 +578,8 @@ describe("story snapshot --restore", () => {
       const report = json(result);
       expect(report.writes).toEqual([]);
       expect(report.diagnostics[0].message).toContain(message);
-      expect(treeSnapshot(root)).toEqual(before);
     }
+    expect(treeSnapshot(root)).toEqual(before);
   }
 
   test("a missing path from the manifest cannot start another diagnostic line", () => {
@@ -687,10 +695,11 @@ describe("story snapshot --restore", () => {
     }
     fs.unlinkSync(file);
     expectRefusal(book, "snapshot.json");
+    // The command refuses each of these through the same plan.
     for (const text of ["{", "null", "{}", JSON.stringify({ ...manifest, name: "" }), JSON.stringify({ ...manifest, sha256: null }),
       JSON.stringify({ ...manifest, version: 3 }), JSON.stringify({ ...manifest, sha256: {} })]) {
       fs.writeFileSync(file, text);
-      expectRefusal(book, "snapshot.json");
+      expect(() => planRestore(book.root, "draft-one"), text.slice(0, 80)).toThrow("snapshot.json");
     }
     // --list still accepts an unreadable manifest by folder name (#548).
     fs.writeFileSync(file, JSON.stringify(manifest));

@@ -7,7 +7,7 @@ import { runCli } from "../src/cli.js";
 import { writeFile } from "../src/files.js";
 import { FOREIGN_LOCK_STALE_MS, LOCK_FILE, processIdentity, processStartTime, TAKEOVER_FILE, withProjectLock, withProjectLocks } from "../src/lock.js";
 import { createEntity, renameEntity, validateLinks } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, otherLivePid } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, otherLivePid, reusableFixture } from "./helpers.js";
 
 const EXAMPLES = path.join(import.meta.dir, "..", "examples");
 
@@ -37,10 +37,34 @@ function copyExample(name) {
   return root;
 }
 
-function newProject() {
-  const cwd = makeTempDir();
+const safetyBook = reusableFixture("story-lock-", (cwd) => {
   expect(invoke(cwd, ["init", "Safety", "--dir", "p"]).code).toBe(0);
-  return path.join(cwd, "p");
+});
+
+function newProject() {
+  return path.join(safetyBook().copy, "p");
+}
+
+// A pid no process has: above the highest any system gives.
+const DEAD_PID = 2147483647;
+
+// Runs `run` with a clock that a wait moves on at once, so a retry or a wait
+// for a lock takes its full time without the test sitting through it.
+function withoutWaiting(run) {
+  const now = Date.now;
+  let waited = 0;
+  const spies = [
+    spyOn(Date, "now").mockImplementation(() => now() + waited),
+    spyOn(Atomics, "wait").mockImplementation((_array, _index, _value, ms) => {
+      waited += ms;
+      return "timed-out";
+    })
+  ];
+  try {
+    return run();
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
 }
 
 function snapshot(root) {
@@ -218,9 +242,8 @@ describe("lock edge cases", () => {
     const other = `${BOOT} pid:[1] 7`;
     ownPidLock(root, other);
     expect(() => addLocked(root, "Bo")).toThrow(`another story command (process ${process.pid}) is modifying this project`);
-    const dead = spawnSync(process.execPath, ["-e", "process.exit(0)"]).pid;
-    fs.writeFileSync(path.join(root, LOCK_FILE), `${dead}\n${os.hostname()}\n${new Date().toISOString()}\n${other}\n`);
-    expect(() => addLocked(root, "Bo")).toThrow(`another story command (process ${dead}) is modifying this project`);
+    fs.writeFileSync(path.join(root, LOCK_FILE), `${DEAD_PID}\n${os.hostname()}\n${new Date().toISOString()}\n${other}\n`);
+    expect(() => addLocked(root, "Bo")).toThrow(`another story command (process ${DEAD_PID}) is modifying this project`);
     const lockPath = ownPidLock(root, other, FOREIGN_LOCK_STALE_MS + 1000);
     expect(addLocked(root, "Bo").id).toBe("bo");
     expect(fs.existsSync(lockPath)).toBe(false);
@@ -413,14 +436,14 @@ describe("lock edge cases", () => {
     let before;
     try {
       // reindex finds the registries up to date and writes nothing.
-      runs.reindex = invoke(root, ["reindex"]);
+      runs.reindex = withoutWaiting(() => invoke(root, ["reindex"]));
       // add writes a new file, import --force first deletes the chapters,
       // and migrate first makes a missing folder: each is refused.
       fs.rmSync(path.join(root, "glossary"), { recursive: true });
       before = snapshot(root);
-      runs.add = invoke(root, ["add", "character", "Bo"]);
-      runs.import = invoke(path.join(root, ".."), ["import", "draft.md", "--title", "Safety", "--dir", "p", "--force"]);
-      runs.migrate = invoke(root, ["migrate"]);
+      runs.add = withoutWaiting(() => invoke(root, ["add", "character", "Bo"]));
+      runs.import = withoutWaiting(() => invoke(path.join(root, ".."), ["import", "draft.md", "--title", "Safety", "--dir", "p", "--force"]));
+      runs.migrate = withoutWaiting(() => invoke(root, ["migrate"]));
     } finally {
       spy.mockRestore();
     }
@@ -478,7 +501,7 @@ describe("lock edge cases", () => {
     });
     let result;
     try {
-      result = invoke(root, ["add", "character", "Bo"]);
+      result = withoutWaiting(() => invoke(root, ["add", "character", "Bo"]));
     } finally {
       spy.mockRestore();
     }
@@ -503,7 +526,7 @@ describe("lock edge cases", () => {
     let result;
     try {
       // Nothing names bo, so deleting its file is the first write.
-      result = invoke(root, ["remove", "character", "bo"]);
+      result = withoutWaiting(() => invoke(root, ["remove", "character", "bo"]));
     } finally {
       spy.mockRestore();
     }
@@ -520,9 +543,9 @@ describe("lock edge cases", () => {
     const text = fs.readFileSync(chapter, "utf8");
     fs.chmodSync(root, 0o555);
     try {
-      expect(withProjectLock(root, () => "ran")).toBe("ran");
+      expect(withoutWaiting(() => withProjectLock(root, () => "ran"))).toBe("ran");
       expect(invoke(root, ["wordcount"]).code).toBe(0);
-      const result = invoke(root, ["wordcount", "--write"]);
+      const result = withoutWaiting(() => invoke(root, ["wordcount", "--write"]));
       expect(result.code).toBe(4);
       expect(result.err).toContain(`Cannot create the project lock ${LOCK_FILE} (permission denied)`);
     } finally {
@@ -551,9 +574,8 @@ describe("lock edge cases", () => {
   test.skipIf(process.platform === "win32")("a symlinked lock counts as held rather than being followed (#548)", () => {
     const root = newProject();
     // Followed, this would read as a dead process's lock and be taken over.
-    const dead = spawnSync(process.execPath, ["-e", "process.exit(0)"]).pid;
     const outside = path.join(makeTempDir(), "lock");
-    fs.writeFileSync(outside, `${dead}\n${os.hostname()}\n${new Date().toISOString()}\n`);
+    fs.writeFileSync(outside, `${DEAD_PID}\n${os.hostname()}\n${new Date().toISOString()}\n`);
     fs.symlinkSync(outside, path.join(root, LOCK_FILE));
     process.env.STORY_LOCK_WAIT_MS = "0";
     expect(() => addLocked(root, "Bo")).toThrow("another story command is modifying this project");
@@ -587,13 +609,12 @@ describe("lock edge cases", () => {
     const root = newProject();
     // Dead here, so a pid check on this machine would take the lock. The
     // timestamp is what keeps a live command on another host.
-    const dead = 2147483647;
     const written = new Date().toISOString();
-    fs.writeFileSync(path.join(root, LOCK_FILE), `${dead}\nsome-other-host\n${written}\n`);
+    fs.writeFileSync(path.join(root, LOCK_FILE), `${DEAD_PID}\nsome-other-host\n${written}\n`);
     process.env.STORY_LOCK_WAIT_MS = "0";
-    expect(() => addLocked(root, "Bo")).toThrow(`another story command (process ${dead} on some-other-host) is modifying this project; nothing was changed. Run write commands one at a time. If no story command is running, delete ${LOCK_FILE}`);
+    expect(() => addLocked(root, "Bo")).toThrow(`another story command (process ${DEAD_PID} on some-other-host) is modifying this project; nothing was changed. Run write commands one at a time. If no story command is running, delete ${LOCK_FILE}`);
     expect(fs.existsSync(path.join(root, "characters", "bo.md"))).toBe(false);
-    expect(fs.readFileSync(path.join(root, LOCK_FILE), "utf8")).toBe(`${dead}\nsome-other-host\n${written}\n`);
+    expect(fs.readFileSync(path.join(root, LOCK_FILE), "utf8")).toBe(`${DEAD_PID}\nsome-other-host\n${written}\n`);
   });
 
   test("a stale lock from another machine is taken over (#349)", () => {
@@ -625,7 +646,7 @@ describe("lock edge cases", () => {
     const root = newProject();
     const lockPath = path.join(root, LOCK_FILE);
     const guard = path.join(root, TAKEOVER_FILE);
-    fs.writeFileSync(lockPath, "2147483647\n" + os.hostname() + "\n");
+    fs.writeFileSync(lockPath, `${DEAD_PID}\n${os.hostname()}\n`);
     // Another agent found the same stale lock, removed it, and took its own
     // just before this command took the takeover lock.
     const live = `${otherLivePid()}\n${os.hostname()}\n${new Date().toISOString()}\n`;
@@ -651,7 +672,7 @@ describe("lock edge cases", () => {
     const root = newProject();
     const lockPath = path.join(root, LOCK_FILE);
     const guard = path.join(root, TAKEOVER_FILE);
-    fs.writeFileSync(lockPath, "2147483647\n" + os.hostname() + "\n");
+    fs.writeFileSync(lockPath, `${DEAD_PID}\n${os.hostname()}\n`);
     fs.writeFileSync(guard, "1\nsome-other-host\n");
     process.env.STORY_LOCK_WAIT_MS = "0";
     expect(() => addLocked(root, "Bo")).toThrow("another story command (process 2147483647) is modifying this project");
@@ -663,7 +684,7 @@ describe("lock edge cases", () => {
     const root = newProject();
     const lockPath = path.join(root, LOCK_FILE);
     const guard = path.join(root, TAKEOVER_FILE);
-    fs.writeFileSync(lockPath, "2147483647\n" + os.hostname() + "\n");
+    fs.writeFileSync(lockPath, `${DEAD_PID}\n${os.hostname()}\n`);
     fs.writeFileSync(guard, "1\nsome-other-host\n");
     fs.utimesSync(guard, new Date(0), new Date(0));
     const stat = fs.statSync;
@@ -686,8 +707,8 @@ describe("lock edge cases", () => {
     const root = newProject();
     const lockPath = path.join(root, LOCK_FILE);
     const guard = path.join(root, TAKEOVER_FILE);
-    fs.writeFileSync(lockPath, "2147483647\n" + os.hostname() + "\n");
-    fs.writeFileSync(guard, "2147483647\n" + os.hostname() + "\n");
+    fs.writeFileSync(lockPath, `${DEAD_PID}\n${os.hostname()}\n`);
+    fs.writeFileSync(guard, `${DEAD_PID}\n${os.hostname()}\n`);
     const old = new Date(Date.now() - 60 * 1000);
     fs.utimesSync(guard, old, old);
     process.env.STORY_LOCK_WAIT_MS = "0";

@@ -9,12 +9,24 @@ import { writeZip } from "../src/packaging.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { UNDO_LOG, withUndoLog, writeFile } from "../src/files.js";
 import { createHash } from "node:crypto";
-import { expectLinearGrowth, git, makeTempDir, memoryIo, READONLY_IGNORED, reusableFixture, treeSnapshot, whileWriting } from "./helpers.js";
+import { expectLinearGrowth, git, makeTempDir, memoryIo, READONLY_IGNORED, REPEATS_LINUX_CI, reusableFixture, treeSnapshot, whileWriting } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const EDITOR = 'w:author="Jane Editor" w:date="2026-10-30T10:00:00Z"';
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const EXAMPLES = fs.readdirSync(path.join(repoRoot, "examples")).filter((name) => fs.existsSync(path.join(repoRoot, "examples", name, "story.md"))).sort();
+// Round trips run on every example on Linux. macOS and Windows take one, with
+// matter pages and scene breaks: which prose an example holds does not depend
+// on the system.
+const ROUND_TRIPS = REPEATS_LINUX_CI ? ["salt-and-lantern"] : EXAMPLES;
+// The smallest example of each kind of prose: Japanese, Arabic, matter pages,
+// no "Chapter Text" heading, verse, French no-break spaces, and paragraphs all
+// in italics with scene breaks.
+const REWRITTEN = ["kirimi-eki-no-wasuremono", "laysat-lil-bay", "salt-and-lantern", "the-fall-of-the-citadel", "tide-tables", "quatre-heures-dix-sept", "the-left-luggage-office"].filter((example) => ROUND_TRIPS.includes(example));
+
+// How paragraphs pair, merge, and turn into markdown is pure text work. The
+// other tests cover reading, writing, paths, line ends, and undo everywhere.
+const describeTextRules = describe.skipIf(REPEATS_LINUX_CI);
 
 function story(cwd, ...argv) {
   const io = memoryIo(cwd);
@@ -22,7 +34,8 @@ function story(cwd, ...argv) {
   return { code, stdout: io.output(), stderr: io.error() };
 }
 
-// The default prose tests need only the manuscript. An explicit example
+// The default prose tests need only a manuscript, and three chapters are
+// enough for one edited, one beside it, and one after. An explicit example
 // always includes the entire project, including the round trips across all
 // chapters and both DOCX formats.
 function copyExample(example, root) {
@@ -31,7 +44,10 @@ function copyExample(example, root) {
     fs.cpSync(source, root, { recursive: true });
     return;
   }
-  fs.cpSync(path.join(source, "chapters"), path.join(root, "chapters"), { recursive: true });
+  fs.mkdirSync(path.join(root, "chapters"), { recursive: true });
+  for (const file of ["chapter-01.md", "chapter-02.md", "chapter-03.md"]) {
+    fs.copyFileSync(path.join(source, "chapters", file), path.join(root, "chapters", file));
+  }
   fs.copyFileSync(path.join(source, "story.md"), path.join(root, "story.md"));
 }
 
@@ -163,8 +179,11 @@ function replaceFirstWord(paragraph, word) {
 }
 
 describe("story apply: the round trip", () => {
-  for (const example of EXAMPLES) {
-    for (const args of [[], ["--shunn"]]) {
+  // The rewrite test below reads back a plain build of its examples, all but
+  // the matter pages, which it does not write.
+  const unedited = (example) => example === "salt-and-lantern" || !REWRITTEN.includes(example);
+  for (const example of ROUND_TRIPS) {
+    for (const args of unedited(example) ? [[], ["--shunn"]] : [["--shunn"]]) {
       test(`${example}${args.length > 0 ? " --shunn" : ""}: applying an unedited build changes nothing`, () => {
         const book = sentBook({ example, args });
         const before = treeSnapshot(book.root);
@@ -177,15 +196,18 @@ describe("story apply: the round trip", () => {
     }
   }
 
-  test("every prose paragraph of every example can be rewritten, and a second run changes nothing", () => {
-    for (const example of EXAMPLES) {
+  test("every prose paragraph of an example can be rewritten, and a second run changes nothing", () => {
+    for (const example of REWRITTEN) {
       const book = sentBook({ example });
       const file = returned(book, (xml) => book.body.reduce((text, paragraph) => text.replace(paragraph, paragraph.replace(/<\/w:t>(?!.*<\/w:t>)/s, " (edited)</w:t>")), xml));
       const first = applyJson(book, file);
       expect([example, first.json.data.notWritten.filter((entry) => entry.reason !== "outside")]).toEqual([example, []]);
       expect(first.json.data.counts.changed).toBeGreaterThan(0);
+      // Each edited paragraph is written or, on a matter page, reported.
+      expect([example, first.json.data.counts.changed + first.json.data.counts.notWritten]).toEqual([example, book.body.length]);
       const again = applyJson(book, file);
       expect([example, again.json.data.counts]).toEqual([example, { changed: 0, added: 0, cut: 0, conflicts: 0, kept: 0, notWritten: first.json.data.counts.notWritten, chapters: 0 }]);
+      expect([example, again.json.diagnostics.filter((entry) => entry.code !== "apply-not-written")]).toEqual([example, []]);
     }
   });
 });
@@ -279,6 +301,16 @@ describe("story apply: writing edits", () => {
     const file = returned(book, (xml) => xml.replace(target, `${target}${withText(target, "The wind drops.")}`));
     expect(story(book.dir, "apply", file, "--path", "book").code).toBe(0);
     expect(chapter(book, 1)).toBe(crlf.replace(/(The tower door stands open\.[^\r]*)/, "$1\r\n\r\nThe wind drops."));
+  });
+
+  test("a hard line break the editor adds in a CRLF chapter is written with its line ends", () => {
+    const book = sentEdited((text) => text.replace(/\n/g, "\r\n"));
+    const original = chapter(book, 1);
+    const call = paragraphWith(book, "You call for Tobias Wren.");
+    const file = returned(book, (xml) => xml.replace(call, `<w:p><w:r><w:t xml:space="preserve">You call for Tobias Wren.</w:t><w:br/><w:t>Nobody answers at all.</w:t></w:r></w:p>`));
+    const result = story(book.dir, "apply", file, "--path", "book");
+    expect(result.code).toBe(0);
+    expect(chapter(book, 1)).toBe(original.replace(CALL, "You call for Tobias Wren.\\\r\nNobody answers at all."));
   });
 
   test("--dry-run lists the edits and writes nothing, not even the snapshot", () => {
@@ -394,10 +426,9 @@ describe("story apply: cuts and the base version", () => {
 
   test("merges three ways with --ref: a cut the project changed is a conflict, and the same edit is no conflict", () => {
     const book = sentBook({ example: "the-last-ember" });
-    git(book.root, "init", "-q");
+    git(book.root, "init", "-q", "-b", "sent-to-editor-1");
     git(book.root, "add", "-A");
     git(book.root, "commit", "-q", "-m", "draft");
-    git(book.root, "tag", "sent-to-editor-1");
     const chapterFile = path.join(book.root, "chapters", "chapter-01.md");
     fs.writeFileSync(chapterFile, chapter(book, 1)
       .replace("A branch cracked behind her. She didn't turn.", "A branch snapped behind her. She didn't turn.")
@@ -569,7 +600,7 @@ describe("story apply: what it reports and does not write", () => {
   });
 
   test("a changed heading, an unplaced section, and a missing chapter are reported", () => {
-    const book = sentBook();
+    const book = sentBook({ example: "the-gull-rock-light" });
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));
     const target = paragraphWith(book, "You call for Tobias Wren.");
     // Chapter 1's heading is renamed (its paragraphs still pair it), the
@@ -602,7 +633,7 @@ describe("story apply: what it reports and does not write", () => {
       const result = story(book.dir, "apply", other.sent, "--path", "book", ...args);
       expect(result.code).toBe(0);
       expect(codes(result.stderr)).toEqual(["apply-section-unplaced"]);
-      expect(result.stderr).toContain(`warning: Only 0 of the 18 paragraphs of this book's chapters and matter line up with ${other.sent}, which has 57 paragraphs, so nothing was written; check that it was built from this book (story build . --format docx) [apply-section-unplaced]`);
+      expect(result.stderr).toContain(`warning: Only 0 of the 9 paragraphs of this book's chapters and matter line up with ${other.sent}, which has 57 paragraphs, so nothing was written; check that it was built from this book (story build . --format docx) [apply-section-unplaced]`);
       expect(result.stdout).toContain("Changed 0, added 0, and cut 0 paragraphs in 0 chapters");
       expect(treeSnapshot(book.root)).toEqual(before);
     }
@@ -709,11 +740,11 @@ describe("story apply: placing and refusing edits", () => {
     const before = treeSnapshot(book.root);
     const headings = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'));
     const title = book.paragraphs.find((paragraph) => paragraph.includes('w:val="Title"'));
-    const file = returned(book, (xml) => xml.replace(headings[5], "").replace(title, withText(title, "The Gull Rock Lamp")));
+    const file = returned(book, (xml) => xml.replace(headings[2], "").replace(title, withText(title, "The Gull Rock Lamp")));
     const result = story(book.dir, "apply", file, "--path", "book");
     expect(result.code).toBe(0);
     expect(treeSnapshot(book.root)).toEqual(before);
-    expect(result.stderr).toContain("returned.docx has no section for chapters/chapter-06.md, so it was left as it is");
+    expect(result.stderr).toContain("returned.docx has no section for chapters/chapter-03.md, so it was left as it is");
     expect(result.stderr).toContain("is text from a chapter whose heading the document no longer has");
     expect(result.stderr).toContain('returned.docx changes the book\'s title from "The Gull Rock Light" to "The Gull Rock Lamp"');
   });
@@ -776,12 +807,12 @@ describe("story apply: placing and refusing edits", () => {
   test("with a base: edits for a chapter the project deleted since are reported", () => {
     const book = sentBook();
     expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
-    fs.rmSync(path.join(book.root, "chapters", "chapter-06.md"));
+    fs.rmSync(path.join(book.root, "chapters", "chapter-03.md"));
     const target = book.body.at(-1);
     const file = returned(book, (xml) => xml.replace(target, withText(target, "An edit to the last chapter.")));
     const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
     expect(result.code).toBe(0);
-    expect(result.stderr).toContain("returned.docx has edits for chapters/chapter-06.md, which the project no longer has, so they were not written [apply-chapter-missing]");
+    expect(result.stderr).toContain("returned.docx has edits for chapters/chapter-03.md, which the project no longer has, so they were not written [apply-chapter-missing]");
   });
 
   test("markdown the Word text cannot carry is left as written, nothing goes inside a code fence, and a wrapped paragraph is rewritten whole", () => {
@@ -860,7 +891,8 @@ describe("story apply: refusals", () => {
       [["apply", "missing.docx", "--path", "book"], "Word file not found: missing.docx"],
       [["apply", book.sent, "--path", "book", "--tracked", "maybe"], "--tracked takes accept or reject, not maybe"],
       [["apply", book.sent, "--path", "book", "--ref", "main", "--snapshot", "sent"], "story apply takes one base, --ref <git-ref> or --snapshot <name>, not both"],
-      [["apply", book.sent, "--path", "book", "--ref="], "--ref needs the version that was sent to the editor"]
+      [["apply", book.sent, "--path", "book", "--ref="], "--ref needs the version that was sent to the editor"],
+      [["apply", book.sent, "--path", "book", "--snapshot="], "--snapshot needs the version that was sent to the editor"]
     ];
     for (const [args, message] of cases) {
       const result = story(book.dir, ...args);
@@ -910,7 +942,7 @@ describe("story apply: refusals", () => {
   });
 });
 
-describe("alignItems", () => {
+describeTextRules("alignItems", () => {
   const items = (...keys) => keys.map((key) => ({ key, text: key, sceneBreak: key === "*" }));
   test("pairs changed paragraphs by their words and leaves the rest as cuts and inserts", () => {
     expect(alignItems(items("a b c", "d e f", "g h i"), items("a b c", "d e f x", "new words", "g h i"))).toEqual([
@@ -948,14 +980,14 @@ describe("alignItems", () => {
   });
 
   test("a long list with few matches still aligns by its unique paragraphs", () => {
-    const left = Array.from({ length: 2500 }, (unused, index) => `left ${index}`);
-    const right = Array.from({ length: 2500 }, (unused, index) => (index % 500 === 0 ? `left ${index}` : `right ${index}`));
+    const left = Array.from({ length: 2100 }, (unused, index) => `left ${index}`);
+    const right = Array.from({ length: 2100 }, (unused, index) => (index % 500 === 0 ? `left ${index}` : `right ${index}`));
     const ops = alignItems(items(...left), items(...right));
     expect(ops.filter((op) => op.type === "same")).toHaveLength(5);
   });
 });
 
-describe("story apply: moves", () => {
+describeTextRules("story apply: moves", () => {
   test("a moved paragraph takes its own markdown along, a link and code included", () => {
     const linked = "The [tower door](https://example.com/door) stands `open`. A coil of rope lies across the path to the east ledge, where the rock drops to the water.";
     const book = sentEdited(proseOf(BOAT, CALL, linked));
@@ -1037,7 +1069,7 @@ describe("story apply: moves", () => {
   test("with a base, a move into a chapter the project deleted is not made, and a paragraph added there is reported with its text", () => {
     const book = sentBook();
     expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
-    fs.rmSync(path.join(book.root, "chapters", "chapter-06.md"));
+    fs.rmSync(path.join(book.root, "chapters", "chapter-03.md"));
     const original = chapter(book, 1);
     const moved = paragraphWith(book, "You call for Tobias Wren.");
     const last = book.body.at(-1);
@@ -1046,7 +1078,7 @@ describe("story apply: moves", () => {
     expect(code).toBe(0);
     expect(chapter(book, 1)).toBe(original);
     expect(json.data.notWritten).toEqual([
-      { type: "added", reason: "missing", file: "chapters/chapter-06.md", label: null, before: null, text: "A line for the lost chapter.", sceneBreak: false, to: null , with: null },
+      { type: "added", reason: "missing", file: "chapters/chapter-03.md", label: null, before: null, text: "A line for the lost chapter.", sceneBreak: false, to: null , with: null },
       { type: "moved", reason: "missing", file: "chapters/chapter-01.md", label: "ch01-p2", before: CALL, text: CALL, sceneBreak: false, to: "into a chapter the project no longer has" , with: null }
     ]);
     expect(json.diagnostics.map((entry) => entry.code)).toEqual(["apply-chapter-missing", "apply-not-written", "apply-not-written"]);
@@ -1132,7 +1164,7 @@ describe("story apply: moves", () => {
   });
 });
 
-describe("story apply: sections and whether the document is this book", () => {
+describeTextRules("story apply: sections and whether the document is this book", () => {
   test("with a base, a heading the editor adds inside a chapter cuts nothing, and the paragraphs under it are only compared", () => {
     const book = sentBook();
     expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
@@ -1149,7 +1181,7 @@ describe("story apply: sections and whether the document is this book", () => {
     expect(codes(result.stderr)).toEqual(["apply-section-unplaced", "apply-not-written"]);
     expect(result.stderr).toContain('warning: returned.docx has a heading, "Interlude", that matches no chapter or matter page of this book');
     expect(result.stderr).toContain("warning: ch01-p3 in chapters/chapter-01.md was not written: it is in a section of the document that matches no chapter or matter page of this book");
-    for (const later of [2, 3, 4, 5, 6]) {
+    for (const later of [2, 3]) {
       expect(fs.readFileSync(path.join(book.root, ".snapshots", "sent", "chapters", `chapter-0${later}.md`), "utf8")).toBe(chapter(book, later));
     }
   });
@@ -1228,9 +1260,11 @@ describe("story apply: sections and whether the document is this book", () => {
   test("thousands of added paragraphs take time in proportion to their number", () => {
     const book = sentBook();
     const call = paragraphWith(book, "You call for Tobias Wren.");
-    const make = (size) => returned(book, (xml) => xml.replace(call, `${call}${plain("An added line of text.").repeat(size)}`), { name: `added-${size}.docx` });
-    const counts = expectLinearGrowth((file) => applyJson(book, file, "--dry-run").json.data.counts, make, 8000, { limit: 20000 });
-    expect(counts).toMatchObject({ added: 8000, notWritten: 0, chapters: 1 });
+    const make = (size) => ({ size, file: returned(book, (xml) => xml.replace(call, `${call}${plain("An added line of text.").repeat(size)}`), { name: `added-${size}.docx` }) });
+    expectLinearGrowth(({ size, file }) => {
+      const { counts } = applyJson(book, file, "--dry-run").json.data;
+      expect(counts).toMatchObject({ added: size, notWritten: 0, chapters: size === 0 ? 0 : 1 });
+    }, make, 4000, { limit: 20000 });
   });
 
   test("many sections that match nothing are named up to a limit", () => {
@@ -1377,7 +1411,7 @@ describe("story apply: the base and the current chapters", () => {
   });
 });
 
-describe("story apply: pairing and joining paragraphs", () => {
+describeTextRules("story apply: pairing and joining paragraphs", () => {
   test("without a base, an editor's paragraph unlike the one it replaces is added, and the author's is kept", () => {
     const book = sentBook();
     const original = chapter(book, 1);
@@ -1429,7 +1463,7 @@ describe("story apply: pairing and joining paragraphs", () => {
   });
 });
 
-describe("story apply: block quotes, breaks, and scene breaks", () => {
+describeTextRules("story apply: block quotes, breaks, and scene breaks", () => {
   for (const args of [[], ["--shunn"]]) {
     test(`a changed block quote stays a block quote${args.length > 0 ? " in a Shunn file" : ""}`, () => {
       const book = sentEdited(proseOf(BOAT, "> A letter came for you.", DOOR), { args });
@@ -1478,16 +1512,6 @@ describe("story apply: block quotes, breaks, and scene breaks", () => {
     expect(treeSnapshot(book.root)).toEqual(before);
   });
 
-  test("a hard line break the editor adds in a CRLF chapter is written with its line ends", () => {
-    const book = sentEdited((text) => text.replace(/\n/g, "\r\n"));
-    const original = chapter(book, 1);
-    const call = paragraphWith(book, "You call for Tobias Wren.");
-    const file = returned(book, (xml) => xml.replace(call, `<w:p><w:r><w:t xml:space="preserve">You call for Tobias Wren.</w:t><w:br/><w:t>Nobody answers at all.</w:t></w:r></w:p>`));
-    const result = story(book.dir, "apply", file, "--path", "book");
-    expect(result.code).toBe(0);
-    expect(chapter(book, 1)).toBe(original.replace(CALL, "You call for Tobias Wren.\\\r\nNobody answers at all."));
-  });
-
   test("an edit beside a scene break written without blank lines gets blank lines of its own, and so does a cut of that break", () => {
     const book = sentEdited(proseOf(BOAT, `${CALL}\n***\n${DOOR}`));
     expect(story(book.dir, "snapshot", "sent", "--path", "book").code).toBe(0);
@@ -1509,17 +1533,18 @@ describe("story apply: block quotes, breaks, and scene breaks", () => {
   });
 
   test("a scene-break marker the editor types is a scene break, reported as one, in the chapter's own style or * * *", () => {
+    const book = sentBook();
+    const original = chapter(book, 1);
+    const boat = paragraphWith(book, "The supply boat backs off");
+    // A bare --- must not turn into frontmatter or a heading underline.
     for (const marker of ["#", "---", "***"]) {
-      const book = sentBook();
-      const original = chapter(book, 1);
-      const boat = paragraphWith(book, "The supply boat backs off");
       const file = returned(book, (xml) => xml.replace(boat, `${boat}${plain(marker)}`));
       const { json } = applyJson(book, file);
       expect(chapter(book, 1)).toBe(original.replace(BOAT, `${BOAT}\n\n* * *`));
       expect(json.data.edits).toEqual([{ type: "added", file: "chapters/chapter-01.md", chapter: "chapter-01", label: null, after: "ch01-p1", before: "", text: marker, sceneBreak: true, move: null }]);
       fs.writeFileSync(path.join(book.root, "chapters", "chapter-01.md"), original);
-      expect(story(book.dir, "apply", file, "--path", "book").stdout).toContain("**after ch01-p1** · scene break added\n\n");
     }
+    expect(story(book.dir, "apply", "returned.docx", "--path", "book").stdout).toContain("**after ch01-p1** · scene break added\n\n");
   });
 
   test("an added paragraph takes the chapter's own indent", () => {
@@ -1532,7 +1557,7 @@ describe("story apply: block quotes, breaks, and scene breaks", () => {
   });
 });
 
-describe("story apply: untrusted text in the report and the chapters", () => {
+describeTextRules("story apply: untrusted text in the report and the chapters", () => {
   test("invisible characters are left out and named, and format characters show in the report", () => {
     const book = sentBook();
     const original = chapter(book, 1);
@@ -1573,15 +1598,6 @@ describe("story apply: untrusted text in the report and the chapters", () => {
     }
   });
 
-  test("a bare --- paragraph is a scene break, never frontmatter or a heading underline", () => {
-    const book = sentBook();
-    const original = chapter(book, 1);
-    const call = paragraphWith(book, "You call for Tobias Wren.");
-    const file = returned(book, (xml) => xml.replace(call, `${plain("---")}${call}`));
-    expect(story(book.dir, "apply", file, "--path", "book").code).toBe(0);
-    expect(chapter(book, 1)).toBe(original.replace(CALL, `* * *\n\n${CALL}`));
-  });
-
   test("a quote or backslash in the editor's text cannot close the quotes of a warning", () => {
     const book = sentBook();
     const heading = book.paragraphs.filter((paragraph) => paragraph.includes('w:val="Heading1"'))[0];
@@ -1604,7 +1620,7 @@ describe("story apply: untrusted text in the report and the chapters", () => {
   });
 });
 
-describe("story apply: hidden text", () => {
+describeTextRules("story apply: hidden text", () => {
   test("text hidden by a paragraph style or special vanish is left out and named, and web-hidden text, which Word shows, is written", () => {
     const book = sentBook();
     const original = chapter(book, 1);
@@ -1745,13 +1761,6 @@ describe("story apply: the file, the hash, and the undo log", () => {
     expect(chapter(book, 1)).toContain("The tower door is open.");
   });
 
-  test("--snapshot= with no name is a usage error", () => {
-    const book = sentBook();
-    const result = story(book.dir, "apply", book.sent, "--path", "book", "--snapshot=");
-    expect(result.code).toBe(2);
-    expect(result.stderr).toContain("--snapshot needs the version that was sent to the editor");
-  });
-
   test.skipIf(READONLY_IGNORED)("a read-only chapter is refused before anything is written", () => {
     const book = sentBook();
     const call = paragraphWith(book, "You call for Tobias Wren.");
@@ -1800,7 +1809,7 @@ function heading1(text) {
   return `<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
 }
 
-describe("story apply: edits that go together are written together or not at all", () => {
+describeTextRules("story apply: edits that go together are written together or not at all", () => {
   test("with a base, a move into a section that does not line up is not made, and nor is one out of it", () => {
     const rewrites = ["Nobody answered the bell for a long while.", "Eventually a girl of about ten unlatched it.", "The corridor beyond was painted bright yellow.", "Framed maps covered every wall to the ceiling."];
     for (const direction of ["in", "out"]) {

@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { BASELINE_TOLERANCES, analyzeChapter, baselineFigures, baselineFindings, baselineProfile, contentWords, proseRules, sentenceLengths } from "../src/prose.js";
 import { createStoryProject, proseReport, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -31,9 +31,11 @@ function prose(count, length, { perParagraph = 4, extra = "", dialogue = false }
   return paragraphs.join("\n\n");
 }
 
+const baselineStory = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Baseline Story", force: false }).root));
+
 function project({ samples, chapter, style = "" } = {}) {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title: "Baseline Story", force: false });
+  const { copy: cwd, value } = baselineStory();
+  const root = path.join(cwd, value);
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${chapter}\n`);
   fs.mkdirSync(path.join(root, "research"), { recursive: true });
   if (samples !== undefined) {
@@ -95,7 +97,7 @@ describe("prose baseline profile", () => {
 
   test("each drift is reported with its direction, and a chapter inside every tolerance is not", () => {
     const rules = proseRules({}, []);
-    const profile = profileOf(prose(400, 8));
+    const profile = profileOf(prose(260, 8));
     const check = (text) => {
       const analysis = analyzeChapter(text, rules);
       return baselineFindings("c.md", analysis, baselineFigures(analysis, profile, contentWords(text, rules)), profile);
@@ -118,7 +120,7 @@ describe("prose baseline profile", () => {
 
   test("an author who writes heavy adverbs is warned when a chapter has far fewer", () => {
     const rules = proseRules({}, []);
-    const profile = profileOf(prose(400, 7, { extra: "slowly" }));
+    const profile = profileOf(prose(260, 7, { extra: "slowly" }));
     const analysis = analyzeChapter(prose(60, 8), rules);
     const findings = baselineFindings("c.md", analysis, baselineFigures(analysis, profile, []), profile);
     expect(findings.map((finding) => finding.code)).toEqual(["prose-baseline-adverbs"]);
@@ -129,7 +131,7 @@ describe("prose baseline profile", () => {
 describe("story prose with samples", () => {
   test("samples replace the fixed filter-word and adverb limits", () => {
     // The author uses "slowly" in every sentence, which the fixed limit flags.
-    const { root } = project({ samples: prose(400, 7, { extra: "slowly" }), chapter: prose(60, 7, { extra: "slowly" }) });
+    const { root } = project({ samples: prose(260, 7, { extra: "slowly" }), chapter: prose(60, 7, { extra: "slowly" }) });
     const report = proseReport(root);
     expect(report.baseline.usable).toBe(true);
     expect(report.baseline.samples).toEqual(["research/samples.txt"]);
@@ -154,17 +156,17 @@ describe("story prose with samples", () => {
   });
 
   test("the text report shows the baseline and each chapter against it", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 14) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 14) });
     const result = invoke(root, ["prose"]);
     expect(result.code).toBe(0);
-    expect(result.out).toContain("Baseline from 1 sample (3200 words): sentences 8.0 words (spread 0.0), paragraphs 32.0 words, 0.0% dialogue");
+    expect(result.out).toContain("Baseline from 1 sample (2080 words): sentences 8.0 words (spread 0.0), paragraphs 32.0 words, 0.0% dialogue");
     expect(result.out).toContain("  Signature words: ");
     expect(result.out).toContain("  Against the baseline: paragraphs 56.0 words, 0.0% dialogue, signature words ");
     expect(result.err).toContain("warning: chapters/chapter-01.md sentences average 14.0 words, longer than your samples' 8.0 (tolerance 30%) [prose-baseline-sentences]");
   });
 
   test("--json includes the profile and each chapter's figures, and matches the schema", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 14) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 14) });
     const result = invoke(root, ["prose", "--json"]);
     const envelope = JSON.parse(result.out);
     expect(validateAgainstSchema(envelope, schema)).toEqual([]);
@@ -186,7 +188,7 @@ describe("story prose with samples", () => {
   test("a sample folder can be another story project, read chapter by chapter", () => {
     const { cwd, root } = project({ chapter: prose(40, 14) });
     const other = createStoryProject({ cwd, title: "Book One", dir: "book-one", force: false }).root;
-    writeMarkdown(path.join(other, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${prose(400, 8)}\n`);
+    writeMarkdown(path.join(other, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${prose(260, 8)}\n`);
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: unspecified\nsamples:\n  - ../book-one", "# Style Sheet\n");
     const report = proseReport(root);
     expect(report.baseline.samples).toEqual(["../book-one/chapters/chapter-01.md"]);
@@ -206,7 +208,7 @@ describe("story prose with samples", () => {
   });
 
   test("a missing sample is reported by prose and validate, and the rest are used", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: unspecified\nsamples:\n  - research/samples.txt\n  - ../gone", "# Style Sheet\n");
     const report = proseReport(root);
     expect(report.baseline.samples).toEqual(["research/samples.txt"]);
@@ -217,11 +219,11 @@ describe("story prose with samples", () => {
   });
 
   test("a sample listed twice, however it is spelled, counts once and warns (#523)", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     listSamples(root, ["research/samples.txt", "./research/samples.txt", "research//samples.txt", "research/samples.txt  ", "../gone", "./../gone"]);
     const report = proseReport(root);
     expect(report.baseline.samples).toEqual(["research/samples.txt"]);
-    expect(report.baseline.words).toBe(400 * 8);
+    expect(report.baseline.words).toBe(260 * 8);
     const duplicates = [
       "style-sheet.md samples entry ./research/samples.txt names the same file or folder as research/samples.txt, so story prose leaves it out: remove one of them",
       "style-sheet.md samples entry research//samples.txt names the same file or folder as research/samples.txt, so story prose leaves it out: remove one of them",
@@ -237,27 +239,27 @@ describe("story prose with samples", () => {
   });
 
   test("a sample file inside a listed folder counts once, in either order, without a warning", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     fs.mkdirSync(path.join(root, "research", "sub"));
     fs.writeFileSync(path.join(root, "research", "sub", "more.txt"), prose(100, 8));
     for (const entries of [["research/samples.txt", "research"], ["research", "research/samples.txt"], ["research", "research/sub"], ["research/sub", "research"]]) {
       listSamples(root, entries);
       const report = proseReport(root);
       expect([...report.baseline.samples].sort()).toEqual(["research/samples.txt", "research/sub/more.txt"]);
-      expect(report.baseline.words).toBe(500 * 8);
+      expect(report.baseline.words).toBe(360 * 8);
       expect(codes(report)).not.toContain("style-sample-duplicate");
       expect(validateProject(root).warnings.map((warning) => warning.code)).not.toContain("style-sample-duplicate");
     }
   });
 
   test.skipIf(process.platform === "win32")("a symlink listed beside the file or folder it points to is a duplicate", () => {
-    const { cwd, root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { cwd, root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     fs.symlinkSync("samples.txt", path.join(root, "research", "link.txt"));
     fs.symlinkSync(path.join(root, "research"), path.join(cwd, "linked"));
     listSamples(root, ["research/samples.txt", "research/link.txt", "research", "../linked"]);
     const report = proseReport(root);
     expect(report.baseline.samples).toEqual(["research/samples.txt"]);
-    expect(report.baseline.words).toBe(400 * 8);
+    expect(report.baseline.words).toBe(260 * 8);
     const duplicates = [
       "style-sheet.md samples entry research/link.txt names the same file or folder as research/samples.txt, so story prose leaves it out: remove one of them",
       "style-sheet.md samples entry ../linked names the same file or folder as research, so story prose leaves it out: remove one of them"
@@ -267,7 +269,7 @@ describe("story prose with samples", () => {
   });
 
   test("an unreadable sample listed twice is unreadable once and a duplicate once", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     fs.writeFileSync(path.join(root, "research", "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
     listSamples(root, ["research/latin1.txt", "./research/latin1.txt", "research/samples.txt"]);
     const report = proseReport(root);
@@ -277,7 +279,7 @@ describe("story prose with samples", () => {
   });
 
   test.skipIf(process.platform === "win32")("each spelling of a dangling symlink is unreadable, not a duplicate", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     fs.symlinkSync("missing.txt", path.join(root, "research", "gone.txt"));
     listSamples(root, ["research/gone.txt", "./research/gone.txt", "research/samples.txt"]);
     const report = proseReport(root);
@@ -293,11 +295,11 @@ describe("story prose with samples", () => {
   test("an approved chapter listed twice is one sample and is still not compared with itself", () => {
     // Chapter one's sentences run far longer than the pooled samples', so
     // it would drift if it were compared with them.
-    const { root } = project({ samples: prose(400, 8), chapter: prose(200, 20) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(100, 20) });
     listSamples(root, ["research/samples.txt", "chapters/chapter-01.md", "./chapters//chapter-01.md"]);
     const report = proseReport(root);
     expect(report.baseline.samples).toEqual(["research/samples.txt", "chapters/chapter-01.md"]);
-    expect(report.baseline.sentences.mean).toBe((400 * 8 + 200 * 20) / 600);
+    expect(report.baseline.sentences.mean).toBe((260 * 8 + 100 * 20) / 360);
     expect(report.chapters[0].baseline.sentenceMean).toBe(20);
     expect(report.chapters[0].sample).toBe(true);
     expect(report.warnings.filter((warning) => warning.code.startsWith("prose-baseline-"))).toEqual([]);
@@ -313,10 +315,10 @@ describe("story prose with samples", () => {
   })();
 
   test.skipIf(!caseInsensitive)("on a case-insensitive disk, a sample named in another case counts once", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(200, 20) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(100, 20) });
     listSamples(root, ["RESEARCH/SAMPLES.TXT", "research/samples.txt", "Chapters/Chapter-01.md", "chapters/chapter-01.md"]);
     const report = proseReport(root);
-    expect(report.baseline.words).toBe(400 * 8 + 200 * 20);
+    expect(report.baseline.words).toBe(260 * 8 + 100 * 20);
     expect(codes(report).filter((code) => code === "style-sample-duplicate")).toHaveLength(2);
     expect(validateProject(root).warnings.filter((warning) => warning.code === "style-sample-duplicate")).toHaveLength(2);
     // Chapter one, first named in another case, is still a sample, so it
@@ -337,7 +339,7 @@ describe("story prose with samples", () => {
   });
 
   test("a passage piped to prose - is compared with the project's samples", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 8) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 8) });
     const result = invoke(root, ["prose", "-", "--json"], prose(40, 14));
     const envelope = JSON.parse(result.out);
     expect(envelope.data.baseline.usable).toBe(true);
@@ -345,7 +347,7 @@ describe("story prose with samples", () => {
   });
 
   test("cli-defaults can turn the baseline off for every run", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 14) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 14) });
     const storyFile = path.join(root, "story.md");
     fs.writeFileSync(storyFile, fs.readFileSync(storyFile, "utf8").replace(/^---\n/, "---\ncli-defaults:\n  - command: prose\n    baseline: false\n"));
     expect(invoke(root, ["prose"]).err).not.toContain("prose-baseline");
@@ -354,7 +356,7 @@ describe("story prose with samples", () => {
 
   test("a chapter that is nearly all dialogue is still compared on its dialogue share", () => {
     const rules = proseRules({}, []);
-    const profile = profileOf(prose(400, 8));
+    const profile = profileOf(prose(260, 8));
     const text = Array.from({ length: 40 }, (_, index) => `"${VOCABULARY.slice(0, 8).join(" ")} ${index}."`).join("\n\n");
     const analysis = analyzeChapter(text, rules);
     expect(analysis.narrationWords).toBeLessThan(300);
@@ -377,13 +379,13 @@ describe("story prose with samples", () => {
     }
     // A parent folder holding this book and another reads only the other.
     const other = createStoryProject({ cwd, title: "Book One", dir: "book-one", force: false }).root;
-    writeMarkdown(path.join(other, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${prose(400, 8)}\n`);
+    writeMarkdown(path.join(other, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${prose(260, 8)}\n`);
     withSamples([".."]);
     expect(proseReport(root).baseline.samples).toEqual(["../book-one/chapters/chapter-01.md"]);
   });
 
   test("an approved chapter named on its own is a sample and is not compared with itself", () => {
-    const { root } = project({ chapter: prose(400, 8) });
+    const { root } = project({ chapter: prose(260, 8) });
     writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Two\nnumber: 2\nstatus: draft", `## Chapter Text\n\n${prose(40, 14)}\n`);
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: unspecified\nsamples:\n  - chapters/chapter-01.md", "# Style Sheet\n");
     expect(validateProject(root).warnings.map((warning) => warning.code)).not.toContain("style-sample-own-chapters");
@@ -414,7 +416,7 @@ describe("story prose with samples", () => {
   });
 
   test("a sample that cannot be read is reported and left out, and the run goes on", () => {
-    const { root } = project({ samples: prose(400, 8), chapter: prose(40, 14) });
+    const { root } = project({ samples: prose(260, 8), chapter: prose(40, 14) });
     fs.writeFileSync(path.join(root, "research", "latin1.txt"), Buffer.from([0x63, 0x61, 0x66, 0xe9]));
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: unspecified\nsamples:\n  - research/latin1.txt\n  - research/samples.txt\n  - /abs/path", "# Style Sheet\n");
     const result = invoke(root, ["prose"]);
@@ -428,7 +430,7 @@ describe("story prose with samples", () => {
   test("a registry _index.md in a sample folder is not prose", () => {
     const { cwd, root } = project({ chapter: prose(40, 8) });
     fs.mkdirSync(path.join(cwd, "drafts"));
-    fs.writeFileSync(path.join(cwd, "drafts", "one.md"), prose(400, 8));
+    fs.writeFileSync(path.join(cwd, "drafts", "one.md"), prose(260, 8));
     fs.writeFileSync(path.join(cwd, "drafts", "_index.md"), "| Chapter | Title |\n|---|---|\n| 1 | One |\n");
     writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\ndialect: unspecified\nsamples:\n  - ../drafts", "# Style Sheet\n");
     expect(proseReport(root).baseline.samples).toEqual(["../drafts/one.md"]);

@@ -3,11 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, projectActions, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function newProject(title = "Gull") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title, force: false }).root;
+const emptyBook = reusableFixture("story-next-", (cwd) => path.basename(createStoryProject({ cwd, title: "Gull" }).root));
+
+function newProject() {
+  const { copy, value } = emptyBook();
+  return path.join(copy, value);
 }
 
 function actionLines(root, options) {
@@ -20,19 +22,8 @@ function invoke(cwd, argv) {
   return { code, out: io.output(), err: io.error() };
 }
 
-function project(title = "Open Issues") {
-  const cwd = makeTempDir();
-  const { root } = createStoryProject({ cwd, title, force: false });
-  return { cwd, root };
-}
-
 function writeChapter(root, number, body, extra = "status: draft") {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\n${extra}`, `## Chapter Text\n\n${body}\n`);
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("#109 discovered chapters", () => {
@@ -112,11 +103,11 @@ describe("#111 validation warnings in next", () => {
   });
 
   test("a chapter declaring one word, or none, is a word-count action only", () => {
+    const root = newProject();
+    const { file } = createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const empty = fs.readFileSync(file, "utf8");
     for (const edit of [(text) => text.replace(/^word-count: .*\n/m, ""), (text) => text.replace(/^word-count: .*$/m, "word-count: 1")]) {
-      const root = newProject();
-      createEntity(root, { kind: "chapter", name: "One", number: 1 });
-      const chapter = path.join(root, "chapters", "chapter-01.md");
-      fs.writeFileSync(chapter, `${edit(fs.readFileSync(chapter, "utf8"))}\nShe climbed the steps.\n`);
+      fs.writeFileSync(file, `${edit(empty)}\nShe climbed the steps.\n`);
       expect(messages(validateProject(root).warnings).some((warning) => /has no word-count|declares 1 word but/.test(warning))).toBe(true);
       const lines = actionLines(root);
       expect(lines).toContain("Refresh word counts");
@@ -127,17 +118,17 @@ describe("#111 validation warnings in next", () => {
 
 describe("#77 next drafts an empty outlined chapter before adding one", () => {
   test("suggests the first chapter with no prose", () => {
-    const { cwd, root } = project("Fresh Book");
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "Chapter 1", number: 1 });
-    const result = invoke(cwd, ["next", root]);
+    const result = invoke(path.dirname(root), ["next", root]);
     expect(result.out).toContain("[P2] Draft chapter 1: chapters/chapter-01.md has no prose yet (status outline)");
     expect(result.out).not.toContain("Draft chapter 2");
   });
 
   test("suggests a new chapter once every chapter has prose", () => {
-    const { cwd, root } = project();
+    const root = newProject();
     writeChapter(root, 1, "Some drafted words here.");
-    const text = invoke(cwd, ["next", root]).out;
+    const text = invoke(path.dirname(root), ["next", root]).out;
     expect(text).toContain("Draft chapter 2");
     expect(text).toContain("story add chapter");
   });
@@ -145,7 +136,7 @@ describe("#77 next drafts an empty outlined chapter before adding one", () => {
 
 describe("reports and views", () => {
   test("next suggests commands for the path the user typed", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
     // A chapter number gap is a continuity warning.
     createEntity(root, { kind: "chapter", name: "Three", number: 3 });
@@ -158,7 +149,7 @@ describe("reports and views", () => {
 
 describe("sweep fixes", () => {
   test("next stops suggesting chapters for a finished book and sorts by priority", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "character", name: "Mara" });
     createEntity(root, { kind: "arc", name: "Main", status: "resolved" });
     const actions = projectActions(root).actions;
@@ -172,7 +163,7 @@ describe("sweep fixes", () => {
   });
 
   test("next asks for post-hoc notes on discovered chapters", () => {
-    const root = sweepProject();
+    const root = newProject();
     createEntity(root, { kind: "chapter", name: "One", number: 1, mode: "discovered" });
     const titles = () => projectActions(root).actions.map((item) => `${item.title}: ${item.detail}`).join("\n");
     expect(titles()).toContain("Reconcile discovered chapters: Run the discovery-drafting reconcile loop and add ## Chapter Notes (post-hoc) for chapter-01.");

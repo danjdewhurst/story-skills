@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { git as gitIn, makeTempDir, reusableFixture } from "./helpers.js";
+import { git as gitIn, gitEnv, makeTempDir, reusableFixture } from "./helpers.js";
 import { MISSING_BUN_MESSAGE } from "../scripts/bun-missing.js";
 import { PREFLIGHT, USAGE, parseReleaseArgs, releaseDeps, runRelease } from "../scripts/release.js";
 
@@ -41,6 +41,11 @@ function releaseFixture({ unreleased = "- Added a thing.\n" } = {}, dir = makeTe
 function commandError(stderr, extra = {}) {
   return Object.assign(new Error(`Command failed\n${stderr}`), { stderr, ...extra });
 }
+
+// One root for tests of a release that writes nothing.
+let shared;
+const copyReadOnly = reusableFixture("story-release-root-", (dir) => releaseFixture({}, dir));
+const readOnlyRoot = () => (shared ??= copyReadOnly().value);
 
 const throws = (error) => () => {
   throw error;
@@ -164,7 +169,7 @@ describe("release arguments", () => {
 
   test("bad arguments print the usage and run nothing", async () => {
     for (const argv of [[], ["patch", "--dryrun"], ["patch", "minor"], ["--finish", "patch"], ["--finish", "0.5.1", "--finish"]]) {
-      const result = await releaseWith(argv);
+      const result = await releaseWith(argv, { root: readOnlyRoot() });
       expect(result.status).toBe(1);
       expect(result.err).toContain(USAGE);
       expect(result.err).not.toContain("Release aborted");
@@ -173,7 +178,7 @@ describe("release arguments", () => {
   });
 
   test("a bump that does not move forward aborts before any command runs", async () => {
-    const result = await releaseWith(["0.5.0"]);
+    const result = await releaseWith(["0.5.0"], { root: readOnlyRoot() });
     expect(result.status).toBe(1);
     expect(result.err).toBe("Release aborted: Version 0.5.0 is not greater than the current version 0.5.0.");
     expect(result.stub.calls).toEqual([]);
@@ -191,6 +196,9 @@ describe("release run with stubbed commands", () => {
     expect(result.out).toContain("Releasing 0.5.0 -> 0.6.0 (v0.6.0)");
     expect(result.out).toContain("Preflight passed for 0.6.0.");
     expect(result.out).toContain("Dry run: would bump package.json");
+    // It fetches nothing and reads origin with ls-remote (#683).
+    expect(result.stub.keys().filter((key) => key.startsWith("git fetch"))).toEqual([]);
+    expect(result.stub.keys()).toContain("git ls-remote origin refs/heads/main");
     const bunRuns = result.stub.calls.filter((call) => call.key.startsWith("bun run "));
     expect(bunRuns.map((call) => call.key.slice("bun run ".length))).toEqual(PREFLIGHT);
     expect(bunRuns.every((call) => call.inherit)).toBe(true);
@@ -199,30 +207,26 @@ describe("release run with stubbed commands", () => {
     expect(read(root, "CHANGELOG.md")).toBe(changelog);
   });
 
-  test("a dry run fetches nothing and reads origin with ls-remote (#683)", async () => {
-    const result = await releaseWith(["patch", "--dry-run"]);
-    expect(result.status).toBe(0);
-    expect(result.stub.keys().filter((key) => key.startsWith("git fetch"))).toEqual([]);
-    expect(result.stub.keys()).toContain("git ls-remote origin refs/heads/main");
-  });
-
-  test("a SIGTERM during the local phase rolls the release back before it commits (#684)", async () => {
-    const listeners = process.listenerCount("SIGTERM");
-    const result = await releaseWith(["patch"], {
-      replies: {
-        "bun run build:fallback": () => {
-          // The signal arrives while the build runs, as a kill would deliver it.
-          process.emit("SIGTERM");
-          return "";
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    test(`a ${signal} during the local phase rolls the release back before it commits (#684)`, async () => {
+      const listeners = process.listenerCount(signal);
+      const result = await releaseWith(["patch"], {
+        replies: {
+          "bun run build:fallback": () => {
+            // The signal arrives while the build runs, as a kill would deliver it.
+            process.emit(signal);
+            return "";
+          }
         }
-      }
+      });
+      expect(result.status).toBe(1);
+      expect(result.err).toContain(`the release failed before anything was pushed: interrupted by ${signal}`);
+      expect(result.err).toContain("Rolled back:");
+      expect(result.stub.keys()).toContain(`git checkout abc123 -- ${WRITTEN}`);
+      expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
+      expect(process.listenerCount(signal)).toBe(listeners);
     });
-    expect(result.status).toBe(1);
-    expect(result.err).toContain("the release failed before anything was pushed: interrupted by SIGTERM");
-    expect(result.err).toContain("Rolled back:");
-    expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
-    expect(process.listenerCount("SIGTERM")).toBe(listeners);
-  });
+  }
 
   test("a SIGTERM during the commit rolls back before the branch push (#684)", async () => {
     const result = await releaseWith(["patch"], {
@@ -331,7 +335,7 @@ describe("release run with stubbed commands", () => {
 
   for (const [name, replies, message] of refusals) {
     test(`refuses ${name} and never publishes`, async () => {
-      const root = releaseFixture();
+      const root = readOnlyRoot();
       const before = read(root, "package.json");
       const result = await releaseWith(["patch"], { root, replies });
       expect(result.status).toBe(1);
@@ -401,6 +405,102 @@ describe("release run with stubbed commands", () => {
     expect(result.stub.keys().filter((key) => /^git (update-ref|checkout|tag -d|symbolic-ref)/.test(key))).toEqual([]);
   });
 
+  // What the release did after a command, for tests of its recovery.
+  const after = (result, key) => result.stub.keys().slice(result.stub.keys().indexOf(key) + 1);
+  const PUSH = `git push --no-follow-tags --force-with-lease=${REF}: origin rel456:${REF}`;
+
+  test("a rollback changes nothing once something else has moved HEAD", async () => {
+    const result = await releaseWith(["patch"], {
+      replies: { "bun run build:fallback": throws(failedBuild()), "git symbolic-ref -q HEAD": "refs/heads/other\n" }
+    });
+    expect(result.status).toBe(1);
+    expect(result.err).toBe(
+      "Release aborted: the release failed before anything was pushed: Command failed: bun run build:fallback\n" +
+        "Nothing was rolled back: HEAD is no longer main at abc123, so something else changed the repository while the release ran. " +
+        `Check \`git status\` and \`git log\`, then, with main checked out, undo the release by hand with \`git checkout abc123 -- ${WRITTEN}\`.`
+    );
+    expect(after(result, "bun run build:fallback")).toEqual(["git symbolic-ref -q HEAD", "git rev-parse HEAD"]);
+    expect(JSON.parse(read(result.root, "package.json")).version).toBe("0.5.1");
+  });
+
+  test("rollback leaves the release branch alone if another commit moved it", async () => {
+    let head = "abc123";
+    const result = await releaseWith(["patch"], {
+      replies: {
+        "git commit -m chore: release 0.5.1": () => { head = "rel456"; return ""; },
+        "git rev-parse HEAD": () => head,
+        [PUSH_TARGETS]: () => { head = "other789"; throw commandError("check failed"); }
+      }
+    });
+    expect(result.err).toContain(`HEAD is no longer ${BRANCH} at rel456`);
+    expect(after(result, PUSH_TARGETS)).toEqual(["git symbolic-ref -q HEAD", "git rev-parse HEAD"]);
+  });
+
+  test("a failed rollback lists only the outstanding branch deletion", async () => {
+    const result = await releaseWith(["patch"], {
+      replies: { [PUSH_TARGETS]: throws(commandError("check failed")), [`git update-ref -d ${REF} rel456`]: throws(commandError("ref locked")) }
+    });
+    expect(result.err).toContain("The rollback failed too");
+    expect(result.err).toContain(`Finish it by hand with \`git update-ref -d ${REF} rel456\`,`);
+    expect(after(result, PUSH_TARGETS).slice(-2)).toEqual(["git switch main", `git update-ref -d ${REF} rel456`]);
+  });
+
+  test("a post-checkout failure restores the original branch and files", async () => {
+    let branch = "main";
+    const switched = `git switch -c ${BRANCH} abc123`;
+    const result = await releaseWith(["patch"], {
+      replies: {
+        [switched]: () => { branch = BRANCH; throw commandError("post-checkout failed"); },
+        "git rev-parse --abbrev-ref HEAD": () => branch
+      }
+    });
+    expect(result.err).toContain("Rolled back");
+    expect(after(result, switched).slice(-3)).toEqual([`git checkout abc123 -- ${WRITTEN}`, "git switch main", `git update-ref -d ${REF} abc123`]);
+  });
+
+  for (const [change, before, now] of [["edit", { "git status --porcelain": "" }, " M README.md"], ["commit", { "git rev-parse HEAD": "abc123" }, "other789"]]) {
+    test(`a concurrent ${change} during preflight prevents preparation`, async () => {
+      const [[key, reply]] = Object.entries(before);
+      let changed = false;
+      const result = await releaseWith(["patch"], {
+        replies: { "bun run test:coverage": () => { changed = true; return ""; }, [key]: () => (changed ? now : reply) }
+      });
+      expect(result.err).toContain("checkout changed during preflight");
+      expect(result.stub.keys().some((command) => /^git (switch|push)/.test(command))).toBe(false);
+      expect(JSON.parse(read(result.root, "package.json")).version).toBe("0.5.0");
+    });
+  }
+
+  test("a rejected branch push preserves the commit for recovery without touching main", async () => {
+    const result = await releaseWith(["patch"], { replies: { [PUSH]: throws(commandError("rejected")), [`git ls-remote origin ${REF}`]: "" } });
+    expect(result.status).toBe(1);
+    expect(result.err).toContain("Could not confirm the push");
+    expect(result.err).toContain(`Kept ${BRANCH} at rel456`);
+    expect(result.sleeps).toEqual([5000, 5000]);
+    // It only looks at origin again: no rollback, no second push, no PR.
+    expect(after(result, PUSH)).toEqual(Array(3).fill(`git ls-remote origin ${REF}`));
+  });
+
+  test("a lost branch push reply still opens the PR after confirmation", async () => {
+    const result = await releaseWith(["patch"], { replies: { [PUSH]: throws(commandError("lost reply")) } });
+    expect(result.status).toBe(0);
+    expect(result.stub.keys().at(-1)).toContain("Rebase and merge");
+  });
+
+  test("a failed PR request leaves the pushed branch intact and explains recovery", async () => {
+    const stub = stubRun();
+    const result = await releaseWith(["patch"], {
+      deps: { run: (command, args, options) => {
+        const output = stub.run(command, args, options);
+        if (command === "gh" && args[0] === "pr" && args[1] === "create") throw commandError("HTTP 502");
+        return output;
+      } }
+    });
+    expect(result.status).toBe(1);
+    expect(result.err).toContain(`gh pr create --base main --head ${BRANCH}`);
+    expect(after({ stub }, PUSH)).toEqual([`git ls-remote origin ${REF}`, expect.stringMatching(/^gh pr create /)]);
+  });
+
   test("the default runner executes commands in the release root", async () => {
     const root = makeTempDir("story-release-root-");
     const deps = releaseDeps({ root });
@@ -466,26 +566,40 @@ function gitRepo({ copy, value: { head, files } }) {
   };
 }
 
-// Runs the release in a git fixture. `fail` names git commands (their first
-// arguments, such as "commit" or "tag -a") that throw instead of running.
-async function gitRelease(repo, { replies, fail = [] } = {}) {
-  const git = (...args) => {
+// What the preflight's git commands print in an untouched fixture. The tests
+// above refuse each wrong answer, and prepareMerge() gets every answer from git.
+const preflightGit = (head) => [
+  ["rev-parse --abbrev-ref HEAD", "main"],
+  ["status --porcelain", ""],
+  ["fetch origin main --no-tags", ""],
+  ["rev-parse origin/main", head],
+  ["rev-parse HEAD", head],
+  [`show ${head}:package.json`, '{ "version": "0.5.0" }'],
+  ["tag --list v0.5.1", ""],
+  ["ls-remote origin refs/tags/v0.5.1", ""],
+  [`ls-remote origin ${REF}`, ""],
+  [`branch --list ${BRANCH}`, ""]
+];
+
+// Runs the release in a git fixture. The preflight's commands take their
+// answers from preflightGit(), once each, to save the processes. Every
+// later command runs git.
+async function gitRelease(repo, { replies, git = repo.git } = {}) {
+  const answers = new Map(preflightGit(repo.head));
+  const once = (...args) => {
     const command = args.join(" ");
-    const failing = fail.find((prefix) => command.startsWith(prefix));
-    if (failing) {
-      throw commandError(`fatal: ${failing} failed in test`);
-    }
-    return repo.git(...args);
+    const answer = answers.get(command);
+    answers.delete(command);
+    return answer ?? git(...args);
   };
-  return releaseWith(["patch"], { root: repo.root, git, replies });
+  return releaseWith(["patch"], { root: repo.root, git: once, replies });
 }
 
 function expectUntouched(repo) {
-  expect(repo.git("rev-parse", "HEAD").trim()).toBe(repo.head);
   expect(repo.git("symbolic-ref", "HEAD").trim()).toBe("refs/heads/main");
-  expect(repo.git("branch", "--list", "release/*")).toBe("");
+  // No release branch, and no tag.
+  expect(repo.git("for-each-ref", "--format=%(refname) %(objectname)").trim().split("\n")).toEqual([`refs/heads/main ${repo.head}`, `refs/remotes/origin/main ${repo.head}`]);
   expect(repo.git("status", "--porcelain")).toBe("");
-  expect(repo.git("tag", "--list")).toBe("");
   for (const [file, text] of Object.entries(repo.files)) {
     expect(read(repo.root, file)).toBe(text);
   }
@@ -505,22 +619,6 @@ describe("release run against a throwaway git origin", () => {
     expect(result.err).toBe("Release aborted: local main does not match origin/main. Update local main first.");
     expect(repo.git("for-each-ref", "--format=%(refname) %(objectname)")).toBe(refs);
     expect(result.stub.keys().some((key) => key.startsWith("bun run"))).toBe(false);
-  });
-
-  test("a SIGINT during the build rolls back the files the release wrote (#684)", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, {
-      replies: {
-        "bun run build:fallback": () => {
-          process.emit("SIGINT");
-          return "";
-        }
-      }
-    });
-    expect(result.status).toBe(1);
-    expect(result.err).toBe(`Release aborted: the release failed before anything was pushed: interrupted by SIGINT\n${rolledBack(repo)}`);
-    expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
-    expectUntouched(repo);
   });
 
   test("a failed step before the commit restores only the files the release wrote", async () => {
@@ -546,111 +644,20 @@ describe("release run against a throwaway git origin", () => {
 
   test("a failed commit unstages and restores the files the release wrote", async () => {
     const repo = gitFixture();
-    const result = await gitRelease(repo, { fail: ["commit"] });
+    const result = await gitRelease(repo, {
+      git: (...args) => {
+        if (args[0] === "commit") throw commandError("fatal: commit failed in test");
+        return repo.git(...args);
+      }
+    });
     expect(result.status).toBe(1);
     expect(result.err).toBe(`Release aborted: the release failed before anything was pushed: fatal: commit failed in test\n${rolledBack(repo)}`);
     expectUntouched(repo);
   });
 
-  test("a rollback changes nothing once something else has moved HEAD", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, {
-      replies: {
-        "bun run build:fallback": () => {
-          repo.git("checkout", "-q", "-b", "other");
-          repo.git("commit", "-q", "--allow-empty", "-m", "work on another branch");
-          throw failedBuild();
-        }
-      }
-    });
-    const other = repo.git("rev-parse", "other").trim();
-    expect(result.status).toBe(1);
-    expect(result.err).toBe(
-      "Release aborted: the release failed before anything was pushed: Command failed: bun run build:fallback\n" +
-        `Nothing was rolled back: HEAD is no longer main at ${repo.head}, so something else changed the repository while the release ran. ` +
-        `Check \`git status\` and \`git log\`, then, with main checked out, undo the release by hand with \`git checkout ${repo.head} -- ${WRITTEN}\`.`
-    );
-    expect(repo.git("symbolic-ref", "HEAD").trim()).toBe("refs/heads/other");
-    expect(repo.git("rev-parse", "HEAD").trim()).toBe(other);
-    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
-    expect(JSON.parse(read(repo.root, "package.json")).version).toBe("0.5.1");
-  });
-
-  test("a rejected branch push preserves the commit for recovery without touching main", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, { fail: ["push"] });
-    expect(result.status).toBe(1);
-    expect(result.err).toContain("Could not confirm the push");
-    expect(repo.git("rev-parse", REF)).toBe(repo.git("rev-parse", "HEAD"));
-    expect(result.err).toContain(`Kept ${BRANCH}`);
-    expect(result.sleeps).toEqual([5000, 5000]);
-    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
-    expect(gitIn(repo.origin, "for-each-ref", "--format=%(refname)").trim()).toBe("refs/heads/main");
-    expect(result.stub.keys().some((key) => key.startsWith("gh pr create"))).toBe(false);
-  });
-
-  test("a failed PR request leaves the pushed branch intact and explains recovery", async () => {
-    const repo = gitFixture();
-    const stub = stubRun({}, repo.git);
-    const result = await releaseWith(["patch"], {
-      root: repo.root,
-      deps: { run: (command, args, options) => {
-        if (command === "gh" && args[0] === "pr" && args[1] === "create") throw commandError("HTTP 502");
-        return stub.run(command, args, options);
-      } }
-    });
-    expect(result.status).toBe(1);
-    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
-    expect(result.err).toContain(`gh pr create --base main --head ${BRANCH}`);
-    expect(gitIn(repo.origin, "rev-parse", REF)).toBe(repo.git("rev-parse", REF));
-    expect(gitIn(repo.origin, "tag", "--list")).toBe("");
-  });
-
-  for (const change of ["edit", "commit"]) {
-    test(`a concurrent ${change} during preflight prevents preparation`, async () => {
-      const repo = gitFixture();
-      const result = await gitRelease(repo, { replies: { "bun run test:coverage": () => {
-        if (change === "edit") fs.appendFileSync(path.join(repo.root, "README.md"), "edit");
-        else repo.git("commit", "--allow-empty", "-m", "other");
-      } } });
-      expect(result.err).toContain("checkout changed during preflight");
-      expect(result.stub.keys().some((key) => /^git (switch|push)/.test(key))).toBe(false);
-    });
-  }
-
-  test("a post-checkout failure restores the original branch and files", async () => {
-    const repo = gitFixture();
-    const result = await releaseWith(["patch"], { root: repo.root, git: (...args) => {
-      const output = repo.git(...args);
-      if (args[0] === "switch" && args[1] === "-c") throw commandError("post-checkout failed");
-      return output;
-    } });
-    expect(result.err).toContain("Rolled back");
-    expectUntouched(repo);
-  });
-
-  test("rollback leaves the release branch alone if another commit moved it", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, { replies: { [PUSH_TARGETS]: () => {
-      repo.git("commit", "--allow-empty", "-m", "concurrent edit");
-      throw commandError("check failed");
-    } } });
-    expect(result.err).toContain(`HEAD is no longer ${BRANCH} at`);
-    expect(repo.git("log", "-1", "--format=%s", REF).trim()).toBe("concurrent edit");
-    expect(repo.git("rev-parse", "main").trim()).toBe(repo.head);
-  });
-
-  test("a failed rollback lists only the outstanding branch deletion", async () => {
-    const repo = gitFixture();
-    const result = await gitRelease(repo, { fail: ["ls-remote origin " + REF + " ", "update-ref"] });
-    expect(result.err).toContain("The rollback failed too");
-    expect(result.err).toContain(`Finish it by hand with \`git update-ref -d ${REF} ${repo.git("rev-parse", REF).trim()}\``);
-    expect(repo.git("rev-parse", "HEAD").trim()).toBe(repo.head);
-  });
-
   test("a concurrent branch at the parent cannot be fast-forwarded by preparation", async () => {
     const repo = gitFixture();
-    const result = await releaseWith(["patch"], { root: repo.root, git: (...args) => {
+    const result = await gitRelease(repo, { git: (...args) => {
       if (args[0] === "push") gitIn(repo.origin, "update-ref", REF, repo.head);
       return repo.git(...args);
     } });
@@ -659,21 +666,14 @@ describe("release run against a throwaway git origin", () => {
     expect(result.stub.keys().some((key) => key.startsWith("gh pr create"))).toBe(false);
   });
 
-  test("a lost branch push reply still opens the PR after confirmation", async () => {
-    const repo = gitFixture();
-    const result = await releaseWith(["patch"], { root: repo.root, git: (...args) => {
-      const output = repo.git(...args);
-      if (args[0] === "push") throw commandError("lost reply");
-      return output;
-    } });
-    expect(result.status).toBe(0);
-    expect(result.stub.keys().at(-1)).toContain("Rebase and merge");
-  });
-
   test("a shadow ref stops the branch push and rolls back", async () => {
     const repo = gitFixture();
     gitIn(repo.origin, "update-ref", `refs/tags/${REF}`, repo.head);
-    const result = await gitRelease(repo);
+    // Real git lists the shadow ref here too, and preflight must not take it
+    // for the release branch.
+    const result = await gitRelease(repo, {
+      replies: { [`git ls-remote origin ${REF}`]: () => repo.git("ls-remote", "origin", REF) }
+    });
     expect(result.err).toContain("in the way");
     expect(result.err).toContain("Rolled back");
     expect(repo.git("branch", "--list", BRANCH)).toBe("");
@@ -683,7 +683,7 @@ describe("release run against a throwaway git origin", () => {
 // Simulate GitHub rebasing the PR, then accepting unrelated work on main.
 async function prepareMerge() {
   const repo = gitFixture();
-  const prepared = await gitRelease(repo);
+  const prepared = await releaseWith(["patch"], { root: repo.root, git: repo.git });
   expect(prepared.err).toBe("");
   expect(gitIn(repo.origin, "rev-parse", "main").trim()).toBe(repo.head);
   expect(gitIn(repo.origin, "tag", "--list")).toBe("");
@@ -708,12 +708,25 @@ const copyMerge = reusableFixture("story-release-merged-", (dir) => {
   return { head: repo.head, files: repo.files, sha, candidate, mergedHead: head };
 });
 
+// Reads that give the same answer in every copy of the merged state, so git
+// makes each once. A command that names the tag always runs.
+const MERGED_READS = new Set(["cat-file", "diff", "fetch", "ls-remote", "rev-list", "rev-parse", "show", "status"]);
+const mergedReads = new Map();
+function readOnce(git) {
+  return (...args) => {
+    const key = args.join(" ");
+    if (!MERGED_READS.has(args[0]) || key.includes("v0.5.1")) return git(...args);
+    if (!mergedReads.has(key)) mergedReads.set(key, git(...args));
+    return mergedReads.get(key);
+  };
+}
+
 async function mergedFixture() {
   merge ??= await prepareMerge();
   const fixture = copyMerge();
   const repo = gitRepo(fixture);
   const { sha, candidate, mergedHead: head } = fixture.value;
-  const finish = (overrides = {}, dry = false, git = repo.git) =>
+  const finish = (overrides = {}, dry = false, git = readOnce(repo.git)) =>
     releaseWith(["--finish", "0.5.1", ...(dry ? ["--dry-run"] : [])], {
       root: repo.root, git,
       replies: {
@@ -728,12 +741,12 @@ async function mergedFixture() {
 describe("finish a checked release", () => {
   test("a dry run changes no refs and a real finish tags only the rebased commit", async () => {
     const { repo, sha, head, finish } = await mergedFixture();
-    const preview = await finish({}, true);
+    const preview = await finish({}, true, repo.git);
     expect(preview.err).toBe("");
     expect(preview.out).toContain(sha);
     expect(preview.stub.keys().some((key) => PUBLISHING.test(key) || key.startsWith("git fetch"))).toBe(false);
     expect(repo.git("tag", "--list")).toBe("");
-    const result = await finish();
+    const result = await finish({}, false, repo.git);
     expect(result.err).toBe("");
     expect(result.stub.keys().at(-1)).toBe(GH_RELEASE);
     expect(gitIn(repo.origin, "rev-parse", "main", "v0.5.1^{commit}").trim().split("\n")).toEqual([head, sha]);
@@ -779,7 +792,7 @@ describe("finish a checked release", () => {
     const { repo, candidate, finish } = await mergedFixture();
     repo.git("merge", "--no-ff", "-m", "merge side branch", BRANCH);
     repo.git("push", "origin", "main");
-    const result = await finish({ [MERGED]: merged(candidate) });
+    const result = await finish({ [MERGED]: merged(candidate) }, false, repo.git);
     expect(result.err).toContain("not on the first-parent history");
     expect(result.stub.keys().filter((key) => PUBLISHING.test(key))).toEqual([]);
   });
@@ -800,15 +813,8 @@ describe("finish a checked release", () => {
   });
 
   test("finish refuses to push if main reverts after the initial fetch", async () => {
-    const { repo, sha, finish } = await mergedFixture();
-    const result = await finish({}, false, (...args) => {
-      const output = repo.git(...args);
-      if (args[0] === "tag" && args[1] === "-a") {
-        repo.git("revert", "--no-edit", sha);
-        repo.git("push", "origin", "main");
-      }
-      return output;
-    });
+    const { repo, finish } = await mergedFixture();
+    const result = await finish({ "git ls-remote origin refs/heads/main": `${"c".repeat(40)}\trefs/heads/main` });
     expect(result.status).toBe(1);
     expect(result.err).toContain("Origin main changed during finish");
     expect(result.stub.keys().some((key) => /^(git push|gh release create)/.test(key))).toBe(false);
@@ -817,8 +823,9 @@ describe("finish a checked release", () => {
 
   test("a concurrent local tag change cannot replace the validated object", async () => {
     const { repo, sha, head, finish } = await mergedFixture();
+    const git = readOnce(repo.git);
     const result = await finish({}, false, (...args) => {
-      const output = repo.git(...args);
+      const output = git(...args);
       if (args[0] === "cat-file") repo.git("tag", "-f", "-a", "v0.5.1", "-m", "changed", head);
       return output;
     });
@@ -828,16 +835,17 @@ describe("finish a checked release", () => {
 
   test("retries a rejected push, detects a lost reply and resumes after GitHub release failure", async () => {
     const { repo, finish } = await mergedFixture();
+    const git = readOnce(repo.git);
     const rejected = await finish({}, false, (...args) => {
       if (args[0] === "push") throw commandError("rejected");
-      return repo.git(...args);
+      return git(...args);
     });
     expect(rejected.status).toBe(1);
     expect(rejected.sleeps).toEqual([5000, 5000]);
     expect(repo.git("cat-file", "-t", "refs/tags/v0.5.1").trim()).toBe("tag");
     expect(rejected.err).toContain("retry bun run release --finish 0.5.1");
     const interrupted = await finish({ [GH_RELEASE]: throws(commandError("HTTP 502")) }, false, (...args) => {
-      const output = repo.git(...args);
+      const output = git(...args);
       if (args[0] === "push") throw commandError("lost reply");
       return output;
     });
@@ -852,14 +860,14 @@ describe("finish a checked release", () => {
 // stops in the build (`build`) or in the origin check (`origin`) for a moment,
 // and reports READY first. Only the child gets the signal, as a kill would.
 const RELEASE_CHILD = `import { execFileSync } from "node:child_process";
-import { git } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "helpers.js")).href)};
 import { runRelease } from ${JSON.stringify(pathToFileURL(path.join(import.meta.dir, "..", "scripts", "release.js")).href)};
 
-const [root, pausedAt] = process.argv.slice(2);
+const [root, pausedAt, preflight] = process.argv.slice(2);
+const answers = new Map(JSON.parse(preflight));
 const pause = () => {
   // Keep the release blocked in a synchronous command until the parent
   // delivers the signal and closes stdin. Only the release gets the signal.
-  execFileSync(process.execPath, ["-e", "process.stdin.resume(); console.log('READY')"], {
+  execFileSync("sh", ["-c", "echo READY; cat"], {
     stdio: ["inherit", "inherit", "inherit"], timeout: 15000
   });
 };
@@ -874,7 +882,10 @@ process.exitCode = await runRelease(["patch"], {
       if (args[0] === "remote") return "https://github.com/danjdewhurst/story-skills";
       if (args[2] === "refs/tags/v0.5.0") return "abc123\\trefs/tags/v0.5.0";
       if (pausedAt === "origin" && args[0] === "ls-remote" && args.includes("refs/heads/release/v0.5.1/HEAD")) pause();
-      return git(root, ...args);
+      const command = args.join(" ");
+      const answer = answers.get(command);
+      answers.delete(command);
+      return answer ?? execFileSync("git", args, { cwd: root, encoding: "utf8", env: process.env /* gitEnv() from releaseSignalled */ });
     }
     if (command === "bun" && pausedAt === "build" && args.join(" ") === "run build:fallback") pause();
     if (command === "gh" && args[0] === "pr") return "[]";
@@ -888,11 +899,7 @@ process.exitCode = await runRelease(["patch"], {
 async function releaseSignalled(repo, signal, pausedAt) {
   const script = path.join(makeTempDir("story-release-child-"), "release-child.mjs");
   fs.writeFileSync(script, RELEASE_CHILD);
-  // The child has no afterEach hook to remove its temporary git config.
-  const child = spawn(process.execPath, [script, repo.root, pausedAt], {
-    stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, TMPDIR: path.dirname(script) }
-  });
+  const child = spawn(process.execPath, [script, repo.root, pausedAt, JSON.stringify(preflightGit(repo.head))], { stdio: ["pipe", "pipe", "pipe"], env: gitEnv() });
   let stdout = "";
   let stderr = "";
   let sent = false;
@@ -917,10 +924,10 @@ async function releaseSignalled(repo, signal, pausedAt) {
 }
 
 describe("release run killed by a real signal", () => {
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    test.skipIf(process.platform === "win32")(`a ${signal} during the build rolls back and pushes nothing (#684)`, async () => {
+  for (const [signal, pausedAt, step] of [["SIGINT", "build", "build rolls back and pushes nothing"], ["SIGTERM", "origin", "origin check rolls back before the push"]]) {
+    test.skipIf(process.platform === "win32")(`a ${signal} during the ${step} (#684)`, async () => {
       const repo = gitFixture();
-      const result = await releaseSignalled(repo, signal, "build");
+      const result = await releaseSignalled(repo, signal, pausedAt);
       expect(result.sent).toBe(true);
       expect(result.code).toBe(1);
       expect(result.stderr).toContain(`interrupted by ${signal}`);
@@ -928,14 +935,4 @@ describe("release run killed by a real signal", () => {
       expectUntouched(repo);
     }, 30000);
   }
-
-  test.skipIf(process.platform === "win32")("a SIGTERM during the origin check rolls back before the push (#684)", async () => {
-    const repo = gitFixture();
-    const result = await releaseSignalled(repo, "SIGTERM", "origin");
-    expect(result.sent).toBe(true);
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain("interrupted by SIGTERM");
-    expect(result.stderr).toContain("Rolled back:");
-    expectUntouched(repo);
-  }, 30000);
 });

@@ -5,7 +5,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { kebabCase } from "../src/markdown.js";
 import { buildBook, createEntity, createStoryProject, reindexProject, renameEntity, scanProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, NODE_ON_PATH, readArchiveText, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, NODE_ON_PATH, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function invoke(cwd, argv) {
   const io = memoryIo(cwd);
@@ -166,10 +166,14 @@ describe("a project whose title and folder name have no ASCII letters or digits"
   // Made with an ASCII --dir, as init requires, then moved to a folder
   // named after the title (a clone, say), with `title` set as given (null
   // for none) and no reindex since.
-  function movedProject(title, folder) {
-    const cwd = makeTempDir();
+  const placeholderBook = reusableFixture("story-translit-", (cwd) => {
     const { root } = createStoryProject({ cwd, title: "Placeholder", dir: "book" });
     createEntity(root, { kind: "chapter", name: "One", number: 1 });
+  });
+
+  function movedProject(title, folder) {
+    const cwd = placeholderBook().copy;
+    const root = path.join(cwd, "book");
     setTitle(root, title);
     fs.renameSync(root, path.join(cwd, folder));
     return path.join(cwd, folder);

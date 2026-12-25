@@ -12,7 +12,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const GEOGRAPHY = `distance-unit: leagues
 map-scale: 4
@@ -66,21 +66,24 @@ ${fields}
 // greyhaven <-> stonebridge 30 leagues (listed), stonebridge at [12, 40]
 // and the-barrow at [12, 52] on a map of 4 leagues a square (48 leagues),
 // the-barrow <-> fenmoor 10 leagues, and an island with no geography.
-function geographyProject({ geography = GEOGRAPHY, chapters = 3 } = {}) {
-  const cwd = makeTempDir();
+const roads = reusableFixture("long-roads-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Long Roads", force: false });
   createEntity(root, { kind: "character", name: "Mara" });
   createEntity(root, { kind: "character", name: "Ivo" });
-  if (geography) {
-    setStoryFields(root, geography);
-  }
   writeLocation(root, "greyhaven", "distances:\n  - to: stonebridge\n    distance: 30");
   writeLocation(root, "stonebridge", "coordinates: [12, 40]");
   writeLocation(root, "the-barrow", "coordinates: [12, 52]\ndistances:\n  - to: fenmoor\n    distance: 10");
   writeLocation(root, "fenmoor");
   writeLocation(root, "island");
-  for (let number = 1; number <= chapters; number += 1) {
+  for (let number = 1; number <= 4; number += 1) {
     writeChapter(root, number);
+  }
+});
+
+function geographyProject({ geography = GEOGRAPHY } = {}) {
+  const root = path.join(roads().copy, "long-roads");
+  if (geography) {
+    setStoryFields(root, geography);
   }
   return root;
 }
@@ -338,7 +341,7 @@ describe("distance travel check", () => {
   });
 
   test("flashbacks are skipped, and a scene with no location or a chapter with no scenes resets whereabouts", () => {
-    const root = geographyProject({ chapters: 4 });
+    const root = geographyProject();
     writeScene(root, 1, 1, "pov: mara\nlocation: greyhaven");
     // Without the skip, the flashback at stonebridge would be 30 leagues back.
     writeScene(root, 1, 2, "pov: mara\nlocation: stonebridge\nflashback-to: her childhood");

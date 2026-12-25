@@ -15,7 +15,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
 
 function writeChapter(root, number) {
   writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), `
@@ -33,10 +33,12 @@ ${frontmatter.trim()}
 `, `# ${id}\n`);
 }
 
+const emptyBook = reusableFixture("story-clue-", (cwd) => {
+  createStoryProject({ cwd, title: "Clue Ledger", force: false });
+});
+
 function clueProject(chapters) {
-  const cwd = makeTempDir();
-  const created = createStoryProject({ cwd, title: "Clue Ledger", force: false });
-  const root = created.root;
+  const root = path.join(emptyBook().copy, "clue-ledger");
   for (let number = 1; number <= chapters; number += 1) {
     writeChapter(root, number);
   }

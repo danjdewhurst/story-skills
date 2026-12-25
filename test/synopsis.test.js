@@ -5,17 +5,19 @@ import { runCli } from "../src/cli.js";
 import { wordCount } from "../src/markdown.js";
 import { truncateWords } from "../src/build.js";
 import { createEntity, createStoryProject, synopsisBook } from "../src/story.js";
-import { expectLinearGrowth, expectLinearTime, makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowth, expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
-function synopsisProject(title = "The Long Valley") {
-  const cwd = makeTempDir();
-  const created = createStoryProject({ cwd, title, force: false });
-  const root = created.root;
-
+const longValley = reusableFixture("story-skills-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "The Long Valley", force: false });
   const storyPath = path.join(root, "story.md");
   const raw = fs.readFileSync(storyPath, "utf8");
   fs.writeFileSync(storyPath, raw.replace("# Synopsis", "# Synopsis\n\nA ledger burns in the valley. Mara must find who lit the match. The town keeps its silence."), "utf8");
-  return { root, cwd };
+  return path.basename(root);
+});
+
+function synopsisProject() {
+  const { copy: cwd, value } = longValley();
+  return { root: path.join(cwd, value), cwd };
 }
 
 function writeArc(root, id, body) {
@@ -56,13 +58,16 @@ She confronts the miller at dawn.
 
 The valley keeps its secret.`;
 
-function newProject(title = "Bugs") {
-  return createStoryProject({ cwd: makeTempDir(), title }).root;
-}
+const arcStory = reusableFixture("story-skills-", (cwd) => {
+  const { root } = createStoryProject({ cwd, title: "Sweep" });
+  createEntity(root, { kind: "arc", name: "Main" });
+  return path.basename(root);
+});
 
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
+// A project with one arc, as story add makes it.
+function arcProject() {
+  const { copy, value } = arcStory();
+  return path.join(copy, value);
 }
 
 describe("synopsis builder", () => {
@@ -351,11 +356,10 @@ describe("synopsis performance (#92)", () => {
 
 describe("#229 synopsis skips HTML comments", () => {
   test("comments stay out of the logline and arc sections", () => {
-    const root = newProject("SP");
+    const root = arcProject();
     const storyFile = path.join(root, "story.md");
     const story = fs.readFileSync(storyFile, "utf8");
     fs.writeFileSync(storyFile, story.replace(/## Synopsis\n[\s\S]*?(\n## |$)/, "## Synopsis\n\n<!-- TODO: sharpen this. Maybe mention the twin. -->\nA diver finds a drowned bell. It rings for the dead.\n$1"));
-    createEntity(root, { kind: "arc", name: "Main" });
     const arcFile = path.join(root, "plot", "arcs", "main.md");
     const arc = fs.readFileSync(arcFile, "utf8");
     fs.writeFileSync(arcFile, arc.replace(/(## Setup\n)[\s\S]*?(\n## )/, "$1\n<!-- note: check dates -->\nMara lives on the reef. She hates the bell.\n$2"));
@@ -368,8 +372,7 @@ describe("#229 synopsis skips HTML comments", () => {
 
 describe("synopsis", () => {
   test("skips starter text and turns list items into sentences", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "arc", name: "Main" });
+    const root = arcProject();
     const arc = path.join(root, "plot", "arcs", "main.md");
     fs.writeFileSync(arc, fs.readFileSync(arc, "utf8").replace("1. First escalation\n2. Second escalation", "1. The tide turns\n2. The bell rings"));
     const text = synopsisBook(root).text;
@@ -381,12 +384,13 @@ describe("synopsis", () => {
   });
 
   test("truncation keeps headings and paragraphs", () => {
-    const root = sweepProject();
+    const root = arcProject();
+    const arcs = path.join(root, "plot", "arcs");
+    const template = fs.readFileSync(path.join(arcs, "main.md"), "utf8");
+    fs.rmSync(path.join(arcs, "main.md"));
     for (let index = 1; index <= 30; index += 1) {
-      createEntity(root, { kind: "arc", name: `Arc ${index}` });
-      const arc = path.join(root, "plot", "arcs", `arc-${index}.md`);
       const setup = Array.from({ length: 3 }, (_, n) => `Setup sentence ${n} for arc ${index} with several more words.`).join(" ");
-      fs.writeFileSync(arc, fs.readFileSync(arc, "utf8").replace("Initial state and inciting pressure.", setup));
+      fs.writeFileSync(path.join(arcs, `arc-${index}.md`), template.replace("name: Main\n", `name: Arc ${index}\n`).replace("Initial state and inciting pressure.", setup));
     }
     const text = synopsisBook(root).text;
     expect(text).toContain("\n## Arc 1\n\n");
@@ -397,8 +401,7 @@ describe("synopsis", () => {
 
 describe("sweep fixes", () => {
   test("synopsis sentences respect abbreviations, closing quotes, and names", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "arc", name: "Main" });
+    const root = arcProject();
     const arc = path.join(root, "plot", "arcs", "main.md");
     fs.writeFileSync(arc, fs.readFileSync(arc, "utf8")
       .replace("Initial state and inciting pressure.", "Mara, e.g. the heir, stays. She says \"Run.\" Then everyone runs.")
@@ -410,8 +413,7 @@ describe("sweep fixes", () => {
   });
 
   test("synopsis sentences handle dotted abbreviations and compound names", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "arc", name: "Main" });
+    const root = arcProject();
     const arc = path.join(root, "plot", "arcs", "main.md");
     fs.writeFileSync(arc, fs.readFileSync(arc, "utf8")
       .replace("Initial state and inciting pressure.", "Mara joins the U.S. Navy. She leaves at 9 a.m. Then the tide turns.")
@@ -422,8 +424,7 @@ describe("sweep fixes", () => {
   });
 
   test("synopsis labels the logline, and three pages carry more than one", () => {
-    const root = sweepProject();
-    createEntity(root, { kind: "arc", name: "Main" });
+    const root = arcProject();
     const arc = path.join(root, "plot", "arcs", "main.md");
     const setup = Array.from({ length: 5 }, (_, index) => `Setup beat ${index + 1} happens.`).join(" ");
     fs.writeFileSync(arc, fs.readFileSync(arc, "utf8").replace("Initial state and inciting pressure.", setup));

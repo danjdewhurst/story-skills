@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { severityCodes } from "../src/config.js";
 import { CHAPTER_CODES, CONTINUITY_ERROR_CODES, CUSTOM_CODE, FINDING_CODES, RETIRED_CODES, codesAt, err, exemptionCodes, warn } from "../src/findings.js";
+import { REPEATS_LINUX_CI } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const srcDir = path.join(repoRoot, "src");
@@ -55,8 +56,13 @@ function callArguments(text, index) {
 // Every err("code", ...) and warn("code", ...) call in src, as
 // { file, level, codes, argument, chapter }, where chapter says whether the
 // call passes a chapter. A code chosen by a condition (`passed ? "a" : "b"`)
-// lists both.
+// lists both. Read once.
+let raisedCalls;
 function raisedInSource() {
+  return (raisedCalls ??= readRaisedCalls());
+}
+
+function readRaisedCalls() {
   const calls = [];
   for (const name of fs.readdirSync(srcDir).filter((file) => file.endsWith(".js") && file !== "findings.js")) {
     const text = fs.readFileSync(path.join(srcDir, name), "utf8");
@@ -84,7 +90,8 @@ function documentedCodes() {
   return [...section.matchAll(/^\| `([^`]+)` \| (\w+) \|/gm)].map((row) => [row[1], row[2]]);
 }
 
-describe("finding codes", () => {
+// These compare text and tables of the repository, which no system changes.
+describe.skipIf(REPEATS_LINUX_CI)("finding codes", () => {
   test("err and warn build a finding with its code, message, and file", () => {
     expect(err("stale-registry", "a.md broke", "a.md")).toEqual({ code: "stale-registry", message: "a.md broke", file: "a.md", chapter: null });
     expect(warn("todo-markers", "no file")).toEqual({ code: "todo-markers", message: "no file", file: null, chapter: null });

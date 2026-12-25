@@ -6,7 +6,7 @@ import { xmlText, zipEntries } from "../src/docx.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { commentRanges } from "../src/markdown.js";
 import { writeZip } from "../src/packaging.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
+import { makeTempDir, memoryIo, REPEATS_LINUX_CI } from "./helpers.js";
 
 // story apply writes an editor's Word file into the chapters. Its rule: when
 // unsure, write less and report more, and never lose, repeat, or misplace a
@@ -33,8 +33,9 @@ import { makeTempDir, memoryIo } from "./helpers.js";
 //      run wrote.
 //   S7 every chapter still parses, and story validate finds no new error.
 //
-// A fixed seed runs in `bun run test`, and CI runs seeds 1 to 5. To search
-// further:
+// Ten cases of a fixed seed run in `bun run test`, and a CI job of its own
+// runs 40 cases of each of the seeds 1 to 5. macOS and Windows CI skip it: a
+// seed gives the same text on every system. To search further:
 //   STORY_PROPERTY_RUNS=300 STORY_PROPERTY_SEED=7 bun test ./test/apply-property.test.js
 // (the time limit grows with the run count). STORY_PROPERTY_SEED=random
 // picks a seed and prints it. A failure prints its seed, its case, the
@@ -44,7 +45,7 @@ import { makeTempDir, memoryIo } from "./helpers.js";
 // Fix what a failure finds in src/apply.js, never by loosening a check or
 // narrowing what the cases make.
 
-const RUNS = Number(process.env.STORY_PROPERTY_RUNS ?? 40);
+const RUNS = Number(process.env.STORY_PROPERTY_RUNS ?? (process.env.STORY_PROPERTY_SEED === undefined ? 10 : 40));
 const SEED = process.env.STORY_PROPERTY_SEED === "random"
   ? Math.floor(Math.random() * 2 ** 31)
   : Number(process.env.STORY_PROPERTY_SEED ?? 20261112);
@@ -740,7 +741,7 @@ function runCase(seed, index) {
 }
 
 describe("story apply: random books, edits, and invariants", () => {
-  test(`seed ${SEED}: ${ONLY === null ? `${RUNS} cases` : `case ${ONLY}`} keep S1 to S7`, () => {
+  test.skipIf(REPEATS_LINUX_CI)(`seed ${SEED}: ${ONLY === null ? `${RUNS} cases` : `case ${ONLY}`} keep S1 to S7`, () => {
     if (process.env.STORY_PROPERTY_SEED === "random") {
       console.log(`STORY_PROPERTY_SEED=${SEED}`);
     }

@@ -12,8 +12,21 @@ import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
-const examples = fs.readdirSync(examplesRoot).sort().filter((name) => fs.existsSync(path.join(examplesRoot, name, "story.md")));
 const PATH_COMMANDS = ["validate", "links", "continuity", "check", "series", "next", "doctor", "report", "timeline", "prose", "voices", "pacing", "clues", "progress"];
+// The commands to run on each example. The first book takes every command.
+// Each other pair gives a shape of result the pairs above it do not: another
+// language, verse, an empty list, a status, or a dismissed finding.
+const EXAMPLE_COMMANDS = {
+  "the-unraveled-thread": PATH_COMMANDS,
+  "the-left-luggage-office": ["progress", "next"],
+  "the-last-ember": ["prose"],
+  "kirimi-eki-no-wasuremono": ["timeline", "voices", "prose", "progress", "report", "pacing"],
+  "bo-and-the-missing-moon": ["timeline", "voices", "pacing", "validate", "series", "clues", "next"],
+  "the-fall-of-the-citadel": ["series", "report", "prose"],
+  "salt-and-lantern": ["timeline", "continuity", "voices", "report", "pacing"],
+  "tide-tables": ["continuity", "check", "progress"],
+  "the-gull-rock-light": ["report", "continuity", "check"]
+};
 
 // `stdin`, when given, stands in for text piped to `story <command> -`.
 function invoke(cwd, argv, stdin) {
@@ -53,10 +66,10 @@ characters:
 }
 
 describe("--json result envelope", () => {
-  test("every --json command on every example matches the result schema", () => {
-    for (const name of examples) {
+  test("every --json command on the examples matches the result schema", () => {
+    for (const [name, commands] of Object.entries(EXAMPLE_COMMANDS)) {
       const root = path.join(examplesRoot, name);
-      for (const command of PATH_COMMANDS) {
+      for (const command of commands) {
         const { envelope } = invokeJson(root, [command, "--json"]);
         expect(envelope.command).toBe(command);
         expect(envelope.writes).toEqual([]);
