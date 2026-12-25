@@ -215,6 +215,15 @@ jobs:
           bun scripts/build-binaries.js --target darwin-arm64 --smoke --out dist/binaries
           compgen -G "dist/binaries/story-skills_*_darwin_arm64.tar.gz"
 
+      # Thousands of small project files are the slow part, so keep them in
+      # memory. APFS on this disk ignores letter case, as the runner's own does.
+      - name: Use a RAM disk for temporary files
+        if: ${{ !cancelled() }}
+        run: |
+          device=$(hdiutil attach -nomount ram://4194304 | tr -d '[:space:]')
+          diskutil erasevolume APFS story-tmp "$device"
+          echo "TMPDIR=/Volumes/story-tmp" >> "$GITHUB_ENV"
+
       - name: Run tests
         if: ${{ !cancelled() }}
         run: |
@@ -257,8 +266,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-        shards: [4]
+        shard: [1, 2, 3, 4, 5, 6]
+        shards: [6]
     defaults:
       run:
         shell: bash

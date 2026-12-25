@@ -2443,7 +2443,7 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
     expect(gate).toContain('"${{ needs.test-windows.result }}" != "success"');
     // test/test-shards.test.js audits the partition.
-    expect(count).toBe(4);
+    expect(count).toBe(6);
   });
 
   test("macos runs the whole suite, the tarball check and the arm64 binary on one runner", () => {

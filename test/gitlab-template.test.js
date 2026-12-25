@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createStoryProject } from "../src/story.js";
 import { VERSION } from "../src/version.js";
-import { compiledStory, git, gitEnv, makeTempDir, writeMarkdown } from "./helpers.js";
+import { REPEATS_LINUX_CI, compiledStory, git, gitEnv, makeTempDir, writeMarkdown } from "./helpers.js";
 
 const replayBin = compiledStory();
 const repo = path.resolve(import.meta.dir, "..");
@@ -51,7 +51,8 @@ cp "$TMPDIR/cli" bin/story
   });
 }
 
-describe("GitLab CI template", () => {
+// The jobs run in a Linux container.
+describe.skipIf(REPEATS_LINUX_CI)("GitLab CI template", () => {
   test("checks merge requests and default branch pushes with one shared, pinned install per job", () => {
     expect(pipeline.variables).toEqual({ STORY_DIR: ".", STORY_VERSION: VERSION });
     const image = /^node:(\d+)-bookworm-slim@sha256:[a-f0-9]{64}$/.exec(cli.image);
