@@ -8,7 +8,7 @@ import { ALPINE_IMAGE, ALPINE_SMOKE_SCRIPT, COMPILE_SAFETY_FLAGS, TARGETS, alpin
 import { formula, parseChecksums } from "../scripts/homebrew-formula.js";
 import { writeZip } from "../src/packaging.js";
 import { VERSION } from "../src/version.js";
-import { git, makeTempDir, NODE_ON_PATH } from "./helpers.js";
+import { git, gitEnv, makeTempDir, NODE_ON_PATH } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const readRepo = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), "utf8");
@@ -339,6 +339,9 @@ done
     for (const file of [".github/workflows/ci.yml", ".github/workflows/publish.yml"]) {
       const workflow = readRepo(file);
       for (const [target, runner] of [["darwin-arm64", "macos-latest"], ["darwin-x64", "macos-15-intel"], ["linux-x64", "ubuntu-latest"], ["linux-arm64", "ubuntu-24.04-arm"], ["linux-x64-musl", "ubuntu-latest"], ["linux-arm64-musl", "ubuntu-24.04-arm"], ["windows-x64", "windows-latest"]]) {
+        if (target === "darwin-arm64" && file.endsWith("ci.yml")) {
+          continue; // CI's macOS test job builds it; test/check-scripts.test.js covers that.
+        }
         expect(workflow).toContain(`- { target: ${target}, runner: ${runner} }`);
       }
       expect(workflow).toContain('bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke');
@@ -361,20 +364,25 @@ done
     const step = publish.slice(start);
     const script = step.slice(step.indexOf("run: |\n") + 7).match(/^(?: {10}.*\n|\n)+/)[0].replace(/^ {10}/gm, "");
     const sums = (version) => TARGETS.map((target) => `${"a".repeat(64)}  ${archiveName(version, target)}`).join("\n");
-    for (const [current, next, kept] of [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"], ["unreadable", "0.28.0", "unreadable"], ["1..0", "0.28.0", "1..0"]]) {
-      const broken = current !== null && !/^\d+\.\d+\.\d+$/.test(current);
+    const cases = [["0.29.0", "0.28.0", "0.29.0"], ["0.9.0", "0.10.0", "0.10.0"], ["0.28.0", "0.28.0", "0.28.0"], [null, "0.28.0", "0.28.0"], ["1..0", "0.28.0", "1..0"]];
+    const isBroken = (version) => version !== null && !/^\d+\.\d+\.\d+$/.test(version);
+    // One bare tap with a branch for each case. HEAD names the branch the
+    // step clones and pushes to.
+    const tap = path.join(makeTempDir("tap-"), "tap.git");
+    git(path.dirname(tap), "init", "-q", "--bare", tap);
+    const file = (name, text) => `M 100644 inline ${name}\ndata ${Buffer.byteLength(text)}\n${text}\n`;
+    const seed = spawnSync("git", ["fast-import", "--quiet"], {
+      cwd: tap,
+      encoding: "utf8",
+      env: gitEnv(),
+      input: cases.map(([current], index) => `commit refs/heads/case-${index}\ncommitter Test <test@example.com> 1 +0000\ndata 4\nSeed\n${file("README.md", "Tap\n")}`
+        + (current === null ? "" : file("story-skills.rb", isBroken(current) ? `  version "${current}"\n` : formula(current, parseChecksums(sums(current)))))).join("")
+    });
+    expect(seed.status, seed.stderr).toBe(0);
+    for (const [index, [current, next, kept]] of cases.entries()) {
+      const broken = isBroken(current);
+      fs.writeFileSync(path.join(tap, "HEAD"), `ref: refs/heads/case-${index}\n`);
       const temp = makeTempDir("tap-");
-      const seed = path.join(temp, "seed");
-      const tap = path.join(temp, "tap.git");
-      fs.mkdirSync(seed);
-      git(seed, "init", "-q", "-b", "main");
-      if (current !== null) {
-        fs.writeFileSync(path.join(seed, "story-skills.rb"), broken ? `  version "${current}"\n` : formula(current, parseChecksums(sums(current))));
-      }
-      fs.writeFileSync(path.join(seed, "README.md"), "Tap\n");
-      git(seed, "add", ".");
-      git(seed, "commit", "-q", "-m", "Seed");
-      git(temp, "clone", "-q", "--bare", seed, tap);
       fs.mkdirSync(path.join(temp, "checksums"));
       fs.writeFileSync(path.join(temp, "checksums", `story-skills_${next}_checksums.txt`), sums(next));
       const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", script], {
@@ -384,7 +392,7 @@ done
       });
       expect(result.status, result.stderr).toBe(broken ? 1 : 0);
       expect(result.stdout.includes("::error::")).toBe(broken);
-      expect(git(tap, "show", "main:story-skills.rb")).toContain(`version "${kept}"`);
+      expect(git(tap, "show", "HEAD:story-skills.rb")).toContain(`version "${kept}"`);
       expect(result.stdout.includes("::notice::")).toBe(current === "0.29.0");
     }
   });

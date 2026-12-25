@@ -187,19 +187,15 @@ jobs:
           JAVA_TOOL_OPTIONS: -XX:TieredStopAtLevel=1
         run: bun test --timeout 60000 ./test/epubcheck.test.js
 
-  # Two test shards leave room for both macOS binary jobs.
+  # macOS arm64 runners are scarce: a job can wait ten minutes for one, and
+  # GitHub cancels it after fifteen. So one job takes one runner and does all
+  # the arm64 work, and binary-darwin-arm64 reports the binary's own result.
   test-os:
-    name: Tests macos-latest (${{ matrix.shard }}/${{ matrix.shards }})
+    name: Tests macos-latest
     runs-on: macos-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-        shards: [2]
-    defaults:
-      run:
-        shell: bash
+    outputs:
+      binary: ${{ steps.binary.outcome }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,34 +207,39 @@ jobs:
         with:
           bun-version: 1.4.2
 
-      - name: Install dependencies
-        run: bun install
+      - name: Build and smoke-test the binary
+        id: binary
+        run: |
+          bun scripts/build-binaries.js --target darwin-arm64 --smoke --out dist/binaries
+          compgen -G "dist/binaries/story-skills_*_darwin_arm64.tar.gz"
 
       - name: Run tests
+        if: ${{ !cancelled() }}
         run: |
-          set -euo pipefail
-          shard="${{ matrix.shard }}"
-          shards="${{ matrix.shards }}"
           timings="${RUNNER_TEMP}/macos-timings.json"
           node scripts/test-shards.js --write-timings "$timings"
-          bun run test -- --shard="${shard}/${shards}" --timings="$timings"
+          bun run test -- --timings="$timings"
 
       - name: Install and run the packed tarball
-        if: matrix.shard == 1
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: bun run check:package
 
-  test-os-done:
-    name: Tests macos-latest
+  # Keeps the check name for branch protection. `always()`, not
+  # `!cancelled()`: a skipped job counts as passed for a required check.
+  binary-darwin-arm64:
+    name: Binary darwin-arm64
     needs: test-os
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every macOS shard
+      - name: Require the macOS arm64 binary
+        env:
+          BINARY: ${{ needs.test-os.outputs.binary }}
         run: |
-          if [ "${{ needs.test-os.result }}" != "success" ]; then
-            echo "::error::macOS test shards finished with ${{ needs.test-os.result }}."
+          if [ "$BINARY" != "success" ]; then
+            echo "::error::The darwin-arm64 binary step finished with ${BINARY:-no result}."
             exit 1
           fi
 
@@ -246,8 +247,7 @@ jobs:
   # builds the lists when the job starts, and scripts/test-shards.js writes the
   # timings that balance them. test/check-scripts.test.js fails if this matrix
   # drops a shard index, and test/test-shards.test.js fails if bun's shards
-  # leave a file out or repeat one. Shard 1 also packs the tarball, once, the
-  # way the single Windows job did.
+  # leave a file out or repeat one. The windows-x64 binary job packs the tarball.
   test-windows:
     name: Tests windows-latest (${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: windows-latest
@@ -274,75 +274,24 @@ jobs:
       - name: Install dependencies
         run: bun install
 
-      # Temporary story projects are the slow part on NTFS with Defender
-      # scanning each new file. A ReFS Dev Drive skips that scanning; if the
-      # runner cannot create one, the normal temp folder is used and Defender
-      # is asked to ignore the workspace and temp paths anyway. The step also
-      # turns off real-time monitoring for the whole machine and never turns
-      # it back on. That is only safe because a GitHub-hosted runner is thrown
-      # away after the job, so do not copy this step to a self-hosted runner.
-      - name: Use a Dev Drive for temporary files
+      # Temporary story projects are the slow part. RUNNER_TEMP is on the
+      # runner's fast local disk, where the tests run about five times faster
+      # than in the default temp folder on C:. This also turns off Defender's
+      # real-time scanning and never turns it back on. That is only safe
+      # because a GitHub-hosted runner is thrown away after the job, so do not
+      # copy this step to a self-hosted runner.
+      - name: Use the fast disk for temporary files
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
-          $devTmp = $null
-          # Cap the setup. A Dev Drive that hangs would spend the shard's
-          # timeout before any test ran; the suite still runs on the normal temp folder.
-          $setup = {
-            $ErrorActionPreference = 'Stop'
-            Import-Module Hyper-V
-            $vhd = Join-Path $env:RUNNER_TEMP 'story-devdrive.vhdx'
-            $volume = New-VHD -Path $vhd -SizeBytes 50GB -Dynamic |
-              Mount-VHD -Passthru |
-              Initialize-Disk -Passthru |
-              New-Partition -AssignDriveLetter -UseMaximumSize |
-              Format-Volume -FileSystem ReFS -DevDrive -Force -Confirm:$false
-            if (-not $volume.DriveLetter) { throw 'Format-Volume did not return a drive letter' }
-            $tmp = "$($volume.DriveLetter):\story-tmp"
-            $null = New-Item -ItemType Directory -Force -Path $tmp
-            $tmp
-          }
-          $job = Start-Job -ScriptBlock $setup
-          if (-not (Wait-Job $job -Timeout 90)) {
-            Stop-Job $job
-            Write-Host "::warning::Dev Drive setup exceeded 90 seconds. Tests will use the normal temp folder."
-          } elseif ($job.State -eq 'Completed') {
-            $devTmp = "$(Receive-Job $job | Select-Object -Last 1)"
-            if ($devTmp -match '^[A-Z]:\\story-tmp$') {
-              Write-Host "Dev Drive temp is $devTmp"
-            } else {
-              Write-Host "::warning::Dev Drive setup returned '$devTmp'. Tests will use the normal temp folder."
-              $devTmp = $null
-            }
-          } else {
-            Receive-Job $job -ErrorAction Continue | Out-Host
-            Write-Host "::warning::Dev Drive was not created. Tests will use the normal temp folder."
-            $devTmp = $null
-          }
-          Remove-Job $job -Force -ErrorAction SilentlyContinue
-          if ($devTmp) {
-            Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$devTmp"
-            Add-Content -Path $env:GITHUB_ENV -Value "TMP=$devTmp"
-            Add-Content -Path $env:GITHUB_ENV -Value "TMPDIR=$devTmp"
-          }
-          $exclude = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP)
-          if ($devTmp) { $exclude += $devTmp }
-          foreach ($path in ($exclude | Where-Object { $_ } | Select-Object -Unique)) {
-            Add-MpPreference -ExclusionPath $path -ErrorAction SilentlyContinue
-            Write-Host "Defender exclusion: $path"
-          }
-          foreach ($processName in @('bun.exe', 'node.exe')) {
-            Add-MpPreference -ExclusionProcess $processName -ErrorAction SilentlyContinue
+          $tmp = Join-Path $env:RUNNER_TEMP 'story-tmp'
+          $null = New-Item -ItemType Directory -Force -Path $tmp
+          foreach ($name in 'TEMP', 'TMP', 'TMPDIR') {
+            Add-Content -Path $env:GITHUB_ENV -Value "$name=$tmp"
           }
           try {
             Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
-            Write-Host "Defender real-time monitoring is off"
           } catch {
             Write-Host "::warning::Defender real-time monitoring stayed on: $($_.Exception.Message)"
-          }
-          $pref = Get-MpPreference -ErrorAction SilentlyContinue
-          if ($pref) {
-            Write-Host "DisableRealtimeMonitoring=$($pref.DisableRealtimeMonitoring)"
           }
 
       # The same 60s per-test timeout and ./test/*.test.js paths as
@@ -359,11 +308,6 @@ jobs:
           timings="${RUNNER_TEMP}/windows-timings.json"
           node scripts/test-shards.js --windows --write-timings "$timings"
           bun run test -- --shard="${shard}/${shards}" --timings="$timings"
-
-      - name: Install and run the packed tarball
-        if: matrix.shard == 1
-        timeout-minutes: 10
-        run: bun run check:package
 
   # Keeps the check name `Tests windows-latest` for branch protection. It
   # passes only when every shard did. `always()`, not `!cancelled()`: a
@@ -435,7 +379,7 @@ jobs:
         run: node scripts/check-package.js
 
   # Builds the standalone binary on each release OS and runs it there, as the
-  # publish workflow does for a release.
+  # publish workflow does for a release. test-os builds darwin-arm64.
   binary:
     name: Binary ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -444,7 +388,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-arm64, runner: macos-latest }
           - { target: darwin-x64, runner: macos-15-intel }
           - { target: linux-x64, runner: ubuntu-latest }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
@@ -480,3 +423,10 @@ jobs:
             echo "::error::No archive was built for $TARGET."
             exit 1
           fi
+
+      # npm installs the bin as a .cmd shim here, so check the tarball once on
+      # Windows too, in the job with time to spare.
+      - name: Install and run the packed tarball
+        if: ${{ !cancelled() && matrix.target == 'windows-x64' }}
+        timeout-minutes: 10
+        run: bun run check:package

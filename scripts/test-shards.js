@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Balance the macOS and Windows CI shards. `bun test --shard` assigns every
+// Balance the Windows CI shards. `bun test --shard` assigns every
 // test/*.test.js file to one shard when the job starts, so a new test file
 // cannot fall out of the run. This script writes the per-file timings bun
 // uses to balance those shards.
@@ -10,7 +10,7 @@
 // repository, follows plugins/story-skills (a symlink to the repo root), and
 // exits ELOOP on Windows.
 //
-// Coverage uses the macOS hints to start expensive files first. A file
+// Coverage and macOS use the hints to start expensive files first. A file
 // without a measurement still runs with the default weight.
 import fs from "node:fs";
 import path from "node:path";
@@ -18,33 +18,33 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export const DEFAULT_WEIGHT_SECONDS = 2;
+export const DEFAULT_WEIGHT_SECONDS = 1;
 
 // macOS and coverage retain the larger per-file estimate from the two
 // platforms in run 48912070637. That run used serial workers.
 // Update weights when a shard repeatedly finishes later than the others.
 export const FILE_WEIGHT_SECONDS = {
-  "split-merge.test.js": 20.5,
-  "apply.test.js": 18.5,
-  "release-run.test.js": 16.7,
-  "draft-workflow.test.js": 16,
-  "prose.test.js": 14.3,
-  "apply-property.test.js": 13.2,
-  "eval-runners.test.js": 12.1,
-  "story.test.js": 12.1,
-  "validate-schema-property.test.js": 12.1,
-  "impact.test.js": 10.9,
-  "doc-samples.test.js": 25,
-  "undo.test.js": 9.1,
-  "rename-remove.test.js": 8.6,
-  "issue-worktree.test.js": 8.1,
-  "similarity.test.js": 8,
-  "snapshot.test.js": 6.9,
-  "paragraph-breaks.test.js": 6.4,
-  "continuity.test.js": 6.4,
-  "import.test.js": 6.1,
-  "skill-conventions.test.js": 5.3,
-  "schema.test.js": 5.1
+  "check-since.test.js": 10.1,
+  "apply.test.js": 6.5,
+  "release-run.test.js": 4.5,
+  "draft-workflow.test.js": 3.8,
+  "split-merge.test.js": 3.7,
+  "undo.test.js": 3.6,
+  "story.test.js": 3.6,
+  "issue-worktree.test.js": 3.4,
+  "lock.test.js": 3.3,
+  "continuity.test.js": 3.2,
+  "validate-schema-property.test.js": 3.1,
+  "snapshot.test.js": 2.8,
+  "series.test.js": 2.7,
+  "rename-remove.test.js": 2.7,
+  "init-add-safety.test.js": 2.7,
+  "apply-property.test.js": 2.6,
+  "cli.test.js": 2.4,
+  "eval-runners.test.js": 2.3,
+  "dry-run.test.js": 2.3,
+  "exit-codes.test.js": 2.2,
+  "import.test.js": 2.1
 };
 
 // Windows skips most doc samples and spends more time on file operations.
@@ -52,24 +52,32 @@ export const FILE_WEIGHT_SECONDS = {
 // 50556593289, 50559838841 and 50614635318. Files below ten seconds
 // average about two seconds, so they use the default.
 export const WINDOWS_FILE_WEIGHT_SECONDS = {
-  "split-merge.test.js": 57.3,
-  "release-run.test.js": 56.5,
-  "apply.test.js": 49.6,
-  "validate-schema-property.test.js": 46.3,
-  "draft-workflow.test.js": 38.2,
-  "undo.test.js": 26.7,
-  "apply-property.test.js": 25.8,
-  "story.test.js": 24.4,
-  "impact.test.js": 20,
-  "continuity.test.js": 17.6,
-  "rename-remove.test.js": 17.3,
-  "similarity.test.js": 15.3,
-  "eval-runners.test.js": 14.4,
-  "codex-labels.test.js": 13.5,
-  "import.test.js": 13.3,
-  "snapshot.test.js": 12.2,
-  "paragraph-breaks.test.js": 10.4,
-  "exit-codes.test.js": 10.3
+  "check-since.test.js": 15.1,
+  "split-merge.test.js": 8.3,
+  "draft-workflow.test.js": 8.3,
+  "apply.test.js": 7.5,
+  "release-run.test.js": 7.4,
+  "apply-property.test.js": 4.8,
+  "undo.test.js": 3.8,
+  "chronology.test.js": 3.8,
+  "story.test.js": 3.5,
+  "lsp.test.js": 3.4,
+  "import.test.js": 3.3,
+  "validate-schema-property.test.js": 3.2,
+  "rename-remove.test.js": 3,
+  "impact.test.js": 3,
+  "check-scripts.test.js": 2.8,
+  "lock.test.js": 2.6,
+  "snapshot.test.js": 2.5,
+  "docx-import.test.js": 2.5,
+  "publish-gate.test.js": 2.4,
+  "dry-run-outputs.test.js": 2.4,
+  "dry-run.test.js": 2.4,
+  "notes.test.js": 2.3,
+  "exit-codes.test.js": 2.3,
+  "translation.test.js": 2.2,
+  "eval-runners.test.js": 2,
+  "compare.test.js": 2
 };
 
 // The same set `bun test ./test/*.test.js` runs: files in this directory
