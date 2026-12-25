@@ -12,13 +12,16 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
-    "mermaid": "12.4.0",
+    "mermaid": "12.4.1",
     "vitepress": "1.6.4",
     "vitepress-plugin-mermaid": "2.0.17"
   },
   "overrides": {
     "vitepress-plugin-mermaid": {
       "mermaid": "$mermaid"
+    },
+    "vitepress": {
+      "vite": "6.4.6"
     }
   }
 }

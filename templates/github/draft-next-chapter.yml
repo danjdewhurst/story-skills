@@ -181,7 +181,7 @@ jobs:
       - name: Draft the next chapter
         id: draft
         if: steps.guard.outputs.skip != 'true'
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # Overrides .git/config for the agent's git add and git commit, so a
           # config the agent wrote cannot run a command.

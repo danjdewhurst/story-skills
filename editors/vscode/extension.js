@@ -81,7 +81,7 @@ async function stopClient() {
 async function activate(context) {
   // One channel for every client: a client that failed to start would leave
   // its own behind.
-  channel = vscode.window.createOutputChannel("Story Skills");
+  channel = vscode.window.createOutputChannel("Story Skills", { log: true });
   context.subscriptions.push(channel, vscode.workspace.onDidChangeConfiguration((event) => (
     event.affectsConfiguration("story.server") ? restart() : undefined
   )));

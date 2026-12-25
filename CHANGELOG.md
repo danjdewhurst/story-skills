@@ -120,6 +120,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
+- The VS Code extension now uses language client 12, and the GitHub and GitLab templates use updated actions and Node images.
 - Chapter `[TODO` warnings now point to the first marker the scanner counts in prose. [#944](https://github.com/danjdewhurst/story-skills/pull/944)
   - JSON diagnostics add `todoLine` for that marker. The `locations` field still holds a pair of continuity sources.
 - Story suggests a correction for a mistyped chapter location when exactly one location ID differs by one edit. [#943](https://github.com/danjdewhurst/story-skills/pull/943)
