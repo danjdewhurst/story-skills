@@ -11,6 +11,9 @@ import { TEMPORARY_FILE_PATTERN } from "../src/files.js";
 
 const tempDirs = [];
 
+// The system's own flush, which test/setup.js replaces for the whole run.
+export const realFsync = globalThis[Symbol.for("story-skills.realFsync")] ??= fs.fsyncSync;
+
 // Whether chmod cannot take access away: root reads and writes anything,
 // and Windows has no POSIX modes (chmod only sets a file's read-only flag,
 // and is ignored on folders). Tests that make a file or folder unreadable or

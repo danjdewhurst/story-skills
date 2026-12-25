@@ -21,7 +21,7 @@ import {
   isShortNameOf
 } from "../src/files.js";
 import { computeWordCounts, createEntity, createStoryProject, exportManuscript, validateLinks, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
+import { CHMOD_IGNORED, REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, realFsync, reusableFixture } from "./helpers.js";
 
 const SRC = path.join(import.meta.dir, "..", "src");
 
@@ -339,6 +339,20 @@ describe("folder flushes (#604)", () => {
       open.mockRestore();
       flush.mockRestore();
     }
+  });
+
+  test("a command writes with the system's own flush", () => {
+    const cwd = makeTempDir();
+    const flush = spyOn(fs, "fsyncSync").mockImplementation(realFsync);
+    try {
+      const io = memoryIo(cwd);
+      expect(runCli(["init", "Flushed"], io), io.error()).toBe(0);
+      expect(flush.mock.results.length).toBeGreaterThan(0);
+      expect(flush.mock.results.filter(({ type }) => type === "throw")).toEqual([]);
+    } finally {
+      flush.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(cwd, "flushed", "story.md"), "utf8")).toContain("Flushed");
   });
 
   // Only where syncFolder opens a folder: Windows returns before it does.

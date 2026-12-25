@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { git, makeTempDir, memoryIo, reusableFixture } from "./helpers.js";
+import { REPEATS_LINUX_CI, git, makeTempDir, memoryIo, reusableFixture } from "./helpers.js";
 import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 
@@ -116,7 +116,8 @@ function agentCommit(change) {
   return { repo: path.join(copy, "publisher"), base, temp };
 }
 
-describe("draft-next-chapter guardrails (#294)", () => {
+// The workflow runs only on ubuntu-latest.
+describe.skipIf(REPEATS_LINUX_CI)("draft-next-chapter guardrails (#294)", () => {
   test("the draft job is read-only and the agent cannot push, open pull requests, or edit .git", () => {
     const draft = jobText("draft");
     expect(draft).toContain("permissions:\n      contents: read\n      pull-requests: read");

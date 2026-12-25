@@ -1,7 +1,17 @@
 import { afterAll, afterEach, beforeAll } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { canUseSharedMemory, gitEnv, removeTempDirs } from "./helpers.js";
+import { canUseSharedMemory, gitEnv, realFsync, removeTempDirs } from "./helpers.js";
+
+// A flush guards against power loss, which no test can cause, and takes
+// milliseconds on macOS and Windows for each file a command writes. Check the
+// descriptor instead. Tests of when story flushes spy on this, and
+// files.test.js writes once with the real flush.
+if (fs.fsyncSync === realFsync) {
+  fs.fsyncSync = (descriptor) => {
+    fs.fstatSync(descriptor);
+  };
+}
 
 // Bun runs these preload hooks once per file. Group even a killed
 // worker's leftovers under a private directory labelled with its PID.

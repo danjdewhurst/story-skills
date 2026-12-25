@@ -359,7 +359,7 @@ On Linux the test preload uses `/dev/shm` for temporary projects if it has at le
 
 `test/helpers.js` provides the shared fixtures:
 
-- `makeTempDir(prefix)` creates a fresh directory under the OS temp directory (`story-skills-*` by default). `test/setup.js`, preloaded through `bunfig.toml`, removes them after each test, so create test directories with it rather than `fs.mkdtempSync`, and inside the test rather than in a `describe` body.
+- `makeTempDir(prefix)` creates a fresh directory under the OS temp directory (`story-skills-*` by default). `test/setup.js`, preloaded through `bunfig.toml`, removes them after each test and replaces `fs.fsyncSync` with a check of the descriptor (`realFsync` is the system's own), so create test directories with it rather than `fs.mkdtempSync`, and inside the test rather than in a `describe` body.
 - `reusableFixture(prefix, build)` creates one template on first use and gives each caller a separate writable copy. Declare it at file scope so the suite can remove the template after the last test.
 - `memoryIo(cwd)` is an in-memory `io` object for `runCli`, with `output()` and `error()` accessors.
 - `writeMarkdown(filePath, frontmatter, body)` writes a markdown file with frontmatter, creating parent directories.
