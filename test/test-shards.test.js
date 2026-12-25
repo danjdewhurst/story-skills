@@ -137,7 +137,7 @@ describe("test shards", () => {
     ]);
   });
 
-  test.each([["macOS", 3, 0.4], ["Windows", 4, 0.3]])("bun --shard across the %s jobs runs every test file exactly once", (system, count, cap) => {
+  test.each([["macOS", 4, 0.3], ["Windows", 4, 0.3]])("bun --shard across the %s jobs runs every test file exactly once", (system, count, cap) => {
     const timingsPath = path.join(makeTempDir("shards-timings-"), "timings.json");
     const written = capture(["--write-timings", timingsPath, ...(system === "Windows" ? ["--windows"] : [])]);
     expect(written.code).toBe(0);

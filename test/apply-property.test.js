@@ -34,7 +34,7 @@ import { makeTempDir, memoryIo, REPEATS_LINUX_CI } from "./helpers.js";
 //   S7 every chapter still parses, and story validate finds no new error.
 //
 // Ten cases of a fixed seed run in `bun run test`, and a CI job of its own
-// runs 40 cases of each of the seeds 1 to 5. macOS and Windows CI skip it: a
+// runs 40 cases of each of the seeds 1 to 5. macOS and Windows CI run two: a
 // seed gives the same text on every system. To search further:
 //   STORY_PROPERTY_RUNS=300 STORY_PROPERTY_SEED=7 bun test ./test/apply-property.test.js
 // (the time limit grows with the run count). STORY_PROPERTY_SEED=random
@@ -45,7 +45,8 @@ import { makeTempDir, memoryIo, REPEATS_LINUX_CI } from "./helpers.js";
 // Fix what a failure finds in src/apply.js, never by loosening a check or
 // narrowing what the cases make.
 
-const RUNS = Number(process.env.STORY_PROPERTY_RUNS ?? (process.env.STORY_PROPERTY_SEED === undefined ? 10 : 40));
+const DEFAULT_RUNS = REPEATS_LINUX_CI ? 2 : 10;
+const RUNS = Number(process.env.STORY_PROPERTY_RUNS ?? (process.env.STORY_PROPERTY_SEED === undefined ? DEFAULT_RUNS : 40));
 const SEED = process.env.STORY_PROPERTY_SEED === "random"
   ? Math.floor(Math.random() * 2 ** 31)
   : Number(process.env.STORY_PROPERTY_SEED ?? 20261112);
@@ -581,7 +582,7 @@ function fullTree(root) {
 function validateErrors(dir) {
   const result = story(dir, "validate", "book", "--json");
   const json = JSON.parse(result.stdout);
-  return new Set(json.diagnostics.filter((entry) => entry.level === "error").map((entry) => `${entry.code} ${entry.file ?? ""}`));
+  return new Set(json.diagnostics.filter((entry) => entry.severity === "error").map((entry) => `${entry.code} ${entry.file ?? ""}`));
 }
 
 function applyRun(dir, file, base, dryRun) {
@@ -741,7 +742,14 @@ function runCase(seed, index) {
 }
 
 describe("story apply: random books, edits, and invariants", () => {
-  test.skipIf(REPEATS_LINUX_CI)(`seed ${SEED}: ${ONLY === null ? `${RUNS} cases` : `case ${ONLY}`} keep S1 to S7`, () => {
+  test("S7 sees a validation error", () => {
+    const dir = makeTempDir("story-apply-invalid-");
+    fs.mkdirSync(path.join(dir, "book"));
+    fs.writeFileSync(path.join(dir, "book", "story.md"), "---\ntitle: Book\nschema-version: 2\n---\n");
+    expect([...validateErrors(dir)]).toContain("missing-field story.md");
+  });
+
+  test(`seed ${SEED}: ${ONLY === null ? `${RUNS} cases` : `case ${ONLY}`} keep S1 to S7`, () => {
     if (process.env.STORY_PROPERTY_SEED === "random") {
       console.log(`STORY_PROPERTY_SEED=${SEED}`);
     }
