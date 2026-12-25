@@ -183,8 +183,10 @@ describe("ink build", () => {
 
   test("joins a paragraph of many lines in linear time", () => {
     const source = (body) => inkSource({ title: "T", author: "", ifid: IFID, branching: false, passages: [{ name: "a", body, links: [] }] });
-    expectLinearTime(source, (n) => "一行目の文。\n".repeat(n), { length: 40000 });
-    expect(source("一行目の文。\n".repeat(2000))).toContain(`=== a ===\n${"一行目の文。".repeat(2000)}\n`);
+    expectLinearTime((body) => {
+      const joined = body.replaceAll("\n", "");
+      expect(source(body).includes(`=== a ===\n${joined}\n`)).toBe(true);
+    }, (n) => "一行目の文。\n".repeat(n), { length: 40000 });
   });
 
   test("a long run of spaces inside a line is read in linear time", () => {

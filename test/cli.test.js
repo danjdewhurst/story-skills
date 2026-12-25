@@ -788,19 +788,51 @@ await story("check");
     // that declares CommonJS, so the fallback carries its own package.json.
     fs.writeFileSync(path.join(scratch, "package.json"), '{ "type": "commonjs" }\n');
     fs.cpSync(path.join(repoRoot, "skills", "story-maintenance"), path.join(scratch, "story-maintenance"), { recursive: true });
-    const bundle = path.join(scratch, "story-maintenance", "scripts", "story.js");
+    // The export lets one load of the bundle run more than one command.
+    fs.appendFileSync(path.join(scratch, "story-maintenance", "scripts", "story.js"), "export { runCli };\n");
 
     // The book's prequel is left out, so check finds a broken link. check
-    // covers validation, links, continuity, registries, and word counts, and
-    // the bundle must print and exit as the primary command does.
+    // covers validation, links, continuity, registries, and word counts.
+    const example = path.join(repoRoot, "examples", "the-last-ember");
     const fixture = path.join(scratch, "the-last-ember");
-    fs.cpSync(path.join(repoRoot, "examples", "the-last-ember"), fixture, { recursive: true });
-    const primary = invoke(scratch, ["check", fixture]);
-    expect(primary.code).toBe(1);
-    expect(primary.err).toContain("the-fall-of-the-citadel");
+    fs.cpSync(example, fixture, { recursive: true });
+    const book = bareProject();
+    addMinimalChapter(book);
+    const builds = [["epub"], ["docx"], ["docx", "--shunn"], ["html"], ["print"], ["ink"]]
+      .map(([format, ...flags], index) => ["build", book, "--format", format, ...flags, "--out", `dist/${index}.${format}`]);
+    // Code that works in src/ can still break once bundled into one file, so
+    // the commands with modules of their own run too.
+    const commands = [["series", example], ["diagram", "relationships", "--path", example], ...builds];
+    fs.writeFileSync(path.join(scratch, "probe.mjs"), `
+import fs from "node:fs";
+const story = async (...argv) => {
+  process.argv = [process.execPath, "story", ...argv];
+  const { runCli } = await import("./story-maintenance/scripts/story.js?" + argv[0]);
+  await new Promise(setImmediate);
+  return runCli;
+};
+await story("--help");
+const runCli = await story("check", ${JSON.stringify(fixture)});
+fs.writeFileSync("runs.json", JSON.stringify(${JSON.stringify(commands)}.map((argv) => {
+  const run = { code: 0, out: "", err: "" };
+  run.code = runCli(argv, { cwd: process.cwd(), stdout: { write: (text) => { run.out += text; } }, stderr: { write: (text) => { run.err += text; } } });
+  return run;
+})));
+`);
     // process.execPath is Bun under `bun test`, so Node is looked up on PATH.
-    const result = spawnSync("node", [bundle, "check", fixture], { cwd: scratch, encoding: "utf8" });
-    expect({ code: result.status, out: result.stdout, err: result.stderr }).toEqual(primary);
+    const result = spawnSync("node", ["probe.mjs"], { cwd: scratch, encoding: "utf8" });
+    // The bundle must print, write, and exit as the primary command does.
+    const check = invoke(scratch, ["check", fixture]);
+    expect(check.code).toBe(1);
+    expect(check.err).toContain("the-fall-of-the-citadel");
+    expect({ code: result.status, out: result.stdout, err: result.stderr }).toEqual({ ...check, out: `${HELP}${check.out}` });
+    const written = () => builds.map((argv) => fs.readFileSync(path.join(book, argv.at(-1))).toString("base64"));
+    const bundled = written();
+    const primary = commands.map((argv) => invoke(scratch, argv));
+    expect(primary.map(({ code }) => code)).toEqual(commands.map(() => 0));
+    expect(primary[0].err).toContain("Series is consistent");
+    expect(JSON.parse(fs.readFileSync(path.join(scratch, "runs.json"), "utf8"))).toEqual(primary);
+    expect(bundled).toEqual(written());
   });
 });
 

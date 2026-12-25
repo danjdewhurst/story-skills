@@ -14,11 +14,12 @@ const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
 const PATH_COMMANDS = ["validate", "links", "continuity", "check", "series", "next", "doctor", "report", "timeline", "prose", "voices", "pacing", "clues", "progress"];
 // The commands to run on each example. The first book takes every command.
 // Each other pair gives a shape of result the pairs above it do not: another
-// language, verse, an empty list, a status, or a dismissed finding.
+// language, verse, an empty list, a fraction, a status, or a dismissed
+// finding.
 const EXAMPLE_COMMANDS = {
   "the-unraveled-thread": PATH_COMMANDS,
   "the-left-luggage-office": ["progress", "next"],
-  "the-last-ember": ["prose"],
+  "the-last-ember": ["prose", "voices"],
   "kirimi-eki-no-wasuremono": ["timeline", "voices", "prose", "progress", "report", "pacing"],
   "bo-and-the-missing-moon": ["timeline", "voices", "pacing", "validate", "series", "clues", "next"],
   "the-fall-of-the-citadel": ["series", "report", "prose"],

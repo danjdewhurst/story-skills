@@ -462,13 +462,13 @@ describe("the reference files a skill loads", () => {
   });
 
   test("an unclosed code span full of anchors does not slow the scan", () => {
-    const skillsDir = skillsTree({ "a/SKILL.md": "" });
+    // A misread anchor would load a.md.
+    const skillsDir = skillsTree({ "a/SKILL.md": "", "a/a.md": "" });
     const scan = (text) => {
       fs.writeFileSync(path.join(skillsDir, "a", "SKILL.md"), text);
       return skillReferences(path.join(skillsDir, "a"), { skillsDir }).loaded;
     };
-    expect(scan(`\`${"a.md#".repeat(100)}`)).toEqual([]);
-    expectLinearTime(scan, (n) => `\`${"a.md#".repeat(n / 5)}`, { length: 250_000 });
+    expectLinearTime((text) => expect(scan(text)).toEqual([]), (n) => `\`${"a.md#".repeat(n / 5)}`, { length: 250_000 });
   });
 
   test("every reference file is reachable from its SKILL.md", () => {

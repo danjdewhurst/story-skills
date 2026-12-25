@@ -2441,16 +2441,17 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     // A skipped job counts as passed for a required check, so the gate must
     // run when a shard fails or the workflow is cancelled.
     expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
-    expect(gate).toContain('"${{ needs.test-windows.result }}" != "success"');
+    expect(gate).toMatch(/if \[ "\$\{\{ needs\.test-windows\.result \}\}" != "success" \]; then\n.*\n +exit 1\n/);
     // test/test-shards.test.js audits the partition.
-    expect(count).toBe(6);
+    expect(count).toBe(4);
   });
 
   test("the two macos binary jobs split the suite, and a gate requires both", () => {
     const jobs = workflowJobs(readRepo(".github/workflows/ci.yml"));
     const job = jobs["test-os"];
     expect(job).toContain("    name: Binary ${{ matrix.target }}\n");
-    expect(job).toContain("- { target: darwin-arm64, runner: macos-latest, shard: 1 }\n          - { target: darwin-x64, runner: macos-15-intel, shard: 2 }\n    steps:");
+    expect(job).toContain("    runs-on: ${{ matrix.runner }}\n");
+    expect(job).toContain('- { target: darwin-arm64, runner: macos-latest, shards: "1 2" }\n          - { target: darwin-x64, runner: macos-15-intel, shards: "3" }\n    steps:');
     expect(job).not.toMatch(/^ {4}if:|continue-on-error/m);
     // Every other macOS job is another wait for a scarce runner.
     for (const [id, text] of Object.entries(jobs)) {
@@ -2459,16 +2460,22 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     expect(steps(job).find((text) => text.includes("name: Build and smoke-test"))).toContain('bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke');
     // A step that fails must not hide the results of the ones after it.
     const run = steps(job).find((text) => text.includes("name: Run tests"));
-    expect(run).toContain('bun run test -- --shard="${{ matrix.shard }}/2" --timings="$timings"');
+    // A failed shard fails the step, but only after the next one has run.
+    expect(run).toContain(`          failed=0
+          for shard in \${{ matrix.shards }}; do
+            bun run test -- --shard="\${shard}/3" --timings="$timings" || failed=1
+          done
+          exit "$failed"
+`);
     expect(run).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
     const pack = steps(job).filter((text) => text.includes("run: bun run check:package"));
     expect(pack).toHaveLength(1);
-    expect(pack[0]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}$/m);
+    expect(pack[0]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.target == 'darwin-arm64' \}\}$/m);
     const gate = jobs["test-os-done"];
     expect(gate).toContain("    name: Tests macos-latest\n");
     expect(gate).toContain("needs: test-os");
     expect(gate).toMatch(/^ {4}if: \$\{\{ always\(\) \}\}$/m);
-    expect(gate).toContain('"${{ needs.test-os.result }}" != "success"');
+    expect(gate).toMatch(/if \[ "\$\{\{ needs\.test-os\.result \}\}" != "success" \]; then\n.*\n +exit 1\n/);
   });
 
   test("windows checks the packed tarball once, in the binary job", () => {

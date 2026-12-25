@@ -346,9 +346,10 @@ describe("story diagram", () => {
   });
 
   for (const example of examples) {
-    // One example is enough off Linux: the others differ only in their prose
-    // and ids, which no system reads differently.
-    test.skipIf(REPEATS_LINUX_CI && example !== "the-last-ember")(`${example} diagrams match their golden files`, () => {
+    // One example is enough off Linux, because no diagram depends on the
+    // system. This one has routes, a relationship and dated events, with text
+    // that is not ASCII. The graph() tests above cover clue and arc edges.
+    test.skipIf(REPEATS_LINUX_CI && example !== "kirimi-eki-no-wasuremono")(`${example} diagrams match their golden files`, () => {
       const project = scanProject(path.join(examplesDir, example));
       for (const kind of DIAGRAM_KINDS) {
         const golden = fs.readFileSync(path.join(goldenDir, example, `${kind}.mmd`), "utf8");

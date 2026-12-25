@@ -757,17 +757,14 @@ payoff: chapter-01
             const id = `${kind}-${status}-${field}-${value}`;
             const file = path.join(root, "continuity", `${kind}s`, `${id}.md`);
             threads[kind].push({ id, file, status, [field]: value });
-            // add refuses a typo whatever the status, so each is tried at the
-            // most lenient one. (A typo in resolved that is not chapter-NN is
-            // refused as an unwritten chapter, as chapter-09 is.)
-            const added = value === "chapter-09" || status === "abandoned" ? accepts(kind, { status, [field]: value }) : undefined;
-            cases.push({ id, label: `continuity/${kind}s/${id}.md`, added, expected: value === "chapter-09" && allowed.includes(status) });
+            // add refuses a typo whatever the status.
+            cases.push({ id, label: `continuity/${kind}s/${id}.md`, added: accepts(kind, { status, [field]: value }), expected: value === "chapter-09" && allowed.includes(status) });
           }
         }
       }
     }
     expect(fs.readdirSync(root).sort()).toEqual(["chapters", "story.md"]);
-    expect(cases.filter((entry) => entry.added !== undefined && entry.added !== entry.expected).map((entry) => entry.id)).toEqual([]);
+    expect(cases.filter((entry) => entry.added !== entry.expected).map((entry) => entry.id)).toEqual([]);
     expect(cases.filter((entry) => entry.expected)).toHaveLength(14);
 
     // What add writes for the chapters it accepts, links accepts.

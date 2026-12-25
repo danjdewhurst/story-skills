@@ -191,9 +191,10 @@ const OK_ARGS = {
 // --json run gets another.
 const ONCE = ["init", "import", "snapshot", "add", "rename", "remove", "move", "split", "merge"];
 
-// The commands whose OK_ARGS run neither changes the project's files nor
-// needs any beside it, so they can share one project.
-const READERS = COMMANDS.filter(({ name, writes, project: takesProject }) => writes === undefined && takesProject !== "none" && OK_ARGS[name].length === 0).map(({ name }) => name);
+// The commands whose OK_ARGS run neither writes to the project nor needs any
+// file beside it, so they can share one project. build and export write their
+// output into it.
+const READERS = COMMANDS.filter(({ name, writes, project: takesProject }) => writes === undefined && !["build", "export"].includes(name) && takesProject !== "none" && OK_ARGS[name].length === 0).map(({ name }) => name);
 
 // Commands whose report counts error findings: a chapter that fails to
 // parse (or, for names, a clashing name) exits 1.
@@ -316,9 +317,10 @@ describe("exit codes", () => {
     }
   });
 
-  test("each command that leaves the project's files alone exits 0 on success, with and without --json", () => {
+  test("each command that only reads the project exits 0 on success, with and without --json, and changes nothing", () => {
     const complete = completeProject();
     const small = newProject();
+    const before = [complete, small].map(treeSnapshot);
     for (const name of READERS) {
       const root = NEEDS_COMPLETE.includes(name) ? complete : small;
       const argv = OK_ARGS[name]();
@@ -328,6 +330,7 @@ describe("exit codes", () => {
         expect({ name, code: invokeJson(root, argv).code }).toEqual({ name, code: ok });
       }
     }
+    expect([complete, small].map(treeSnapshot)).toEqual(before);
   });
 
   for (const { name } of COMMANDS.filter((command) => !READERS.includes(command.name))) {

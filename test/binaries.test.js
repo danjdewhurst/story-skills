@@ -339,7 +339,8 @@ done
     for (const file of [".github/workflows/ci.yml", ".github/workflows/publish.yml"]) {
       const workflow = readRepo(file);
       for (const [target, runner] of [["darwin-arm64", "macos-latest"], ["darwin-x64", "macos-15-intel"], ["linux-x64", "ubuntu-latest"], ["linux-arm64", "ubuntu-24.04-arm"], ["linux-x64-musl", "ubuntu-latest"], ["linux-arm64-musl", "ubuntu-24.04-arm"], ["windows-x64", "windows-latest"]]) {
-        expect(workflow).toContain(`- { target: ${target}, runner: ${runner}`);
+        // CI's macOS entries go on with a shard.
+        expect(workflow).toMatch(new RegExp(`- \\{ target: ${target}, runner: ${runner}(?: \\}|, )`));
       }
       expect(workflow).toContain('bun scripts/build-binaries.js --target "${{ matrix.target }}" --smoke');
     }

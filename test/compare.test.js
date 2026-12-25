@@ -246,10 +246,12 @@ describe("#189 compare pairs chapters renumbered by move", () => {
 });
 
 describe("compare --ref git failures", () => {
-  test("reports git missing from PATH", () => {
+  test("reports git missing from PATH (#73)", () => {
     const root = write(makeTempDir(), book());
     const empty = makeTempDir();
-    expect(() => withPath(empty, () => compareProject(root, { ref: "HEAD" }))).toThrow("compare --ref needs git, which was not found on PATH");
+    const missing = withPath(empty, () => invoke(root, ["compare", root, "--ref", "HEAD"]));
+    expect(missing.code).toBe(3);
+    expect(missing.err).toContain("compare --ref needs git, which was not found on PATH");
   });
 
   // The fake git is a shell script, which Windows cannot run from PATH.

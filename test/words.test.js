@@ -131,10 +131,11 @@ describe("#307 scripts written without spaces", () => {
   test.skipIf(!NODE_ON_PATH)("Node splits them the same way, and a long run quickly", () => {
     const markdown = pathToFileURL(path.join(import.meta.dirname, "..", "src", "markdown.js")).href;
     // The long run is timed against one a quarter of its length, each the
-    // fastest of up to three runs taken in turn. Windowed, it takes about four
+    // fastest of three runs taken in turn. Windowed, it takes about four
     // times as long; unwindowed, Node 18 and 20 take about fifty times as
     // long. The long run must also finish in 5 seconds, far above its usual
-    // time, as a regex that backtracks without end shows in no ratio.
+    // time, as a regex that backtracks without end shows in no ratio. The
+    // first short run pays for a cold start, so one round cannot settle it.
     const script = `import(${JSON.stringify(markdown)}).then(({ splitWords }) => {
       const time = (run) => {
         const started = performance.now();
@@ -144,7 +145,7 @@ describe("#307 scripts written without spaces", () => {
       let short = Infinity;
       let long = Infinity;
       let words = 0;
-      for (let attempt = 0; attempt < 3 && !(long < 8 * short + 25); attempt += 1) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
         short = Math.min(short, time(() => splitWords(${JSON.stringify(THAI)}.repeat(2750))));
         long = Math.min(long, time(() => { words = splitWords(${JSON.stringify(THAI)}.repeat(11000)).length; }));
       }

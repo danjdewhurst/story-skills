@@ -191,7 +191,8 @@ jobs:
 
   # macOS runners are scarce: a job can wait ten minutes for one, and GitHub
   # cancels it after fifteen. So CI takes one runner of each architecture, and
-  # each builds its own binary and runs half of the suite.
+  # each builds its own binary and runs part of the suite: two thirds on arm64,
+  # which runs the tests about twice as fast.
   test-os:
     name: Binary ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -200,8 +201,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-arm64, runner: macos-latest, shard: 1 }
-          - { target: darwin-x64, runner: macos-15-intel, shard: 2 }
+          - { target: darwin-arm64, runner: macos-latest, shards: "1 2" }
+          - { target: darwin-x64, runner: macos-15-intel, shards: "3" }
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -224,10 +225,14 @@ jobs:
         run: |
           timings="${RUNNER_TEMP}/macos-timings.json"
           node scripts/test-shards.js --write-timings "$timings"
-          bun run test -- --shard="${{ matrix.shard }}/2" --timings="$timings"
+          failed=0
+          for shard in ${{ matrix.shards }}; do
+            bun run test -- --shard="${shard}/3" --timings="$timings" || failed=1
+          done
+          exit "$failed"
 
       - name: Install and run the packed tarball
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.target == 'darwin-arm64' }}
         timeout-minutes: 10
         run: bun run check:package
 
@@ -259,8 +264,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-        shards: [6]
+        shard: [1, 2, 3, 4]
+        shards: [4]
     defaults:
       run:
         shell: bash

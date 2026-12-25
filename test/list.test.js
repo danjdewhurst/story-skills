@@ -487,12 +487,14 @@ describe("story validate checks story.md queries (#532)", () => {
     const root = sampleProject();
     const storyPath = path.join(root, "story.md");
     const story = fs.readFileSync(storyPath, "utf8");
-    for (const [yaml, finding, schemaRejects] of cases) {
+    // Compared together, so one run shows every case that fails.
+    const found = cases.map(([yaml]) => {
       fs.writeFileSync(storyPath, story);
       configure(root, yaml);
       const errors = validateProject(root).errors.map((error) => `${error.code}: ${error.message}`);
-      expect({ yaml, errors, schemaRejects: checkProjectSchema(root).length > 0 }).toEqual({ yaml, errors: [finding], schemaRejects });
-    }
+      return { yaml, errors, schemaRejects: checkProjectSchema(root).length > 0 };
+    });
+    expect(found).toEqual(cases.map(([yaml, finding, schemaRejects]) => ({ yaml, errors: [finding], schemaRejects })));
   });
 
   test("a key no file of the kind sets is a warning, so editing another file cannot fail story check", () => {

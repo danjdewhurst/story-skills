@@ -52,7 +52,8 @@ function docxFile(file, body, options) {
   writeZip(file, docxEntries(body, options));
 }
 
-// The same archive in memory, for tests that never read a file.
+// The same parts in memory, for tests that never read a file. All are
+// deflated: rawZip below makes stored and misdeclared entries.
 function docxBytes(body, options) {
   return declaredZip(docxEntries(body, options).map(({ name, content }) => ({ name, content: Buffer.from(content) })));
 }

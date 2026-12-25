@@ -238,8 +238,14 @@ describe("matter validation", () => {
     const result = invoke(cwd, ["build", root, "--format", "epub"]);
     expect(result.code).toBe(3);
     expect(result.err).toContain(message);
-    // C0 and C1 controls, DEL, and the bidirectional marks and controls.
-    for (const code of ["0001", "001f", "007f", "0080", "0085", "009f", "061c", "200e", "200f", "202a", "202e", "2066", "2069"]) {
+    // C0 and C1 controls, DEL, and the bidirectional marks and controls: all
+    // read from story.md in one cover, then each refused on its own.
+    const codes = ["0001", "001f", "007f", "0080", "0085", "009f", "061c", "200e", "200f", "202a", "202e", "2066", "2069"];
+    const escaped = `"a${codes.map((code) => `\\u${code}`).join("")}.png"`;
+    const storyPath = path.join(root, "story.md");
+    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(/^cover:.*$/m, () => `cover: ${escaped}`), "utf8");
+    expect(messages(validateProject(root).errors)).toContain(`story.md cover ${escaped} must not contain control characters`);
+    for (const code of codes) {
       const cover = `a${String.fromCharCode(Number.parseInt(code, 16))}.png`;
       expect(() => coverImage({ root, story: { data: { cover } } })).toThrow(`story.md cover "a\\u${code}.png" must not contain control characters`);
     }
