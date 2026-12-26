@@ -123,6 +123,18 @@ describe("story snapshot", () => {
     expect(invoke(root, ["snapshot", "--restore", "one"]).out).toContain("Restored snapshot one");
   });
 
+  test("snapshot links the first unreadable chapter and lists all failures", () => {
+    const { root } = project();
+    const files = ["chapters/chapter-01.md", "chapters/chapter-02.md"];
+    for (const file of files) fs.writeFileSync(path.join(root, file), Buffer.from([0xe9]));
+    const result = invoke(root, ["snapshot", "new", "--json"]);
+    expect(result.code).toBe(3);
+    const [error] = json(result).diagnostics;
+    expect(error.file).toBe(files[0]);
+    for (const file of files) expect(error.message).toContain(file);
+    expect(result.out).not.toContain(root);
+  });
+
   test("snapshot and restore identify unreadable markdown in JSON", () => {
     const { root } = small();
     snapshotProject(root, { name: "good" });
