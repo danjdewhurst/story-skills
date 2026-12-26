@@ -257,15 +257,16 @@ function rewrittenFiles(root, kind, ids) {
       }
       return body;
     });
-  // Saved filters live outside ordinary reference fields. Chapter moves
-  // retarget them in story.md, so check that file before the first move.
+  // Saved filters live outside ordinary reference fields. Check story.md
+  // before moving any chapter or scene.
   const files = [...plan.keys()];
   const story = path.join(root, "story.md");
-  if (kind === "chapter" && !plan.has(story)) {
+  if (!plan.has(story)) {
     const data = parseFrontmatter(readTextFile(story), story).data;
     // Split and merge both keep the first chapter ID.
-    if (contexts.slice(1).some(({ id, isReferenceKey }) =>
-      [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
+    const moving = kind === "chapter" ? contexts.slice(1) : contexts;
+    if (moving.some((context) =>
+      [data.queries, data.checks].some((items) => queryFiltersNaming(items, context).length > 0))) {
       files.push(story);
     }
   }

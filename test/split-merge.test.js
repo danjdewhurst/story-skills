@@ -438,6 +438,25 @@ describe("story split", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
+  test("merge carries chapter and scene id filters before reusing the chapter number", () => {
+    const root = book();
+    setFields(root, "story.md", `queries:
+  - name: crossing
+    kind: chapters
+    where: [id=chapter-03]
+  - name: boat
+    kind: scene
+    where: [id=chapter-03-scene-01]
+  - name: landing
+    kind: chapter
+    where: [id!=chapter-04]
+`);
+    mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(data(root, "story.md").queries.map((query) => query.where)).toEqual([
+      ["id=chapter-02"], ["id=chapter-02-scene-03"], ["id!=chapter-03"]
+    ]);
+  });
+
   test.skipIf(READONLY_IGNORED)("a read-only file a split or merge would rewrite stops it before its first write", () => {
     const root = book();
     const before = snapshot(root);
@@ -445,6 +464,7 @@ describe("story split", () => {
       ["continuity/clues/the-ticket.md", (text) => text],
       ["style-sheet.md", (text) => text.replace("type: style-sheet\n", "type: style-sheet\nsamples:\n  - chapters/chapter-03.md\n")],
       ["story.md", withFields("queries:\n  - name: middle\n    kind: scenes\n    where: [chapter=chapter-03]\n")],
+      ["story.md", withFields("queries:\n  - name: crossing\n    kind: scenes\n    where: [id=chapter-03-scene-01]\n")],
       // A reference to the last chapter the renumbering moves.
       ["notes.md", () => "[Finale](chapters/chapter-04.md)\n"]
     ]) {

@@ -377,12 +377,10 @@ export function knownKeysOnce(project) {
   };
 }
 
-// The story.md queries with a filter that compares a reference key with
-// `id` (key=id or key!=id), where `isReferenceKey` says whether a key can
-// name the entity: the filters rename, move, and merge point at a new id,
-// and remove reports. Each entry gives the query's index, the query, and
-// the positions of those filters in its where.
-export function queryFiltersNaming(queries, isReferenceKey, id) {
+// Saved queries and checks can name an entity through a reference field
+// or through the file id of the kind they list. Keep the matching filter
+// positions for rewrites and removal warnings.
+export function queryFiltersNaming(queries, { kind, id, isReferenceKey }) {
   if (!Array.isArray(queries)) {
     return [];
   }
@@ -391,10 +389,11 @@ export function queryFiltersNaming(queries, isReferenceKey, id) {
     if (!isMapping(item) || !Array.isArray(item.where)) {
       return;
     }
+    const sameKind = QUERY_KINDS.has(item.kind) && listKind(item.kind).singular === kind;
     const positions = [];
     item.where.forEach((text, position) => {
       const filter = typeof text === "string" ? readWhere(text) : {};
-      if (filter.value === id && isReferenceKey(filter.key)) {
+      if (filter.value === id && (filter.key === "id" ? sameKind : isReferenceKey(filter.key))) {
         positions.push(position);
       }
     });

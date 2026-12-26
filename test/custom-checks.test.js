@@ -346,6 +346,38 @@ describe("story.md checks (#891)", () => {
     ]);
   });
 
+  test("saved id filters follow only the named kind and warn on removal", () => {
+    const root = sampleProject(`queries:
+  - name: ilse
+    kind: characters
+    where: [" id = ilse "]
+  - name: other
+    kind: locations
+    where: [id=ilse, id!=ilse-varga]
+checks:
+  - id: exclude-ilse
+    kind: character
+    where: [id!=ilse]
+    level: warning
+    message: Other character
+  - id: other-place
+    kind: location
+    where: [id!=ilse]
+    level: warning
+    message: Other place`);
+    writeMarkdown(path.join(root, "characters", "ilse.md"), "name: Ilse\nrole: protagonist\nstatus: alive", "# Ilse\n");
+    writeMarkdown(path.join(root, "locations", "ilse.md"), "name: Ilse", "# Ilse\n");
+    renameEntity(root, { kind: "character", id: "ilse", name: "Ilse Varga", newId: "ilse-varga" });
+    const { queries, checks } = scanProject(root).story.data;
+    expect(queries.map((query) => query.where)).toEqual([[" id = ilse-varga "], ["id=ilse", "id!=ilse-varga"]]);
+    expect(checks.map((check) => check.where)).toEqual([["id!=ilse-varga"], ["id!=ilse"]]);
+    const removed = removeEntity(root, { kind: "character", id: "ilse-varga" });
+    expect(removed.warnings.filter((warning) => warning.code === "stale-query").map((warning) => warning.message)).toEqual([
+      expect.stringContaining("query ilse (id=ilse-varga)"),
+      expect.stringContaining("check exclude-ilse (id!=ilse-varga)")
+    ]);
+  });
+
   test("rename points a check's filters at the new id, and remove lists the ones left", () => {
     const root = sampleProject();
     writeMarkdown(path.join(root, "characters", "ilse.md"), "name: Ilse\nrole: protagonist\nstatus: alive", "# Ilse\n");

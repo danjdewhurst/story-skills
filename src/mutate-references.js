@@ -179,36 +179,32 @@ export function followExemptionPatterns(root, plan, kind, oldId, newId) {
   }
 }
 
-// Saved story.md queries and checks filter on ids (`pov=mara-quill`), so
-// when rename, move, or merge changes an id, the filters comparing a key
-// that can name the entity with the old id follow it, as its frontmatter
-// references do; the rest of each filter stays as written. No key names a
-// scene, so a scene move has none to follow.
-export function followQueryFilters(root, plan, kind, oldId, newId) {
+// A chapter move changes its scenes' ids too. Apply all changes to the
+// same parsed story.md, preserving the rest of each filter as written.
+export function followQueryFilters(root, plan, kind, oldId, newId, sceneMoves = []) {
   const filePath = path.join(root, "story.md");
   const text = plan.get(filePath) ?? readTextFile(filePath);
   // The plan already parsed it: a broken story.md stops the command.
   const data = parseFrontmatter(text, filePath).data;
-  const isReferenceKey = entityReferenceContext(root, kind, oldId).isReferenceKey;
-  const changed = {};
-  for (const field of ["queries", "checks"]) {
-    const found = queryFiltersNaming(data[field], isReferenceKey, oldId);
-    if (found.length === 0) {
-      continue;
+  const moves = [{ context: entityReferenceContext(root, kind, oldId), newId }, ...sceneMoves];
+  let changed = false;
+  for (const items of [data.queries, data.checks]) {
+    for (const move of moves) {
+      for (const { item, positions } of queryFiltersNaming(items, move.context)) {
+        for (const position of positions) {
+          item.where[position] = retargetFilter(item.where[position], move.newId);
+        }
+        changed = true;
+      }
     }
-    const entries = [...data[field]];
-    for (const { index, item, positions } of found) {
-      entries[index] = { ...item, where: item.where.map((filter, position) => (positions.includes(position) ? retargetFilter(filter, newId) : filter)) };
-    }
-    changed[field] = entries;
   }
-  if (Object.keys(changed).length === 0) {
+  if (!changed) {
     return;
   }
   if (!plan.has(filePath)) {
     plan.originals?.set(filePath, text);
   }
-  plan.set(filePath, replaceFrontmatter(text, { ...data, ...changed }));
+  plan.set(filePath, replaceFrontmatter(text, data));
 }
 
 // Whether a style sheet's `samples` list the chapter file `id` on its own,
