@@ -134,7 +134,7 @@ const PLACEHOLDERS = new Set([
 ]);
 
 function section(body, heading) {
-  const text = extractSection(body, heading);
+  const text = extractSection(body, heading).replaceAll("\r\n", "\n");
   return PLACEHOLDERS.has(text) ? "" : text;
 }
 
@@ -161,7 +161,7 @@ function subsection(heading, text) {
 // The style sheet's rules: its body without the title, the starter intro,
 // or any section that is empty or still holds starter text.
 function styleRules(body) {
-  return body.replace(/^\s*#[ \t][^\n]*\n/, "").split(/^(?=##[ \t])/m).map((part) => {
+  return body.replaceAll("\r\n", "\n").replace(/^\s*#[ \t][^\n]*\n/, "").split(/^(?=##[ \t])/m).map((part) => {
     const heading = /^##[ \t]+([^\n]*)\n?/.exec(part);
     const text = (heading ? part.slice(heading[0].length) : part).trim();
     if (text === "" || PLACEHOLDERS.has(text)) {
@@ -260,10 +260,14 @@ function statusAt(character, state, changes, chronology, chapterId) {
   // A death in a later or unwritten chapter is not known yet. In a
   // flash-forward set after that death the character is dead in story time,
   // so the status is left out rather than shown as alive.
-  if (!readBy(died)) {
-    return deadNow ? "" : "alive";
+  if (deadNow) {
+    return readBy(died) ? `deceased (died in ${died})` : "";
   }
-  return deadNow ? `deceased (died in ${died})` : "alive";
+  // A revival resets earlier status changes. A later death recorded in
+  // progressions still applies, even when the current file says alive.
+  const revived = readBy(revivedIn) && chronology.atOrBefore(revivedIn, chapterId) && chronology.after(revivedIn, died);
+  const latest = changes.filter((change) => change.field === "status" && (!revived || chronology.after(change.from, revivedIn))).at(-1);
+  return latest ? idText(latest.value) : "alive";
 }
 
 // One line per progression applied by the target chapter.
@@ -289,6 +293,11 @@ export function buildContext(project, targetId, readBody, options = {}) {
   // the target chapter. In a branching book, only the chapters on a path of
   // choices to it count.
   const upToTarget = (chapterId) => chronology.readBy(chapterId, target.chapter.id);
+  const before = earlierScenes(project, target, upToTarget);
+  if (chronology.branching) {
+    const rank = chronology.readingRank;
+    before.sort((a, b) => rank.get(a.chapter) - rank.get(b.chapter) || a.scene - b.scene);
+  }
   const characters = new Map(project.characters.map((character) => [character.id, character]));
   const nameOf = (id) => (characters.has(id) ? `${characters.get(id).name} (${id})` : id);
   const unit = target.scene ?? target.chapter;
@@ -321,7 +330,7 @@ export function buildContext(project, targetId, readBody, options = {}) {
   ];
   // The outline ends at the `---` rule above the prose, or at the next
   // heading, so the chapter's own prose never comes along.
-  const outline = extractSection(chapterBody, "Outline").split(/^[ \t]*(?:-{3,}|\*{3,})[ \t]*$/m)[0].trim();
+  const outline = extractSection(chapterBody, "Outline").replaceAll("\r\n", "\n").split(/^[ \t]*(?:-{3,}|\*{3,})[ \t]*$/m)[0].trim();
   if (outline !== "" && !PLACEHOLDERS.has(outline)) {
     targetLines.push("", "Chapter outline:", "", outline);
   }
@@ -433,14 +442,17 @@ export function buildContext(project, targetId, readBody, options = {}) {
     const readBefore = byPath ? chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
     const sibling = byPath && !readBefore && current.id !== target.chapter.id && !chronology.readAfter(current.id, target.chapter.id);
     const stateEntries = project.continuity ? asList(project.continuity.data["character-state"]).filter((entry) => isMapping(entry) && idText(entry.character) === pov) : [];
-    if (stateEntries.length > 0 && readBefore) {
+    if (stateEntries.length > 0 && readBefore && (!current || chronology.atOrBefore(current.id, target.chapter.id))) {
       state.push(...stateEntries.map((entry) => `- As of chapter ${currentChapter}: ${describeMapping(entry, ["character"])}`));
       stateSources.add(statePath);
     } else if (stateEntries.length > 0 && sibling) {
       state.push(`- ${statePath} describes chapter ${currentChapter} (${current.id}), on a branch no path of choices leads from to ${target.chapter.id}; its state is left out.`);
       stateSources.add(statePath);
     }
-    for (const scene of earlierScenes(project, target, upToTarget)) {
+    for (const scene of before) {
+      if (!chronology.atOrBefore(scene.chapter, target.chapter.id)) {
+        continue;
+      }
       for (const change of scene.stateChanges) {
         // A character change, or an artifact change that hands the POV
         // character something (`target: <artifact>`, `owner: <pov>`).
@@ -469,7 +481,13 @@ export function buildContext(project, targetId, readBody, options = {}) {
   // age in the flashback), else on the chapter's date.
   const cards = [];
   const day = parseStoryDate(String(target.scene?.date ?? ""), project.calendar)?.days ?? chronology.days.get(target.chapter.id);
-  for (const id of cast) {
+  const cardIds = new Set(cast);
+  if (target.scene?.flashbackTo) {
+    for (const mention of unit.mentions) {
+      cardIds.add(idText(mention));
+    }
+  }
+  for (const id of cardIds) {
     const character = characters.get(id);
     if (!character) {
       continue;
@@ -547,7 +565,6 @@ export function buildContext(project, targetId, readBody, options = {}) {
 
   // 7. Summaries of the scenes just before the target, nearest first for the
   // budget, printed in reading order.
-  const before = earlierScenes(project, target, upToTarget);
   // slice(-0) would keep every scene, so count from the front.
   const previous = before.slice(Math.max(0, before.length - sceneLimit)).reverse().map((scene) => {
     const purpose = section(readBody(scene.file), "Purpose");

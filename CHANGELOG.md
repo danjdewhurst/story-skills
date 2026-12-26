@@ -59,6 +59,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story import` reads `Chapter I - Title` as chapter one, as it already read `Chapter II - Title`. ([#1012](https://github.com/danjdewhurst/story-skills/issues/1012))
   - In plain text the line did not split, so chapter one became `Opening`. In markdown the `I` stayed in the title. No warning was printed.
   - `Chapter I Am Legend` is still titled `I Am Legend`.
+- Drafting briefs now follow choices when ordering scenes, exclude future state and apply status changes after a revival.
+  - Flashbacks include cards for the characters in `mentions`. Windows line endings no longer expose starter text or stray carriage returns.
 - The draft-next-chapter workflow now asks for the correct drafting context for chapters 1 to 9. ([#1205](https://github.com/danjdewhurst/story-skills/issues/1205))
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.

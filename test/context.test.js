@@ -825,3 +825,57 @@ describe("story context with progressions", () => {
     });
   });
 });
+
+test("CRLF and LF give the same drafting brief", () => {
+  const before = textOf(bookContext("chapter-02"));
+  const files = ["story.md", "chapters/chapter-02.md", "characters/mara-finn.md", "style-sheet.md"];
+  withFiles(Object.fromEntries(files.map((file) => [file, (text) => text.replaceAll("\n", "\r\n")])), ({ root }) => {
+    expect(textOf(contextOf(root, "chapter-02"))).toBe(before);
+  });
+});
+
+test("only flashbacks give mentioned characters cards", () => {
+  for (const flashback of [false, true]) {
+    withFiles({
+      "scenes/chapter-02-scene-01.md": (text) => text.replace("status: draft", "status: draft\nmentions: [jonas-reed, brass-key]" + (flashback ? "\nflashback-to: chapter-01" : ""))
+    }, ({ root }) => {
+      const text = textOf(contextOf(root, "chapter-02-scene-01"));
+      expect(text.includes("### Jonas Reed")).toBe(flashback);
+    });
+  }
+});
+
+test("a flash-forward is reader context but its state is still in the future", () => {
+  withFiles({
+    "chapters/chapter-01.md": (text) => text.replace("2024-01-01", "2024-02-01")
+  }, ({ root }) => {
+    const text = textOf(contextOf(root, "chapter-02"));
+    expect(text).toContain("Mara reaches the mill.");
+    expect(text).not.toContain("cut hand");
+    expect(text).not.toContain("As of chapter 1");
+  });
+});
+
+test("the last scene and POV changes follow choices through chapters 1, 3, 2, 4", () => {
+  const leads = (next) => (text) => text.replace(/^date: .*$/m, `choices:\n  - text: Go\n    to: chapter-0${next}`);
+  withFiles({
+    "chapters/chapter-01.md": leads(3),
+    "chapters/chapter-03.md": leads(2),
+    "chapters/chapter-02.md": leads(4)
+  }, ({ root }) => {
+    const text = textOf(contextOf(root, "chapter-04", { scenes: "1" }));
+    expect(text).toContain("SPOILER-SCENE-2-2");
+    expect(text.indexOf("SPOILER-SCENE-3")).toBeGreaterThan(-1);
+    expect(text.indexOf("SPOILER-SCENE-3")).toBeLessThan(text.indexOf("SPOILER-LATER-SCENE"));
+  });
+});
+
+test("a dated death still allows missing before death and a second death after revival", () => {
+  const chronology = chapterChronology(contextProject().project);
+  const status = (diedIn, revivedIn, from, value, target) => characterStateAt({
+    status: "deceased", diedIn, revivedIn, frontmatter: { status: "deceased", progressions: [{ field: "status", value, from }] }
+  }, chronology, target).status;
+  expect(status("chapter-04", "", "chapter-01", "missing", "chapter-02")).toBe("missing");
+  expect(status("chapter-01", "chapter-03", "chapter-02", "deceased", "chapter-04")).toBe("deceased");
+  expect(status("chapter-01", "chapter-02", "chapter-01", "deceased", "chapter-04")).toBe("alive");
+});
