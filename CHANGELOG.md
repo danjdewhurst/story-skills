@@ -20,6 +20,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Fixed
 
+- Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
 - `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))

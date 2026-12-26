@@ -202,6 +202,30 @@ describe("manuscript import", () => {
     expect(lines.filter((line) => line.startsWith("# ")).slice(-names.length)).toEqual(headings);
   });
 
+  test("headingless prologue and epilogue files take no chapter number", () => {
+    const cwd = makeTempDir();
+    fs.mkdirSync(path.join(cwd, "pages"));
+    for (const name of ["prologue-the-fire", "chapter-01", "interlude-2", "epilogue"]) {
+      fs.writeFileSync(path.join(cwd, "pages", `${name}.md`), "Text.\n");
+    }
+    const { root } = importManuscript({ source: "pages", title: "Door", cwd });
+    expect(scanProject(root).chapters.map((chapter) => chapter.numbered)).toEqual([false, true, false, false]);
+    const { outFile } = exportManuscript(root);
+    expect(fs.readFileSync(outFile, "utf8").match(/^# .+$/gm)).toEqual(["# Door", "# Prologue The Fire", "# Chapter 1", "# Interlude 2", "# Epilogue"]);
+  });
+
+  test("a bare imported title follows a merge and a move without changing a distinct title", () => {
+    const cwd = makeTempDir();
+    fs.writeFileSync(path.join(cwd, "draft.md"), "# Chapitre 1\n\nUn.\n\n# Chapitre 2\n\nDeux.\n\n# Chapitre 3\n\nTrois.\n\n# Chapitre 4: Chapter 30\n\nFin.\n");
+    const { root } = importManuscript({ source: "draft.md", title: "Livre", language: "fr", cwd });
+    const headings = () => fs.readFileSync(exportManuscript(root).outFile, "utf8").match(/^# .+$/gm);
+    expect(headings()).toEqual(["# Livre", "# Chapitre 1", "# Chapitre 2", "# Chapitre 3", "# Chapitre 4\u00a0: Chapter 30"]);
+    expect(invoke(root, ["merge", "chapter-01", "chapter-02"]).code).toBe(0);
+    expect(headings()).toEqual(["# Livre", "# Chapitre 1", "# Chapitre 2", "# Chapitre 3\u00a0: Chapter 30"]);
+    expect(invoke(root, ["move", "chapter", "chapter-02", "--number", "5"]).code).toBe(0);
+    expect(headings()).toEqual(["# Livre", "# Chapitre 1", "# Chapitre 3\u00a0: Chapter 30", "# Chapitre 5"]);
+  });
+
   test("a chapter file with only a number after a prologue prints just its book number", () => {
     const cwd = makeTempDir();
     fs.mkdirSync(path.join(cwd, "book"));

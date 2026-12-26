@@ -1199,6 +1199,7 @@ function singleChapter(text, document, rules) {
   // With no heading, the text may open with a plain title line.
   return {
     title: numberOnly ? "" : name,
+    unnumbered: rules.sectionHeading.test(name),
     prose: text.trim(),
     titleLine: true
   };
