@@ -343,6 +343,7 @@ export function htmlBook(manuscript, ownIndent = false) {
       image,
       note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
     };
+    const plain = (texts) => texts.join("").split(LINE_BREAK).join(" ").replace(/\s+/g, " ").trim();
     const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
       if (paragraph.sceneBreak) {
         return null;
@@ -351,7 +352,11 @@ export function htmlBook(manuscript, ownIndent = false) {
       return {
         html: runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join(""),
         // Plain text, one line, for matching labels and quoting in note links.
-        text: runs.map((run) => run.text).join("").split(LINE_BREAK).join(" ").replace(/\s+/g, " ").trim(),
+        text: plain(runs.map((run) => run.text)),
+        // For story notes only, keep the positions of Shunn's raised numbers.
+        ...(runs.some((run) => run.note) ? { numbered: plain(runs.map((run) => run.note
+          ? shunnComparisonText(String(run.note.number), true)
+          : shunnComparisonText(run.text))) } : {}),
         quote: paragraph.quote,
         // A line of nothing but images, which takes no paragraph label.
         ...(paragraph.figure ? { figure: true } : {})
@@ -727,6 +732,13 @@ const SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`;
 // italic, size, then direction.
 function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
   return `<w:rPr>${SHUNN_FONT}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
+}
+
+// Mark each raised digit separately so Word can split or join runs. Double
+// literal carets so typed prose cannot supply a marker.
+export function shunnComparisonText(text, raised = false) {
+  const escaped = text.replaceAll("^", "^^");
+  return raised ? escaped.replace(/\d/g, "^$&") : escaped;
 }
 
 // A paragraph's runs in a Shunn manuscript, which has no footnotes: each

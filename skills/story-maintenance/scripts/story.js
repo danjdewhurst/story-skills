@@ -15844,7 +15844,7 @@ function labelledParagraphs(part) {
   });
 }
 function paragraphLabels(book) {
-  return book.parts.flatMap((part) => labelledParagraphs(part).filter((entry) => entry !== null && !entry.figure).map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text })));
+  return book.parts.flatMap((part) => labelledParagraphs(part).filter((entry) => entry !== null && !entry.figure).map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text, ...entry.paragraph.numbered === undefined ? {} : { numbered: entry.paragraph.numbered } })));
 }
 function openingWords(text, count = 6) {
   const source = String(text);
@@ -16512,6 +16512,7 @@ function htmlBook(manuscript, ownIndent = false) {
       image,
       note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
     };
+    const plain = (texts) => texts.join("").split(LINE_BREAK3).join(" ").replace(/\s+/g, " ").trim();
     const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
       if (paragraph.sceneBreak) {
         return null;
@@ -16519,7 +16520,8 @@ function htmlBook(manuscript, ownIndent = false) {
       const { runs } = paragraph;
       return {
         html: runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join(""),
-        text: runs.map((run) => run.text).join("").split(LINE_BREAK3).join(" ").replace(/\s+/g, " ").trim(),
+        text: plain(runs.map((run) => run.text)),
+        ...runs.some((run) => run.note) ? { numbered: plain(runs.map((run) => run.note ? shunnComparisonText(String(run.note.number), true) : shunnComparisonText(run.text))) } : {},
         quote: paragraph.quote,
         ...paragraph.figure ? { figure: true } : {}
       };
@@ -16752,6 +16754,10 @@ function docxStyles(script, { figure = false, footnotes = false } = {}) {
 }
 function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
   return `<w:rPr>${SHUNN_FONT}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
+}
+function shunnComparisonText(text, raised = false) {
+  const escaped = text.replaceAll("^", "^^");
+  return raised ? escaped.replace(/\d/g, "^$&") : escaped;
 }
 function shunnRunsXml(script, runs) {
   return runs.map((run) => run.note === undefined ? shunnRunXml(script, run.text, run) : shunnRunXml(script, String(run.note.number), { ...run, superscript: true })).join("");
@@ -41570,7 +41576,8 @@ function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   }
   const { review, shown, project } = readReturnedFile(file, { cwd, command: "notes", root });
   const book = htmlBook(manuscriptParts(project, "place notes", { includePending: true, warnLeftOut: false }));
-  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts }, shown);
+  const shortForm = ["short-story", "flash"].includes(project.story.data.form);
+  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, shortForm }, shown);
 }
 function readReturnedFile(file, { cwd, command, root }) {
   const filePath = path47.resolve(cwd, file);
@@ -41833,7 +41840,7 @@ function documentParagraphs(xml, styles, comments) {
       return;
     }
     const segmentState = state();
-    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...lineBreak ? { lineBreak } : {} });
+    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...lineBreak ? { lineBreak } : {}, ...run.raised ? { raised: true } : {} });
     collect(text, segmentState);
   };
   const record = (kind, attributes) => {
@@ -41849,6 +41856,9 @@ function documentParagraphs(xml, styles, comments) {
       continue;
     }
     if (FORMAT_CHANGES.has(name) && type !== "end") {
+      if (paragraph && run && name === "w:rPrChange") {
+        paragraph.reformatted = true;
+      }
       record("formatting", attributes);
       if (type === "start") {
         skip = { name, depth: 1 };
@@ -41955,6 +41965,8 @@ function documentParagraphs(xml, styles, comments) {
         run.hidden = hiddenAfter(run.hidden, attributes);
       } else if (type !== "end" && name === "w:rStyle") {
         run.style = attributes["w:val"] ?? null;
+      } else if (type !== "end" && name === "w:vertAlign") {
+        run.raised = attributes["w:val"] === "superscript";
       } else if (type !== "end" && (name === "w:i" || name === "w:b")) {
         run[name === "w:i" ? "italic" : "bold"] = isOn(attributes);
       }
@@ -42005,13 +42017,13 @@ function groups(paragraphs, joins) {
   }
   return result;
 }
-function textOf(paragraphs, members, view) {
+function textOf(paragraphs, members, view, read = (segment) => segment.text) {
   const dropped = view === "before" ? "inserted" : "deleted";
   const texts = [];
   let text = "";
   members.forEach((index, position) => {
     const paragraph = paragraphs[index];
-    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map((segment) => segment.text).join("");
+    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map(read).join("");
     if (paragraph.mark !== dropped || position === members.length - 1) {
       texts.push(displayText(text));
       text = "";
@@ -42022,7 +42034,41 @@ function textOf(paragraphs, members, view) {
 function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
 }
-function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts }, file) {
+function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm) {
+  const headings = new Set(originals.filter((original) => original.heading).map((original) => original.key));
+  if (!shortForm && parts.some((part) => part.kind === "chapter" && !headings.has(part.key))) {
+    return;
+  }
+  const numbered = new Map;
+  for (const entry of labels) {
+    if (entry.numbered !== undefined) {
+      const printed = displayText(entry.numbered);
+      numbered.set(printed, numbered.has(printed) ? null : entry);
+    }
+  }
+  const sent = new Map;
+  for (const original of originals) {
+    if (!original.members.some((index) => paragraphs[index].segments.some((segment) => segment.raised)))
+      continue;
+    const [printed] = textOf(paragraphs, original.members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
+    const current = numbered.get(printed.replace(/\s+/g, " ").trim());
+    if (current)
+      sent.set(current.label, sent.has(current.label) ? null : { original, key: current.key });
+  }
+  for (const entry of mapped.values()) {
+    const match = sent.get(entry.to);
+    const original = originals[Number(entry.label)];
+    if (entry.status !== "edited" || match?.original !== original)
+      continue;
+    if (!shortForm && original.key !== match.key)
+      continue;
+    if (original.members.some((index) => paragraphs[index].reformatted))
+      continue;
+    entry.status = "unchanged";
+    entry.similarity = 1;
+  }
+}
+function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, shortForm = false }, file) {
   const titles = partTitles(parts);
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
@@ -42064,6 +42110,9 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts },
   });
   const wanted = [...units.map(changeAt), ...topComments.map((comment) => commentAt.get(comment.id)).filter((index) => index !== undefined)].map(anchorOf).filter((index) => index !== undefined).map(String);
   const mapped = new Map(mapLabels(previous, labels, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
+  if (!styled && labels.some((entry) => entry.numbered !== undefined)) {
+    checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm);
+  }
   const place = (index) => {
     const original = originals[index];
     const title = original.heading ? titles.get(original.text) : undefined;

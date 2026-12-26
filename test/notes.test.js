@@ -9,7 +9,7 @@ import { mapLabels } from "../src/compare.js";
 import { MAX_NOTES_PARAGRAPHS, formatNotes, placeNotes, readReview, span } from "../src/notes.js";
 import { writeZip } from "../src/packaging.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { REPEATS_LINUX_CI, expectLinearGrowth, makeTempDir, memoryIo, treeSnapshot } from "./helpers.js";
+import { REPEATS_LINUX_CI, expectLinearGrowth, makeTempDir, memoryIo, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 const NAMESPACES = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"';
@@ -61,6 +61,10 @@ function sentBook({ example = "the-gull-rock-light", args = [], edited = false }
 function buildSentBook(dir, example, args) {
   const root = path.join(dir, "book");
   fs.cpSync(path.join(repoRoot, "examples", example), root, { recursive: true });
+  return builtBook(dir, root, args);
+}
+
+function builtBook(dir, root, args) {
   expect(story(dir, "build", "book", "--format", "docx", ...args).code).toBe(0);
   const [built] = fs.readdirSync(path.join(root, "dist"));
   const bytes = fs.readFileSync(path.join(root, "dist", built));
@@ -344,6 +348,56 @@ describe("story notes on the edits editors make", () => {
     expect(json.data.notes.map((note) => [note.type, note.label, note.match])).toEqual([["change", "ch01-p3", "unchanged"], ["comment", "ch02", "heading"]]);
     // Word joins the cut paragraph's break to the heading after it.
     expect(json.data.notes[0].after).toBe("Chapter 2: The Rocks");
+  });
+
+  test("Shunn footnote numbers affect the edited label only after placement", () => {
+    const dir = makeTempDir();
+    expect(story(dir, "init", "Notes", "--dir", "book").code).toBe(0);
+    const root = path.join(dir, "book");
+    const write = (text, number = 1) => writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`),
+      `title: Part ${number}\nnumber: ${number}\nstatus: draft`, `## Chapter Text\n\n${text}\n\n[^1]: First.\n[^2]: Second.\n`);
+    const homer = "They read Homer.[^1]";
+    const review = (sent, { now = sent, edit = (xml) => xml, args = ["--shunn"] } = {}) => {
+      write(sent);
+      const book = builtBook(dir, root, args);
+      const target = book.paragraphs.find((paragraph) => paragraph.includes("They read Homer.") && paragraph.includes("superscript") === args.includes("--shunn"));
+      const file = returned(book, (xml) => edit(xml.replace(target, commentOn(target, "0"))), { comments: comment("0", "Here") });
+      write(now);
+      return notesJson(dir, file).json.data.notes.find((note) => note.type === "comment");
+    };
+    expect(review(homer)).toMatchObject({ label: "ch01-p1", match: "unchanged", similarity: 1, quote: "They read Homer.1" });
+    expect(review("They read Homer.[^1][^2]")).toMatchObject({ match: "unchanged", quote: "They read Homer.12" });
+    expect(review(homer, { args: [] })).toMatchObject({ label: "ch01-p1", match: "unchanged", quote: "They read Homer." });
+    expect(review(homer, { now: "Earlier.[^1]\n\nThey read Homer.[^2]" }).match).toBe("edited");
+    expect(review(homer, { now: "They reread Homer.[^1]" }).match).toBe("edited");
+    expect(review(homer, { edit: (xml) => xml.replace('<w:vertAlign w:val="superscript"/>', "") }).match).toBe("edited");
+
+    for (const change of ["", `<w:rPrChange w:id="7" ${EDITOR}><w:rPr/></w:rPrChange>`]) {
+      const edit = (xml) => xml.replace("Homer.1", `Homer.</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/>${change}</w:rPr><w:t>1`);
+      expect(review("They read Homer.1[^1]", { edit })).toMatchObject({ label: "ch01-p1", match: "edited" });
+    }
+
+    const plain = "They read Homer.";
+    for (const sent of [`${plain}\n\n${homer}`, `${plain}\n\n${homer}\n\n${plain}\n\n${plain}`]) {
+      // The existing comparison reserves the later copies for exact matches.
+      expect(review(sent)).toMatchObject({ label: "ch01-p1", match: "edited" });
+    }
+    expect(review(`${homer}\n\n${homer}`, { now: homer }).match).toBe("edited");
+    expect(review(homer, { now: `${homer}\n\n${homer}` }).match).toBe("edited");
+    expect(review("They read Homer.\u00a0And Ovid\u202f![^1]").match).toBe("unchanged");
+    expect(review("They read Homer.\u0085And Ovid.[^1]").match).toBe("unchanged");
+    const storyFile = path.join(root, "story.md");
+    const metadata = fs.readFileSync(storyFile, "utf8");
+    fs.writeFileSync(storyFile, metadata.replace("---\n", "---\nform: short-story\n"));
+    expect(review(homer)).toMatchObject({ match: "unchanged", section: null });
+    fs.writeFileSync(storyFile, metadata);
+
+    write(homer, 2);
+    expect(review(homer, { edit: (xml) => xml.replace("Chapter 2: Part 2", "Renamed") }).match).toBe("edited");
+    for (const title of ["Renamed", ""]) {
+      const edit = (xml) => xml.replace("Chapter 1: Part 1", title);
+      expect(review(homer, { edit, now: "Nobody slept." })).toMatchObject({ label: "ch02-p1", match: "edited" });
+    }
   });
 
   test("places notes in a Shunn manuscript, whose headings have no style, by the chapter titles", () => {
