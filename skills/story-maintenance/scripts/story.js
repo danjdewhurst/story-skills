@@ -5486,7 +5486,7 @@ var init_es = __esm(() => {
     ...TENS2.flatMap((ten) => [ten + "o primer", ten + "o tercer"]),
     ...["o", "a"].flatMap((ending) => [
       ...[...UNITS2, ...TENS2, "undécim", "duodécim", "centésim"].map((stem) => stem + ending),
-      ...["decimo", "vigesimo"].flatMap((prefix) => UNITS2.map((unit) => prefix + unit + ending)),
+      ...["decimo", "vigesimo"].flatMap((prefix) => UNITS2.map((unit) => (prefix + unit).replace("oo", "o") + ending)),
       ...TENS2.flatMap((ten) => UNITS2.map((unit) => ten + ending + " " + unit + ending))
     ])
   ];

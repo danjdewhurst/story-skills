@@ -28,7 +28,7 @@ const ORDINALS = [
   ...TENS.flatMap((ten) => [ten + "o primer", ten + "o tercer"]),
   ...["o", "a"].flatMap((ending) => [
     ...[...UNITS, ...TENS, "undécim", "duodécim", "centésim"].map((stem) => stem + ending),
-    ...["decimo", "vigesimo"].flatMap((prefix) => UNITS.map((unit) => prefix + unit + ending)),
+    ...["decimo", "vigesimo"].flatMap((prefix) => UNITS.map((unit) => (prefix + unit).replace("oo", "o") + ending)),
     ...TENS.flatMap((ten) => UNITS.map((unit) => ten + ending + " " + unit + ending))
   ])
 ];

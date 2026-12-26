@@ -484,6 +484,7 @@ describe("multilingual import", () => {
     ["fr", "Chapitre deuxième\n\nA.\n\nTreizième chapitre\n\nB.\n\nQuatre-vingt-deuxième chapitre", ["Chapter 1", "Chapter 2", "Chapter 3"]],
     ["es", "Vigésimo primer capítulo\n\nA.\n\nTrigésimo tercer capítulo: Fin", ["Chapter 1", "Fin"]],
     ["es", "# Capi\u0301tulo 1: 神　社", ["神　社"]],
+    ["es", "Capítulo decimoctavo\n\nA.\n\nVigesimoctavo capítulo", ["Chapter 1", "Chapter 2"]],
     ["es", "Capítulo decimotercero\n\nA.\n\nCapítulo vigésimo segundo", ["Chapter 1", "Chapter 2"]],
     ["fr", "Chapitre Ier\n\nA.\n\nChapitre II", ["Chapter 1", "Chapter 2"]],
     ["fr", "# Chapitre Lire\n\nA.\n\n# Chapitre Ire", ["Lire", "Chapter 2"]],
