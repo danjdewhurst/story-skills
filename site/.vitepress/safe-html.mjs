@@ -133,11 +133,12 @@ function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// Each tag in a run of raw HTML: an element the docs may use keeps its safe
-// attributes, and anything else is escaped as text. A comment stays when
-// safeComment passes it.
-const RAW_TAG = /<!--[\s\S]*?-->|<\/?([a-z][a-z0-9-]*)((?:\s+[^\s=/>]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>|</gi;
-const RAW_ATTRIBUTE = /([^\s=/>]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g;
+// Consume a tag prefix even if its closing > is missing. This keeps the
+// scanner from retrying at every < inside already matched quoted values.
+// Only quoted values can cross a <. An unmatched quote can scan to EOF
+// just once per quote style, since there is no later matching quote.
+const RAW_TAG = /<!--|<\/?([a-z][a-z0-9-]*)((?:\s+[^\s=/<>"']+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*)\s*(\/?>)?|</gi;
+const RAW_ATTRIBUTE = /([^\s=/<>"']+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'<>]+))?/g;
 
 // A raw HTML block holds text between its tags as well (`<div>` on one
 // line, words on the next), which markdown's own text rule never sees. Vue
@@ -162,25 +163,38 @@ function safeComment(comment) {
 }
 
 function safeTags(html) {
-  return html.replace(RAW_TAG, (tag, name, attributes = "", selfClosing) => {
-    if (tag.startsWith("<!--")) {
-      return safeComment(tag) ? tag : escapeHtml(tag);
+  let output = "";
+  let end = 0;
+  const lastClose = html.lastIndexOf("-->");
+  RAW_TAG.lastIndex = 0;
+  for (let match; (match = RAW_TAG.exec(html));) {
+    const [tag, name, attributes, closing] = match;
+    output += html.slice(end, match.index);
+    if (tag === "<!--" && lastClose >= RAW_TAG.lastIndex) {
+      RAW_TAG.lastIndex = html.indexOf("-->", RAW_TAG.lastIndex) + 3;
+      const comment = html.slice(match.index, RAW_TAG.lastIndex);
+      output += safeComment(comment) ? comment : escapeHtml(comment);
+    } else if (!closing || !HTML_TAGS.has(name.toLowerCase())) {
+      output += escapeHtml(tag);
+    } else if (tag.startsWith("</")) {
+      output += `</${name.toLowerCase()}>`;
+    } else {
+      output += openingTag(name, attributes, closing);
     }
-    if (name === undefined || !HTML_TAGS.has(name.toLowerCase())) {
-      return escapeHtml(tag);
+    end = RAW_TAG.lastIndex;
+  }
+  return output + html.slice(end);
+}
+
+function openingTag(name, attributes, closing) {
+  const kept = [];
+  for (const [, key, quoted] of attributes.matchAll(RAW_ATTRIBUTE)) {
+    const lower = key.toLowerCase();
+    const value = quoted === undefined ? "" : quoted.replace(/^["']|["']$/g, "");
+    if (!ATTRIBUTES.has(lower) || ((lower === "href" || lower === "src") && !safeUrl(value)) || (lower === "srcset" && !safeSrcset(value))) {
+      continue;
     }
-    if (tag.startsWith("</")) {
-      return `</${name.toLowerCase()}>`;
-    }
-    const kept = [];
-    for (const [, key, quoted] of attributes.matchAll(RAW_ATTRIBUTE)) {
-      const lower = key.toLowerCase();
-      const value = quoted === undefined ? "" : quoted.replace(/^["']|["']$/g, "");
-      if (!ATTRIBUTES.has(lower) || ((lower === "href" || lower === "src") && !safeUrl(value)) || (lower === "srcset" && !safeSrcset(value))) {
-        continue;
-      }
-      kept.push(quoted === undefined ? ` ${lower}` : ` ${lower}="${value.replace(/"/g, "&quot;")}"`);
-    }
-    return `<${name.toLowerCase()}${kept.join("")}${selfClosing ? " /" : ""}>`;
-  });
+    kept.push(quoted === undefined ? ` ${lower}` : ` ${lower}="${value.replace(/"/g, "&quot;")}"`);
+  }
+  return `<${name.toLowerCase()}${kept.join("")}${closing === "/>" ? " /" : ""}>`;
 }

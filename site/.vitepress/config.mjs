@@ -56,6 +56,16 @@ function githubSlug(text) {
 }
 
 function githubMarkdown(md) {
+  // Page metadata can supply raw HTML outside the Markdown renderer.
+  // Refuse gray-matter's opening delimiter before it selects a parser.
+  const render = md.render.bind(md);
+  md.render = (source, env) => {
+    if (/^\uFEFF?---(?!-)/.test(source)) {
+      throw new Error(`${env?.relativePath ?? "Docs page"}: frontmatter is not allowed`);
+    }
+    return render(source, env);
+  };
+
   // Inline code is printed as written, so `${{ inputs.name }}` is not a
   // Vue interpolation.
   const code = md.renderer.rules.code_inline;

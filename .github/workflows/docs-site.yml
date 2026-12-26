@@ -59,6 +59,10 @@ jobs:
         working-directory: site
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Check filtered Markdown with Vue
+        working-directory: site
+        run: node check-html.mjs
+
       - name: Build site
         working-directory: site
         run: npm run build
