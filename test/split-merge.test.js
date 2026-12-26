@@ -1041,6 +1041,17 @@ describe("chapter edit safeguards", () => {
     expect(result.warnings.find(({ code }) => code === "split-references")?.file).toBe(file);
   });
 
+  test("scene-only exemptions follow their scenes without a chapter warning", () => {
+    const root = threeChapters();
+    writeScene(root, 2, 1, "First");
+    writeScene(root, 2, 2, "Second");
+    const file = "continuity/exemptions.md";
+    writeMarkdown(path.join(root, file), "exemptions:\n  - file: scenes/chapter-02-scene-02.md\n    pattern: chapter-02-scene-02\n    reason: Intentional", "");
+    const result = splitChapter(root, { id: "chapter-02", at: "1" });
+    expect(codes(result)).not.toContain("split-references");
+    expect(data(root, file).exemptions[0]).toMatchObject({ file: "scenes/chapter-03-scene-01.md", pattern: "chapter-03-scene-01" });
+  });
+
   test("merge keeps the first occurrence of a shared research reference", () => {
     const root = threeChapters();
     expect(invoke(root, ["add", "research", "Oil", "--used-in", "chapter-02", "--used-in", "chapter-03", "--used-in", "chapter-01"]).code).toBe(0);
@@ -1055,12 +1066,12 @@ describe("chapter edit safeguards", () => {
     const clean = read(root, file);
     const conflict = "<<<<<<< HEAD\n| 4 | Old |  | draft | 9 | [chapter-04](chapter-04.md) |\n\n## Total Word Count: 12\n=======\n| 5 | Other |  | draft | 1 | [chapter-05](chapter-05.md) |\n\n## Total Word Count: 4\n>>>>>>> edits";
     for (const note of ["Keep me", "<!-- Keep me too -->", ""]) {
-      edit(root, file, () => clean.replace(/## Total Word Count: .*/, conflict.replace("=======", note + "\n=======")));
+      edit(root, file, () => clean.replace(/## Total Word Count: .*/, conflict.replace("=======", note + "\n=======") + "\nKeep below total."));
       expect(invoke(root, ["reindex"]).code).toBe(0);
       if (note) {
         for (const text of [note, "<<<<<<< HEAD", "=======", ">>>>>>> edits"]) expect(read(root, file)).toContain(text);
       } else {
-        expect(read(root, file)).toBe(clean);
+        expect(read(root, file)).toBe(clean + "\nKeep below total.\n");
       }
     }
   });

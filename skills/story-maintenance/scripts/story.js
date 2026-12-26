@@ -32044,22 +32044,25 @@ function withoutTotalConflicts(body) {
 `);
   let start = -1;
   let separator = false;
-  let total = false;
+  let total = null;
   for (const [index, line] of masked.entries()) {
     if (/^<<<<<<<(?:\s|$)/.test(line)) {
       start = index;
-      separator = total = false;
+      separator = false;
+      total = null;
     } else if (start !== -1) {
       if (/^>>>>>>>(?:\s|$)/.test(line)) {
-        if (separator && total)
-          lines.fill("", start, index + 1);
+        if (separator && total) {
+          lines.fill("", start, index);
+          lines[index] = total;
+        }
         start = -1;
       } else if (line !== lines[index]) {
         start = -1;
       } else if (line === "=======") {
         separator = true;
       } else if (/^## Total (?:Word|Character) Count: [\d,]+$/.test(line)) {
-        total = true;
+        total = line;
       } else if (line.trim() && !/^\|{7}(?:\s|$)/.test(line) && !chapterTableLine(line)) {
         start = -1;
       }
@@ -33989,8 +33992,11 @@ function chapterReferenceFiles(root, chapterId, excluded) {
   const probe = `${chapterId}-reference-probe`;
   const plan = planReferenceRewrites(root, context, new Map(excluded.map((file) => [file, null])), idRenamer(chapterId, probe), (body, file) => renameIdTokens(root, file, renameLinkTargets(root, file, body, context, probe), chapterId, probe, renameChapterIdText));
   followQueryFilters(root, plan, "chapter", chapterId, probe);
-  followExemptionPatterns(root, plan, "chapter", chapterId, probe);
-  return [...plan.keys()].map((file) => projectPath(root, file)).filter((file) => !REGISTRY_FILES.has(file)).sort();
+  const files = new Set([...plan.keys()].map((file) => projectPath(root, file)));
+  if (exemptionEntries(root).some(({ entry }) => typeof entry.file === "string" && exemptionFile(entry.file) === `chapters/${chapterId}.md` || typeof entry.pattern === "string" && renameChapterIdText(entry.pattern, chapterId, probe) !== entry.pattern)) {
+    files.add(EXEMPTIONS_FILE);
+  }
+  return [...files].filter((file) => !REGISTRY_FILES.has(file)).sort();
 }
 function splitChapter(root, options) {
   return withUndo(root, ["split", options.id, ...flag("at", options.at), ...flag("title", options.title)], () => splitNow(root, options));
@@ -34135,6 +34141,7 @@ var init_mutate_split = __esm(() => {
   init_markdown();
   init_footnotes();
   init_continuity();
+  init_exemptions();
   init_findings();
   init_exit_codes();
   init_scan();

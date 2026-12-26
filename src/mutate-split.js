@@ -5,6 +5,7 @@ import { projectPath, writeFile } from "./files.js";
 import { chapterHeading, commentRanges, maskMarkup, splitFootnotes } from "./markdown.js";
 import { divideFootnotes } from "./footnotes.js";
 import { artifactsGoneSince, idText } from "./continuity.js";
+import { EXEMPTIONS_FILE, exemptionFile } from "./exemptions.js";
 import { warn } from "./findings.js";
 import { refusedError, usageError } from "./exit-codes.js";
 import {
@@ -24,7 +25,7 @@ import {
   adoptedReferenceFiles,
   abandonedThreadFiles,
   abandonedThreadWarnings,
-  followExemptionPatterns,
+  exemptionEntries,
   followQueryFilters,
   idRenamer,
   ID_TOKEN_REGISTRIES,
@@ -210,8 +211,15 @@ function chapterReferenceFiles(root, chapterId, excluded) {
   const plan = planReferenceRewrites(root, context, new Map(excluded.map((file) => [file, null])), idRenamer(chapterId, probe),
     (body, file) => renameIdTokens(root, file, renameLinkTargets(root, file, body, context, probe), chapterId, probe, renameChapterIdText));
   followQueryFilters(root, plan, "chapter", chapterId, probe);
-  followExemptionPatterns(root, plan, "chapter", chapterId, probe);
-  return [...plan.keys()].map((file) => projectPath(root, file)).filter((file) => !REGISTRY_FILES.has(file)).sort();
+  const files = new Set([...plan.keys()].map((file) => projectPath(root, file)));
+  // A scene file or scene id follows the scene automatically. Only a
+  // reference to the chapter itself needs the writer's attention.
+  if (exemptionEntries(root).some(({ entry }) =>
+    (typeof entry.file === "string" && exemptionFile(entry.file) === `chapters/${chapterId}.md`)
+    || (typeof entry.pattern === "string" && renameChapterIdText(entry.pattern, chapterId, probe) !== entry.pattern))) {
+    files.add(EXEMPTIONS_FILE);
+  }
+  return [...files].filter((file) => !REGISTRY_FILES.has(file)).sort();
 }
 
 // Chapter fields the new chapter of a split copies from the one it came

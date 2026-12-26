@@ -205,21 +205,26 @@ function withoutTotalConflicts(body) {
   const masked = maskMarkup(body).split("\n");
   let start = -1;
   let separator = false;
-  let total = false;
+  let total = null;
   for (const [index, line] of masked.entries()) {
     if (/^<<<<<<<(?:\s|$)/.test(line)) {
       start = index;
-      separator = total = false;
+      separator = false;
+      total = null;
     } else if (start !== -1) {
       if (/^>>>>>>>(?:\s|$)/.test(line)) {
-        if (separator && total) lines.fill("", start, index + 1);
+        if (separator && total) {
+          // Keep the section boundary for notes after the closing marker.
+          lines.fill("", start, index);
+          lines[index] = total;
+        }
         start = -1;
       } else if (line !== lines[index]) {
         start = -1;
       } else if (line === "=======") {
         separator = true;
       } else if (/^## Total (?:Word|Character) Count: [\d,]+$/.test(line)) {
-        total = true;
+        total = line;
       } else if (line.trim() && !/^\|{7}(?:\s|$)/.test(line) && !chapterTableLine(line)) {
         start = -1;
       }
