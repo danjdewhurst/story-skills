@@ -251,34 +251,40 @@ function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   if (!isPlainObject(item)) {
     return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
   }
-  // Integer keys sort first in JavaScript. Keep file order for in-place edits.
-  const entries = original.keyLines && sameKeys(original.value, item)
-    ? original.keyLines.map(({ key }) => [key, item[key]])
-    : Object.entries(item);
-  if (entries.length === 0) {
+  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
+  let keys = Object.keys(item);
+  if (keys.length === 0) {
     throw new Error('Cannot stringify empty mapping in ' + key);
   }
-  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
+  // Integer keys sort first in JavaScript. Keep surviving keys in file
+  // order and append additions, unless the caller explicitly reordered them.
+  if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
+    keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
+  }
   const width = original.keyLines ? original.childIndent : indent.length + 2;
   const first = indent + "-" + " ".repeat(width - indent.length - 1);
   const rest = " ".repeat(width);
   const lines = [];
-  entries.forEach(([childKey, childValue], index) => {
+  keys.forEach((childKey, index) => {
+    const childValue = item[childKey];
     const source = keyed.get(childKey);
     const prefix = index === 0 ? first : rest;
-    if (source) {
-      lines.push(...source.before);
-      // Following blanks and indented comments can become part of a block
-      // scalar. Quote its value if the next key changes.
-      const safeBlock = !source.block || source.nextKey === entries[index + 1]?.[0];
-      if (safeBlock && isDeepEqual(original.value[childKey], childValue)) {
-        // A retained key can gain or lose the list dash. Its value may
-        // span several lines, all at the original indentation.
-        lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
-        return;
-      }
+    // A gap above a newly promoted first key could extend the previous
+    // item's block scalar. Keep it inside this item, just after the key.
+    const gap = source?.before ?? [];
+    const moveGap = index === 0 && gap.length > 0;
+    if (!moveGap) lines.push(...gap);
+
+    // A block can absorb following blanks (+) or indented comments.
+    const next = keys[index + 1];
+    const safeBlock = !source?.block || (!moveGap && (source.nextKey === next
+      || (next !== undefined && !keyed.has(next) && !source.block.includes("+"))));
+    if (source && safeBlock && isDeepEqual(original.value[childKey], childValue)) {
+      lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
+    } else {
+      lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
     }
-    lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
+    if (moveGap) lines.push(...gap);
   });
   return lines;
 }
@@ -558,7 +564,7 @@ function parseYamlBlocks(source, record) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
       record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
-      source.block = true;
+      source.block = parsed.header[0];
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
