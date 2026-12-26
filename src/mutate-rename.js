@@ -299,6 +299,10 @@ function removeNow(root, options) {
   }
 
   if (kind === "chapter") {
+    const revivals = project.characters.filter((character) => character.revivedIn === id);
+    if (revivals.length > 0) {
+      throw refusedError(`chapter ${id} is still named by revived-in in ${revivals.map((character) => projectPath(project.root, character.file)).join(", ")}. Clearing it would leave the character dead. Point revived-in at another chapter first`);
+    }
     // An empty died-in, since, or learned-in means "before the story", so
     // clearing them would move a death, a loss, or a discovery to before
     // chapter 1. A progression's `from` is matched too (transformReferences

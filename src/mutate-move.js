@@ -75,6 +75,19 @@ function normalizeMoveKind(value) {
   return kind;
 }
 
+// A chapter move derives every scene destination from its number. A copy
+// with a different name can therefore collide even on an empty destination.
+export function assertSceneNumbers(root, scenes) {
+  const files = new Map();
+  for (const scene of scenes) {
+    const key = `${scene.chapter}-scene-${scene.scene}`;
+    if (files.has(key)) {
+      throw refusedError(`${projectPath(root, files.get(key))} and ${projectPath(root, scene.file)} share scene number ${scene.scene} in ${scene.chapter}: give each its own number first (story validate reports it)`);
+    }
+    files.set(key, scene.file);
+  }
+}
+
 // `action` names the command for the adopted-references warning: split and
 // merge renumber chapters through here too.
 export function moveChapter(project, oldId, options, action = "move") {
@@ -101,6 +114,7 @@ export function moveChapter(project, oldId, options, action = "move") {
   }
   const renumbered = replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
   const scenes = project.scenes.filter((scene) => scene.chapter === oldId);
+  assertSceneNumbers(project.root, scenes);
   const sceneMoves = scenes.map((scene) => ({
     oldFile: scene.file,
     newFile: path.join(project.root, "scenes", `${newId}-scene-${String(scene.scene).padStart(2, "0")}.md`)

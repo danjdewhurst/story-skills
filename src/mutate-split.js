@@ -24,6 +24,8 @@ import {
   adoptedReferenceFiles,
   abandonedThreadFiles,
   abandonedThreadWarnings,
+  followExemptionPatterns,
+  followQueryFilters,
   idRenamer,
   ID_TOKEN_REGISTRIES,
   renameIdTokens,
@@ -207,6 +209,8 @@ function chapterReferenceFiles(root, chapterId, excluded) {
   // Only the chapter id itself: its scene ids follow their scenes.
   const plan = planReferenceRewrites(root, context, new Map(excluded.map((file) => [file, null])), idRenamer(chapterId, probe),
     (body, file) => renameIdTokens(root, file, renameLinkTargets(root, file, body, context, probe), chapterId, probe, renameChapterIdText));
+  followQueryFilters(root, plan, "chapter", chapterId, probe);
+  followExemptionPatterns(root, plan, "chapter", chapterId, probe);
   return [...plan.keys()].map((file) => projectPath(root, file)).filter((file) => !REGISTRY_FILES.has(file)).sort();
 }
 
@@ -269,13 +273,6 @@ function splitNow(root, options) {
   if (run.length === 0) {
     warnings.push(...abandonedThreadWarnings(project, newId));
   }
-  const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
-  if (referencing.length > 0) {
-    warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
-  }
-  if (samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id)) {
-    warnings.push(warn("split-references", `${STYLE_SHEET_FILE} samples lists ${chapter.id}, which now holds only the text before the split: add chapters/${newId}.md to samples if the rest should stay a sample`, STYLE_SHEET_FILE));
-  }
   const runIds = new Set(run.map((entry) => entry.id));
   const chapterTargets = [newFile, ...run.map((entry) => path.join(project.root, "chapters", `${canonicalChapterId(entry.number + 1)}.md`))];
   assertRestructurable(project, {
@@ -292,7 +289,16 @@ function splitNow(root, options) {
   const dead = new Set(project.characters.filter((character) => character.diedIn === chapter.id).map((character) => character.id));
 
   restructureWrites(project.root, () => {
-    shiftChapters(project.root, run, 1, warnings, "split");
+    const shiftedWarnings = [];
+    shiftChapters(project.root, run, 1, shiftedWarnings, "split");
+    const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
+    if (referencing.length > 0) {
+      warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
+    }
+    if (samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id)) {
+      warnings.push(warn("split-references", `${STYLE_SHEET_FILE} samples lists ${chapter.id}, which now holds only the text before the split: add chapters/${newId}.md to samples if the rest should stay a sample`, STYLE_SHEET_FILE));
+    }
+    warnings.push(...shiftedWarnings);
     // The renumbering can rewrite link targets in the chapter, which moves
     // offsets but never paragraphs, so split what it holds now at the same
     // paragraph.

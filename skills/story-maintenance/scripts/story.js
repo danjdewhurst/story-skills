@@ -31819,7 +31819,12 @@ function transformReferences(data, transform, context, file, identityKey = null,
           items.push(item);
         }
       }
-      set(key, items);
+      if (context.mergeInto && isReference(key) && value.includes(context.id) && value.includes(context.mergeInto)) {
+        const first = items.indexOf(context.mergeInto);
+        set(key, items.filter((item, index) => item !== context.mergeInto || index === first));
+      } else {
+        set(key, items);
+      }
       continue;
     }
     if (isReference(key)) {
@@ -31978,7 +31983,8 @@ function keepRegistryText(existing, generated, build) {
   const frontmatter = FRONTMATTER_PATTERN.exec(generated)[0];
   const fresh = registryParts(generated.slice(frontmatter.length));
   const freshTitle = fresh.sections.find((section) => section.title);
-  const old = registryParts(existing.replace(FRONTMATTER_PATTERN, ""), freshTitle.text);
+  const body = existing.replace(FRONTMATTER_PATTERN, "");
+  const old = registryParts(frontmatter.includes("type: chapter-registry") ? withoutTotalConflicts(body) : body, freshTitle.text);
   const defaults = new Map(registryParts(build("").replace(FRONTMATTER_PATTERN, "")).sections.map((section) => [section.text.toLowerCase(), section.body]));
   const carried = (section) => section.level === 2 && CARRIED_SECTIONS.has(section.text.toLowerCase());
   const headers = fresh.sections.filter((section) => !carried(section)).map((section) => tableHeader(section.body)).filter((header) => header !== null);
@@ -32028,6 +32034,47 @@ ${[preamble.before, preamble.after, ...blocks, ...custom].filter((block) => bloc
 
 `)}
 `;
+}
+function withoutTotalConflicts(body) {
+  if (!body.includes("<<<<<<<"))
+    return body;
+  const lines = body.split(`
+`);
+  const masked = maskMarkup(body).split(`
+`);
+  let start = -1;
+  let separator = false;
+  let total = false;
+  for (const [index, line] of masked.entries()) {
+    if (/^<<<<<<<(?:\s|$)/.test(line)) {
+      start = index;
+      separator = total = false;
+    } else if (start !== -1) {
+      if (/^>>>>>>>(?:\s|$)/.test(line)) {
+        if (separator && total)
+          lines.fill("", start, index + 1);
+        start = -1;
+      } else if (line !== lines[index]) {
+        start = -1;
+      } else if (line === "=======") {
+        separator = true;
+      } else if (/^## Total (?:Word|Character) Count: [\d,]+$/.test(line)) {
+        total = true;
+      } else if (line.trim() && !/^\|{7}(?:\s|$)/.test(line) && !chapterTableLine(line)) {
+        start = -1;
+      }
+    }
+  }
+  return lines.join(`
+`);
+}
+function chapterTableLine(line) {
+  if (line === "| *No chapters yet* | | | | | |")
+    return true;
+  if (/^\| # \| Title \| POV \| Status \| (?:Word|Character) Count \| File \|$/.test(line))
+    return true;
+  const cells = tableCells2(line.replaceAll("\\|", ""));
+  return cells.length === 6 && (isDelimiterRow(line) || /^\d+$/.test(cells[0]) && /^\d+$/.test(cells[4]) && /^\[([^\]]+)\]\(\1\.md\)$/.test(cells[5]));
 }
 function registryParts(body, titleText) {
   const lines = body.split(`
@@ -33142,6 +33189,10 @@ function removeNow(root, options) {
     }
   }
   if (kind === "chapter") {
+    const revivals = project.characters.filter((character) => character.revivedIn === id);
+    if (revivals.length > 0) {
+      throw refusedError(`chapter ${id} is still named by revived-in in ${revivals.map((character) => projectPath(project.root, character.file)).join(", ")}. Clearing it would leave the character dead. Point revived-in at another chapter first`);
+    }
     const context = { ...entityReferenceContext(project.root, "chapter", id), isReferenceKey: (key) => BEFORE_STORY_FIELDS.includes(key) };
     const named = [...planReferenceRewrites(project.root, context, new Map([[file, null]]), idRenamer(id, `${id}-removed`), (body) => body).keys()];
     if (named.length > 0) {
@@ -33270,6 +33321,16 @@ function normalizeMoveKind(value) {
   }
   return kind;
 }
+function assertSceneNumbers(root, scenes) {
+  const files = new Map;
+  for (const scene of scenes) {
+    const key = `${scene.chapter}-scene-${scene.scene}`;
+    if (files.has(key)) {
+      throw refusedError(`${projectPath(root, files.get(key))} and ${projectPath(root, scene.file)} share scene number ${scene.scene} in ${scene.chapter}: give each its own number first (story validate reports it)`);
+    }
+    files.set(key, scene.file);
+  }
+}
 function moveChapter(project, oldId, options, action = "move") {
   const chapter = project.chapters.find((entry) => entry.id === oldId);
   if (!chapter) {
@@ -33292,6 +33353,7 @@ function moveChapter(project, oldId, options, action = "move") {
   }
   const renumbered = replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
   const scenes = project.scenes.filter((scene) => scene.chapter === oldId);
+  assertSceneNumbers(project.root, scenes);
   const sceneMoves = scenes.map((scene) => ({
     oldFile: scene.file,
     newFile: path34.join(project.root, "scenes", `${newId}-scene-${String(scene.scene).padStart(2, "0")}.md`)
@@ -33602,6 +33664,8 @@ function assertRestructurable(project, { chapters, scenes, changed, created, cha
   if (occupied) {
     throw refusedError(`${relative(project, occupied)} already exists and is not a chapter this command renumbers: fix it first (story validate reports it)`);
   }
+  const involved = new Set(chapters);
+  assertSceneNumbers(root, project.scenes.filter((scene) => involved.has(scene.chapter)));
   const ids = new Set([...chapters, ...chapterTargets.map((file) => path35.basename(file, ".md"))]);
   for (const scene of project.scenes) {
     const named = /^(.+)-scene-\d+$/.exec(scene.id)?.[1];
@@ -33924,6 +33988,8 @@ function chapterReferenceFiles(root, chapterId, excluded) {
   const context = withoutChoices(entityReferenceContext(root, "chapter", chapterId));
   const probe = `${chapterId}-reference-probe`;
   const plan = planReferenceRewrites(root, context, new Map(excluded.map((file) => [file, null])), idRenamer(chapterId, probe), (body, file) => renameIdTokens(root, file, renameLinkTargets(root, file, body, context, probe), chapterId, probe, renameChapterIdText));
+  followQueryFilters(root, plan, "chapter", chapterId, probe);
+  followExemptionPatterns(root, plan, "chapter", chapterId, probe);
   return [...plan.keys()].map((file) => projectPath(root, file)).filter((file) => !REGISTRY_FILES.has(file)).sort();
 }
 function splitChapter(root, options) {
@@ -33968,13 +34034,6 @@ function splitNow(root, options) {
   if (run.length === 0) {
     warnings.push(...abandonedThreadWarnings(project, newId));
   }
-  const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
-  if (referencing.length > 0) {
-    warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
-  }
-  if (samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id)) {
-    warnings.push(warn("split-references", `${STYLE_SHEET_FILE} samples lists ${chapter.id}, which now holds only the text before the split: add chapters/${newId}.md to samples if the rest should stay a sample`, STYLE_SHEET_FILE));
-  }
   const runIds = new Set(run.map((entry) => entry.id));
   const chapterTargets = [newFile, ...run.map((entry) => path36.join(project.root, "chapters", `${canonicalChapterId(entry.number + 1)}.md`))];
   assertRestructurable(project, {
@@ -33987,7 +34046,16 @@ function splitNow(root, options) {
   refuseSplitAdoption(project, chapter, run);
   const dead = new Set(project.characters.filter((character) => character.diedIn === chapter.id).map((character) => character.id));
   restructureWrites(project.root, () => {
-    shiftChapters(project.root, run, 1, warnings, "split");
+    const shiftedWarnings = [];
+    shiftChapters(project.root, run, 1, shiftedWarnings, "split");
+    const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
+    if (referencing.length > 0) {
+      warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
+    }
+    if (samplesChapter(project.root, project.styleSheet?.data.samples, chapter.id)) {
+      warnings.push(warn("split-references", `${STYLE_SHEET_FILE} samples lists ${chapter.id}, which now holds only the text before the split: add chapters/${newId}.md to samples if the rest should stay a sample`, STYLE_SHEET_FILE));
+    }
+    warnings.push(...shiftedWarnings);
     const current = scanProject(project.root);
     const markdown = readMarkdown(chapter.file, project.root);
     const split = splitAt(splitText(markdown.body), point.index, marker, chapter.id);
@@ -34093,6 +34161,7 @@ function mergeNow(root, options) {
   if (first === second) {
     throw usageError(`merge needs two different chapters, got ${first.id} twice`);
   }
+  const run = followingRun(project, second.number).slice(1);
   const position = project.chapters.indexOf(first);
   if (project.chapters[position + 1] !== second) {
     const secondPosition = project.chapters.indexOf(second);
@@ -34110,7 +34179,6 @@ function mergeNow(root, options) {
   if (taken) {
     throw refusedError(`${relative(project, taken)} already exists; nothing was changed`);
   }
-  const run = followingRun(project, second.number + 1);
   const runIds = new Set(run.map((entry) => entry.id));
   assertRestructurable(project, {
     chapters: [first.id, second.id, ...runIds],
@@ -34141,7 +34209,7 @@ function mergeNow(root, options) {
     const merged = mergedChapter(kept, gone, current, first.id, second.id);
     warnings.push(...merged.warnings);
     const context = entityReferenceContext(project.root, "chapter", second.id);
-    const plan = planReferenceRewrites(project.root, context, new Map([[first.file, merged.text], [second.file, null]]), idRenamer(second.id, first.id), (body, file) => renameIdTokens(project.root, file, renameLinkTargets(project.root, file, body, context, first.id), second.id, first.id));
+    const plan = planReferenceRewrites(project.root, { ...context, mergeInto: first.id }, new Map([[first.file, merged.text], [second.file, null]]), idRenamer(second.id, first.id), (body, file) => renameIdTokens(project.root, file, renameLinkTargets(project.root, file, body, context, first.id), second.id, first.id));
     plan.originals.set(first.file, kept.rawMarkdown);
     setCurrentChapter(project.root, second.number, first.number, plan);
     followExemptionPatterns(project.root, plan, "chapter", second.id, first.id);

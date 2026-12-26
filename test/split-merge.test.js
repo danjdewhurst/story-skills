@@ -983,3 +983,85 @@ describe("split and merge on the examples", () => {
     expect(prose(root, "chapter-02")).toBe(secondProse);
   });
 });
+
+describe("chapter edit safeguards", () => {
+  test.each([
+    ["move", "chapter", "chapter-03", "--number", "7"],
+    ["split", "chapter-02", "--at", "1"],
+    ["merge", "chapter-01", "chapter-02"]
+  ].map((args) => [args]))("%j refuses copied scenes before writing", (args) => {
+    const root = book();
+    const stem = "scenes/chapter-03-scene-01";
+    fs.copyFileSync(path.join(root, stem + ".md"), path.join(root, stem + " copy.md"));
+    const before = snapshot(root);
+    const result = invoke(root, args);
+    expect(result.code).toBe(4);
+    expect(result.err).toContain("share scene number 1");
+    expect(result.err).toContain(stem + ".md");
+    expect(result.err).toContain(stem + " copy.md");
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  test("merge refuses a copy of its second chapter before writing", () => {
+    const root = threeChapters();
+    const copy = "chapters/chapter-02.sync-conflict.md";
+    fs.copyFileSync(path.join(root, "chapters/chapter-02.md"), path.join(root, copy));
+    const before = snapshot(root);
+    const result = invoke(root, ["merge", "chapter-01", "chapter-02"]);
+    expect(result.code).toBe(4);
+    expect(result.err).toContain("share chapter number 2");
+    expect(result.err).toContain(copy);
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  test("split reports references at the new chapter and scene paths", () => {
+    const root = threeChapters();
+    writeScene(root, 3, 1, "Crossing");
+    for (const file of ["chapters/chapter-03.md", "scenes/chapter-03-scene-01.md"]) {
+      edit(root, file, (text) => text + "\nSee [two](../chapters/chapter-02.md).\n");
+    }
+    const result = splitChapter(root, { id: "chapter-02", at: "1" });
+    expect(result.warnings.find(({ code }) => code === "split-references")?.message)
+      .toContain("chapters/chapter-04.md, scenes/chapter-04-scene-01.md still name");
+  });
+
+  test.each([
+    ["story.md", "queries:\n  - name: middle\n    kind: scenes\n    where: [chapter=chapter-02]"],
+    ["story.md", "checks:\n  - id: middle\n    kind: scenes\n    where: [chapter=chapter-02]\n    level: error\n    message: check this"],
+    ["continuity/exemptions.md", "exemptions:\n  - file: chapters/chapter-02.md"],
+    ["continuity/exemptions.md", "exemptions:\n  - pattern: chapter-02"]
+  ])("split reports %s containing %s", (file, fields) => {
+    const root = threeChapters();
+    if (file === "story.md") {
+      edit(root, file, (text) => text.replace("\n---\n", "\n" + fields + "\n---\n"));
+    } else {
+      writeMarkdown(path.join(root, file), fields, "");
+    }
+    const result = splitChapter(root, { id: "chapter-02", at: "1" });
+    expect(result.warnings.find(({ code }) => code === "split-references")?.file).toBe(file);
+  });
+
+  test("merge keeps the first occurrence of a shared research reference", () => {
+    const root = threeChapters();
+    expect(invoke(root, ["add", "research", "Oil", "--used-in", "chapter-02", "--used-in", "chapter-03", "--used-in", "chapter-01"]).code).toBe(0);
+    expect(invoke(root, ["merge", "chapter-01", "chapter-02"]).code).toBe(0);
+    expect(data(root, "research/oil.md")["used-in"]).toEqual(["chapter-01", "chapter-02"]);
+    expect(read(root, "research/_index.md")).toContain("| chapter-01, chapter-02 |");
+  });
+
+  test("reindex resolves generated conflicts across the total but preserves notes", () => {
+    const root = threeChapters();
+    const file = "chapters/_index.md";
+    const clean = read(root, file);
+    const conflict = "<<<<<<< HEAD\n| 4 | Old |  | draft | 9 | [chapter-04](chapter-04.md) |\n\n## Total Word Count: 12\n=======\n| 5 | Other |  | draft | 1 | [chapter-05](chapter-05.md) |\n\n## Total Word Count: 4\n>>>>>>> edits";
+    for (const note of ["Keep me", "<!-- Keep me too -->", ""]) {
+      edit(root, file, () => clean.replace(/## Total Word Count: .*/, conflict.replace("=======", note + "\n=======")));
+      expect(invoke(root, ["reindex"]).code).toBe(0);
+      if (note) {
+        for (const text of [note, "<<<<<<< HEAD", "=======", ">>>>>>> edits"]) expect(read(root, file)).toContain(text);
+      } else {
+        expect(read(root, file)).toBe(clean);
+      }
+    }
+  });
+});
