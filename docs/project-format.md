@@ -1760,7 +1760,7 @@ warning: "Kaela" looks like character kael-voss (Kael Voss) [name-look-alike]
 
 | Kind | Reads | Draws |
 |------|-------|-------|
-| `relationships` | character `relationships` and `status` | Every character, with one edge per related pair. Parent, grandparent, aunt, and uncle links are heavy arrows from the elder side; other family links (sibling, spouse, partner, cousin) are heavy lines; everything else is dotted. Deceased characters are dashed. This is the family tree. |
+| `relationships` | character `relationships` and `status` | Every character, with one edge per related pair. Parent, grandparent, aunt, and uncle links are heavy arrows from the elder side; other family links (sibling, spouse, partner, cousin) are heavy lines; everything else is dotted. For multiple links, arrows take priority over heavy lines, then dotted lines. Ties use the first link in character id order, then list order. Deceased characters are dashed. This is the family tree. |
 | `locations` | location `region` and `routes` | Every location with its region, joined by routes labelled with hours and mode. A two-way route is a line; a pair that declares a route each way is two arrows. |
 | `timeline` | chapter and scene `date` and `time` | Dated scenes and chapters in story-time order, grouped by day, noting entries told out of order (the same data as `story timeline`). |
 | `clues` | clue `planted`, `payoff`, `red-herring`, and `status` | Chapters in reading order, with an arrow from each clue's planting chapter to its reveal. Red herrings are dotted, and unrevealed clues point at a "not yet revealed" node. Dropped and abandoned clues are left out. |

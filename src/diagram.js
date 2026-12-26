@@ -54,8 +54,7 @@ function relationshipModel(project) {
       : lifeline.events.some((event) => event.type === "revival") ? "revived" : "alive";
     return { id: character.id, label: plainText(character.name), kind: "character", state };
   });
-  const edges = [];
-  const drawn = new Set();
+  const byPair = new Map();
   for (const character of characters) {
     for (const relationship of character.relationships) {
       if (!relationship || typeof relationship !== "object" || typeof relationship.character !== "string") {
@@ -67,17 +66,17 @@ function relationshipModel(project) {
         continue;
       }
       const pair = [character.id, other].sort().join(" ");
-      if (!ELDER_TYPES.has(type) && drawn.has(pair)) {
-        continue;
-      }
-      drawn.add(pair);
       const kind = ELDER_TYPES.has(type) ? "family-directed" : FAMILY_TYPES.has(type) ? "family" : "relationship";
-      edges.push({ from: character.id, to: other, label: plainText(type || "related"), kind });
+      const previous = byPair.get(pair);
+      if (!previous || RELATIONSHIP_PRIORITY[kind] > RELATIONSHIP_PRIORITY[previous.kind]) {
+        byPair.set(pair, { from: character.id, to: other, label: plainText(type || "related"), kind });
+      }
     }
   }
-  return { nodes, edges };
+  return { nodes, edges: [...byPair.values()] };
 }
 
+const RELATIONSHIP_PRIORITY = { "family-directed": 2, family: 1, relationship: 0 };
 const RELATIONSHIP_ARROWS = { "family-directed": "==>", family: "===", relationship: "-.-" };
 
 function renderRelationships({ nodes, edges }) {
@@ -311,7 +310,10 @@ function byId(left, right) {
 
 // Words Mermaid reads as syntax when they stand alone as a node id; a
 // character with the id `end` would otherwise close the graph.
-const MERMAID_KEYWORDS = new Set(["end", "graph", "flowchart", "subgraph", "direction", "style", "class", "classdef", "click", "linkstyle", "default"]);
+const MERMAID_KEYWORDS = new Set([
+  "end", "graph", "flowchart", "subgraph", "direction", "style", "class", "classdef",
+  "click", "linkstyle", "default", "call", "href", "interpolate"
+]);
 
 // Mermaid ids cannot safely contain hyphens next to arrows, so ids use
 // underscores; labels carry the readable names.
