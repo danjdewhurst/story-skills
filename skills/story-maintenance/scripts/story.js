@@ -18999,14 +18999,14 @@ function sortScenesByChapter(project) {
     return (leftOrder === rightOrder ? 0 : leftOrder < rightOrder ? -1 : 1) || left.chapter.localeCompare(right.chapter, "en") || left.scene - right.scene || left.file.localeCompare(right.file, "en");
   });
 }
-function assertProjectParses(project, action, ignore = () => false) {
+function assertProjectParses(project, action, ignore = () => false, { includeFile = false } = {}) {
   const ignored = [STYLE_SHEET_FILE, PROGRESS_FILE, "continuity/exemptions.md"];
   const errors = (project.fileErrors ?? []).filter((error) => !ignored.includes(error.file) && !ignore(error));
   if (errors.length > 0) {
     const failure = projectError(`Cannot ${action}: fix ${errors.length === 1 ? "this file first (story validate reports it)" : "these files first (story validate reports them)"}:
 ${errors.map((error) => `- ${error.message}`).join(`
 `)}`);
-    if (errors.length === 1)
+    if (includeFile && errors.length === 1)
       failure.diagnosticFile = errors[0].file;
     throw failure;
   }
@@ -25442,7 +25442,7 @@ function buildsAnotherFile(commandName, defaults, given, options) {
   const usual = format(defaults.format);
   const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
   const sameFormat = given("format") && format(options.format) === usual && !others.some((flag) => given(flag) || (defaults[flag] ?? false) !== false);
-  return !sameFormat && LINKED_FLAGS.build[0].some(given) || usual !== "post" && SAMPLE_FLAGS.some(given);
+  return given("spoilers") || !sameFormat && LINKED_FLAGS.build[0].some(given) || usual !== "post" && SAMPLE_FLAGS.some(given);
 }
 function readCliConfig(root) {
   let data;
@@ -25631,8 +25631,11 @@ function applyDefaults(config, commandName, options) {
     if (key === "out" && buildsAnotherFile(commandName, defaults, given, commandLine)) {
       continue;
     }
+    if (commandName === "build" && key === "spoilers" && LINKED_FLAGS.build[0].some(given) && String(commandLine.format).trim().toLowerCase() !== "codex") {
+      continue;
+    }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
-    if (!group.some((flag) => given(flag) && (flag !== "spoilers" || key === "spoilers"))) {
+    if (!group.some(given)) {
       options[key] = value;
       filled.push(key);
     }
@@ -25690,7 +25693,7 @@ var init_config = __esm(() => {
   ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format", "since"] };
   LINKED_FLAGS = {
     apply: [["ref", "snapshot"]],
-    build: [["format", "shunn", "trim", "stamp", "note-url", "pdf", "spoilers"]],
+    build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
     compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
     similarity: [["against", "snapshot"]]
   };
@@ -34530,7 +34533,7 @@ function snapshotProject(root, options = {}) {
   const id = snapshotId(options.name, options.id);
   const project = scanProject(root);
   if (!options.unparsed) {
-    assertProjectParses(project, "take a snapshot");
+    assertProjectParses(project, "take a snapshot", undefined, { includeFile: true });
   }
   const projectRoot = project.root;
   const folder = path38.join(projectRoot, SNAPSHOTS_DIR);

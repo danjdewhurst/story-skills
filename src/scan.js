@@ -538,14 +538,14 @@ function sortScenesByChapter(project) {
 
 // Commands that rewrite registries or aggregate chapters would silently drop
 // a file that fails to parse, so they stop and name it instead.
-export function assertProjectParses(project, action, ignore = () => false) {
+export function assertProjectParses(project, action, ignore = () => false, { includeFile = false } = {}) {
   // The style sheet, progress log, and exemptions never feed registries or
   // chapters.
   const ignored = [STYLE_SHEET_FILE, PROGRESS_FILE, "continuity/exemptions.md"];
   const errors = (project.fileErrors ?? []).filter((error) => !ignored.includes(error.file) && !ignore(error));
   if (errors.length > 0) {
     const failure = projectError(`Cannot ${action}: fix ${errors.length === 1 ? "this file first (story validate reports it)" : "these files first (story validate reports them)"}:\n${errors.map((error) => `- ${error.message}`).join("\n")}`);
-    if (errors.length === 1) failure.diagnosticFile = errors[0].file;
+    if (includeFile && errors.length === 1) failure.diagnosticFile = errors[0].file;
     throw failure;
   }
 }

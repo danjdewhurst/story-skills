@@ -60,7 +60,7 @@ const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], ex
 // `story compare --against` must not pick up a default --ref.
 const LINKED_FLAGS = {
   apply: [["ref", "snapshot"]],
-  build: [["format", "shunn", "trim", "stamp", "note-url", "pdf", "spoilers"]],
+  build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
   compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
   similarity: [["against", "snapshot"]]
 };
@@ -85,7 +85,7 @@ function buildsAnotherFile(commandName, defaults, given, options) {
   const others = LINKED_FLAGS.build[0].filter((flag) => flag !== "format");
   const sameFormat = given("format") && format(options.format) === usual
     && !others.some((flag) => given(flag) || (defaults[flag] ?? false) !== false);
-  return (!sameFormat && LINKED_FLAGS.build[0].some(given))
+  return given("spoilers") || (!sameFormat && LINKED_FLAGS.build[0].some(given))
     || (usual !== "post" && SAMPLE_FLAGS.some(given));
 }
 
@@ -325,9 +325,14 @@ export function applyDefaults(config, commandName, options) {
     if (key === "out" && buildsAnotherFile(commandName, defaults, given, commandLine)) {
       continue;
     }
+    // A spoiler toggle keeps the configured format. Naming codex again
+    // keeps the default spoiler setting, unlike switching to another format.
+    if (commandName === "build" && key === "spoilers" && LINKED_FLAGS.build[0].some(given)
+      && String(commandLine.format).trim().toLowerCase() !== "codex") {
+      continue;
+    }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
-    // A spoiler toggle alone still needs the configured codex format.
-    if (!group.some((flag) => given(flag) && (flag !== "spoilers" || key === "spoilers"))) {
+    if (!group.some(given)) {
       options[key] = value;
       filled.push(key);
     }

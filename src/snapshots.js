@@ -106,7 +106,7 @@ export function snapshotProject(root, options = {}) {
   // the project in whatever state it is: its counts leave out a file that
   // does not parse, but every markdown file is copied.
   if (!options.unparsed) {
-    assertProjectParses(project, "take a snapshot");
+    assertProjectParses(project, "take a snapshot", undefined, { includeFile: true });
   }
   const projectRoot = project.root;
   // A .snapshots that is a symlink or a file is refused, as --list and
