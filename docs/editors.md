@@ -100,7 +100,9 @@ Eglot, built into Emacs 29 and newer, needs one line in your init file:
   (add-to-list 'eglot-server-programs '((markdown-mode gfm-mode) . ("story" "lsp"))))
 ```
 
-Open a chapter and run `M-x eglot`. Flymake shows the findings, `M-.` goes to a definition, `M-?` lists references, and `M-x eglot-rename` renames.
+Open a chapter and run `M-x eglot`. Flymake shows the findings, `M-.` goes to a definition, and `M-?` lists references.
+
+In the version of Eglot bundled with Emacs 29 and 30, `M-x eglot-rename` can change a name only if the id stays the same. If you enter a new id or a name that changes the id, the file must move. Run [`story rename`](cli-reference.md#rename) in a terminal instead.
 
 ## Other editors
 
@@ -110,5 +112,5 @@ Any editor with a language server client can run the server: point it at the com
 
 - **Nothing is underlined.** Check that the file is inside a folder with a `story.md` at or above it, and that `story --version` works in the shell the editor starts from. A GUI editor on macOS may not see the `PATH` your terminal sets; give the full path to `story`.
 - **A finding points at the first line.** Its message names nothing in the file to point at, such as a registry that lacks an entry. The message says what to change.
-- **Rename says it cannot move files.** The editor cannot create or delete files in an edit. Run [`story rename`](cli-reference.md#rename) in a terminal instead.
+- **Rename says it cannot move files.** Some clients, including Eglot as shipped with Emacs 29 and 30, cannot create or delete files in an edit. Run [`story rename`](cli-reference.md#rename) in a terminal instead.
 - **The server stopped.** The editor's language server log (in VS Code, the Story Skills output channel) shows why. Errors the server hits are logged there too.
