@@ -7,6 +7,10 @@ import { expectLinearTime } from "./helpers.js";
 const split = (text, tag) => splitSentences(text, { pack: languagePack(tag) });
 
 describe("splitSentences", () => {
+  test("blank input has no sentences", () => {
+    expect(splitSentences(" \n\t")).toEqual([]);
+  });
+
   test("a run of stops ends a sentence only before a space or the end", () => {
     expect(splitSentences("Wait.....x. Then go!?! Done...")).toEqual(["Wait.....x.", "Then go!?!", "Done..."]);
     expect(splitSentences("He stopped..... She ran.")).toEqual(["He stopped.....", "She ran."]);

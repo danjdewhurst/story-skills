@@ -21,7 +21,9 @@ import {
   commentRanges,
   countTodoMarkers,
   extractSection,
+  isSceneBreakLine,
   kebabCase,
+  sourceListItem,
   proseImages,
   splitFootnotes,
   samplePrefix,
@@ -40,7 +42,7 @@ import { renderPdf, resolvePdfEngine } from "./pdf.js";
 import { buildStyle, styleSheetFile, validateBuildStyle } from "./build-style.js";
 import { wordSpans } from "./words.js";
 import { fillLabel, joinNames } from "./languages/index.js";
-import { endsSentence, splitSentences } from "./sentences.js";
+import { splitSentences } from "./sentences.js";
 import { warn } from "./findings.js";
 import { plural } from "./plural.js";
 import { EXIT_CODES, projectError, refusedError, usageError, withDefaultExitCode, withFlags } from "./exit-codes.js";
@@ -863,18 +865,33 @@ function synopsisPremise(project) {
 // item ends as a sentence, and scaffold text is skipped. Pass a section of
 // sectionText, which has no HTML comments.
 function synopsisSentences(section, pack) {
-  const text = section
-    .split(/\r?\n/)
-    .map((line) => {
-      const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
-      if (!item) {
-        return line;
+  const sentences = [];
+  let lines = [];
+  let listIndent;
+  // splitSentences supplies any missing final stop at the end of a block.
+  const flush = () => {
+    if (lines.length > 0) {
+      for (const sentence of splitSentences(lines.join(" "), { capitalStart: false, pack })) {
+        sentences.push(sentence);
       }
-      const content = item[1].trim();
-      return endsSentence(content, pack) ? content : `${content}.`;
-    })
-    .join("\n");
-  return splitSentences(text, { capitalStart: false, pack }).filter((sentence) => !SCAFFOLD_SENTENCES.has(sentence));
+      lines = [];
+    }
+  };
+  for (const line of section.split(/\r?\n/)) {
+    if (!line.trim() || /^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+      flush();
+      listIndent = undefined;
+      continue;
+    }
+    const item = sourceListItem(line, lines.length > 0, listIndent);
+    if (item) {
+      flush();
+      listIndent = item.indent;
+    }
+    lines.push(item ? item.rest : line);
+  }
+  flush();
+  return sentences.filter((sentence) => !SCAFFOLD_SENTENCES.has(sentence));
 }
 
 function takeSentences(text, count, pack) {

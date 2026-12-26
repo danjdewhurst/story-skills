@@ -272,6 +272,7 @@ describe("build --format codex", () => {
     const synopsis = "Mara *lights* the lamp.<!-- Is it the lamp? -->\nTobias <dies>.\n\n- One twist\n\n<!-- cut this -->";
     expect(index(synopsis)).toBe("<p>Mara <em>lights</em> the lamp. Tobias &lt;dies&gt;.</p>\n<ul>\n<li>One twist</li>\n</ul>\n");
     expect(index(synopsis, false)).toBe("");
+    expect(index("Since\n1822. Still lit.\n\n7. The lamp")).toBe('<p>Since 1822. Still lit.</p>\n<ol start="7">\n<li>The lamp</li>\n</ol>\n');
     // Code in a quote keeps a > of its own.
     expect(index("> ```\n> > literal\n> # line\n> ```")).toBe("<blockquote><pre><code>&gt; literal\n# line</code></pre></blockquote>\n");
     expect(index("> > ```\n> > > literal\n> > ```\n> Plain.")).toBe("<blockquote><pre><code>&gt; literal</code></pre>\n<p>Plain.</p></blockquote>\n");
@@ -287,14 +288,44 @@ describe("build --format codex", () => {
     expect(index("Imported from Venice, the glass is a fake.")).toBe("<p>Imported from Venice, the glass is a fake.</p>\n");
   });
 
-  test("a notes list goes on over blank lines and keeps its first number, and a quote is one block", () => {
+  function noteRenderer() {
     const { root } = createStoryProject({ cwd: makeTempDir(), title: "Lamp", force: false });
     const file = path.join(root, "characters", "mara.md");
-    const notes = (...lines) => {
+    return (...lines) => {
       fs.writeFileSync(file, `---\nname: Mara\nrole: protagonist\nstatus: alive\n---\n\n# Mara\n\n${lines.join("\n")}\n`, "utf8");
       const html = codexPages(scanProject(root), { spoilers: true }).find((page) => page.path === "characters/mara.html").html;
       return html.slice(html.indexOf('<div class="notes">\n') + '<div class="notes">\n'.length, html.indexOf("\n</div>\n</main>"));
     };
+  }
+
+  test("notes keep wrapped years in prose", () => {
+    const notes = noteRenderer();
+    expect(notes("- Born in", "  1822. Left in spring.")).toBe("<ul>\n<li>Born in 1822. Left in spring.</li>\n</ul>");
+    expect(notes("Born in", "1822. Left in", "1840. Never returned.")).toBe("<p>Born in 1822. Left in 1840. Never returned.</p>");
+  });
+
+  test("notes join Chinese and Japanese lines without spaces", () => {
+    const notes = noteRenderer();
+    expect(notes("彼女は毎朝、", "駅の改札を", "通る。", "", "- 她每天", "  乘车。")).toBe("<p>彼女は毎朝、駅の改札を通る。</p>\n<ul>\n<li>她每天乘车。</li>\n</ul>");
+  });
+
+  test("notes nest bullets", () => {
+    const notes = noteRenderer();
+    expect(notes("- Fire", "  - since the mill burned", "- Water")).toBe("<ul>\n<li>Fire\n<ul>\n<li>since the mill burned</li>\n</ul></li>\n<li>Water</li>\n</ul>");
+  });
+
+  test("notes nest bullets inside numbered items", () => {
+    const notes = noteRenderer();
+    expect(notes("1. Leaves home", "   - with Kael", "2. Comes back")).toBe("<ol>\n<li>Leaves home\n<ul>\n<li>with Kael</li>\n</ul></li>\n<li>Comes back</li>\n</ol>");
+  });
+
+  test("notes render scene breaks", () => {
+    const notes = noteRenderer();
+    expect(notes("* * *", "After.", "---", "Last.", "___")).toBe("<hr>\n<p>After.</p>\n<hr>\n<p>Last.</p>\n<hr>");
+  });
+
+  test("a notes list goes on over blank lines and keeps its first number, and a quote is one block", () => {
+    const notes = noteRenderer();
     expect(notes("1. First step", "", "2. Second step", "", "", "3. Third step", "", "After.")).toBe("<ol>\n<li>First step</li>\n<li>Second step</li>\n<li>Third step</li>\n</ol>\n<p>After.</p>");
     expect(notes("7. Seven", "8. Eight")).toBe('<ol start="7">\n<li>Seven</li>\n<li>Eight</li>\n</ol>');
     expect(notes("- One", "", "  More on", "  one.", "", "- Two", "", " Not in the list.")).toBe("<ul>\n<li><p>One</p><p>More on one.</p></li>\n<li>Two</li>\n</ul>\n<p>Not in the list.</p>");

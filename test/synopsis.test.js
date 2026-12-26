@@ -371,6 +371,31 @@ describe("#229 synopsis skips HTML comments", () => {
 });
 
 describe("synopsis", () => {
+  test.each([
+    ["Mara has kept the light since\n1822. Nobody knows why.", "Mara has kept the light since 1822."],
+    ["### Short version\n\nMara must hide.", "Mara must hide."],
+    ["- Will Mara *survive?*", "Will Mara *survive?*"],
+    ["- Mara **runs!**", "Mara **runs!**"],
+    ["- Mara _leaves._", "Mara _leaves._"]
+  ])("keeps the logline intact for %s", (source, expected) => {
+    const root = arcProject();
+    const file = path.join(root, "story.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("Add a 2-3 sentence synopsis here.", source));
+    expect(synopsisBook(root).text.split("\n")[2]).toBe(`Logline: ${expected}`);
+  });
+
+  test("skips subheadings and rules in arc sections", () => {
+    const { root } = synopsisProject();
+    writeArc(root, "test-arc", "## Setup\n\n### The Vale\n\nSera hides.\n\n---\n\n* * *\n\nShe waits.");
+    expect(synopsisBook(root).text).toContain("Sera hides. She waits.");
+  });
+
+  test.each([".", ""])("ends a wrapped item only after its last line (%s)", (stop) => {
+    const { root } = synopsisProject();
+    writeArc(root, "test-arc", `## Rising Action\n\n7. The storm hits\n   the coast${stop}\n8. Mara rows out`);
+    expect(synopsisBook(root).text).toContain("The storm hits the coast. Mara rows out.");
+  });
+
   test("skips starter text and turns list items into sentences", () => {
     const root = arcProject();
     const arc = path.join(root, "plot", "arcs", "main.md");

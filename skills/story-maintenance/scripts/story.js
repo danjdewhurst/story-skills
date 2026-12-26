@@ -12338,19 +12338,34 @@ function expandTabs(line) {
 function indentOf(line) {
   return /^ */.exec(line)[0].length;
 }
-function listItem(line, interrupting) {
-  const marker = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?= |$)/.exec(line);
+function listMarker(line, interrupting) {
+  const marker = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/.exec(line);
   if (!marker || isThematicBreak(line)) {
     return null;
   }
   const after = line.slice(marker[0].length);
   const empty = after.trim() === "";
-  if (interrupting && (empty || marker[1] !== undefined && Number(marker[1]) !== 1)) {
+  const number = marker[1] === undefined ? null : Number(marker[1]);
+  return interrupting && (empty || number !== null && number !== 1) ? null : { after, empty, number };
+}
+function listItem(line, interrupting) {
+  const marker = listMarker(line, interrupting);
+  if (!marker) {
     return null;
   }
+  const { after, empty } = marker;
   const spaces = indentOf(after);
-  const indent = marker[0].length + (empty || spaces > 4 ? 1 : spaces);
+  const indent = line.length - after.length + (empty || spaces > 4 ? 1 : spaces);
   return { indent, rest: empty ? "" : line.slice(indent) };
+}
+function sourceListItem(line, paragraphOpen, listIndent) {
+  const margin = /^[ \t]*/.exec(line)[0];
+  const indent = expandTabs(margin).length;
+  const marker = listMarker(line.slice(margin.length), paragraphOpen && (listIndent === undefined || indent > listIndent));
+  if (!marker || marker.empty) {
+    return null;
+  }
+  return { indent, number: marker.number, rest: marker.after.trimStart() };
 }
 function htmlBlock(line, interrupting) {
   const text = line.slice(indentOf(line));
@@ -23760,7 +23775,7 @@ function buildRules(pack) {
     ambiguous,
     pairs: marks.pairs,
     start: new RegExp(`^${EMOJI_RUN}(?:${opening}[${startLetter}]|${dashed}\\p{Lu})`, "u"),
-    finished: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}(?: ${anyOf(spacedClosers)})?[${closers})\\]${FULL_WIDTH_CLOSERS}]*$`),
+    finished: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}(?: ${anyOf(spacedClosers)})?[${closers}${CLOSING_MARKS}${FULL_WIDTH_CLOSERS}]*$`),
     firstWord: new RegExp(`^${dashed}([\\p{L}\\p{N}'’]+)`, "u")
   };
 }
@@ -23793,9 +23808,6 @@ function openQuotes(text, rules) {
     }
     return rules.pairs.some(({ open, close }) => close === mark && (open === close ? (counts.get(mark) ?? 0) % 2 === 1 : (last.get(open) ?? -1) > (last.get(close) ?? -1)));
   };
-}
-function endsSentence(text, pack = languagePack()) {
-  return sentenceRules(pack).finished.test(String(text).trim());
 }
 function splitSentences(text, { capitalStart = true, pack = languagePack() } = {}) {
   const normalized = String(text).replace(/\s+/g, " ").trim();
@@ -36339,7 +36351,10 @@ function markdownHtml(lines, titled = false) {
   const out = [];
   let paragraph = [];
   let quote = [];
-  let list = null;
+  const lists = [];
+  const listHtml = [];
+  let paragraphs = [];
+  let blank = false;
   let table = [];
   let fence = null;
   const flushParagraph = () => {
@@ -36351,23 +36366,31 @@ function markdownHtml(lines, titled = false) {
         if (/\\$/.test(line)) {
           return `${line.slice(0, -1).trim()}${LINE_BREAK3}`;
         }
-        return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK3}` : `${line.trim()} `;
+        return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK3}` : `${line.trim()}${softBreak(line.trim(), paragraph[index + 1].trim())}`;
       }).join("");
       out.push(`<p>${inlineHtml(plainLinks(text))}</p>`);
       paragraph = [];
     }
   };
+  const flushItemText = () => {
+    for (const paragraph of paragraphs) {
+      const text = inlineHtml(plainLinks(paragraph));
+      listHtml.push(paragraphs.length === 1 ? text : `<p>${text}</p>`);
+    }
+    paragraphs = [];
+  };
+  const closeList = () => {
+    flushItemText();
+    listHtml.push(`</li>
+</${lists.pop().tag}>`);
+  };
   const flushList = () => {
-    if (list !== null) {
-      const item = (paragraphs) => {
-        const texts = paragraphs.map((text) => inlineHtml(plainLinks(text)));
-        return `<li>${texts.length === 1 ? texts[0] : texts.map((text) => `<p>${text}</p>`).join("")}</li>`;
-      };
-      out.push(`<${list.tag}${list.start === 1 ? "" : ` start="${list.start}"`}>
-${list.items.map(item).join(`
-`)}
-</${list.tag}>`);
-      list = null;
+    while (lists.length > 0) {
+      closeList();
+    }
+    if (listHtml.length > 0) {
+      out.push(listHtml.join(""));
+      listHtml.length = 0;
     }
   };
   const flushQuote = () => {
@@ -36423,9 +36446,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
     if (line.trim() === "") {
       flushParagraph();
       flushTable();
-      if (list !== null) {
-        list.blank = true;
-      }
+      blank = true;
       continue;
     }
     const heading = /^(#{1,6})[ \t]+([^]*)$/.exec(line);
@@ -36447,25 +36468,46 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       continue;
     }
     flushTable();
-    const item = /^\s*(?:([-*+])|(\d+)[.)])[ \t]+([^]*)$/.exec(line);
-    if (item) {
-      flushParagraph();
-      const tag = item[1] ? "ul" : "ol";
-      if (list !== null && list.tag !== tag) {
-        flushList();
-      }
-      list ??= { tag, start: tag === "ol" ? Number(item[2]) : 1, items: [] };
-      list.items.push([item[3]]);
-      list.blank = false;
+    if (isSceneBreakLine(line)) {
+      flush();
+      out.push("<hr>");
       continue;
     }
-    if (list !== null && (list.blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
-      const paragraphs = list.items[list.items.length - 1];
-      if (list.blank) {
-        paragraphs.push(line.trim());
-        list.blank = false;
+    const item = sourceListItem(line, paragraph.length > 0 || lists.length > 0 && !blank, lists.at(-1)?.indent);
+    if (item) {
+      flushParagraph();
+      const tag = item.number === null ? "ul" : "ol";
+      while (lists.length && lists.at(-1).indent > item.indent) {
+        closeList();
+      }
+      if (lists.at(-1)?.indent === item.indent && lists.at(-1).tag !== tag) {
+        closeList();
+      }
+      flushItemText();
+      if (lists.at(-1)?.indent === item.indent) {
+        listHtml.push("</li>");
       } else {
-        paragraphs[paragraphs.length - 1] += ` ${line.trim()}`;
+        const start = item.number ?? 1;
+        if (listHtml.length) {
+          listHtml.push(`
+`);
+        }
+        listHtml.push(`<${tag}${start === 1 ? "" : ` start="${start}"`}>`);
+        lists.push({ indent: item.indent, tag });
+      }
+      listHtml.push(`
+<li>`);
+      paragraphs.push(item.rest);
+      blank = false;
+      continue;
+    }
+    if (lists.length && (blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
+      const text = line.trim();
+      if (blank) {
+        paragraphs.push(text);
+        blank = false;
+      } else {
+        paragraphs[paragraphs.length - 1] += softBreak(paragraphs.at(-1), text) + text;
       }
       continue;
     }
@@ -37582,16 +37624,32 @@ function synopsisPremise(project) {
   return sentences.length > 0 ? sentences[0] : "No logline recorded.";
 }
 function synopsisSentences(section, pack) {
-  const text = section.split(/\r?\n/).map((line) => {
-    const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (!item) {
-      return line;
+  const sentences = [];
+  let lines = [];
+  let listIndent;
+  const flush = () => {
+    if (lines.length > 0) {
+      for (const sentence of splitSentences(lines.join(" "), { capitalStart: false, pack })) {
+        sentences.push(sentence);
+      }
+      lines = [];
     }
-    const content = item[1].trim();
-    return endsSentence(content, pack) ? content : `${content}.`;
-  }).join(`
-`);
-  return splitSentences(text, { capitalStart: false, pack }).filter((sentence) => !SCAFFOLD_SENTENCES.has(sentence));
+  };
+  for (const line of section.split(/\r?\n/)) {
+    if (!line.trim() || /^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+      flush();
+      listIndent = undefined;
+      continue;
+    }
+    const item = sourceListItem(line, lines.length > 0, listIndent);
+    if (item) {
+      flush();
+      listIndent = item.indent;
+    }
+    lines.push(item ? item.rest : line);
+  }
+  flush();
+  return sentences.filter((sentence) => !SCAFFOLD_SENTENCES.has(sentence));
 }
 function takeSentences(text, count, pack) {
   return synopsisSentences(text, pack).slice(0, count);
