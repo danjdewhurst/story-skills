@@ -153,6 +153,86 @@ function notesJson(cwd, file, { project = "book" } = {}) {
   return { ...result, json };
 }
 
+function draftBook(draft, args = [], setup = () => {}) {
+  const dir = makeTempDir();
+  const root = path.join(dir, "book");
+  fs.writeFileSync(path.join(dir, "draft.md"), draft);
+  expect(story(dir, "import", "draft.md", "--title", "Test Book", "--dir", "book").code).toBe(0);
+  setup(root);
+  return builtBook(dir, root, args);
+}
+
+function commentedNotes(book, select) {
+  let comments = "";
+  let index = 0;
+  const edited = book.xml.replace(/<w:p>.*?<\/w:p>/gs, (paragraph) => {
+    if (!select(textIn(paragraph))) return paragraph;
+    const id = String(++index);
+    comments += comment(id, id);
+    return commentOn(paragraph, id);
+  });
+  const file = returned(book, () => edited, { comments });
+  const { json } = notesJson(book.dir, file);
+  expect(json.diagnostics.map((warning) => warning.code)).toEqual(json.data.unplaced ? ["note-unplaced"] : []);
+  return json.data.notes;
+}
+
+describe("review placement", () => {
+  const opening = "# Chapter 1: One\n\nThe boat came in at dawn.\n";
+  const repeated = '# Chapter 2: Two\n\n"No," she said.\n\nThe lamp went dark over the bay.\n\n"No," she said.\n';
+
+  test("the title has no label even when unheaded matter follows it", () => {
+    const book = draftBook(opening, [], (root) => {
+      writeMarkdown(path.join(root, "matter/epigraph.md"), "title: Epigraph\nplacement: front\norder: 1\nheading: false", "All lamps go out.");
+    });
+    expect(commentedNotes(book, () => true).slice(0, 2).map((note) => note.label)).toEqual([null, "front-epigraph-p1"]);
+  });
+
+  test("the Shunn byline cannot claim the copyright page", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      const file = path.join(root, "story.md");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^---\n/, '---\nauthor: Jane Marlow\ncopyright: "Copyright 2026 Jane Marlow"\n'));
+    });
+    expect(commentedNotes(book, (text) => text === "Jane Marlow").map((note) => note.label)).toEqual([null]);
+  });
+
+  test("a tracked paragraph inserted before a heading keeps both notes on the heading", () => {
+    const book = sentBook();
+    const heading = book.headings[1];
+    const inserted = `<w:p><w:pPr><w:rPr><w:ins w:id="90" ${EDITOR}/></w:rPr></w:pPr><w:ins w:id="91" ${EDITOR}><w:r><w:t>She closed the door.</w:t></w:r></w:ins></w:p>`;
+    const file = returned(book, (xml) => xml.replace(heading, inserted + commentOn(heading, "1")), { comments: comment("1", "Weak title.") });
+    expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch02", "ch02"]);
+  });
+
+  for (const named of [true, false]) {
+    test(`renumbered chapters with ${named ? "named" : "number-only"} headings keep repeated lines`, () => {
+      const draft = opening + "\nSilence.\n\n# Chapter 2: Two\n\nThe lamp went dark over the bay.\n\nSilence.\n";
+      const book = draftBook(named ? draft : draft.replace(/: (One|Two)/g, ""));
+      for (const number of [2, 1]) {
+        expect(story(book.root, "move", "chapter", `chapter-0${number}`, "--number", String(number + 1)).code).toBe(0);
+      }
+      writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), `title: ${named ? "Zero" : "Chapter 1"}\nnumber: 1\nstatus: draft`, "## Chapter Text\n\nShe packed the trunk.\n\nSilence.");
+      expect(commentedNotes(book, (text) => /^(Chapter|Silence)/.test(text)).map((note) => note.label)).toEqual(["ch02", "ch02-p2", "ch03", "ch03-p2"]);
+    });
+  }
+
+  for (const shunn of [true, false]) {
+    test(`repeated lines keep their order after ${shunn ? "Shunn credits" : "scene breaks"}`, () => {
+      const book = draftBook(opening + (shunn ? "" : "\n***\n\nA wave.\n\n***\n\nAnother.\n") + "\n" + repeated, shunn ? ["--shunn"] : []);
+      expect(commentedNotes(book, (text) => text.includes("she said")).map((note) => note.label)).toEqual(["ch02-p1", "ch02-p3"]);
+    });
+  }
+
+  test("compare keeps repeated anchors in order after additions to a preceding chapter", () => {
+    const book = draftBook(opening + "\n" + repeated);
+    fs.cpSync(book.root, path.join(book.dir, "old"), { recursive: true });
+    fs.appendFileSync(path.join(book.root, "chapters/chapter-01.md"), "\nThe gulls rose.\n\nThe rope was wet.\n");
+    const result = story(book.root, "compare", ".", "--against", "../old", "--anchor", "ch02-p1", "--anchor", "ch02-p3");
+    expect(result.stdout).toContain("ch02-p1 -> ch02-p1");
+    expect(result.stdout).toContain("ch02-p3 -> ch02-p3");
+  });
+});
+
 describe("story notes", () => {
   test("places comments and tracked changes on the review-copy labels", () => {
     const book = sentBook();
@@ -379,8 +459,8 @@ describe("story notes on the edits editors make", () => {
 
     const plain = "They read Homer.";
     for (const sent of [`${plain}\n\n${homer}`, `${plain}\n\n${homer}\n\n${plain}\n\n${plain}`]) {
-      // The existing comparison reserves the later copies for exact matches.
-      expect(review(sent)).toMatchObject({ label: "ch01-p1", match: "edited" });
+      // The plain copies reserve their own positions, leaving the numbered second line.
+      expect(review(sent)).toMatchObject({ label: "ch01-p2", match: "unchanged" });
     }
     expect(review(`${homer}\n\n${homer}`, { now: homer }).match).toBe("edited");
     expect(review(homer, { now: `${homer}\n\n${homer}` }).match).toBe("edited");

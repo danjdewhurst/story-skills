@@ -23498,7 +23498,18 @@ function formatComparison(comparison, label) {
 function mapLabels(previous, current, labels) {
   const oldByLabel = new Map(previous.map((entry, index) => [entry.label, { ...entry, index }]));
   const words = current.map((entry) => wordBag(entry.text));
-  const exact = exactPairs(previous, current);
+  const starts = new Map;
+  current.forEach(({ key }, index) => {
+    if (!starts.has(key))
+      starts.set(key, index);
+  });
+  const offsets = new Map;
+  const positions = previous.map(({ key }, index) => {
+    if (!offsets.has(key))
+      offsets.set(key, (starts.get(key) ?? index) - index);
+    return index + offsets.get(key);
+  });
+  const exact = exactPairs(previous, current, positions);
   const reserved = new Set(exact.values());
   return labels.map((label) => {
     const old = oldByLabel.get(label);
@@ -23508,7 +23519,8 @@ function mapLabels(previous, current, labels) {
     if (exact.has(old.index)) {
       return { label, status: "unchanged", to: current[exact.get(old.index)].label, similarity: 1 };
     }
-    const closer = (left, right) => (right.key === old.key) - (left.key === old.key) || Math.abs(left.index - old.index) - Math.abs(right.index - old.index);
+    const distance = (entry) => Math.abs(entry.index - (entry.key === old.key ? positions[old.index] : old.index));
+    const closer = (left, right) => (right.key === old.key) - (left.key === old.key) || distance(left) - distance(right);
     const bag = wordBag(old.text);
     const best = current.map((entry, index) => ({ ...entry, index, similarity: dice(bag, words[index]) })).filter((entry) => !reserved.has(entry.index) && entry.similarity >= SIMILAR_SHARE).sort((left, right) => right.similarity - left.similarity || closer(left, right))[0];
     if (best) {
@@ -23517,7 +23529,7 @@ function mapLabels(previous, current, labels) {
     return { label, status: "not-found", excerpt: openingWords(old.text) };
   });
 }
-function exactPairs(previous, current) {
+function exactPairs(previous, current, positions) {
   const byText = new Map;
   current.forEach((entry, index) => {
     const text = normalise(entry.text);
@@ -23529,8 +23541,9 @@ function exactPairs(previous, current) {
   });
   const pairs = [];
   previous.forEach((entry, oldIndex) => {
-    for (const newIndex of nearest(byText.get(normalise(entry.text)) ?? [], oldIndex)) {
-      pairs.push({ oldIndex, newIndex, sameKey: current[newIndex].key === entry.key, distance: Math.abs(newIndex - oldIndex) });
+    for (const newIndex of nearest(byText.get(normalise(entry.text)) ?? [], positions[oldIndex])) {
+      const sameKey = current[newIndex].key === entry.key;
+      pairs.push({ oldIndex, newIndex, sameKey, distance: Math.abs(newIndex - (sameKey ? positions[oldIndex] : oldIndex)) });
     }
   });
   pairs.sort((left, right) => right.sameKey - left.sameKey || left.distance - right.distance || left.oldIndex - right.oldIndex);
@@ -42815,8 +42828,8 @@ function textOf(paragraphs, members, view, read = (segment) => segment.text) {
 function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
 }
-function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm) {
-  const headings = new Set(originals.filter((original) => original.heading).map((original) => original.key));
+function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm, titles) {
+  const headings = new Set(originals.filter((original) => original.heading).map((original) => titles.get(original.text)));
   if (!shortForm && parts.some((part) => part.kind === "chapter" && !headings.has(part.key))) {
     return;
   }
@@ -42849,37 +42862,68 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
     entry.similarity = 1;
   }
 }
+function assignSections(originals, labels, titles, headed) {
+  const owners = new Map;
+  for (const { key, text } of labels) {
+    const line = displayText(text);
+    owners.set(line, owners.has(line) && owners.get(line) !== key ? null : key);
+  }
+  for (let start = 0;start < originals.length; ) {
+    const heading = originals[start].heading ? originals[start] : null;
+    const votes = new Map;
+    let first;
+    let end = start + 1;
+    while (end < originals.length && !originals[end].heading) {
+      const line = originals[end++];
+      if (!line.labelled)
+        continue;
+      first ??= end - 1;
+      const owner = owners.get(line.text);
+      if (headed.has(owner))
+        votes.set(owner, (votes.get(owner) ?? 0) + 1);
+    }
+    let best = null;
+    let most = 0;
+    for (const [key, count] of votes) {
+      if (count > most)
+        best = key;
+      else if (count === most)
+        best = null;
+      most = Math.max(most, count);
+    }
+    const key = heading && !heading.titlePage ? best ?? titles.get(heading.text) ?? null : null;
+    if (heading && !heading.titlePage && !key)
+      heading.anchor = first;
+    for (let index = start;index < end; index += 1) {
+      originals[index].section = heading?.text ?? null;
+      originals[index].key = key;
+    }
+    start = end;
+  }
+}
 function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
   const titles = partTitles(parts);
+  const headed = new Set(parts.filter((part) => part.heading !== false).map((part) => part.key));
+  const paged = !styled && paragraphs.some((paragraph) => paragraph.pageBreak);
+  const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
-    const heading = styled ? paragraphs[members[0]].level > 0 : text !== "" && titles.has(text);
-    return { members, text, heading };
+    const lead = paragraphs[members.find(shown) ?? members.at(-1)];
+    const heading = styled ? lead.level > 0 : paged ? lead.pageBreak : !shortForm && text !== "" && titles.has(text);
+    const titlePage = lead.style === "Title" || lead.style === "Credit";
+    const separator = lead.style === "SceneBreak" || !styled && text === (shortForm ? "#" : "* * *");
+    const labelled = !heading && !titlePage && !separator && lead.style !== "Byline" && text !== "";
+    return { members, text, heading, titlePage, labelled };
   });
+  if (paged || !styled && shortForm) {
+    const first = originals.findIndex((original) => shortForm ? original.text === "" : original.heading);
+    for (let index = 0;index < first; index += 1)
+      originals[index].labelled = false;
+  }
+  assignSections(originals, labels, titles, headed);
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
-  let section = null;
-  let key = null;
-  for (const original of originals) {
-    if (original.heading) {
-      section = original.text;
-      key = titles.get(original.text) ?? null;
-    }
-    original.section = section;
-    original.key = key;
-  }
-  const labelled = (original) => !original.heading && original.text !== "";
-  const firstUnder = new Map;
-  let next;
-  for (let index = originals.length - 1;index >= 0; index -= 1) {
-    if (originals[index].heading) {
-      firstUnder.set(index, next);
-      next = undefined;
-    } else if (labelled(originals[index])) {
-      next = index;
-    }
-  }
-  const anchorOf = (index) => originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined;
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => labelled(originals[index]));
+  const anchorOf = (index) => originals[index].labelled ? index : originals[index].anchor;
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => originals[index].labelled);
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
   const topComments = [...comments.values()].filter((comment) => comment.parent === null || !comments.has(comment.parent));
@@ -42892,18 +42936,19 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
   const wanted = [...units.map(changeAt), ...topComments.map((comment) => commentAt.get(comment.id)).filter((index) => index !== undefined)].map(anchorOf).filter((index) => index !== undefined).map(String);
   const mapped = new Map(mapLabels(previous, labels, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
   if (!styled && labels.some((entry) => entry.numbered !== undefined)) {
-    checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm);
+    checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm, titles);
   }
   const place = (index) => {
     const original = originals[index];
-    const title = original.heading ? titles.get(original.text) : undefined;
+    const title = original.heading ? original.key : null;
     const anchor = anchorOf(index);
     const entry = anchor === undefined ? undefined : mapped.get(String(anchor));
-    const found = title !== undefined || entry !== undefined && entry.status !== "not-found";
+    const fallback = original.heading ? entry?.to?.replace(/-p\d+$/, "") : undefined;
+    const label = original.heading ? title ?? (headed.has(fallback) ? fallback : null) : entry?.to ?? null;
     return {
-      label: !found ? null : title ?? (original.heading ? entry.to.replace(/-p\d+$/, "") : entry.to),
-      match: !found ? "not-found" : original.heading ? "heading" : entry.status,
-      similarity: !found ? null : title !== undefined ? 1 : entry.similarity,
+      label,
+      match: label === null ? "not-found" : original.heading ? "heading" : entry.status,
+      similarity: label === null ? null : title !== null ? 1 : entry.similarity,
       section: original.section,
       quote: openingWords(original.text)
     };

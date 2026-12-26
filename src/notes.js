@@ -5,7 +5,7 @@
 // each Word paragraph's text as it was before the changes is matched to
 // the project's current paragraphs as `story compare --anchor` matches an
 // old label: the same text, else the most similar paragraph. A heading is
-// matched to its chapter by title. A paragraph the author has rewritten
+// matched by the prose under it or by title. A paragraph the author has rewritten
 // past recognition, or one the build does not label (the title page, a
 // byline), is reported with its chapter heading and opening words instead.
 //
@@ -646,8 +646,8 @@ export function displayText(text) {
 
 // Only change the verdict after placement. A renamed or missing heading can
 // leave a paragraph under the preceding chapter. Short fiction has no headings.
-function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm) {
-  const headings = new Set(originals.filter((original) => original.heading).map((original) => original.key));
+function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm, titles) {
+  const headings = new Set(originals.filter((original) => original.heading).map((original) => titles.get(original.text)));
   if (!shortForm && parts.some((part) => part.kind === "chapter" && !headings.has(part.key))) {
     return;
   }
@@ -679,6 +679,44 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
   }
 }
 
+// A printed number can name a different chapter after renumbering. Count
+// paragraphs found in just one current part. A tie leaves the title in charge.
+function assignSections(originals, labels, titles, headed) {
+  const owners = new Map();
+  for (const { key, text } of labels) {
+    const line = displayText(text);
+    owners.set(line, owners.has(line) && owners.get(line) !== key ? null : key);
+  }
+  for (let start = 0; start < originals.length;) {
+    const heading = originals[start].heading ? originals[start] : null;
+    const votes = new Map();
+    let first;
+    let end = start + 1;
+    while (end < originals.length && !originals[end].heading) {
+      const line = originals[end++];
+      if (!line.labelled) continue;
+      first ??= end - 1;
+      const owner = owners.get(line.text);
+      if (headed.has(owner)) votes.set(owner, (votes.get(owner) ?? 0) + 1);
+    }
+    let best = null;
+    let most = 0;
+    for (const [key, count] of votes) {
+      if (count > most) best = key;
+      else if (count === most) best = null;
+      most = Math.max(most, count);
+    }
+    const key = heading && !heading.titlePage ? best ?? titles.get(heading.text) ?? null : null;
+    // An unknown heading can still follow its first edited paragraph.
+    if (heading && !heading.titlePage && !key) heading.anchor = first;
+    for (let index = start; index < end; index += 1) {
+      originals[index].section = heading?.text ?? null;
+      originals[index].key = key;
+    }
+    start = end;
+  }
+}
+
 // The review's notes placed on the current paragraphs of a book: `labels`
 // are its labelled paragraphs (see paragraphLabels) and `parts` its parts,
 // whose titles place a note on a heading. Each note is { type: "comment" |
@@ -692,47 +730,32 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
 // change adds { kinds, authors, date, before, after }, the paragraphs
 // before and after the changes.
 export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
-  // The paragraphs the editor was sent, each with its text and whether it
-  // is a heading: by its style, or, in a build with no heading styles (a
-  // Shunn manuscript), by being a part's title.
   const titles = partTitles(parts);
+  const headed = new Set(parts.filter((part) => part.heading !== false).map((part) => part.key));
+  // Shunn novels open each chapter with a page break. Short fiction
+  // separates the title block from the story with a blank paragraph.
+  const paged = !styled && paragraphs.some((paragraph) => paragraph.pageBreak);
+  const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
-    const heading = styled ? paragraphs[members[0]].level > 0 : text !== "" && titles.has(text);
-    return { members, text, heading };
+    const lead = paragraphs[members.find(shown) ?? members.at(-1)];
+    const heading = styled ? lead.level > 0 : paged ? lead.pageBreak : !shortForm && text !== "" && titles.has(text);
+    const titlePage = lead.style === "Title" || lead.style === "Credit";
+    const separator = lead.style === "SceneBreak" || (!styled && text === (shortForm ? "#" : "* * *"));
+    const labelled = !heading && !titlePage && !separator && lead.style !== "Byline" && text !== "";
+    return { members, text, heading, titlePage, labelled };
   });
+  if (paged || (!styled && shortForm)) {
+    const first = originals.findIndex((original) => shortForm ? original.text === "" : original.heading);
+    for (let index = 0; index < first; index += 1) originals[index].labelled = false;
+  }
+  assignSections(originals, labels, titles, headed);
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
-  // Each paragraph's heading, and the part that heading's title names, so
-  // a line repeated in several chapters pairs with the copy in its own
-  // (see mapLabels).
-  let section = null;
-  let key = null;
-  for (const original of originals) {
-    if (original.heading) {
-      section = original.text;
-      key = titles.get(original.text) ?? null;
-    }
-    original.section = section;
-    original.key = key;
-  }
-  // The first labelled paragraph under each heading, for a heading whose
-  // title is no part's: found in one pass from the end.
-  const labelled = (original) => !original.heading && original.text !== "";
-  const firstUnder = new Map();
-  let next;
-  for (let index = originals.length - 1; index >= 0; index -= 1) {
-    if (originals[index].heading) {
-      firstUnder.set(index, next);
-      next = undefined;
-    } else if (labelled(originals[index])) {
-      next = index;
-    }
-  }
-  const anchorOf = (index) => (originals[index].heading ? firstUnder.get(index) : labelled(originals[index]) ? index : undefined);
+  const anchorOf = (index) => originals[index].labelled ? index : originals[index].anchor;
 
   // Every paragraph the editor saw, so a repeated paragraph pairs with the
   // nearest copy (see mapLabels).
-  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => labelled(originals[index]));
+  const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => originals[index].labelled);
   const units = groups(paragraphs, (mark) => mark !== "kept").filter((members) => members.some((index) => paragraphs[index].changes.length > 0));
   // A change is placed on the first paragraph in its unit that has one.
   const changeAt = (members) => originalOf.get(members.find((index) => paragraphs[index].changes.length > 0));
@@ -750,19 +773,20 @@ export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbol
   const mapped = new Map(mapLabels(previous, labels, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
 
   if (!styled && labels.some((entry) => entry.numbered !== undefined)) {
-    checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm);
+    checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm, titles);
   }
 
   const place = (index) => {
     const original = originals[index];
-    const title = original.heading ? titles.get(original.text) : undefined;
+    const title = original.heading ? original.key : null;
     const anchor = anchorOf(index);
     const entry = anchor === undefined ? undefined : mapped.get(String(anchor));
-    const found = title !== undefined || (entry !== undefined && entry.status !== "not-found");
+    const fallback = original.heading ? entry?.to?.replace(/-p\d+$/, "") : undefined;
+    const label = original.heading ? title ?? (headed.has(fallback) ? fallback : null) : entry?.to ?? null;
     return {
-      label: !found ? null : title ?? (original.heading ? entry.to.replace(/-p\d+$/, "") : entry.to),
-      match: !found ? "not-found" : original.heading ? "heading" : entry.status,
-      similarity: !found ? null : title !== undefined ? 1 : entry.similarity,
+      label,
+      match: label === null ? "not-found" : original.heading ? "heading" : entry.status,
+      similarity: label === null ? null : title !== null ? 1 : entry.similarity,
       section: original.section,
       quote: openingWords(original.text)
     };
