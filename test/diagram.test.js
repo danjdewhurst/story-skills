@@ -184,6 +184,53 @@ describe("story diagram", () => {
 `);
   });
 
+  test("timeline groups alternate spellings of one custom-calendar day", () => {
+    const cwd = makeTempDir();
+    const { root } = createStoryProject({ cwd, title: "Calendar", force: false });
+    const storyPath = path.join(root, "story.md");
+    fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace(/\n---\n/, `
+calendar:
+  - month: Thaw
+    days: 30
+  - era: Age of Embers
+    abbrev: AE
+---
+`), "utf8");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
+    const scenes = [
+      ["Morning", "3 Thaw 302 AE", "09:00"],
+      ["Noon", "3rd of Thaw, 302 AE", "12:00"],
+      ["Afternoon", "3 Thaw 302", "14:00"],
+      ["Tomorrow", "4 Thaw 302 AE", "09:00"]
+    ];
+    for (const [index, [title, date, time]] of scenes.entries()) {
+      const number = index + 1;
+      writeMarkdown(path.join(root, "scenes", `chapter-01-scene-0${number}.md`), `
+title: ${title}
+chapter: chapter-01
+scene: ${number}
+status: draft
+date: "${date}"
+time: "${time}"
+`, "# Scene\n");
+    }
+
+    const diagram = diagramProject(root, { kind: "timeline" });
+    expect(diagram.groups).toEqual([
+      { label: "3 Thaw 302 AE", kind: "date", nodes: ["chapter-01-scene-01", "chapter-01-scene-02", "chapter-01-scene-03"] },
+      { label: "4 Thaw 302 AE", kind: "date", nodes: ["chapter-01-scene-04"] }
+    ]);
+    expect(diagram.text).toBe(`timeline
+  title Calendar
+  section 3 Thaw 302 AE
+    09∶00 : Morning
+    12∶00 : Noon
+    14∶00 : Afternoon
+  section 4 Thaw 302 AE
+    09∶00 : Tomorrow
+`);
+  });
+
   test("clues links plant to reveal, dots red herrings, and skips dropped clues", () => {
     const text = buildDiagram(graph(), "clues").text;
     expect(text).toContain("  chapter_01 ~~~ chapter_02\n");
