@@ -502,12 +502,12 @@ p { margin: 0; text-indent: 1.5em; text-align: justify; widows: 2; orphans: 2; }
 p.first { text-indent: 0; }
 ${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4in;${type.cased ? " font-style: italic;" : ""} break-after: avoid; }
 ` : ""}${type.cased && style.dropCaps === null ? `/* A raised initial: floated drop caps render inconsistently across engines. */
-section.chapter > p.first:not(.after-break)::first-letter { font-size: 2.4em; line-height: 1; }
+section.chapter > p.first:where(:not(.after-break))::first-letter { font-size: 2.4em; line-height: 1; }
 ` : ""}${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
 blockquote p { text-indent: 0; text-align: start; }
 section.front p, section.back p { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
 section.front:not(.copyright-page) p { text-align: center; }
-section p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }
+section.front p.scene-break, section.back p.scene-break, p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }
 @media screen { body { max-width: ${trim.width}; margin: 2rem auto; padding: 0 1rem; } section { margin-top: 3rem; } }
 ${type.vertical ? `${PRINT_VERTICAL}@media screen { body { max-width: none; max-height: ${trim.height}; margin: auto 2rem; padding: 1rem 0; } section { margin-top: 0; margin-right: 3rem; } }
 ` : ""}${printStyleRules(style, type, fonts)}</style>
