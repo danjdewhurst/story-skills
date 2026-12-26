@@ -206,7 +206,12 @@ function withoutTotalConflicts(body) {
   let start = -1;
   let separator = false;
   let total = null;
+  let registry = false;
   for (const [index, line] of masked.entries()) {
+    if (start === -1 && /^ {0,3}##[ \t]/.test(line)) {
+      registry = /^## Registry[ \t]*$/.test(line);
+    }
+    if (!registry) continue;
     if (/^<<<<<<<(?:\s|$)/.test(line)) {
       start = index;
       separator = false;
@@ -238,7 +243,7 @@ function chapterTableLine(line) {
   if (/^\| # \| Title \| POV \| Status \| (?:Word|Character) Count \| File \|$/.test(line)) return true;
   const cells = tableCells(line.replaceAll("\\|", ""));
   return cells.length === 6 && (isDelimiterRow(line)
-    || (/^\d+$/.test(cells[0]) && /^\d+$/.test(cells[4]) && /^\[([^\]]+)\]\(\1\.md\)$/.test(cells[5])));
+    || (/^\d+$/.test(cells[0]) && /^\d+$/.test(cells[4]) && /^\[(chapter-\d+)\]\(\1\.md\)$/.test(cells[5])));
 }
 
 // A registry body split at its `## ` headings and its title: the first
