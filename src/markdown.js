@@ -841,11 +841,12 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     if (newline !== -1) prefix = "";
     if (prefix !== null) prefix = /[^> \t]/.test(fragment) ? null : prefix + fragment;
     cursor = comment.end;
-    const spaces = /^[ \t]*/.exec(prose.slice(cursor))[0];
+    const spaces = /^[> \t]*/.exec(prose.slice(cursor))[0];
     if (prose.startsWith("[^", cursor + spaces.length)) {
       prefixes.set(cursor + spaces.length, prefix === null ? null : prefix + spaces);
     }
   }
+  let nextComment = 0;
   let offset = 0;
   let note = null;
   for (const [index, line] of maskedLines.entries()) {
@@ -858,6 +859,9 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     const content = expandTabs(visible.slice(marker.length));
     const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trim();
     if (html !== null) {
+      // A newline removed with a comment cannot close an HTML block.
+      while (nextComment < comments.length && comments[nextComment].end < offset) nextComment++;
+      if (content.trim() === "" && comments[nextComment]?.start < offset) continue;
       html = (html.end === null ? content.trim() === "" : html.end.test(content)) ? null : html;
       continue;
     }
