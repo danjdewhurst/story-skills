@@ -1453,11 +1453,12 @@ export function maskLinkTargets(text, blank = " ", forTodo = false) {
   // For TODOs a URL inside a link stops at the destination's end. Keep
   // the more conservative URL and reference masking for prose edits.
   const addresses = forTodo ? blankRanges(source, destinations.sort((a, b) => a[0] - b[0])) : source;
-  for (const [pattern, input] of [[LINK_TARGET, source], [BARE_ADDRESS, addresses]]) {
-    for (const match of input.matchAll(pattern)) {
-      if (forTodo && match[0].startsWith("[") && !labels.has(referenceLabel(match[0].slice(1, -1)))) continue;
-      ranges.push([match.index, match.index + match[0].length]);
-    }
+  for (const match of source.matchAll(LINK_TARGET)) {
+    if (forTodo && match[0].startsWith("[") && !labels.has(referenceLabel(match[0].slice(1, -1)))) continue;
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  for (const match of addresses.matchAll(BARE_ADDRESS)) {
+    ranges.push([match.index, match.index + match[0].length]);
   }
   ranges.push(...destinations);
   ranges.sort((left, right) => left[0] - right[0]);
