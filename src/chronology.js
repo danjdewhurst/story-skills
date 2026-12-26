@@ -141,6 +141,74 @@ function pathChronology(linear, passages) {
     }
   }
   const { compare, order } = storyOrder([...rank.keys()], numbers, days);
+  // An undated change follows everything read so far. The latest day
+  // that can reach it gives it the best chance to survive the rest of
+  // the path. Dates on sibling branches cannot move it forward.
+  const changeDays = new Map(days);
+  const changeDay = (chapter) => {
+    let day = changeDays.get(chapter);
+    if (day === undefined) {
+      day = -Infinity;
+      for (const [id, date] of days) {
+        if (date > day && placed(id) && reaches(id, chapter)) {
+          day = date;
+        }
+      }
+      changeDays.set(chapter, day);
+    }
+    return day;
+  };
+  // Use the same inherited dates for the history and the scene changes.
+  // Preserve path order for ties and keep sibling branches incomparable.
+  const objectEntryAfter = (left, right) => {
+    if (!placed(left) || !placed(right) || left === right || pathOrder(left, right) === 0) {
+      return after(left, right);
+    }
+    const leftDay = changeDay(left);
+    const rightDay = changeDay(right);
+    return leftDay === rightDay ? after(left, right) : leftDay > rightDay;
+  };
+
+  // Can this change be the latest in story time on a path to the snapshot?
+  const latestOnPath = (chapter, to, others) => {
+    if (!placed(chapter) || !placed(to)) {
+      return !others.some((id) => linear.after(id, chapter));
+    }
+    const day = changeDay(chapter);
+    // After this change, a tie or an undated change also supersedes it.
+    const blocked = new Set(others.filter((id) => !days.has(id) || days.get(id) >= day));
+    if (chapter !== to && blocked.size && !reach(chapter, blocked).has(to)) {
+      return false;
+    }
+    if (!days.has(chapter) || !blocked.size) {
+      return true;
+    }
+    // Before this change, only a strictly later day supersedes it. Visit
+    // each chapter at most twice, keeping paths that have already seen a
+    // later day separate because undated changes inherit it.
+    const seen = new Set();
+    const seenLater = new Set();
+    const pending = [[start, false]];
+    while (pending.length) {
+      const [id, later] = pending.pop();
+      if (id === chapter) {
+        return true;
+      }
+      const visited = later ? seenLater : seen;
+      if (visited.has(id)) {
+        continue;
+      }
+      visited.add(id);
+      const laterDay = days.get(id) > day;
+      if (blocked.has(id) && (laterDay || (!days.has(id) && later))) {
+        continue;
+      }
+      for (const next of links.get(id) ?? []) {
+        pending.push([next, later || laterDay]);
+      }
+    }
+    return false;
+  };
   return {
     numbers,
     days,
@@ -155,7 +223,9 @@ function pathChronology(linear, passages) {
     placed,
     // Whether some path of choices leads from `from` to `to` without
     // passing through `avoid`.
-    reachesAvoiding: (from, to, avoid) => reach(from, avoid).has(to)
+    reachesAvoiding: (from, to, avoid) => reach(from, avoid).has(to),
+    latestOnPath,
+    objectEntryAfter
   };
 }
 

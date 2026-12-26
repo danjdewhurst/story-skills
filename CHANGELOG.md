@@ -22,6 +22,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.
 - The draft-next-chapter workflow now asks for the correct drafting context for chapters 1 to 9. ([#1205](https://github.com/danjdewhurst/story-skills/issues/1205))
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
+- `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
 - The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.

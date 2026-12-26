@@ -929,11 +929,11 @@ function checkStateAgainstStory(project, context, warnings) {
   // The latest scene state change that sets an artifact's owner or location,
   // up to current-chapter, should match the artifact's latest entry.
   // In a branching book each chapter keeps its own last change, and a change
-  // still holds at current-chapter when some path from it gets there
-  // without passing another chapter that changes the same field.
+  // still holds when some path to current-chapter includes it without
+  // another change to the same field later in story time.
   const lastSet = new Map();
   for (const { unit: scene, isChapter } of readingUnits(project)) {
-    if (isChapter || !tracked(scene.chapter)) {
+    if (isChapter || scene.flashbackTo || !tracked(scene.chapter)) {
       continue;
     }
     for (const change of scene.stateChanges) {
@@ -944,21 +944,24 @@ function checkStateAgainstStory(project, context, warnings) {
       for (const field of ["owner", "location"]) {
         if (artifact && context.artifacts.has(artifact) && idText(change[field]) !== "") {
           const key = byPath ? `${artifact}\u0000${field}\u0000${scene.chapter}` : `${artifact}\u0000${field}`;
+          // Compare chapters in the same story order as object-state since.
+          // Within a chapter the last scene in reading order wins.
+          const previous = lastSet.get(key);
+          if (previous && chronology.after(previous.scene.chapter, scene.chapter)) {
+            continue;
+          }
           lastSet.set(key, { artifact, field, value: idText(change[field]), scene });
         }
       }
     }
   }
   const latestSets = [...lastSet.values()].filter((set, _, all) => {
-    if (!byPath || set.scene.chapter === current.id) {
+    if (!byPath) {
       return true;
     }
-    const others = all.filter((other) => other.artifact === set.artifact && other.field === set.field && other.scene.chapter !== set.scene.chapter);
-    // A chapter no path reaches is superseded by any chapter read after it.
-    if (!chronology.placed(set.scene.chapter) || !chronology.placed(current.id)) {
-      return !others.some((other) => chronology.readAfter(other.scene.chapter, set.scene.chapter));
-    }
-    return chronology.reachesAvoiding(set.scene.chapter, current.id, new Set(others.map((other) => other.scene.chapter)));
+    const chapter = set.scene.chapter;
+    const others = all.filter((other) => other.artifact === set.artifact && other.field === set.field && other.scene.chapter !== chapter);
+    return chronology.latestOnPath(chapter, current.id, others.map((other) => other.scene.chapter));
   });
   const byField = new Map();
   for (const set of latestSets) {
@@ -966,18 +969,22 @@ function checkStateAgainstStory(project, context, warnings) {
     byField.set(key, [...(byField.get(key) ?? []), set]);
   }
   const settled = [];
+  const entryAfter = byPath ? chronology.objectEntryAfter : chronology.after;
   for (const sets of byField.values()) {
     const values = [...new Set(sets.map((set) => set.value))];
     // With no object-state entry, object-not-recorded is the finding.
-    const entry = latestObjectEntry(data, sets[0].artifact, context);
-    if (values.length === 1 || !entry) {
-      settled.push(sets[sets.length - 1]);
+    const entry = latestObjectEntry(data, sets[0].artifact, context, byPath);
+    const since = idText(entry?.since);
+    // A newer entry settles a change. Even when paths agree, retain a
+    // change the entry does not supersede, if there is one.
+    const remaining = since !== "" && context.chapterNumbers.has(since)
+      ? sets.filter((set) => !entryAfter(since, set.scene.chapter))
+      : sets;
+    if (!remaining.length) {
       continue;
     }
-    // An entry recorded after every branch's change, where they rejoin,
-    // settles the difference, as a newer entry does for one change.
-    const since = idText(entry.since);
-    if (since !== "" && context.chapterNumbers.has(since) && sets.every((set) => chronology.after(since, set.scene.chapter))) {
+    if (values.length === 1 || !entry) {
+      settled.push({ ...remaining.at(-1), entry });
       continue;
     }
     // Branches that lead to current-chapter leave it in different states,
@@ -986,17 +993,13 @@ function checkStateAgainstStory(project, context, warnings) {
     const where = sets.map((set) => `${relative(project, set.scene.file)} sets ${set.value}`).join(", ");
     warnings.push(warn("state-differs-by-path", `${label} object-state for ${artifact} cannot match every path to ${current.id}: ${where}; set ${artifact} ${field} again in a chapter the branches share, or check each path by hand`, label, current.id));
   }
-  for (const { artifact, field, value, scene } of settled) {
-    const entry = latestObjectEntry(data, artifact, context);
+  for (const { artifact, field, value, scene, entry } of settled) {
     if (!entry) {
       warnings.push(warn("object-not-recorded", `${relative(project, scene.file)} state-changes set ${artifact} ${field} ${value} but ${label} has no object-state entry for ${artifact}`, relative(project, scene.file), chapterOf(scene)));
       continue;
     }
-    // An entry recorded after the scene's chapter is newer than the scene.
-    const since = idText(entry.since);
-    const newer = since !== "" && context.chapterNumbers.has(since) && chronology.after(since, scene.chapter);
     const stated = idText(entry[field]);
-    if (!newer && stated !== value) {
+    if (stated !== value) {
       const index = stateEntries(data["object-state"]).indexOf(entry);
       warnings.push(warn("state-object-drift", `${label} object-state[${index}] gives ${artifact} ${field} ${stated || "(unset)"}, but ${relative(project, scene.file)} state-changes last set it to ${value}`, label, chapterOf(scene)));
     }
@@ -1014,7 +1017,9 @@ export function normalizeKnowledge(value) {
 // The object-state entry with the latest `since` in story time for an
 // artifact (no `since`, or a missing chapter, counts as before the story;
 // ties go to the later entry in the file).
-function latestObjectEntry(data, artifactId, context) {
+function latestObjectEntry(data, artifactId, context, byPath = false) {
+  const { after, objectEntryAfter } = context.chronology;
+  const history = [];
   let latest = null;
   let latestSince = "";
   for (const entry of stateEntries(data["object-state"])) {
@@ -1022,21 +1027,30 @@ function latestObjectEntry(data, artifactId, context) {
       continue;
     }
     const since = context.chapterNumbers.has(idText(entry.since)) ? idText(entry.since) : "";
-    if (latest === null || compareSince(since, latestSince, context) >= 0) {
+    if (byPath) {
+      history.push({ entry, since });
+    } else if (latest === null || compareSince(since, latestSince, after) >= 0) {
       latest = entry;
       latestSince = since;
     }
+  }
+  // Sibling chapters can tie even when a third entry supersedes only
+  // one of them. Break ties by file order only among surviving entries.
+  if (history.length) {
+    history.reverse();
+    const winner = history.find((candidate) => !history.some((other) =>
+      compareSince(other.since, candidate.since, objectEntryAfter) > 0));
+    return (winner ?? history[0]).entry;
   }
   return latest;
 }
 
 // Orders two object-state `since` chapters in story time; "" (before the
 // story) comes first, and chapters neither before nor after tie at 0.
-function compareSince(left, right, context) {
+function compareSince(left, right, after) {
   if (left === "" || right === "") {
     return (left === "" ? 0 : 1) - (right === "" ? 0 : 1);
   }
-  const { after } = context.chronology;
   return after(left, right) ? 1 : after(right, left) ? -1 : 0;
 }
 
@@ -1188,7 +1202,7 @@ function goneWindows(project, context) {
         windows.push(open);
       } else if (entry.gone) {
         open.destroyed ||= entry.destroyed;
-      } else if (open !== null && !open.destroyed && compareSince(entry.since, open.since, context) > 0) {
+      } else if (open !== null && !open.destroyed && compareSince(entry.since, open.since, context.chronology.after) > 0) {
         open.until = entry.since;
         open = null;
       }
