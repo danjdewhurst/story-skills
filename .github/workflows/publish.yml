@@ -175,6 +175,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      vsix: ${{ steps.assets.outputs.vsix }}
     env:
       TAG: ${{ needs.verify.outputs.tag }}
     steps:
@@ -189,7 +191,18 @@ jobs:
         with:
           node-version: "24"
 
+      # A dispatch on main can repair a tag from before VSIX packaging.
+      - name: Check whether the release includes a VSIX
+        id: assets
+        run: |
+          if [[ -f editors/vscode/package-lock.json ]] && grep -q '"node_modules/@vscode/vsce"' editors/vscode/package-lock.json; then
+            echo "vsix=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "vsix=0" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Package the VS Code extension
+        if: steps.assets.outputs.vsix == '1'
         working-directory: editors/vscode
         run: |
           npm ci --ignore-scripts
@@ -197,6 +210,7 @@ jobs:
           npx --no-install vsce package "$version" --no-git-tag-version --out "story-skills_${version}_vscode.vsix"
 
       - name: Keep the extension for the release
+        if: steps.assets.outputs.vsix == '1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binary-vscode
@@ -244,6 +258,8 @@ jobs:
       # seven binaries, one zip per skill folder, all-skills.zip and the VSIX.
       - name: Write the checksums
         working-directory: dist/binaries
+        env:
+          VSIX: ${{ needs.vscode.outputs.vsix }}
         run: |
           rm -f story-skills_*_checksums.txt
           version="${TAG#v}"
@@ -253,7 +269,12 @@ jobs:
           mv "$RUNNER_TEMP/$sums" "$sums"
           cat "$sums"
           skills="$(find ../../skills -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l)"
-          [ "$(wc -l < "$sums")" -eq "$((7 + skills + 2))" ]
+          if [ "$VSIX" = 1 ]; then
+            test -s "story-skills_${version}_vscode.vsix"
+          else
+            test "$VSIX" = 0
+          fi
+          [ "$(wc -l < "$sums")" -eq "$((7 + skills + 1 + VSIX))" ]
 
       # Signed SLSA build provenance for each download and the checksums file,
       # so `gh attestation verify <file> --repo danjdewhurst/story-skills`

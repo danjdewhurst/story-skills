@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { TARGETS } from "../scripts/build-binaries.js";
+import { TARGETS, archiveName } from "../scripts/build-binaries.js";
 import { ALL_SKILLS_ZIP, MAX_DESCRIPTION_LENGTH, buildSkillZips, listFiles, parseArgs, skillEntries, skillNames } from "../scripts/build-skill-zips.js";
 import { makeTempDir, UNZIP_ON_PATH } from "./helpers.js";
 
@@ -179,8 +179,34 @@ describe("skill zips for claude.ai and release downloads (#394)", () => {
     expect(pack).toBeLessThan(publish.indexOf("sha256sum story-skills_"));
     expect(publish).toContain('sha256sum story-skills_"$version"_* *.zip');
     // One line per binary, one per skill folder, all-skills.zip and the VSIX.
-    expect(publish).toContain(`[ "$(wc -l < "$sums")" -eq "$((${TARGETS.length} + skills + 2))" ]`);
+    expect(publish).toContain(`[ "$(wc -l < "$sums")" -eq "$((${TARGETS.length} + skills + 1 + VSIX))" ]`);
     expect(publish).toContain("subject-path: dist/binaries/*\n");
+  });
+
+  test.skipIf(process.platform !== "linux")("repairing an old tag skips the VSIX, but a new release needs it", () => {
+    const publish = readRepo(".github/workflows/publish.yml");
+    const step = (name) => publish.split(`- name: ${name}\n`)[1].split("run: |\n")[1].match(/^(?: {10}.*\n)+/)[0];
+    const root = makeTempDir();
+    const cwd = path.join(root, "dist/binaries");
+    fs.mkdirSync(cwd, { recursive: true });
+    fs.mkdirSync(path.join(root, "skills"));
+    fs.mkdirSync(path.join(root, "editors/vscode"), { recursive: true });
+    const output = path.join(root, "output");
+    const run = (name, dir, env = {}) => spawnSync("bash", ["-eo", "pipefail", "-c", step(name)], {
+      cwd: dir, env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, TAG: "v1.2.3", RUNNER_TEMP: root, ...env }
+    }).status;
+    for (const target of TARGETS) fs.writeFileSync(path.join(cwd, archiveName("1.2.3", target)), "");
+    fs.writeFileSync(path.join(cwd, "all-skills.zip"), "");
+    const lock = "editors/vscode/package-lock.json";
+    for (const vsix of ["0", "1"]) {
+      fs.writeFileSync(path.join(root, lock), vsix === "1" ? readRepo(lock) : '{"packages":{}}');
+      fs.writeFileSync(output, "");
+      expect(run("Check whether the release includes a VSIX", root)).toBe(0);
+      expect(fs.readFileSync(output, "utf8")).toBe(`vsix=${vsix}\n`);
+      expect(run("Write the checksums", cwd, { VSIX: vsix })).toBe(Number(vsix));
+    }
+    fs.writeFileSync(path.join(cwd, "story-skills_1.2.3_vscode.vsix"), "extension");
+    expect(run("Write the checksums", cwd, { VSIX: "1" })).toBe(0);
   });
 
   test("the writers' start page links the zips and is linked from the README and docs index", () => {
