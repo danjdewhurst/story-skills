@@ -420,6 +420,7 @@ describe("story collect (#885)", () => {
     const broken = run(collection);
     expect(broken.code).toBe(3);
     expect(broken.err).toContain("story ../low-tide");
+    expect(JSON.parse(run(collection, "--json").out).diagnostics[0].file).toBeNull();
     expect(chapterFiles(collection)).toEqual([]);
   });
 

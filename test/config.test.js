@@ -301,7 +301,9 @@ describe("cli-defaults", () => {
     expect(fs.existsSync(path.join(root, "dist", "configured.epub"))).toBe(true);
     expect(fs.existsSync(path.join(root, "dist", "private"))).toBe(false);
     const defaults = { build: { format: "codex", spoilers: true, out: "dist/private" } };
-    expect(applyDefaults({ defaults }, "build", { format: "codex" })).toEqual([]);
+    expect(applyDefaults({ defaults }, "build", { format: "CODEX" })).toEqual(["spoilers", "out"]);
+    expect(invoke(cwd, ["build", root, "--format", "codex"]).code).toBe(0);
+    expect(fs.readFileSync(path.join(root, "dist", "private", "index.html"), "utf8")).toContain("Story bible with spoilers");
     expect(applyDefaults({ defaults }, "build", { spoilers: false })).toEqual(["format"]);
   });
 

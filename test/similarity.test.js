@@ -275,6 +275,15 @@ describe("story similarity", () => {
     expect(report.passages[0].reference).toMatchObject({ file: "book-one/chapters/chapter-02.md", from: "ch02-p2" });
   });
 
+  test("an unreadable chapter in another book does not identify the local chapter in JSON", () => {
+    const { cwd, root } = project();
+    const other = createStoryProject({ cwd, title: "Other" }).root;
+    fs.writeFileSync(path.join(other, "chapters", "chapter-01.md"), Buffer.from([0xe9]));
+    const result = invoke(root, ["similarity", "--against", "../other", "--json"]);
+    expect(result.code).toBe(3);
+    expect(JSON.parse(result.out).diagnostics[0]).toMatchObject({ file: null, message: expect.stringContaining("other") });
+  });
+
   test("--against a git ref compares with the project's chapters at that commit", () => {
     const { root } = project();
     git(root, "init", "-q", "-b", "draft-1");
