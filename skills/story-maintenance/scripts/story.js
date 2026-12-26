@@ -17516,7 +17516,9 @@ function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX_BYTES,
   end.writeUInt32LE(centralSize, 12);
   end.writeUInt32LE(offset, 16);
   end.writeUInt16LE(0, 20);
-  writeFile(outFile, Buffer5.concat(localParts.concat(centralParts, end)), writeOptions);
+  const archive = Buffer5.concat(localParts.concat(centralParts, end));
+  writeFile(outFile, archive, writeOptions);
+  return archive;
 }
 function crc32(buffer) {
   let crc = 4294967295;
