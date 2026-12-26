@@ -204,6 +204,8 @@ Imported 4 chapters (14 words) into ~/stories/door
 | `chapter-03.md` | `chapter-10.md` | `The Door` (from its `# The Door` heading) |
 | `chapter-04.md` | `notes.md` | `Notes` |
 
+A file named for a section such as `prologue.md` or `epilogue.md` needs no heading to set `numbered: false`. In this example, the book prints `Prologue`, then `Chapter 1`. The file numbers stay the same.
+
 Remove stray files such as notes from the folder before importing, or delete the chapter files they produce afterwards.
 
 ### Importing a Word document

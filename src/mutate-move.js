@@ -94,7 +94,12 @@ export function moveChapter(project, oldId, options, action = "move") {
   const taken = project.chapters.find((entry) => entry.number === number && entry.id !== oldId);
 
   const markdown = readMarkdown(chapter.file, project.root);
-  const renumbered = replaceFrontmatter(markdown.rawMarkdown, { ...markdown.data, number }, renumberedHeading(markdown.body, number));
+  const data = { ...markdown.data, number };
+  // Import gives untitled chapters a placeholder based on their file number.
+  if (data.numbered !== false && data.title === `Chapter ${chapter.number}`) {
+    data.title = `Chapter ${number}`;
+  }
+  const renumbered = replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
   const scenes = project.scenes.filter((scene) => scene.chapter === oldId);
   const sceneMoves = scenes.map((scene) => ({
     oldFile: scene.file,
