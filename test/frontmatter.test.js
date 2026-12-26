@@ -650,6 +650,13 @@ Body`);
     expect(dropped).toContain("characters:\n  # the leads\n\n  # the brother\n  - kael-voss\nrelationships:");
   });
 
+  test("reordered edits keep the comments of the matching mapping (#959)", () => {
+    const markdown = "---\nchanges:\n  - from: one # first\n    field: status\n  - from: two # second\n    value: old\n---\n";
+    const changes = [{ from: "two", value: "new" }, { from: "one", field: "name" }];
+    expect(replaceFrontmatter(markdown, { changes })).toBe(
+      "---\nchanges:\n  - from: two # second\n    value: new\n  - from: one # first\n    field: name\n---\n");
+  });
+
   test("adding and removing a reviewed hash preserves block scalar values (#959)", () => {
     for (const [style, following] of [
       ["|+", "\n  - pass: line"],

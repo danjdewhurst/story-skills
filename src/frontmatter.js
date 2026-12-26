@@ -164,15 +164,16 @@ function stringifyEntry(key, value, original = {}, lineEnd = "") {
       lines.push(...matches[index].before, ...matches[index].lines);
       return;
     }
-    // Prefer the item in place even when its keys changed (for example,
-    // completing a pass adds reviewed-hash). If it moved, look for an
-    // unused mapping with the same keys.
+    // Pass names stay stable when reviewed-hash is added or removed.
+    // Other edited mappings can move, so match their keys before position.
     const positional = originalItems[index];
-    let replaced = reused.has(positional) ? undefined : positional;
-    if (isPlainObject(item) && !replaced?.keyLines?.some(({ key }) => Object.hasOwn(item, key))) {
-      replaced = originalItems.find((candidate) => !reused.has(candidate)
-        && candidate.keyLines && sameKeys(candidate.value, item)) ?? replaced;
+    let replaced;
+    if (isPlainObject(item)) {
+      const namedPass = key === "revision-passes" && typeof item.pass === "string";
+      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines
+        && (namedPass ? candidate.value.pass === item.pass : sameKeys(candidate.value, item)));
     }
+    if (!replaced && !reused.has(positional)) replaced = positional;
     if (replaced) {
       reused.add(replaced);
       lines.push(...replaced.before);
@@ -240,7 +241,7 @@ function sameKeys(left, right) {
 
 // original is the parsed item this one replaces, if any: a scalar item keeps
 // a scalar item's trailing comment, and each key of a mapping item keeps the
-// comment of the same key. A comment whose key is gone is dropped.
+// comment of the same key. Only inline comments disappear with a key.
 function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   if (!isPlainObject(item)) {
     return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
@@ -254,6 +255,17 @@ function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   // order and append additions, unless the caller explicitly reordered them.
   if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
     keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
+  }
+  // A standalone note survives removal of the key below it. Carry it
+  // forward to the next surviving key, or the end of this item.
+  let trailing = [];
+  for (const [key, source] of keyed) {
+    if (!Object.hasOwn(item, key)) {
+      trailing.push(...source.before);
+    } else if (trailing.length) {
+      keyed.set(key, { ...source, before: trailing.concat(source.before) });
+      trailing = [];
+    }
   }
   const width = original.keyLines ? original.childIndent : indent.length + 2;
   const first = indent + "-" + " ".repeat(width - indent.length - 1);
@@ -280,6 +292,7 @@ function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
     }
     if (moveGap) lines.push(...gap);
   });
+  lines.push(...trailing);
   return lines;
 }
 

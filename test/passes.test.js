@@ -47,8 +47,10 @@ describe("story passes", () => {
     expect(passes("--done", "structure").code).toBe(0);
     const done = fs.readFileSync(file, "utf8");
     expect(done).toContain(note + "    status: done\n    reviewed-hash:");
+    const reminder = "\n    # check the storm again";
+    fs.writeFileSync(file, done.replace("    reviewed-hash:", reminder + "\n    reviewed-hash:"));
     expect(passes("--start", "structure").code).toBe(0);
-    expect(fs.readFileSync(file, "utf8")).toBe(before.replace("status: pending", "status: in-progress"));
+    expect(fs.readFileSync(file, "utf8")).toBe(before.replace("status: pending", "status: in-progress\n" + reminder));
   });
 
   test("keeps story.md when it is saved after it was read (#547)", () => {

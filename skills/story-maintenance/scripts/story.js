@@ -2165,10 +2165,13 @@ function stringifyEntry(key, value, original = {}, lineEnd = "") {
       return;
     }
     const positional = originalItems[index];
-    let replaced = reused.has(positional) ? undefined : positional;
-    if (isPlainObject(item) && !replaced?.keyLines?.some(({ key }) => Object.hasOwn(item, key))) {
-      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && sameKeys(candidate.value, item)) ?? replaced;
+    let replaced;
+    if (isPlainObject(item)) {
+      const namedPass = key === "revision-passes" && typeof item.pass === "string";
+      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && (namedPass ? candidate.value.pass === item.pass : sameKeys(candidate.value, item)));
     }
+    if (!replaced && !reused.has(positional))
+      replaced = positional;
     if (replaced) {
       reused.add(replaced);
       lines.push(...replaced.before);
@@ -2231,6 +2234,15 @@ function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
     keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
   }
+  let trailing = [];
+  for (const [key, source] of keyed) {
+    if (!Object.hasOwn(item, key)) {
+      trailing.push(...source.before);
+    } else if (trailing.length) {
+      keyed.set(key, { ...source, before: trailing.concat(source.before) });
+      trailing = [];
+    }
+  }
   const width = original.keyLines ? original.childIndent : indent.length + 2;
   const first = indent + "-" + " ".repeat(width - indent.length - 1);
   const rest = " ".repeat(width);
@@ -2253,6 +2265,7 @@ function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
     if (moveGap)
       lines.push(...gap);
   });
+  lines.push(...trailing);
   return lines;
 }
 function valueKey(value) {
