@@ -252,7 +252,9 @@ jobs:
       # Customize > Skills upload expects, plus all-skills.zip. They go beside
       # the binaries so one checksums file and one attestation cover all downloads.
       - name: Pack the skill zips
-        run: node scripts/build-skill-zips.js --out dist/binaries
+        run: |
+          node scripts/build-skill-zips.js --out dist/binaries
+          rm dist/binaries/.story-skill-zips.json
 
       # One checksums file for every archive and skill zip, in sha256sum format:
       # seven binaries, one zip per skill folder, all-skills.zip and the VSIX.
