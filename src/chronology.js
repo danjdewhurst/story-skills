@@ -213,6 +213,7 @@ function pathChronology(linear, passages) {
     numbers,
     days,
     branching: true,
+    readingRank: rank,
     after,
     compare,
     order,

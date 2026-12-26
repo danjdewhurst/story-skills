@@ -21122,6 +21122,7 @@ function pathChronology(linear, passages) {
     numbers,
     days,
     branching: true,
+    readingRank: rank,
     after,
     compare,
     order,
@@ -21315,7 +21316,9 @@ function estimateTokens(text) {
   return Math.ceil(sixths / 6);
 }
 function section(body, heading) {
-  const text = extractSection(body, heading);
+  const text = extractSection(body, heading).replaceAll(`\r
+`, `
+`);
   return PLACEHOLDERS.has(text) ? "" : text;
 }
 function list(values) {
@@ -21336,7 +21339,9 @@ function subsection(heading, text) {
 ${demote(text)}`;
 }
 function styleRules(body) {
-  return body.replace(/^\s*#[ \t][^\n]*\n/, "").split(/^(?=##[ \t])/m).map((part) => {
+  return body.replaceAll(`\r
+`, `
+`).replace(/^\s*#[ \t][^\n]*\n/, "").split(/^(?=##[ \t])/m).map((part) => {
     const heading = /^##[ \t]+([^\n]*)\n?/.exec(part);
     const text = (heading ? part.slice(heading[0].length) : part).trim();
     if (text === "" || PLACEHOLDERS.has(text)) {
@@ -21411,10 +21416,12 @@ function statusAt(character, state, changes, chronology, chapterId) {
   if (revivedIn !== "" && !readBy(revivedIn) && deadNow !== deadIn(revivedIn)) {
     return "";
   }
-  if (!readBy(died)) {
-    return deadNow ? "" : "alive";
+  if (deadNow) {
+    return readBy(died) ? `deceased (died in ${died})` : "";
   }
-  return deadNow ? `deceased (died in ${died})` : "alive";
+  const revived = readBy(revivedIn) && chronology.atOrBefore(revivedIn, chapterId) && chronology.after(revivedIn, died);
+  const latest = changes.filter((change) => change.field === "status" && (!revived || chronology.after(change.from, revivedIn))).at(-1);
+  return latest ? idText(latest.value) : "alive";
 }
 function changeLines(changes, chapterId) {
   return changes.map((change) => `- From ${change.from === chapterId ? "this chapter" : change.from}: ${change.field} ${change.value}`);
@@ -21429,6 +21436,11 @@ function buildContext(project, targetId, readBody, options = {}) {
   const chronology = chapterChronology(project);
   const targetNumber = target.chapter.number;
   const upToTarget = (chapterId) => chronology.readBy(chapterId, target.chapter.id);
+  const before = earlierScenes(project, target, upToTarget);
+  if (chronology.branching) {
+    const rank = chronology.readingRank;
+    before.sort((a, b) => rank.get(a.chapter) - rank.get(b.chapter) || a.scene - b.scene);
+  }
   const characters = new Map(project.characters.map((character) => [character.id, character]));
   const nameOf = (id) => characters.has(id) ? `${characters.get(id).name} (${id})` : id;
   const unit = target.scene ?? target.chapter;
@@ -21453,7 +21465,9 @@ function buildContext(project, targetId, readBody, options = {}) {
     field("Hook", target.chapter.hook),
     project.unit?.name === "characters" ? field("Target characters", target.chapter.targetCount || "") : field("Target words", target.chapter.targetWords || "")
   ];
-  const outline = extractSection(chapterBody, "Outline").split(/^[ \t]*(?:-{3,}|\*{3,})[ \t]*$/m)[0].trim();
+  const outline = extractSection(chapterBody, "Outline").replaceAll(`\r
+`, `
+`).split(/^[ \t]*(?:-{3,}|\*{3,})[ \t]*$/m)[0].trim();
   if (outline !== "" && !PLACEHOLDERS.has(outline)) {
     targetLines.push("", "Chapter outline:", "", outline);
   }
@@ -21517,14 +21531,17 @@ ${body}`)));
     const readBefore = byPath ? chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
     const sibling = byPath && !readBefore && current.id !== target.chapter.id && !chronology.readAfter(current.id, target.chapter.id);
     const stateEntries = project.continuity ? asList(project.continuity.data["character-state"]).filter((entry) => isMapping2(entry) && idText(entry.character) === pov) : [];
-    if (stateEntries.length > 0 && readBefore) {
+    if (stateEntries.length > 0 && readBefore && (!current || chronology.atOrBefore(current.id, target.chapter.id))) {
       state.push(...stateEntries.map((entry) => `- As of chapter ${currentChapter}: ${describeMapping(entry, ["character"])}`));
       stateSources.add(statePath);
     } else if (stateEntries.length > 0 && sibling) {
       state.push(`- ${statePath} describes chapter ${currentChapter} (${current.id}), on a branch no path of choices leads from to ${target.chapter.id}; its state is left out.`);
       stateSources.add(statePath);
     }
-    for (const scene of earlierScenes(project, target, upToTarget)) {
+    for (const scene of before) {
+      if (!chronology.atOrBefore(scene.chapter, target.chapter.id)) {
+        continue;
+      }
       for (const change of scene.stateChanges) {
         if (isMapping2(change) && (idText(change.character) === pov || idText(change.owner) === pov)) {
           state.push(`- ${scene.chapter} scene ${scene.scene}: ${describeMapping(change, ["character"])}`);
@@ -21547,7 +21564,13 @@ ${body}`)));
   sections.push({ id: "pov", title: "POV knowledge and state", items: povItems });
   const cards = [];
   const day = parseStoryDate(String(target.scene?.date ?? ""), project.calendar)?.days ?? chronology.days.get(target.chapter.id);
-  for (const id of cast) {
+  const cardIds = new Set(cast);
+  if (target.scene?.flashbackTo) {
+    for (const mention of unit.mentions) {
+      cardIds.add(idText(mention));
+    }
+  }
+  for (const id of cardIds) {
     const character = characters.get(id);
     if (!character) {
       continue;
@@ -21594,7 +21617,6 @@ ${body}`)));
     }
   }
   sections.push({ id: "threads", title: "Open promises, clues, and questions", items: threads });
-  const before = earlierScenes(project, target, upToTarget);
   const previous = before.slice(Math.max(0, before.length - sceneLimit)).reverse().map((scene) => {
     const purpose = section(readBody(scene.file), "Purpose");
     const facts = [scene.pov ? `POV ${idText(scene.pov)}` : "", scene.location ? `at ${idText(scene.location)}` : "", scene.outcome ? `outcome ${scene.outcome}` : ""].filter(Boolean).join(", ");
