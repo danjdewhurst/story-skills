@@ -841,6 +841,7 @@ test("only flashbacks give mentioned characters cards", () => {
     }, ({ root }) => {
       const text = textOf(contextOf(root, "chapter-02-scene-01"));
       expect(text.includes("### Jonas Reed")).toBe(flashback);
+      expect(text.includes("Status in the frame chapter")).toBe(flashback);
     });
   }
 });
@@ -878,4 +879,18 @@ test("a dated death still allows missing before death and a second death after r
   expect(status("chapter-04", "", "chapter-01", "missing", "chapter-02")).toBe("missing");
   expect(status("chapter-01", "chapter-03", "chapter-02", "deceased", "chapter-04")).toBe("deceased");
   expect(status("chapter-01", "chapter-02", "chapter-01", "deceased", "chapter-04")).toBe("alive");
+});
+
+test("a loop cannot move the target chapter's own preceding scene behind another chapter", () => {
+  const leads = (next) => (text) => text.replace(/^date: .*$/m, `choices:\n  - text: Go\n    to: chapter-0${next}`);
+  withFiles({
+    "chapters/chapter-01.md": leads(2),
+    "chapters/chapter-02.md": leads(4),
+    "chapters/chapter-03.md": leads(2),
+    "chapters/chapter-04.md": (text) => text.replace("status: draft", "status: draft\nchoices:\n  - text: Go\n    to: chapter-03"),
+    "scenes/chapter-04-scene-01.md": "---\nchapter: chapter-04\nscene: 1\ntitle: First\n---\n",
+    "scenes/chapter-04-scene-02.md": "---\nchapter: chapter-04\nscene: 2\ntitle: Last\n---\n"
+  }, ({ root }) => {
+    expect(textOf(contextOf(root, "chapter-04-scene-02", { scenes: "1" }))).toContain("chapter-04 scene 1");
+  });
 });
