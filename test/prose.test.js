@@ -670,3 +670,11 @@ test("#1161 Chinese single characters only count outside longer filter words", (
   writeChapter(root, 1, "看见光，看看见。感觉。");
   expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "看见", count: 2 }, { word: "看", count: 1 }]);
 });
+
+test("#1161 Thai filter words choose the longest complete word", () => {
+  const { cwd } = proseProject();
+  const { root } = createStoryProject({ cwd, title: "Winter", language: "th" });
+  writeStyleSheet(root, "replace-words:\n  - filter-words: รู้สึก, รู้สึกว่า");
+  writeChapter(root, 1, "เขารู้สึกว่างเปล่า");
+  expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "รู้สึก", count: 1 }]);
+});
