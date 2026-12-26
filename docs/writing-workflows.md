@@ -690,7 +690,8 @@ chapter: chapter-01
 scene: 2
 pov: nell-carrow
 location: ""
-characters: []
+characters:
+  - nell-carrow
 mentions: []
 arcs-advanced: []
 status: outline

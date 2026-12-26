@@ -79,7 +79,9 @@ vim.lsp.config("story", {
 vim.lsp.enable("story")
 ```
 
-Diagnostics show inline. `gd` goes to a definition, `grr` lists references, `grn` renames, `gra` shows quick fixes, and `K` hovers.
+To show diagnostic messages beside the text, add `vim.diagnostic.config({ virtual_text = true })` to `init.lua`.
+
+`CTRL-]` goes to a definition, `grr` lists references, `grn` renames, `gra` shows quick fixes, and `K` hovers.
 
 ## Helix
 

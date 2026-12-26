@@ -1136,6 +1136,16 @@ describe("check-links", () => {
     expect(isSkipped("docs/cli.md#check")).toBe(false);
   });
 
+  test("installed skills need a repository URL for examples outside the skills directory", () => {
+    const root = linkRepo({
+      "skills/demo/SKILL.md": "[book](../../examples/book/) [web](https://github.com/danjdewhurst/story-skills/tree/main/examples/book/)",
+      "examples/book/README.md": "# Book"
+    });
+    expect(checkLinks(root).failures).toEqual([
+      "skills/demo/SKILL.md:1: ../../examples/book/ leaves the installed skills directory. Use a full repository URL"
+    ]);
+  });
+
   test("reports missing files and anchors and accepts valid ones", () => {
     const root = linkRepo({
       "README.md": "[ok](docs/guide.md#second-part) [dir](docs/) [img](assets/logo.png) [self](#top)\n[gone](docs/missing.md)\n[bad](docs/guide.md#nope) [line](docs/guide.md#L3) [yml](ci.yml#anything) [dup](docs/guide.md#intro-1)\n# Top\n",
@@ -1164,7 +1174,7 @@ describe("check-links", () => {
     expect(failures).toEqual([
       "README.md:2: docs/missing.md points at a missing file",
       "README.md:3: docs/guide.md#nope has no heading or anchor #nope in docs/guide.md",
-      "skills/demo/SKILL.md:1: ../../README.md#nowhere has no heading or anchor #nowhere in README.md",
+      "skills/demo/SKILL.md:1: ../../README.md#nowhere leaves the installed skills directory. Use a full repository URL",
       "examples/demo/README.md:1: story.md points at a missing file"
     ]);
   });

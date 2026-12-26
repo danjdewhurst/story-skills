@@ -1022,11 +1022,12 @@ In a copy with three more lines of dialogue (using `hissed`, `snapped`, `growled
   Dialogue tags: said 4; said-bookisms: growled 1, hissed 1, snapped 1
   Spelling: towards 1 (use toward), gray 1 (use grey)
   ...
-  Similar character names: Sera Voss / Seren Hale
-Prose check complete: 0 errors, 4 warnings, 0 dismissed
+  Similar character names: Lord Maren / Seren Hale, Sera Voss / Seren Hale
+Prose check complete: 0 errors, 5 warnings, 0 dismissed
 warning: chapters/chapter-01.md uses "towards" once; style sheet prefers "toward" [prose-avoided-spelling]
 warning: chapters/chapter-01.md uses "gray" once; british dialect prefers "grey" [prose-avoided-spelling]
 warning: chapters/chapter-01.md has 3 said-bookism dialogue tags: growled 1, hissed 1, snapped 1 [prose-bookisms]
+warning: characters lord-maren and seren-hale have similar first names (Lord Maren / Seren Hale) [prose-similar-names]
 warning: characters sera-voss and seren-hale have similar first names (Sera Voss / Seren Hale) [prose-similar-names]
 ```
 
