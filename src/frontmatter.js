@@ -335,7 +335,7 @@ const ITEM_KEY_PATTERN = /^([A-Za-z0-9_-]+):([ \t][^\r]*)?$/;
 const LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
 // `|` or `>`, then an optional chomping indicator and indentation digit in
 // either order.
-const BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
+export const BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
 
 // Locate single-line values in the lines between the fences. The parser knows
 // which words are comments or block text, which belong to a flow list,
@@ -781,7 +781,7 @@ function topLevelHint(line) {
 // or tab before it; a `#` inside quotes or a quoted flow list entry, or
 // straight after other text (`#1`, `C#`, or a no-break space), is part of
 // the value.
-function splitComment(text) {
+export function splitComment(text) {
   const value = trimSpaces(text);
   let close = -1;
   if (value[0] === '"' || value[0] === "'") {

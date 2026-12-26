@@ -204,6 +204,11 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     }).result;
   }
 
+  function holdsProject(root) {
+    return [...folders].some(([folder, roots]) => roots.includes(root) || isInside(folder, root))
+      || [...documents.keys()].some((file) => projectRootOf(file) === root);
+  }
+
   function clearProject(root) {
     cancelPending(root);
     for (const uri of published.get(root)) {
@@ -254,7 +259,15 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
   // Entities
 
   function scan(root) {
-    return underOpenDocuments(() => scanProject(root));
+    return underOpenDocuments(() => {
+      if (unsavedFiles(root).length === 0) {
+        return scanProject(root);
+      }
+      return previewChanges(root, (copyRoot) => {
+        writeUnsaved(root, copyRoot);
+        return scanProject(copyRoot);
+      }).result;
+    });
   }
 
   // The entity the id under `position` names, as { token, project, matches,
@@ -545,7 +558,13 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     "textDocument/didClose"({ textDocument }) {
       const file = uriPath(textDocument.uri);
       documents.delete(file);
-      checkDocumentProject(file, checkOnDocumentEvent);
+      checkDocumentProject(file, (root) => {
+        if (holdsProject(root)) {
+          checkOnDocumentEvent(root);
+        } else if (published.has(root)) {
+          clearProject(root);
+        }
+      });
     },
     "workspace/didChangeWatchedFiles"({ changes }) {
       for (const root of [...published.keys()].filter((root) => !fs.existsSync(path.join(root, "story.md")))) {
@@ -568,9 +587,8 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
         }
         const roots = new Set([...(folders.get(folder) ?? []), ...[...published.keys()].filter((root) => isInside(folder, root))]);
         folders.delete(folder);
-        const kept = new Set([...[...folders.values()].flat(), ...[...documents.keys()].map(projectRootOf)]);
         for (const root of roots) {
-          if (published.has(root) && !kept.has(root)) {
+          if (published.has(root) && !holdsProject(root)) {
             clearProject(root);
           }
         }
