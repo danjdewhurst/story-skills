@@ -175,7 +175,7 @@ describe("images in builds", () => {
       const root = project();
       writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `title: Night\nnumber: 1\nstatus: draft${byline}`, `## Chapter Text\n\n${PROSE}\n`);
       const print = () => fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8");
-      expect(print()).toContain("section.chapter > p.first::first-letter { font-size: 2.4em;");
+      expect(print()).toContain("section.chapter > p.first:not(.after-break)::first-letter { font-size: 2.4em;");
       const story = path.join(root, "story.md");
       fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nbuild-style:\n  - preset: elegant\n"));
       expect(print()).toContain('</figure>\n<p class="first"><span class="drop-cap">E</span>very night');
@@ -184,7 +184,7 @@ describe("images in builds", () => {
       expect(review).toContain("section.chapter > p.first::first-letter");
       const epub = entries(buildBook(root, { format: "epub" }).outFile);
       expect(text(epub, "OEBPS/chapter-01.xhtml")).toContain('</figure><p class="first">Every night');
-      expect(text(epub, "OEBPS/style.css")).toContain("body.chapter > p.first::first-letter");
+      expect(text(epub, "OEBPS/style.css")).toContain("body > p.first::first-letter");
     }
   });
 
@@ -207,9 +207,10 @@ describe("images in builds", () => {
     expect(print).toContain(".footnotes { margin: 0 1.5em 0 0;");
     expect(print).toContain(".footnotes h2 { margin: 0 0 0 0.5em;");
     expect(print).toContain(".footnotes p { margin: 0 0 0 0.3em;");
-    expect(print).toContain("section.back p:not(.scene-break) { text-indent: 0; margin-left: 0.6em;");
+    expect(print).toContain("section.back p { text-indent: 0; margin-left: 0.6em;");
     expect(print.slice(print.indexOf('id="back-afterword"'))).toContain('<p class="scene-break"');
-    expect(print).toContain("p.scene-break { text-align: center;");
+    expect(print).toContain("section p.scene-break { text-align: center; text-indent: 0; margin: 0 0.8em;");
+    expect(print.indexOf("section p.scene-break")).toBeGreaterThan(print.indexOf("section.front p, section.back p"));
   });
 
   test("a book without images builds as before, with no image rules", () => {
