@@ -475,3 +475,45 @@ describe("language edge cases", () => {
     expect(existingStyleData(path.join(cwd, "file"))).toBeNull();
   });
 });
+
+describe("multilingual import", () => {
+  test.each([
+    ["de", "# Kapitelübersicht\n\nEins.\n\n# Kapitel 1: Hafen", ["Opening", "Hafen"]],
+    ["es", "# Capítulo 1\n\nA.\n\n# Capítulo 2".normalize("NFD"), ["Chapter 1", "Chapter 2"]],
+    ["de", "# Dreizehntes Kapitel\n\nA.\n\n# Zweiundvierzigstes Kapitel", ["Chapter 1", "Chapter 2"]],
+    ["fr", "Chapitre deuxième\n\nA.\n\nTreizième chapitre\n\nB.\n\nQuatre-vingt-deuxième chapitre", ["Chapter 1", "Chapter 2", "Chapter 3"]],
+    ["es", "Capítulo decimotercero\n\nA.\n\nCapítulo vigésimo segundo", ["Chapter 1", "Chapter 2"]],
+    ["fr", "Chapitre Ier\n\nA.\n\nChapitre II", ["Chapter 1", "Chapter 2"]],
+    ["fr", "# Chapitre Lire\n\nA.\n\n# Chapitre Ire", ["Lire", "Chapter 2"]],
+    ["fr", "# Chapitre 1er : Le début\n\nA.\n\n# Chapitre 2", ["Le début", "Chapter 2"]],
+    ["es", "# Capítulo 1.º\n\nA.\n\n# Capítulo IIª: Fin", ["Chapter 1", "Fin"]]
+  ])("reads %s headings in %s", (language, book, expected) => {
+    const cwd = makeTempDir();
+    const source = book.startsWith("#") ? "book.md" : "book.txt";
+    fs.writeFileSync(path.join(cwd, source), book + "\n\nB.\n");
+    const { root } = importManuscript({ source, title: "Book", cwd, language });
+    expect(scanProject(root).chapters.map((chapter) => chapter.title)).toEqual(expected);
+  });
+
+  test("matches whole Cyrillic words from the style sheet", () => {
+    const { root, cwd } = languageProject("ru");
+    writeStyleSheet(root, "add-words:\n  - chapter-words: глава\n  - front-matter-words: пролог");
+    const folder = path.join(cwd, "book");
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "пролог.txt"), "Давно.");
+    fs.writeFileSync(path.join(folder, "прологи.txt"), "После.");
+    fs.writeFileSync(path.join(folder, "1.md"), "# Главарь\n\nУтро.\n\n# Глава 1: День\n\nСвет.");
+    importManuscript({ source: "book", title: "Language Story", cwd, force: true });
+    expect(scanProject(root).chapters.map((chapter) => chapter.title)).toEqual(["Пролог", "Opening", "День", "Прологи"]);
+  });
+
+  test("ranks decomposed prefaces first and collapses spaces in filename titles", () => {
+    const cwd = makeTempDir();
+    fs.mkdirSync(path.join(cwd, "book"));
+    for (const name of ["Préface.txt".normalize("NFD"), "01 - The Well.md"]) {
+      fs.writeFileSync(path.join(cwd, "book", name), "Un.");
+    }
+    const { root } = importManuscript({ source: "book", title: "Livre", cwd, language: "fr" });
+    expect(scanProject(root).chapters.map((chapter) => chapter.title.normalize())).toEqual(["Préface", "01 The Well"]);
+  });
+});

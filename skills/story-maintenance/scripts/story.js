@@ -3780,8 +3780,10 @@ var init_de_ch = __esm(() => {
 });
 
 // src/languages/de.js
-var ORDINALS, de_default;
+var TENS, UNITS, ORDINALS, de_default;
 var init_de = __esm(() => {
+  TENS = ["zwanzig", "dreißig", "dreissig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"];
+  UNITS = ["ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"];
   ORDINALS = [
     "erst",
     "zweit",
@@ -3795,7 +3797,17 @@ var init_de = __esm(() => {
     "neunt",
     "zehnt",
     "elft",
-    "zwölft"
+    "zwölft",
+    "dreizehnt",
+    "vierzehnt",
+    "fünfzehnt",
+    "sechzehnt",
+    "siebzehnt",
+    "achtzehnt",
+    "neunzehnt",
+    ...TENS.flatMap((ten) => [ten + "st", ...UNITS.map((unit) => unit + "und" + ten + "st")]),
+    "hundertst",
+    "einhundertst"
   ].flatMap((stem) => ["e", "er", "es", "en"].map((ending) => `${stem}${ending}`));
   de_default = {
     code: "de",
@@ -4307,15 +4319,7 @@ var init_de = __esm(() => {
       numberWords: {
         words: [
           "eins",
-          "ein",
-          "zwei",
-          "drei",
-          "vier",
-          "fünf",
-          "sechs",
-          "sieben",
-          "acht",
-          "neun",
+          ...UNITS,
           "zehn",
           "elf",
           "zwölf",
@@ -4326,15 +4330,7 @@ var init_de = __esm(() => {
           "siebzehn",
           "achtzehn",
           "neunzehn",
-          "zwanzig",
-          "dreißig",
-          "dreissig",
-          "vierzig",
-          "fünfzig",
-          "sechzig",
-          "siebzig",
-          "achtzig",
-          "neunzig",
+          ...TENS,
           "hundert"
         ],
         joiners: ["und"]
@@ -5476,37 +5472,25 @@ var init_en = __esm(() => {
 });
 
 // src/languages/es.js
-var ORDINALS2, es_default;
+var UNITS2, TENS2, ORDINALS2, es_default;
 var init_es = __esm(() => {
+  UNITS2 = ["primer", "segund", "tercer", "cuart", "quint", "sext", "séptim", "octav", "noven"];
+  TENS2 = ["décim", "vigésim", "trigésim", "cuadragésim", "quincuagésim", "sexagésim", "septuagésim", "octogésim", "nonagésim"];
   ORDINALS2 = [
-    "primero",
-    "primera",
     "primer",
-    "segundo",
-    "segunda",
-    "tercero",
-    "tercera",
     "tercer",
-    "cuarto",
-    "cuarta",
-    "quinto",
-    "quinta",
-    "sexto",
-    "sexta",
-    "séptimo",
-    "séptima",
-    "octavo",
-    "octava",
-    "noveno",
-    "novena",
-    "décimo",
-    "décima",
-    "undécimo",
-    "undécima",
-    "duodécimo",
-    "duodécima"
+    "decimoprimer",
+    "decimotercer",
+    "vigesimoprimer",
+    "vigesimotercer",
+    ...["o", "a"].flatMap((ending) => [
+      ...[...UNITS2, ...TENS2, "undécim", "duodécim", "centésim"].map((stem) => stem + ending),
+      ...["decimo", "vigesimo"].flatMap((prefix) => UNITS2.map((unit) => prefix + unit + ending)),
+      ...TENS2.flatMap((ten) => UNITS2.map((unit) => ten + ending + " " + unit + ending))
+    ])
   ];
   es_default = {
+    ordinalSuffixes: [".º", "º", ".ª", "ª"],
     code: "es",
     name: "Spanish",
     capitalInitials: true,
@@ -6090,7 +6074,7 @@ var init_es = __esm(() => {
           "setecientos",
           "ochocientos",
           "novecientos",
-          ...ORDINALS2
+          ...ORDINALS2.filter((word) => !word.includes(" "))
         ],
         joiners: ["y"]
       },
@@ -6409,9 +6393,31 @@ var init_fi = __esm(() => {
 });
 
 // src/languages/fr.js
-var fr_default;
+var UNITS3, TEENS, TENS3, ORDINALS3, fr_default;
 var init_fr = __esm(() => {
+  UNITS3 = ["unième", "deuxième", "troisième", "quatrième", "cinquième", "sixième", "septième", "huitième", "neuvième"];
+  TEENS = ["dixième", "onzième", "douzième", "treizième", "quatorzième", "quinzième", "seizième", "dix-septième", "dix-huitième", "dix-neuvième"];
+  TENS3 = ["vingt", "trente", "quarante", "cinquante", "soixante", "septante", "huitante", "octante", "nonante", "quatre-vingt"];
+  ORDINALS3 = [
+    "premier",
+    "première",
+    "second",
+    "seconde",
+    ...UNITS3,
+    ...TEENS,
+    "centième",
+    ...TENS3.flatMap((ten) => {
+      const endings = ten === "soixante" || ten === "quatre-vingt" ? [...UNITS3, ...TEENS] : UNITS3;
+      return [ten.replace(/e$/, "") + "ième", ...endings.flatMap((ending) => {
+        if (ten !== "quatre-vingt" && (ending === "unième" || ending === "onzième")) {
+          return [ten + " et " + ending, ten + "-et-" + ending];
+        }
+        return [ten + "-" + ending];
+      })];
+    })
+  ];
   fr_default = {
+    firstOrdinals: ["1er", "1re", "Ier", "Ire"],
     code: "fr",
     name: "French",
     capitalInitials: true,
@@ -7440,8 +7446,7 @@ var init_fr = __esm(() => {
           "soixante",
           "cent",
           "cents",
-          "premier",
-          "première",
+          ...ORDINALS3.filter((word) => !/[- ]/.test(word)),
           "septante",
           "huitante",
           "octante",
@@ -7449,23 +7454,7 @@ var init_fr = __esm(() => {
         ],
         joiners: ["et"]
       },
-      ordinalWords: [
-        "premier",
-        "première",
-        "deuxième",
-        "second",
-        "seconde",
-        "troisième",
-        "quatrième",
-        "cinquième",
-        "sixième",
-        "septième",
-        "huitième",
-        "neuvième",
-        "dixième",
-        "onzième",
-        "douzième"
-      ],
+      ordinalWords: ORDINALS3,
       candidateStopwords: [
         "À",
         "Alors",
@@ -38998,17 +38987,20 @@ function buildImportRules(pack) {
   const either = (name) => (checkList(pack, name) ?? []).map(listWord2).join("|") || NEVER3;
   const chapter = either("chapterWords");
   const section = either("sectionWords");
-  const chapterNumber = `(?:\\d+(?:\\.\\d+)?|${wordNumeral(checkList(pack, "numberWords"))}${ROMAN_NUMERAL})(?=[\\s:.\\-–—]|$)`;
-  const ordinal = checkList(pack, "ordinalWords") === null ? null : `(?:\\d+\\.|(?:${either("ordinalWords")})(?![A-Za-z]))\\s+`;
-  const ordinalFirst = (words, rest) => ordinal === null ? "" : `|^${ordinal}(?:${words})(?![A-Za-z])${rest}`;
+  const first = pack.firstOrdinals ? `(?:${pack.firstOrdinals.map(listWord2).join("|")})|` : "";
+  const suffix = pack.ordinalSuffixes ? `(?:${pack.ordinalSuffixes.map(listWord2).join("|")})?` : "";
+  const chapterNumber = `(?:${first}\\d+(?:\\.\\d+)?${suffix}|${wordNumeral(checkList(pack, "numberWords"))}${ROMAN_NUMERAL}${suffix})(?=[\\s:.\\-–—]|$)`;
+  const wordEnd = "(?![\\p{L}\\p{M}])";
+  const ordinal = checkList(pack, "ordinalWords") === null ? null : `(?:\\d+\\.|(?:${either("ordinalWords")})${wordEnd})\\s+`;
+  const ordinalFirst = (words, rest) => ordinal === null ? "" : `|^${ordinal}(?:${words})${wordEnd}${rest}`;
   return {
-    chapterHeading: new RegExp(`^(?:${chapter})(?![A-Za-z])\\s*(?:${chapterNumber})?\\s*[:.\\-–—]*\\s*(.*)$${ordinalFirst(chapter, "\\s*[:.\\-–—]*\\s*(.*)$")}`, "i"),
-    plainChapter: new RegExp(`^(?:${chapter})\\s+${chapterNumber}\\s*(?:[:.\\-–—]+\\s*(.*))?$${ordinalFirst(chapter, "\\s*(?:[:.\\-–—]+\\s*(.*))?$")}`, "i"),
-    numericFileName: new RegExp(`^(?:${chapter})\\s+\\d+(?:\\.\\d+)?$`, "i"),
-    sectionHeading: new RegExp(`^(?:${section})(?![A-Za-z])`, "i"),
-    plainSection: new RegExp(`^(?:${section})\\s*(?:[:.\\-–—]+.*)?$`, "i"),
-    partHeading: new RegExp(`^${ordinal === null ? "" : `(?:${ordinal})?`}(?:${either("partWords")})(?![A-Za-z])`, "i"),
-    frontMatter: new RegExp(`^(?:${either("frontMatterWords")})\\b`, "i"),
+    chapterHeading: new RegExp(`^(?:${chapter})${wordEnd}\\s*(?:${chapterNumber})?\\s*[:.\\-–—]*\\s*(.*)$${ordinalFirst(chapter, "\\s*[:.\\-–—]*\\s*(.*)$")}`, "iu"),
+    plainChapter: new RegExp(`^(?:${chapter})\\s+${chapterNumber}\\s*(?:[:.\\-–—]+\\s*(.*))?$${ordinalFirst(chapter, "\\s*(?:[:.\\-–—]+\\s*(.*))?$")}`, "iu"),
+    numericFileName: new RegExp(`^(?:${chapter})\\s+\\d+(?:\\.\\d+)?$`, "iu"),
+    sectionHeading: new RegExp(`^(?:${section})${wordEnd}`, "iu"),
+    plainSection: new RegExp(`^(?:${section})\\s*(?:[:.\\-–—]+.*)?$`, "iu"),
+    partHeading: new RegExp(`^${ordinal === null ? "" : `(?:${ordinal})?`}(?:${either("partWords")})${wordEnd}`, "iu"),
+    frontMatter: new RegExp(`^(?:${either("frontMatterWords")})(?![\\p{L}\\p{M}\\p{N}_])`, "iu"),
     candidateStopwords: new Set([...checkList(pack, "candidateStopwords") ?? [], ...checkList(pack, "calendarWords") ?? []]),
     determiners: checkSet(pack, "determiners"),
     relativeWords: checkSet(pack, "relativeWords") ?? new Set,
@@ -39023,7 +39015,7 @@ function speechPattern(pack, shape) {
   return verbs === null || verbs.length === 0 ? null : new RegExp(shape(verbs.map(listWord2).join("|")), "iu");
 }
 function listWord2(word) {
-  return escapeRegExp(word).replace(/'/g, "['’]");
+  return escapeRegExp(word.normalize()).replace(/'/g, "['’]");
 }
 function wordNumeral(words) {
   if (words === null) {
@@ -39032,7 +39024,7 @@ function wordNumeral(words) {
   return `${words.units === undefined ? "" : unitNumeral(words)}${words.words === undefined ? "" : compoundNumeral(words)}`;
 }
 function compoundNumeral({ words, joiners = [] }) {
-  const longestFirst = (list) => [...list].sort((left, right) => right.length - left.length || (left < right ? -1 : 1)).map(escapeRegExp).join("|");
+  const longestFirst = (list) => [...list].sort((left, right) => right.length - left.length || (left < right ? -1 : 1)).map(listWord2).join("|");
   const word = `(?:${longestFirst(words) || NEVER3})`;
   const joiner = joiners.length === 0 ? "" : `(?:(?:${longestFirst(joiners)})[-\\s]?)?`;
   return `${word}(?:[-\\s]?${joiner}${word})*|`;
@@ -39314,7 +39306,7 @@ function readSourceDocument(name, filePath, rules) {
   const bytes = readFileBytes(filePath, MAX_IMPORT_ARCHIVE_BYTES);
   let converted;
   try {
-    converted = reader.read(bytes, { chapterLine: chapterLineReader(rules), partHeading: (text) => rules.partHeading.test(text), maxTextBytes: MAX_IMPORT_FILE_BYTES });
+    converted = reader.read(bytes, { chapterLine: chapterLineReader(rules), partHeading: (text) => rules.partHeading.test(text.normalize()), maxTextBytes: MAX_IMPORT_FILE_BYTES });
   } catch (error) {
     throw error instanceof ArchiveError ? usageError(`Cannot import ${filePath}: ${error.message}`) : error;
   }
@@ -39329,6 +39321,7 @@ function chapterLineReader(rules) {
     if (text.length > PLAIN_LINE_MAX_LENGTH) {
       return null;
     }
+    text = text.normalize();
     if (rules.plainSection.test(text)) {
       return { bare: !/[:.\-–—]/.test(text) };
     }
@@ -39386,11 +39379,23 @@ function importNameRank(name, nums, rules) {
   if (nums.length > 0) {
     return 1;
   }
-  return rules.frontMatter.test(name) ? 0 : 2;
+  return rules.frontMatter.test(name.normalize()) ? 0 : 2;
+}
+function decimalDigit(digit) {
+  const code = digit.codePointAt(0);
+  let first = code;
+  while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) {
+    first -= 1;
+  }
+  return String((code - first) % 10);
+}
+function importNumbers(name) {
+  const ascii = name.replace(/(?![0-9])\p{Nd}/gu, decimalDigit);
+  return [...ascii.matchAll(/\d+/g)].map(([digits]) => Number(digits));
 }
 function compareImportNames(left, right, rules = importRules(languagePack())) {
-  const leftNums = [...left.matchAll(/\d+/g)].map((match) => Number(match[0]));
-  const rightNums = [...right.matchAll(/\d+/g)].map((match) => Number(match[0]));
+  const leftNums = importNumbers(left);
+  const rightNums = importNumbers(right);
   const rankDiff = importNameRank(left, leftNums, rules) - importNameRank(right, rightNums, rules);
   if (rankDiff !== 0) {
     return rankDiff;
@@ -39667,7 +39672,7 @@ function unusedChapterLines(lines, hidden, titles, underlines, rules) {
     if (titles[index] !== null || hidden.has(index) || underlines.has(index) || text.length > PLAIN_LINE_MAX_LENGTH) {
       continue;
     }
-    if (rules.plainChapter.test(text)) {
+    if (rules.plainChapter.test(text.normalize())) {
       unused.push({ index, text });
     }
   }
@@ -39726,7 +39731,7 @@ function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ 
   return cleanHeadingText(text);
 }
 function cleanHeadingText(text) {
-  return text.replace(/\s*\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").replace(/\s*\{[#.-][^{}]*\}\s*$/, "").trim();
+  return text.normalize().replace(/\s*\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").replace(/\s*\{[#.-][^{}]*\}\s*$/, "").trim();
 }
 function plainChapterTitle(lines, index, rules) {
   const text = lines[index].trim();
@@ -39734,7 +39739,7 @@ function plainChapterTitle(lines, index, rules) {
   if (!alone || text === "" || text.length > PLAIN_LINE_MAX_LENGTH) {
     return null;
   }
-  return chapterTitle(text, rules.plainChapter, rules.plainSection);
+  return chapterTitle(text.normalize(), rules.plainChapter, rules.plainSection);
 }
 function chapterTitle(text, pattern, sectionPattern) {
   if (sectionPattern.test(text)) {
@@ -39753,7 +39758,7 @@ function unnumberedHeading(lines, index, hidden, markdown, rules) {
     return true;
   }
   const text = markdown ? setextHeadingText(lines, index, hidden) ?? atxHeadingText(line) : line.trim();
-  return rules.sectionHeading.test(text ?? "");
+  return rules.sectionHeading.test(text?.normalize() ?? "");
 }
 function singleChapter(text, document, rules) {
   const lines = text.split(`
@@ -39772,7 +39777,7 @@ function singleChapter(text, document, rules) {
 `)
     };
   }
-  const name = document.untitled ? "" : titleCaseSlug(path42.basename(document.name, path42.extname(document.name)));
+  const name = document.untitled ? "" : titleCaseSlug(path42.basename(document.name, path42.extname(document.name))).replace(/\s+/g, " ").trim().normalize();
   const numberOnly = name.length > PLAIN_LINE_MAX_LENGTH ? rules.numericFileName.test(name) : chapterTitle(name, rules.plainChapter, rules.plainSection) === "";
   return {
     title: numberOnly ? "" : name,

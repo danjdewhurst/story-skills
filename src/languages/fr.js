@@ -36,7 +36,24 @@
 //   The contraction count is skipped. No elisions either: an elided word
 //   carries its apostrophe inside it, after a letter, where no quote opens.
 
+const UNITS = ["unième", "deuxième", "troisième", "quatrième", "cinquième", "sixième", "septième", "huitième", "neuvième"];
+const TEENS = ["dixième", "onzième", "douzième", "treizième", "quatorzième", "quinzième", "seizième", "dix-septième", "dix-huitième", "dix-neuvième"];
+const TENS = ["vingt", "trente", "quarante", "cinquante", "soixante", "septante", "huitante", "octante", "nonante", "quatre-vingt"];
+const ORDINALS = [
+  "premier", "première", "second", "seconde", ...UNITS, ...TEENS, "centième",
+  ...TENS.flatMap((ten) => {
+    const endings = ten === "soixante" || ten === "quatre-vingt" ? [...UNITS, ...TEENS] : UNITS;
+    return [ten.replace(/e$/, "") + "ième", ...endings.flatMap((ending) => {
+      if (ten !== "quatre-vingt" && (ending === "unième" || ending === "onzième")) {
+        return [ten + " et " + ending, ten + "-et-" + ending];
+      }
+      return [ten + "-" + ending];
+    })];
+  })
+];
+
 export default {
+  firstOrdinals: ["1er", "1re", "Ier", "Ire"],
   code: "fr",
   name: "French",
   // Any capital before a full stop is an initial (É. Zola, Á. Pérez).
@@ -371,17 +388,14 @@ export default {
       words: [
         "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze",
         "treize", "quatorze", "quinze", "seize", "vingt", "vingts", "trente", "quarante", "cinquante",
-        "soixante", "cent", "cents", "premier", "première",
+        "soixante", "cent", "cents",
+        ...ORDINALS.filter((word) => !/[- ]/.test(word)),
         // Belgian and Swiss French.
         "septante", "huitante", "octante", "nonante"
       ],
       joiners: ["et"]
     },
-    // Ordinals that may come before the heading word (Première partie).
-    ordinalWords: [
-      "premier", "première", "deuxième", "second", "seconde", "troisième", "quatrième", "cinquième",
-      "sixième", "septième", "huitième", "neuvième", "dixième", "onzième", "douzième"
-    ],
+    ordinalWords: ORDINALS,
 
     candidateStopwords: [
       "À", "Alors", "Après", "Au", "Aux", "Avec", "Ce", "Cela", "Ces", "Cette", "Comme", "Dans", "De", "Des",

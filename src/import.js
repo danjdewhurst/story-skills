@@ -46,27 +46,31 @@ function buildImportRules(pack) {
   const either = (name) => (checkList(pack, name) ?? []).map(listWord).join("|") || NEVER;
   const chapter = either("chapterWords");
   const section = either("sectionWords");
-  // An arabic number may carry a decimal part ("Chapter 12.5").
-  const chapterNumber = `(?:\\d+(?:\\.\\d+)?|${wordNumeral(checkList(pack, "numberWords"))}${ROMAN_NUMERAL})(?=[\\s:.\\-–—]|$)`;
+  // French endings apply only to 1 and I. Allowing them on every Roman
+  // numeral would consume titles such as "Lire".
+  const first = pack.firstOrdinals ? `(?:${pack.firstOrdinals.map(listWord).join("|")})|` : "";
+  const suffix = pack.ordinalSuffixes ? `(?:${pack.ordinalSuffixes.map(listWord).join("|")})?` : "";
+  const chapterNumber = `(?:${first}\\d+(?:\\.\\d+)?${suffix}|${wordNumeral(checkList(pack, "numberWords"))}${ROMAN_NUMERAL}${suffix})(?=[\\s:.\\-–—]|$)`;
   // In a pack with `ordinalWords`, an ordinal, or a number with a full
   // stop, may come before the heading word (Erstes Kapitel, 1. Kapitel,
   // Première partie).
-  const ordinal = checkList(pack, "ordinalWords") === null ? null : `(?:\\d+\\.|(?:${either("ordinalWords")})(?![A-Za-z]))\\s+`;
-  const ordinalFirst = (words, rest) => (ordinal === null ? "" : `|^${ordinal}(?:${words})(?![A-Za-z])${rest}`);
+  const wordEnd = "(?![\\p{L}\\p{M}])";
+  const ordinal = checkList(pack, "ordinalWords") === null ? null : `(?:\\d+\\.|(?:${either("ordinalWords")})${wordEnd})\\s+`;
+  const ordinalFirst = (words, rest) => (ordinal === null ? "" : `|^${ordinal}(?:${words})${wordEnd}${rest}`);
   return {
-    chapterHeading: new RegExp(`^(?:${chapter})(?![A-Za-z])\\s*(?:${chapterNumber})?\\s*[:.\\-–—]*\\s*(.*)$${ordinalFirst(chapter, "\\s*[:.\\-–—]*\\s*(.*)$")}`, "i"),
+    chapterHeading: new RegExp(`^(?:${chapter})${wordEnd}\\s*(?:${chapterNumber})?\\s*[:.\\-–—]*\\s*(.*)$${ordinalFirst(chapter, "\\s*[:.\\-–—]*\\s*(.*)$")}`, "iu"),
     // A plain-text chapter line ("Chapter 3", "CHAPTER ONE: Arrival") must
     // carry a number and nothing else, or a separator before its title, so
     // a sentence such as "Chapter 12 was the worst." never splits.
-    plainChapter: new RegExp(`^(?:${chapter})\\s+${chapterNumber}\\s*(?:[:.\\-–—]+\\s*(.*))?$${ordinalFirst(chapter, "\\s*(?:[:.\\-–—]+\\s*(.*))?$")}`, "i"),
-    numericFileName: new RegExp(`^(?:${chapter})\\s+\\d+(?:\\.\\d+)?$`, "i"),
+    plainChapter: new RegExp(`^(?:${chapter})\\s+${chapterNumber}\\s*(?:[:.\\-–—]+\\s*(.*))?$${ordinalFirst(chapter, "\\s*(?:[:.\\-–—]+\\s*(.*))?$")}`, "iu"),
+    numericFileName: new RegExp(`^(?:${chapter})\\s+\\d+(?:\\.\\d+)?$`, "iu"),
     // Sections that are chapters in their own right but carry no number.
-    sectionHeading: new RegExp(`^(?:${section})(?![A-Za-z])`, "i"),
+    sectionHeading: new RegExp(`^(?:${section})${wordEnd}`, "iu"),
     // As a plain line, the section name stands alone or before a separator.
-    plainSection: new RegExp(`^(?:${section})\\s*(?:[:.\\-–—]+.*)?$`, "i"),
+    plainSection: new RegExp(`^(?:${section})\\s*(?:[:.\\-–—]+.*)?$`, "iu"),
     // A part heading groups chapters; it is prose, never a chapter or the title.
-    partHeading: new RegExp(`^${ordinal === null ? "" : `(?:${ordinal})?`}(?:${either("partWords")})(?![A-Za-z])`, "i"),
-    frontMatter: new RegExp(`^(?:${either("frontMatterWords")})\\b`, "i"),
+    partHeading: new RegExp(`^${ordinal === null ? "" : `(?:${ordinal})?`}(?:${either("partWords")})${wordEnd}`, "iu"),
+    frontMatter: new RegExp(`^(?:${either("frontMatterWords")})(?![\\p{L}\\p{M}\\p{N}_])`, "iu"),
     candidateStopwords: new Set([...(checkList(pack, "candidateStopwords") ?? []), ...(checkList(pack, "calendarWords") ?? [])]),
     // For a language that capitalises its nouns; see extractNameCandidates.
     determiners: checkSet(pack, "determiners"),
@@ -88,7 +92,7 @@ function speechPattern(pack, shape) {
 // A word-list entry as a pattern: an apostrophe matches a straight or
 // curly one.
 function listWord(word) {
-  return escapeRegExp(word).replace(/'/g, "['’]");
+  return escapeRegExp(word.normalize()).replace(/'/g, "['’]");
 }
 
 // Spelled-out chapter numbers, as a pattern followed by `|`, or "" when the
@@ -107,7 +111,7 @@ function wordNumeral(words) {
 
 function compoundNumeral({ words, joiners = [] }) {
   // Longest first, so "dieciséis" is not read as "diez" and a title.
-  const longestFirst = (list) => [...list].sort((left, right) => right.length - left.length || (left < right ? -1 : 1)).map(escapeRegExp).join("|");
+  const longestFirst = (list) => [...list].sort((left, right) => right.length - left.length || (left < right ? -1 : 1)).map(listWord).join("|");
   const word = `(?:${longestFirst(words) || NEVER})`;
   const joiner = joiners.length === 0 ? "" : `(?:(?:${longestFirst(joiners)})[-\\s]?)?`;
   return `${word}(?:[-\\s]?${joiner}${word})*|`;
@@ -546,7 +550,7 @@ function readSourceDocument(name, filePath, rules) {
   try {
     // The OpenDocument and EPUB readers stop as soon as the markdown
     // passes the text file limit; docx.js leaves that to the check below.
-    converted = reader.read(bytes, { chapterLine: chapterLineReader(rules), partHeading: (text) => rules.partHeading.test(text), maxTextBytes: MAX_IMPORT_FILE_BYTES });
+    converted = reader.read(bytes, { chapterLine: chapterLineReader(rules), partHeading: (text) => rules.partHeading.test(text.normalize()), maxTextBytes: MAX_IMPORT_FILE_BYTES });
   } catch (error) {
     // Only an ArchiveError says the file is bad; anything else is a bug.
     throw error instanceof ArchiveError ? usageError(`Cannot import ${filePath}: ${error.message}`) : error;
@@ -567,6 +571,7 @@ function chapterLineReader(rules) {
     if (text.length > PLAIN_LINE_MAX_LENGTH) {
       return null;
     }
+    text = text.normalize();
     if (rules.plainSection.test(text)) {
       return { bare: !/[:.\-–—]/.test(text) };
     }
@@ -640,12 +645,28 @@ function importNameRank(name, nums, rules) {
   if (nums.length > 0) {
     return 1;
   }
-  return rules.frontMatter.test(name) ? 0 : 2;
+  return rules.frontMatter.test(name.normalize()) ? 0 : 2;
+}
+
+// Unicode decimal digits occur in contiguous sets of ten, sometimes
+// adjacent (for example, the mathematical digits).
+function decimalDigit(digit) {
+  const code = digit.codePointAt(0);
+  let first = code;
+  while (/\p{Nd}/u.test(String.fromCodePoint(first - 1))) {
+    first -= 1;
+  }
+  return String((code - first) % 10);
+}
+
+function importNumbers(name) {
+  const ascii = name.replace(/(?![0-9])\p{Nd}/gu, decimalDigit);
+  return [...ascii.matchAll(/\d+/g)].map(([digits]) => Number(digits));
 }
 
 export function compareImportNames(left, right, rules = importRules(languagePack())) {
-  const leftNums = [...left.matchAll(/\d+/g)].map((match) => Number(match[0]));
-  const rightNums = [...right.matchAll(/\d+/g)].map((match) => Number(match[0]));
+  const leftNums = importNumbers(left);
+  const rightNums = importNumbers(right);
   const rankDiff = importNameRank(left, leftNums, rules) - importNameRank(right, rightNums, rules);
   if (rankDiff !== 0) {
     return rankDiff;
@@ -1047,7 +1068,7 @@ function unusedChapterLines(lines, hidden, titles, underlines, rules) {
     if (titles[index] !== null || hidden.has(index) || underlines.has(index) || text.length > PLAIN_LINE_MAX_LENGTH) {
       continue;
     }
-    if (rules.plainChapter.test(text)) {
+    if (rules.plainChapter.test(text.normalize())) {
       unused.push({ index, text });
     }
   }
@@ -1124,7 +1145,7 @@ function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ 
 // Drops a trailing Pandoc attribute block (`{#arrival .unnumbered}`) and
 // closing hashes (`## Title ##`).
 function cleanHeadingText(text) {
-  return text
+  return text.normalize()
     .replace(/\s*\{[#.-][^{}]*\}\s*$/, "")
     .replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
     .replace(/\s*\{[#.-][^{}]*\}\s*$/, "")
@@ -1137,7 +1158,7 @@ function plainChapterTitle(lines, index, rules) {
   if (!alone || text === "" || text.length > PLAIN_LINE_MAX_LENGTH) {
     return null;
   }
-  return chapterTitle(text, rules.plainChapter, rules.plainSection);
+  return chapterTitle(text.normalize(), rules.plainChapter, rules.plainSection);
 }
 
 // A chapter heading's title, "" for a bare numbered heading ("Chapter 1"),
@@ -1163,7 +1184,7 @@ function unnumberedHeading(lines, index, hidden, markdown, rules) {
     return true;
   }
   const text = markdown ? setextHeadingText(lines, index, hidden) ?? atxHeadingText(line) : line.trim();
-  return rules.sectionHeading.test(text ?? "");
+  return rules.sectionHeading.test(text?.normalize() ?? "");
 }
 
 // One chapter titled by the first `# ` heading outside code and comments,
@@ -1183,7 +1204,7 @@ function singleChapter(text, document, rules) {
     };
   }
 
-  const name = document.untitled ? "" : titleCaseSlug(path.basename(document.name, path.extname(document.name)));
+  const name = document.untitled ? "" : titleCaseSlug(path.basename(document.name, path.extname(document.name))).replace(/\s+/g, " ").trim().normalize();
   // Bound the number-word pattern as for plain headings. A numeric file
   // name can still be long when the number has many leading zeros.
   const numberOnly = name.length > PLAIN_LINE_MAX_LENGTH

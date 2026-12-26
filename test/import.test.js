@@ -1316,3 +1316,11 @@ describe("sweep fixes", () => {
     expect(() => importManuscript({ source: root, title: "Again", cwd, dir: "again" })).toThrow("is already a story project");
   });
 });
+
+test("orders Unicode decimal digits numerically within filenames", () => {
+  for (const digits of ["０１２", "٠١٢", "०१२", "𝟘𝟙𝟚"]) {
+    const [zero, one, two] = digits;
+    const names = [one, two, one + zero].map((number) => `第${number}章.txt`);
+    expect([...names].reverse().sort(compareImportNames)).toEqual(names);
+  }
+});
