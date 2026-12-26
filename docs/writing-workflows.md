@@ -1112,7 +1112,7 @@ Words: 132 then, 132 now (±0)
 Comparison complete: 0 errors, 0 warnings, 0 dismissed
 ```
 
-Chapter 1's prose is a single paragraph, so one changed word leaves 0% of its paragraphs unchanged. Chapters are matched by id, so a renumbered chapter shows as one removed and one added. `story compare` reads git or the snapshot but never commits, tags, or changes a snapshot.
+Chapter 1's prose is a single paragraph, so one changed word leaves 0% of its paragraphs unchanged. A renumbered chapter can appear as `moved from` its old id when at least half the paragraphs of the longer version match. With fewer matches, it can appear as one removal and one addition. `story compare` reads git or the snapshot but never commits, tags, or changes a snapshot.
 
 ### 6. Close the pass
 
@@ -1622,7 +1622,7 @@ The sheet ends in a readiness checklist of every missing field. For *The Gannet 
 
 ## Readiness
 
-- [ ] Author named (`author` or `authors`)
+- [ ] Author named (`author` or `authors`, or an anthology's `editor`)
 - [ ] ISBN for this edition (`isbn`), or a retailer-assigned identifier
 - [ ] Publisher or imprint (`publisher`)
 - [ ] Publication date (`publication-date`)

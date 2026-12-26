@@ -2,11 +2,12 @@
 
 This page is for writers and agents who want to know what the `story` CLI can check about a manuscript, and what to do when it finds something. It covers the continuity engine (deaths, casts, promises, questions, clues, state, prop custody, clock, route travel, and distance travel), exemptions, and the analysis commands: `knowledge`, `timeline`, `pacing`, `clues`, `grid`, `prose`, `voices`, `names`, `diagram`, `progress`, `compare`, `passes`, `report`, `next`, and `doctor`.
 
-All of them are read-only except three:
+Four commands can write files.
 
 - `story progress --log` adds or replaces today's entry in `progress.md`.
 - `story passes` with `--init`, `--start`, or `--done` rewrites the `revision-passes` list in `story.md`.
 - `story diagram --out` writes the diagram to a file.
+- `story doctor --fix` repairs project files.
 
 All of these commands are deterministic. They read your markdown frontmatter and chapter prose, never call a model, never rewrite prose, and give the same answer every time for the same files. They only flag contradictions that the frontmatter makes visible. Judgement calls, such as whether a character acts on knowledge they have not learned yet, are left to you or to the [`revision-continuity`](../skills/revision-continuity/SKILL.md) skill.
 
@@ -937,7 +938,7 @@ Read it for shape rather than errors:
 - **An empty row** is an arc in `plot/arcs/` that no chapter advances: a thread you planned and dropped, or one still to start.
 - **A long gap in a row** is an arc the reader may forget. Touch it, or decide it rests on purpose.
 - **A column with no `x`** is a chapter that moves no arc. Check that it earns its place, or list the arc it does advance.
-- **An `(unknown)` row** is an id in `arcs-advanced` with no arc file; `story validate` reports it as an error. Add the arc with `story add arc` or fix the id.
+- **An `(unknown)` row** is an id in `arcs-advanced` with no arc file. `story links` and `story check` report it as an error. Add the arc with `story add arc` or fix the id.
 - **The `(beat)` row** lays the beat sheet over the book. Check that each beat falls near its place in the structure (a `Midpoint` near the middle chapter) and that the arcs it turns have an `x` in that column.
 
 The full option list is in the [CLI reference](cli-reference.md#grid). [`story diagram arcs`](#story-diagram) draws the same links as a Mermaid graph, and [`story pacing`](#story-pacing) checks the hooks and outcomes the grid lists.
@@ -1423,7 +1424,7 @@ sessions:
 
 `words` is the manuscript total on that day, not the words written in the session. `story validate` checks each entry: a real date, no repeated dates, and a whole number of words that is zero or more.
 
-Run `story progress . --log` at the end of each writing session. The [Automation and CI](automation.md) page shows how to run it on a schedule.
+Run `story progress . --log` at the end of each writing session.
 
 ## Story compare
 
@@ -1713,7 +1714,7 @@ All three commands build the same action list. It is sorted by priority, P0 firs
 | P2 | Review promises and payoffs | A promise is `planned` or `planted` |
 | P2 | Review open clues | A clue is `planned` or `planted` |
 | P2 | Build the story bible | The book qualifies for a new chapter, has drafted prose and has no character files. Ask the manuscript-bible skill to review the cast. |
-| P2 | Draft chapter N | The chapter after the highest number, naming up to three unresolved arcs. Left out when `story.md` has `status: revising`, `status: complete`, or `status: abandoned`, or when every arc is `resolved` |
+| P2 | Draft chapter N | The first chapter with no prose. If all chapters have prose, the next number after the highest chapter. Left out when `story.md` has `status: revising`, `status: complete`, or `status: abandoned`, or when every arc is `resolved` |
 | P2 | Create first character | The project has no characters and no drafted prose chapters. Verse does not count as prose. |
 | P3 | Project is mechanically healthy | All three checks pass with no warnings, and no action above applies except reviewing the cast, drafting the next chapter or creating a first character |
 

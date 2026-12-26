@@ -276,7 +276,7 @@ Some relationships go both ways, and the model stores them in both files. These 
 | A character's `relationships` has an entry for another character | The other character has a relationship entry pointing back, with the matching inverse type | Nobody: write both entries (the `character-management` skill does this) |
 | A book's `story.md` `follows` another book | That book's `precedes` lists this one, and vice versa | `story init --follows` and `story init --precedes` |
 
-For relationships, the backlink type depends on the forward type: a `mentor` needs a `student` backlink, a `sibling` needs a `sibling`, and a type the CLI does not know, such as `antagonist`, accepts any backlink type. The full list of pairs is under [Relationship types](project-format.md#relationship-types) in the project format reference.
+For relationships, the backlink type depends on the forward type: a `mentor` needs a `student` backlink, a `sibling` needs a `sibling`, and two types outside the inverse and symmetric lists can pair with each other, such as `antagonist` and `protagonist`. The full list of pairs is under [Relationship types](project-format.md#relationship-types) in the project format reference.
 
 In this example, a hand-written character declares `mentor` to `sera-voss` and lists `ashen-citadel`. Sera's file answers with `friend`, and the location doesn't list the new character:
 
