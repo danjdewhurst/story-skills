@@ -144,7 +144,8 @@ export function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STY
       const note = noteHref === null
         ? ""
         : `<a class="note-link" href="${escapeHtml(noteHref(anchor, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener noreferrer">${escapeHtml(label("note"))}</a>`;
-      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
+      const first = style.styled && part.kind === "chapter" && anchor === `${part.key}-p1`;
+      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"${first ? ' class="first"' : ""}><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
     }
     const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
     const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>\n`;
@@ -188,7 +189,7 @@ blockquote { margin: 0 0 1rem; margin-inline-start: 1.5rem; }
 .scene-break { border: 0; text-align: center; margin: 2rem 0; }
 .scene-break::after { content: "${cssString(style.sceneBreak ?? "* * *")}"; color: var(--muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-${book.images ? IMAGE_RULES : ""}${book.notes ? REVIEW_NOTE_RULES : ""}@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }
+${book.images ? imageRules(type, "1rem") : ""}${book.notes ? REVIEW_NOTE_RULES : ""}@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }
 ${noteUrl === "" ? "" : `.note-link { position: absolute; left: -5.5rem; top: 1.5rem; width: 5rem; text-align: right; font: 0.7rem/1.4 system-ui, sans-serif; color: var(--accent); text-decoration: none; opacity: 0.35; }
 p:hover .note-link, p:target .note-link, .note-link:focus { opacity: 1; }
 @media (max-width: 52rem) { .note-link { position: static; display: block; width: fit-content; margin-top: -1.4em; margin-inline-start: auto; opacity: 0.6; } }
@@ -219,9 +220,17 @@ ${sections.join("\n")}
 // Images in the review copy and the print interior: a figure (a line of
 // nothing but images) centred on a line of its own, and every image no
 // wider than the text.
-const IMAGE_RULES = `figure { margin: 1rem 0; text-align: center; }
-img { max-width: 100%; height: auto; }
-`;
+export function imageRules(type, gap, trim = null, inside = null) {
+  const margin = type.vertical ? `0 ${gap}` : `${gap} 0`;
+  // Vertical columns have a fixed height but grow sideways. Limit the
+  // other axis to the viewport, or the printable width on paper.
+  const size = type.vertical ? `max-height: 100%; max-width: calc(100vw - 2 * ${gap});` : "max-width: 100%; height: auto;";
+  const paper = type.vertical && trim ? `@media print { img { max-width: calc(${trim.width} - ${inside} - 0.5in - 2 * ${gap}); } }
+` : "";
+  return `figure { margin: ${margin}; text-align: center;${trim ? " break-inside: avoid;" : ""} }
+img { ${size} }
+${paper}`;
+}
 
 // A part's footnotes, set after its text under a heading (`tag`) in the
 // book's language: each note's number links back to its first marker.
@@ -270,14 +279,15 @@ const PRINT_VERTICAL = `html { writing-mode: vertical-rl; }
 h1 { margin: 1in 0 0 0.5in; }
 blockquote { margin: 1.5em 0.8em; }
 p.scene-break { margin: 0 0.8em; }
+p.byline { margin: 0 -0.3in 0 0.4in; }
+.footnotes { margin: 0 1.5em 0 0; }
+.footnotes h2 { margin: 0 0 0 0.5em; }
+.footnotes p { margin: 0 0 0 0.3em; }
 `;
 
 // story.md build-style rules for the review copy, after its own: "" when
 // the style leaves every choice to the review copy's defaults.
 function reviewStyleRules(style, type, fonts, bylines = false) {
-  // A story's byline (chapter `author`) sits between a chapter's heading
-  // and its first paragraph, so the rules that start a chapter look past it.
-  const opening = bylines ? ["section > h2 + p:not(.byline)", "section > h2 + p.byline + p"] : ["section > h2 + p"];
   const rules = [];
   if (fonts.heading !== null) {
     rules.push(`header h1, section > h2 { font-family: ${fonts.heading}; }`);
@@ -294,14 +304,14 @@ function reviewStyleRules(style, type, fonts, bylines = false) {
   if (style.paragraphs === "indented") {
     rules.push(
       "section p { margin-block-end: 0; text-indent: 1.5em; }",
-      `${opening.join(", ")}, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }`,
+      "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }",
       "section.front p, section.back p { margin-block-end: 1rem; }"
     );
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
     // Only beside the margin labels: on a narrow screen a label opens the
     // paragraph and would take the initial.
-    rules.push(`@media (min-width: 52.01rem) { ${opening.map((selector) => `section.chapter > ${selector.replace(/^section > /, "")}::first-letter`).join(", ")} { ${DROP_CAP_RULE} } }`);
+    rules.push(`@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${DROP_CAP_RULE} } }`);
   }
   return rules.length === 0 ? "" : `${rules.join("\n")}\n`;
 }
@@ -326,6 +336,13 @@ export function headingRule(headingStyle, type) {
 // and every such script runs left to right.
 export const DROP_CAP_RULE = "float: left; font-size: 3.2em; line-height: 0.8; margin: 0.08em 0.08em 0 0;";
 
+// WeasyPrint lets the first line overlap a floated ::first-letter. Float
+// the initial itself, inside any emphasis. Keep opening punctuation and
+// combining marks with it and never split an escaped character or a tag.
+function printDropCap(html) {
+  return html.replace(/^(\s*(?:<strong>)?(?:<em>)?)((?:&quot;|[\p{Pi}\p{Ps}'’])*[\p{L}\p{N}]\p{M}*)/u, '$1<span class="drop-cap">$2</span>');
+}
+
 // The extra stylesheet as a second <style> element, after the build's own
 // rules so it can override them.
 function extraStyle(style) {
@@ -334,7 +351,7 @@ function extraStyle(style) {
 
 // story.md build-style rules for the print interior, after its own: ""
 // when the style leaves every choice to the interior's defaults.
-function printStyleRules(style, type, fonts, bylines = false) {
+function printStyleRules(style, type, fonts) {
   const rules = [];
   if (fonts.heading !== null) {
     rules.push(`h1 { font-family: ${fonts.heading}; }`);
@@ -347,7 +364,7 @@ function printStyleRules(style, type, fonts, bylines = false) {
     rules.push(`p { text-indent: 0; ${type.vertical ? "margin-left" : "margin-bottom"}: 0.7em; }`);
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`${bylines ? "section.chapter > h1 + p.first::first-letter, section.chapter > h1 + p.byline + p.first::first-letter" : "section.chapter > h1 + p.first::first-letter"} { ${DROP_CAP_RULE} }`);
+    rules.push(`span.drop-cap { ${DROP_CAP_RULE} }`);
   }
   return rules.length === 0 ? "" : `${rules.join("\n")}\n`;
 }
@@ -380,11 +397,11 @@ export function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) 
   const sections = [];
   for (const part of book.parts) {
     const paragraphs = [];
-    let first = true;
+    let paragraphClass = "first";
     for (const paragraph of part.paragraphs) {
       if (paragraph === null) {
         paragraphs.push({ quote: false, markup: `<p class="scene-break" aria-label="${escapeHtml(fillLabel(book.labels, "scene-break"))}">${sceneBreak}</p>` });
-        first = true;
+        paragraphClass = "after-break";
         continue;
       }
       if (paragraph.figure) {
@@ -393,8 +410,10 @@ export function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) 
         paragraphs.push({ quote: paragraph.quote, markup: `<figure>${paragraph.html}</figure>` });
         continue;
       }
-      paragraphs.push({ quote: paragraph.quote, markup: first ? `<p class="first">${paragraph.html}</p>` : `<p>${paragraph.html}</p>` });
-      first = false;
+      const dropCap = paragraphClass === "first" && part.kind === "chapter" && !paragraph.quote && style.dropCaps === true && type.cased && !type.vertical;
+      const html = dropCap ? printDropCap(paragraph.html) : paragraph.html;
+      paragraphs.push({ quote: paragraph.quote, markup: paragraphClass ? `<p class="${paragraphClass}">${html}</p>` : `<p>${html}</p>` });
+      paragraphClass = "";
     }
     if (part.kind === "chapter") {
       toc.push(`<li><a href="#${part.key}">${escapeHtml(part.title)}</a></li>`);
@@ -450,7 +469,7 @@ body { margin: 0; hyphens: auto; }
 section.front.copyright-page { break-before: page; font-size: 9pt; }
 .title-page { text-align: center; padding-top: 30%; }
 .title-page h1 { font-size: 26pt; font-weight: normal; margin: 0 0 1em; }
-.title-page .author { font-size: 14pt${type.cased ? "; font-variant: small-caps; letter-spacing: 0.05em" : ""}; }
+.title-page .author { text-align: center; text-indent: 0; font-size: 14pt${type.cased ? "; font-variant: small-caps; letter-spacing: 0.05em" : ""}; }
 .toc h1 { font-size: 14pt; font-weight: normal; text-align: center${type.cased ? "; font-variant: small-caps" : ""}; }
 .toc ol { list-style: none; padding: 0; }
 .toc a { color: inherit; text-decoration: none; }
@@ -460,20 +479,18 @@ section.chapter > h1, section.back > h1, section.back > .running-head { string-s
 .running-head { height: 0; margin: 0; }
 h1 { font-size: 16pt; font-weight: normal; text-align: center; margin: 1.5in 0 0.5in; break-after: avoid; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; widows: 2; orphans: 2; }
-p.first, p.scene-break + p { text-indent: 0; }
+p.first, p.after-break { text-indent: 0; }
 ${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4in;${type.cased ? " font-style: italic;" : ""} break-after: avoid; }
 ` : ""}${type.cased && style.dropCaps === null ? `/* A raised initial: floated drop caps render inconsistently across engines. */
-${bylines ? "section.chapter > h1 + p.first::first-letter, section.chapter > h1 + p.byline + p.first::first-letter" : "section.chapter > h1 + p.first::first-letter"} { font-size: 2.4em; line-height: 1; }
+section.chapter > p.first::first-letter { font-size: 2.4em; line-height: 1; }
 ` : ""}p.scene-break { text-align: center; text-indent: 0; margin: 0.8em 0; break-after: avoid; }
-${book.images ? `figure { margin: 0.8em 0; text-align: center; break-inside: avoid; }
-img { max-width: 100%; height: auto; }
-` : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
+${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
 blockquote p { text-indent: 0; text-align: start; }
-section.front p, section.back p { text-indent: 0; margin-bottom: 0.6em; text-align: ${rtl ? "right" : "left"}; }
+section.front p:not(.scene-break), section.back p:not(.scene-break) { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
 section.front:not(.copyright-page) p { text-align: center; }
 @media screen { body { max-width: ${trim.width}; margin: 2rem auto; padding: 0 1rem; } section { margin-top: 3rem; } }
 ${type.vertical ? `${PRINT_VERTICAL}@media screen { body { max-width: none; max-height: ${trim.height}; margin: auto 2rem; padding: 1rem 0; } section { margin-top: 0; margin-right: 3rem; } }
-` : ""}${printStyleRules(style, type, fonts, bylines)}</style>
+` : ""}${printStyleRules(style, type, fonts)}</style>
 ${extraStyle(style)}</head>
 <body>
 <section class="title-page"><h1>${escapeHtml(book.title)}</h1>${credits.map((line) => `<p class="author">${escapeHtml(line)}</p>`).join("")}</section>

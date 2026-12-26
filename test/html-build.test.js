@@ -58,12 +58,13 @@ describe("html and print builds", () => {
     expect(html).toContain("@page { size: 6in 9in; margin: 0.75in 0.5in 0.75in 0.625in; }");
     expect(html).toContain('@top-center { content: "Ada \\"Q\\" Writer"; font: italic 9pt Georgia, serif; }');
     expect(html).toContain("string(chapter-title, first-except)");
+    expect(html).toContain(".title-page .author { text-align: center; text-indent: 0;");
     expect(html).toContain('<section class="title-page"><h1>Lamp &amp; Tide</h1><p class="author">Ada &quot;Q&quot; Writer</p></section>');
     const order = ['class="title-page"', 'id="front-copyright"', 'class="toc"', 'id="front-dedication"', 'id="ch01"', 'id="ch02"', 'id="back-afterword"'].map((marker) => html.indexOf(marker));
     expect(order.every((index) => index > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(html).toContain('<p class="first">The &lt;lamps&gt; came <em>on</em>.</p>\n<p>She waited.</p>\n<p class="scene-break" aria-label="Scene break">');
-    expect(html).toContain('<p class="first">Morning.</p>');
+    expect(html).toContain('<p class="after-break">Morning.</p>');
     expect(html).toContain('<li><a href="#ch01">Chapter 1: Arrival</a></li>');
     expect(html).not.toContain('<li><a href="#front-dedication">');
     expect(fs.existsSync(path.join(root, "dist", "lamp-tide.print.html"))).toBe(true);

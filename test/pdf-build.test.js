@@ -144,7 +144,8 @@ describe.skipIf(!posix)("build --pdf with a stub engine", () => {
   });
 
   test("renders a Shunn manuscript to .shunn.pdf, with Prince ahead of everything else", () => {
-    const root = pdfProject();
+    // A missing print stylesheet must not block a fixed-format submission.
+    const root = pdfProject("build-style:\n  - css: missing.css\n");
     const bin = makeTempDir();
     fakeEngine(bin, "pagedjs-cli");
     fakeEngine(bin, "prince");

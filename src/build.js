@@ -401,11 +401,14 @@ function buildPdf(project, format, { trim, paper, parts }, output, options) {
   const manuscript = manuscriptParts(project, "build", parts);
   assertMatterTitles(project, manuscript);
   // The Shunn manuscript keeps its fixed format: build-style never reaches it.
-  const style = projectBuildStyle(project);
+  let html;
   if (format === "print") {
+    const style = projectBuildStyle(project);
     withImages(project, manuscript, PAGE_IMAGES);
+    html = printHtml(htmlBook(manuscript, indentsFirstLines(format, style)), trim, style);
+  } else {
+    html = shunnHtml(manuscript, shunnMeta(project, options.anonymous), paper);
   }
-  const html = format === "print" ? printHtml(htmlBook(manuscript, indentsFirstLines(format, style)), trim, style) : shunnHtml(manuscript, shunnMeta(project, options.anonymous), paper);
   // A --dry-run finds the engine but does not run it.
   writeFile(output.outFile, isPlanning() ? "" : withFlags(engineFlag, () => renderPdf(html, engine)), output.writeOptions);
   // The Shunn manuscript prints no matter.
