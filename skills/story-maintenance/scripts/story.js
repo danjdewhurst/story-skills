@@ -32054,19 +32054,17 @@ function withoutTotalConflicts(body, headers) {
     }
     if (!registry)
       continue;
-    if (start === -1 && index > 0 && isDelimiterRow(line)) {
+    if (index > 0 && isDelimiterRow(line)) {
       const cells = tableCells2(masked[index - 1]);
       generatedTable = headers.some((header) => sameHeader(cells, header));
     }
-    if (!generatedTable)
-      continue;
     if (/^<<<<<<<(?:\s|$)/.test(line)) {
       start = index;
       separator = false;
       total = null;
     } else if (start !== -1) {
       if (/^>>>>>>>(?:\s|$)/.test(line)) {
-        if (separator && total) {
+        if (separator && total && generatedTable) {
           lines.fill("", start, index);
           lines[index] = total;
         }
