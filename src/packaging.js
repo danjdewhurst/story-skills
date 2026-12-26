@@ -12,7 +12,7 @@ import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
 import { fillLabel, languagePack } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
 import { characterReference } from "./entities.js";
-import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
+import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
 import { creditLines, publishingMeta } from "./publishing.js";
 import { typesetting, writtenTag } from "./typesetting.js";
 
@@ -1297,8 +1297,10 @@ function inlineRuns(text, code = false, images = [], notes = null) {
       end += 1;
     }
     flushBuffer();
-    const before = text[index - 1];
-    const after = text[end];
+    // Delimiters flank Unicode code points, including supplementary symbols.
+    const width = text.codePointAt(index - 2) > 0xffff ? 2 : 1;
+    const before = index === 0 ? undefined : text.slice(index - width, index);
+    const after = end === text.length ? undefined : String.fromCodePoint(text.codePointAt(end));
     const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
     const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
     nodes.push({
@@ -1467,21 +1469,24 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   const paragraphs = [];
   let lines = [];
   let quote = false;
-  const flush = () => {
+  const flush = (beforeImage = false) => {
     if (lines.length === 0) {
       return;
     }
     // Each line without the layout whitespace at its ends, which a soft
     // break replaces and a hard break (the backslash, or the trailing
     // spaces) drops.
-    const texts = lines.map(({ line }, index) => trimSourceSpace(index < lines.length - 1 && /\\$/.test(line) ? line.slice(0, -1) : line));
+    const texts = lines.map(({ line, slash, literal }, index) => {
+      const drop = slash && !literal && (verse || beforeImage || index < lines.length - 1);
+      return trimSourceSpace(drop ? line.slice(0, -1) : line);
+    });
     const joined = texts.map((text, index) => {
       if (index === texts.length - 1) {
         return text;
       }
       // Plain string tests: a pattern for the spaces backtracks
       // quadratically on a long run of them inside the line.
-      if ((verse && !lines[index].code) || lines[index].line.endsWith("\\") || lines[index].line.endsWith("  ")) {
+      if ((verse && !lines[index].code) || lines[index].slash || lines[index].line.endsWith("  ")) {
         return `${text}${LINE_BREAK}`;
       }
       // A soft break is a space, except between Chinese or Japanese
@@ -1507,9 +1512,11 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   // Each line, and whether it is code: closed backtick fences lose their
   // fence lines, and the code between them has no breaks.
   // A typed image mark stands for no image.
-  const source = splitFences(markdown.replace(/\r\n?/g, "\n").replace(/[\uE002\uE003]/g, "\uFFFD")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep))
+  // Remember omitted figures until the paragraph above them is closed.
+  const omitted = "\uE002\uE003";
+  const source = splitFences(markdown.replace(/\r\n?/g, "\n").replace(/[\uE002\uE003]/g, "\uFFFD")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep, omitted))
     .split("\n")
-    .map((line) => ({ line, code: part.fenced })));
+    .map((line) => ({ line: line.replaceAll(omitted, ""), omittedImage: line.includes(omitted), code: part.fenced })));
   const quotedCode = quotedFenceLines(source.map(({ line, code }) => (code ? "" : line)));
   for (const [index, { line: sourceLine, code }] of source.entries()) {
     // Code has no headings and no quotes: a line of it that starts with
@@ -1521,7 +1528,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
     const line = quotedCode.get(index) ?? (marker ? rawLine.slice(marker[0].length) : rawLine);
     if (line.trim() === "") {
-      flush();
+      flush(source[index].omittedImage);
       continue;
     }
     if (!code && breaksParagraph(line)) {
@@ -1530,7 +1537,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
       continue;
     }
     if (!code && line.includes(IMAGE_START) && line.replace(IMAGE_TOKEN, "").trim() === "") {
-      flush();
+      flush(true);
       paragraphs.push({ figure: true, text: line.trim(), quote: Boolean(marker), code: false });
       continue;
     }
@@ -1542,7 +1549,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     if (lines.length === 0) {
       quote = Boolean(marker);
     }
-    lines.push({ line, heading, code });
+    lines.push({ line, heading, code, literal: code || quotedCode.has(index), slash: escaped(line, line.length) });
   }
   flush();
   return paragraphs;

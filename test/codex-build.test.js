@@ -536,3 +536,10 @@ describe("a refused build lists the pages it wrote (#722)", () => {
     }
   });
 });
+
+test("codex paragraphs distinguish escaped backslashes from hard breaks (#971)", () => {
+  const { root } = project();
+  fs.appendFileSync(path.join(root, "characters", "mara.md"), "\nPath\\\\\ncontinues\\\\\\\nhere.\n");
+  const site = readSite(buildBook(root, { format: "codex", spoilers: true }).outFile);
+  expect(site["characters/mara.html"]).toContain("<p>Path\\ continues\\<br>here.</p>");
+});

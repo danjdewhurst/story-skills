@@ -11990,11 +11990,11 @@ function chapterHeading(number, title, labels = undefined, numerals = "latn") {
   const repeats = [label, chapter(String(number)), fillLabel(undefined, "chapter", { n: number })].some((form) => fold(text) === fold(form));
   return text === "" || repeats ? label : fillLabel(labels, "chapter-heading", { chapter: label, title: text });
 }
-function plainLinks(text, images = null, keep = () => true) {
+function plainLinks(text, images = null, keep = () => true, omitted = "") {
   const source = String(text);
   if (!source.includes("["))
     return source;
-  return splitFences(source).map((part) => part.fenced ? part.text : withoutLinks(part.text, images, keep)).join("");
+  return splitFences(source).map((part) => part.fenced ? part.text : withoutLinks(part.text, images, keep, omitted)).join("");
 }
 function proseImages(text) {
   const images = [];
@@ -12012,7 +12012,7 @@ function autolinkEnd(text, index) {
   }
   return index + match[0].length;
 }
-function withoutLinks(source, images, keep) {
+function withoutLinks(source, images, keep, omitted) {
   let result = "";
   let position = 0;
   for (const [start, end, image] of linkCuts(source)) {
@@ -12020,6 +12020,8 @@ function withoutLinks(source, images, keep) {
     if (images !== null && image !== undefined && keep(image)) {
       result += imageToken(images.length);
       images.push(image);
+    } else if (image !== undefined) {
+      result += omitted;
     }
     position = end;
   }
@@ -12508,7 +12510,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     const visible = leading == null ? line : leading + line.slice(at);
     const marker = /^(?: {0,3}>[ \t]?)*/.exec(visible)[0];
     const content = expandTabs(visible.slice(marker.length));
-    const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trim();
+    const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trimStart();
     if (html !== null) {
       while (nextComment < comments.length && comments[nextComment].end < offset)
         nextComment++;
@@ -12547,7 +12549,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     if (definition !== null) {
       const raw = leading == null ? lines[index] : leading + lines[index].slice(at);
       const original = expandTabs(raw.slice(marker.length));
-      note = { label: definition[1], start: index, end: index + 1, paragraphs: [[original.slice(definition[0].length).trim()]], blank: false, quoted: marker !== "" };
+      note = { label: definition[1], start: index, end: index + 1, paragraphs: [[original.slice(definition[0].length).trimStart()]], blank: false, quoted: marker !== "" };
       blocks.push(note);
       paragraph = false;
       continue;
@@ -12857,7 +12859,7 @@ function todoBodyLine(body, first) {
   let offset = first;
   const section = body.slice(start);
   if (section.includes("<!--")) {
-    for (const range of commentRanges(section)) {
+    for (const range of commentCuts(section, commentRanges(section))) {
       if (range.start > offset)
         break;
       offset += range.end - range.start;
@@ -12866,6 +12868,30 @@ function todoBodyLine(body, first) {
   return body.slice(0, start + offset).split(`
 `).length - 1;
 }
+function commentCuts(source, ranges) {
+  let next = -1;
+  let trailing = 0;
+  for (let index = ranges.length - 1;index >= 0; index--) {
+    const range = ranges[index];
+    if (range.end !== next) {
+      let end = range.end;
+      while (source[end] === " ")
+        end++;
+      if (end !== source.length && source[end] !== `
+` && source[end] !== "\r")
+        continue;
+      trailing = end - range.end;
+    }
+    let start = range.start;
+    while (source[start - 1] === " ")
+      start--;
+    if (trailing === 0 && start < range.start && escaped(source, start))
+      start++;
+    range.start = start;
+    next = start;
+  }
+  return ranges;
+}
 function scanComments(text, replacement = "") {
   const source = String(text);
   if (!source.includes("<!--"))
@@ -12873,11 +12899,10 @@ function scanComments(text, replacement = "") {
   const { ranges, unclosed } = scanMarkup(source);
   let result = "";
   let position = 0;
-  for (const range of ranges) {
-    if (range.kind === "comment") {
-      result += source.slice(position, range.start) + replacement;
-      position = range.end;
-    }
+  const comments = ranges.filter((range) => range.kind === "comment");
+  for (const range of replacement === "" ? commentCuts(source, comments) : comments) {
+    result += source.slice(position, range.start) + replacement;
+    position = range.end;
   }
   return { text: result + source.slice(position), unclosed };
 }
@@ -13261,6 +13286,10 @@ function scanMarkup(text) {
     }
     if (open === -1) {
       position = lineEnd + 1;
+      continue;
+    }
+    if (escaped(text, open)) {
+      position = open + 1;
       continue;
     }
     const close = text.indexOf("-->", open + 4);
@@ -17312,8 +17341,9 @@ function inlineRuns(text, code = false, images = [], notes = null) {
       end += 1;
     }
     flushBuffer();
-    const before = text[index - 1];
-    const after = text[end];
+    const width = text.codePointAt(index - 2) > 65535 ? 2 : 1;
+    const before = index === 0 ? undefined : text.slice(index - width, index);
+    const after = end === text.length ? undefined : String.fromCodePoint(text.codePointAt(end));
     const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
     const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
     nodes.push({
@@ -17428,16 +17458,19 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   const paragraphs = [];
   let lines = [];
   let quote = false;
-  const flush = () => {
+  const flush = (beforeImage = false) => {
     if (lines.length === 0) {
       return;
     }
-    const texts = lines.map(({ line }, index) => trimSourceSpace(index < lines.length - 1 && /\\$/.test(line) ? line.slice(0, -1) : line));
+    const texts = lines.map(({ line, slash, literal }, index) => {
+      const drop = slash && !literal && (verse || beforeImage || index < lines.length - 1);
+      return trimSourceSpace(drop ? line.slice(0, -1) : line);
+    });
     const joined = texts.map((text, index) => {
       if (index === texts.length - 1) {
         return text;
       }
-      if (verse && !lines[index].code || lines[index].line.endsWith("\\") || lines[index].line.endsWith("  ")) {
+      if (verse && !lines[index].code || lines[index].slash || lines[index].line.endsWith("  ")) {
         return `${text}${LINE_BREAK3}`;
       }
       return `${text}${lines[index].heading || lines[index + 1].heading ? " " : softBreak(text, texts[index + 1])}`;
@@ -17449,9 +17482,10 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     lines = [];
     paragraphs.push(!code && !text.includes(LINE_BREAK3) && isSceneBreakLine(text) ? { sceneBreak: true } : { text, quote, code });
   };
+  const omitted = "";
   const source = splitFences(markdown.replace(/\r\n?/g, `
-`).replace(/[\uE002\uE003]/g, "�")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep)).split(`
-`).map((line) => ({ line, code: part.fenced })));
+`).replace(/[\uE002\uE003]/g, "�")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep, omitted)).split(`
+`).map((line) => ({ line: line.replaceAll(omitted, ""), omittedImage: line.includes(omitted), code: part.fenced })));
   const quotedCode = quotedFenceLines(source.map(({ line, code }) => code ? "" : line));
   for (const [index, { line: sourceLine, code }] of source.entries()) {
     const heading = !code && !quotedCode.has(index) && isHeadingLine(sourceLine);
@@ -17459,7 +17493,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
     const line = quotedCode.get(index) ?? (marker ? rawLine.slice(marker[0].length) : rawLine);
     if (line.trim() === "") {
-      flush();
+      flush(source[index].omittedImage);
       continue;
     }
     if (!code && breaksParagraph(line)) {
@@ -17468,7 +17502,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
       continue;
     }
     if (!code && line.includes(IMAGE_START) && line.replace(IMAGE_TOKEN, "").trim() === "") {
-      flush();
+      flush(true);
       paragraphs.push({ figure: true, text: line.trim(), quote: Boolean(marker), code: false });
       continue;
     }
@@ -17478,7 +17512,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     if (lines.length === 0) {
       quote = Boolean(marker);
     }
-    lines.push({ line, heading, code });
+    lines.push({ line, heading, code, literal: code || quotedCode.has(index), slash: escaped(line, line.length) });
   }
   flush();
   return paragraphs;
@@ -36479,7 +36513,7 @@ function markdownHtml(lines, titled = false) {
         if (index === paragraph.length - 1) {
           return line.trim();
         }
-        if (/\\$/.test(line)) {
+        if (escaped(line, line.length)) {
           return `${line.slice(0, -1).trim()}${LINE_BREAK3}`;
         }
         return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK3}` : `${line.trim()}${softBreak(line.trim(), paragraph[index + 1].trim())}`;
@@ -36973,7 +37007,7 @@ function narrationScript(manuscript, guide) {
   const collection = collectionCredits(manuscript.meta, manuscript.chapters);
   const sections = [
     ...manuscript.front.filter((entry) => !entry.copyright).map((entry) => ({ title: entry.title, body: entry.body, credits: [] })),
-    ...manuscript.chapters.map((chapter) => ({ title: chapter.heading, body: chapter.body, credits: collection.story(chapter) })),
+    ...manuscript.chapters.map((chapter) => ({ title: chapter.heading, body: chapter.body, verse: chapter.verse, credits: collection.story(chapter) })),
     ...manuscript.back.map((entry) => ({ title: entry.title, body: entry.body, credits: [] }))
   ].map((section) => ({ ...section, title: oneLine3(section.title), words: count(section.body) }));
   const totalWords = sections.reduce((sum, section) => sum + section.words, 0);
@@ -37000,7 +37034,7 @@ function narrationScript(manuscript, guide) {
     const before = Math.round(wordsSoFar / rate);
     wordsSoFar += section.words;
     const minutes = Math.round(wordsSoFar / rate) - before;
-    lines.push("", `## ${section.title}`, "", `[${minutes < 1 ? "under 1 min" : `about ${minutes} min`}]`, "", ...section.credits.flatMap((line) => [line, ""]), narrationBody(section.body));
+    lines.push("", `## ${section.title}`, "", `[${minutes < 1 ? "under 1 min" : `about ${minutes} min`}]`, "", ...section.credits.flatMap((line) => [line, ""]), narrationBody(section.body, section.verse));
   }
   lines.push("", "## Closing Credits", "", credit("narration-closing"), "");
   return lines.join(`
@@ -37047,17 +37081,21 @@ function pronunciationGuide(project) {
   const compare = compareText(project.pack);
   return guide.sort((left, right) => compare(left.name, right.name) || left.kind.localeCompare(right.kind, "en"));
 }
-function spokenHeadings(text) {
+function spokenHeadings(text, verse) {
   const lines = text.split(`
 `);
   const code = quotedFenceLines(lines);
-  return lines.map((line, index) => code.has(index) ? line : flattenHeadings(line)).join(`
+  return lines.map((line, index) => {
+    if (code.has(index))
+      return line;
+    const prose = flattenHeadings(line);
+    return (verse || index < lines.length - 1) && escaped(prose, prose.length) ? prose.slice(0, -1) : prose;
+  }).join(`
 `);
 }
-function narrationBody(body) {
+function narrationBody(body, verse) {
   const text = splitFences(plainLinks(withoutFootnotes(String(body).replace(/\r\n?/g, `
-`)))).map((part) => part.fenced ? part.text : spokenHeadings(part.text)).join("").replace(/\\\n/g, `
-`).replace(/^[^\S\n]+$/gm, "");
+`)))).map((part) => part.fenced ? part.text : spokenHeadings(part.text, verse)).join("").replace(/^[^\S\n]+$/gm, "");
   return separateSceneBreaks(text).split(/\n{2,}/).map(trimSourceSpace).filter((paragraph) => paragraph !== "").map((paragraph) => isSceneBreakLine(paragraph) ? "[pause]" : paragraph).join(`
 
 `);
@@ -37102,7 +37140,7 @@ function inkParagraphs(body) {
       continue;
     }
     if (!code.has(index) && breaksParagraph(line)) {
-      paragraphs.push({ quote: false, lines: [line] });
+      paragraphs.push({ quote: false, lines: [{ line }] });
       open = null;
       continue;
     }
@@ -37110,7 +37148,7 @@ function inkParagraphs(body) {
       open = { quote: marker !== null, lines: [] };
       paragraphs.push(open);
     }
-    open.lines.push(line);
+    open.lines.push({ line, literal: code.has(index) || quotedCode.has(index) });
   }
   return paragraphs;
 }
@@ -37119,10 +37157,11 @@ function inkProse(body, verse = false) {
   for (const { quote, lines } of inkParagraphs(body)) {
     let pieces = [];
     let previous = null;
-    lines.forEach((line, index) => {
+    lines.forEach(({ line, literal }, index) => {
       const last = index === lines.length - 1;
-      const broken = !last && (verse || HARD_BREAK2.test(line));
-      const text = (broken && HARD_BREAK2.test(line) ? line.replace(/\\$/, "") : line).trim();
+      const slash = escaped(line, line.length);
+      const broken = !last && (verse || slash || line.endsWith("  "));
+      const text = (slash && !literal && (verse || !last) ? line.slice(0, -1) : line).trim();
       if (previous !== null) {
         pieces.push(isHeadingLine(previous.line) || isHeadingLine(line) ? " " : softBreak(previous.text, text));
       }
@@ -37168,11 +37207,10 @@ function inkSource(story) {
 `).trimEnd()}
 `;
 }
-var INK_RESERVED, HARD_BREAK2;
+var INK_RESERVED;
 var init_ink = __esm(() => {
   init_markdown();
   INK_RESERVED = new Set(["true", "false", "not", "else", "return", "temp", "function"]);
-  HARD_BREAK2 = /(?:(?<! ) {2,}|(?:^|[^\\])(?:\\\\)*\\)$/;
 });
 
 // src/build.js

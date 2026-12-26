@@ -440,3 +440,10 @@ describe("image checks", () => {
     expect(imageSize(Buffer.alloc(30), "image/bmp")).toBe(null);
   });
 });
+
+test("a hard break before a figure disappears whether the image prints or not (#978)", () => {
+  const root = project("Look.\\\n![Moon](../art/moon.png)\nThere.");
+  const read = (format) => fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
+  expect(read("html")).toContain("Look.</p>");
+  expect(read("shunn")).toContain("Look.\n\nThere.");
+});

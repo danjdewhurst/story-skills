@@ -129,6 +129,14 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.
   - `move` warns when a chapter takes a number that `samples` already lists, `split` refuses to give one to a chapter, and `story collect` refuses to move or remove a listed chapter.
+- Fenced code now keeps the backslash at the end of a continued command. ([#1034](https://github.com/danjdewhurst/story-skills/issues/1034))
+- An escaped backslash at the end of a wrapped line now prints without forcing a line break. ([#971](https://github.com/danjdewhurst/story-skills/issues/971))
+- Verse chapters now drop the hard-break backslash at the end of each stanza. ([#972](https://github.com/danjdewhurst/story-skills/issues/972))
+- A hard-break backslash before a standalone image no longer prints, even when the build omits the image. ([#978](https://github.com/danjdewhurst/story-skills/issues/978))
+- Two trailing spaces now make a line break in footnotes as they do in prose. ([#981](https://github.com/danjdewhurst/story-skills/issues/981))
+- Spaces before a final HTML comment no longer force a line break in the book. ([#967](https://github.com/danjdewhurst/story-skills/issues/967))
+- Escaping an HTML comment opener with `\<!--` now keeps the comment text in the book. ([#970](https://github.com/danjdewhurst/story-skills/issues/970))
+- Bold and italic text beside emoji now keeps its emphasis. ([#966](https://github.com/danjdewhurst/story-skills/issues/966))
 - Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.

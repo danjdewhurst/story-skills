@@ -36,10 +36,11 @@ describe("separateFootnotes", () => {
   });
 
   test("merging preserves destinations joined by comments and renumbers only prose", () => {
-    const links = "[x](foo<!--x-->[^1]bar) [y]<!--a\nb-->(url[^1]) <https://example.com/<!--x-->[^1]> \\<!--x-->[^1] [^<!--x-->1]";
-    const text = `${links}[^1]\n\n[^1]: Other`;
-    expect(footnoteUses(text).markers).toEqual([{ label: "1", line: 1 }]);
-    expect(separate("A.[^1]\n\n[^1]: First", text)[1]).toBe(`${links}[^2]\n\n[^2]: Other`);
+    const links = "[x](foo<!--x-->[^1]bar) [y]<!--a\nb-->(url[^1]) <https://example.com/<!--x-->[^1]>";
+    // An escaped comment opener is literal, so its following marker is visible.
+    const prose = (number) => `${links} \\<!--x-->[^${number}] [^<!--x-->1][^${number}]\n\n[^${number}]: Other`;
+    expect(footnoteUses(prose(1)).markers).toEqual([{ label: "1", line: 1 }, { label: "1", line: 1 }]);
+    expect(separate("A.[^1]\n\n[^1]: First", prose(1))[1]).toBe(prose(2));
   });
 
   test("unmatched backticks in separate paragraphs cannot hide a footnote", () => {
