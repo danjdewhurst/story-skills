@@ -129,6 +129,34 @@ describe("story voices", () => {
     expect(warnings.filter((message) => message.startsWith("tom "))).toEqual([]);
   });
 
+  test("counts a vowel sign as part of a name", () => {
+    const cwd = makeTempDir();
+    const { root } = createStoryProject({ cwd, title: "Kahani", force: false, language: "hi" });
+    writeCharacter(root, "ram", "राम");
+    writeChapter(root, 1, ["“चलो।” रामू ने दरवाज़ा खोला।", "“रुको।” राम ने कहा।"]);
+    const alone = voicesReport(root);
+    expect(alone.profiles.map((entry) => [entry.id, entry.lines])).toEqual([["ram", 1]]);
+    expect(alone.unattributed).toBe(1);
+
+    writeCharacter(root, "ramu", "रामू");
+    const both = voicesReport(root);
+    expect(both.profiles.map((entry) => [entry.id, entry.lines]).sort()).toEqual([["ram", 1], ["ramu", 1]]);
+    expect(both.unattributed).toBe(0);
+  });
+
+  test("counts a vowel sign as part of a name beside a speech verb", () => {
+    const cwd = makeTempDir();
+    const { root } = createStoryProject({ cwd, title: "Kahani", force: false, language: "hi" });
+    writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\nadd-words:\n  - speech-verbs: बोला\n  - speech-pronouns: []", "# Style Sheet\n");
+    writeCharacter(root, "ram", "राम");
+    writeCharacter(root, "nil", "नील");
+    // रामू holds राम at its start, and सुनील holds नील at its end.
+    writeChapter(root, 1, ["“चलो।” बोला रामू।", "“चलो।” सुनील बोला।", "“चलो।” बोला राम।", "“चलो।” नील बोला।"]);
+    const report = voicesReport(root);
+    expect(report.profiles.map((entry) => [entry.id, entry.lines]).sort()).toEqual([["nil", 1], ["ram", 1]]);
+    expect(report.unattributed).toBe(2);
+  });
+
   test("quotedSpans pairs curly and straight quotes and skips empty ones", () => {
     expect(quotedSpans("“One,” she said, \"two\" and \"\" “ ”")).toEqual(["One,", "two"]);
   });

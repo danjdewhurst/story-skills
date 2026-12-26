@@ -23928,16 +23928,16 @@ function speakerPatterns(characters, pack, rules) {
     return {
       id: character.id,
       keys,
-      name: new RegExp(`(?<!${SPACED_LETTER2})(?:${alternatives})(?!${SPACED_LETTER2})`, "gu"),
-      subject: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})\\s+(?:${verbs})(?![\\p{L}\\p{N}])`, "u"),
-      inverted: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbs})\\s+(?:${alternatives})(?![\\p{L}\\p{N}])`, "u")
+      name: new RegExp(`(?<!${SPACED_LETTER})(?:${alternatives})(?!${SPACED_LETTER})`, "gu"),
+      subject: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${alternatives})\\s+(?:${verbs})(?!${WORD_CHARACTER})`, "u"),
+      inverted: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${verbs})\\s+(?:${alternatives})(?!${WORD_CHARACTER})`, "u")
     };
   }).filter(Boolean);
 }
 function attribute(paragraph, allSpeakers, pack) {
   const narration = nfc(`${splitOpenSpeech(paragraph, pack).narration} `);
   const words = new Set(narration.split(NON_WORD));
-  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER3.test(key) && narration.includes(key)));
+  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER.test(key) && narration.includes(key)));
   for (const form of ["subject", "inverted"]) {
     const tagged = speakers.filter((speaker) => speaker[form] !== null && speaker[form].test(narration));
     if (tagged.length === 1) {
@@ -24247,7 +24247,7 @@ function formatVoices(report) {
 `)}
 `;
 }
-var VOICE_CHECKS, NEVER2 = "(?!)", RULES2, VOICE_THRESHOLDS, TAG_WINDOW = 40, NON_WORD, SPACED_LETTER2, UNSPACED_LETTER3, LETTER;
+var VOICE_CHECKS, NEVER2 = "(?!)", RULES2, VOICE_THRESHOLDS, TAG_WINDOW = 40, NON_WORD, WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}]", LETTER;
 var init_voices = __esm(() => {
   init_findings();
   init_languages();
@@ -24272,8 +24272,6 @@ var init_voices = __esm(() => {
     exclamations: 0.1
   };
   NON_WORD = /[^\p{L}\p{N}]+/u;
-  SPACED_LETTER2 = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}]`;
-  UNSPACED_LETTER3 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
   LETTER = /[\p{L}\p{N}]/u;
 });
 

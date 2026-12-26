@@ -23,6 +23,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story timeline` now reads a list `pov` or `location` as empty instead of crashing. ([#1193](https://github.com/danjdewhurst/story-skills/issues/1193))
 - `story rename` now preserves every key in a list item when a custom key is a number such as `1998`. ([#957](https://github.com/danjdewhurst/story-skills/issues/957))
 - Story now reports a missing closing single quote in frontmatter before the stray quote reaches the registry or book. ([#958](https://github.com/danjdewhurst/story-skills/issues/958))
+- `story voices` no longer finds a character's name inside a longer name that only adds a vowel sign, such as राम in रामू. ([#1160](https://github.com/danjdewhurst/story-skills/issues/1160))
+  - The longer name's lines were credited to the wrong character, or left unattributed when both were in the cast.
+  - As in `story mentions`, include any vowel marks at the end of the name in both the character record and the prose.
 - `story validate` now tells you to remove fields such as `ID` in entity files because the file name sets the id. ([#962](https://github.com/danjdewhurst/story-skills/issues/962))
 - Finishing or restarting a chapter pass keeps notes between keys, and renaming preserves comments and number formatting in lists with extra indentation. ([#959](https://github.com/danjdewhurst/story-skills/issues/959))
 - The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.

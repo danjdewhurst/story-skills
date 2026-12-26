@@ -134,7 +134,7 @@ export function unspacedBoundaries(text) {
 // One letter of a script written with spaces, as a regex source: the edge a
 // name or phrase pattern stops at. A letter of an unspaced script is left to
 // wordMatcher, which checks those edges against the words around them.
-const SPACED_LETTER = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{M}\\p{N}]`;
+export const SPACED_LETTER = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{M}\\p{N}]`;
 export const UNSPACED_LETTER = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
 const UNSPACED_START = new RegExp(`^[${UNSPACED_LETTERS}]`, "u");
 const UNSPACED_END = new RegExp(`[${UNSPACED_LETTERS}]$`, "u");
