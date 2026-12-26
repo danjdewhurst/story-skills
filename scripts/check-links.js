@@ -414,6 +414,10 @@ export function checkFile(file, root = ROOT, cache = new Map(), paths = new Map(
       failures.push(`${relative}:${line}: ${link} points outside the repository`);
       continue;
     }
+    if (relative.startsWith("skills/") && fromUrl === null && isOutside(path.resolve(root, "skills"), resolved)) {
+      failures.push(`${relative}:${line}: ${link} leaves the installed skills directory. Use a full repository URL`);
+      continue;
+    }
     // A path cached for a plain link is not permission to read the file
     // later. Resolve it anew before the first read of its headings.
     const headings = fragment && resolved.endsWith(".md") && !/^L\d+(-L\d+)?$/.test(fragment);

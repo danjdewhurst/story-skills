@@ -21612,7 +21612,7 @@ function formatContext(context) {
 `));
   }
   if (context.omitted.length > 0) {
-    out.push("", "## Left out to fit the budget", "", "Read these files directly if you need them:", "");
+    out.push("", "## Left out to fit the budget", "", "Run again with a larger --budget or use the filtered text from --json.", "");
     for (const entry of context.omitted) {
       out.push(`- ${entry.label}: ${entry.source} (about ${entry.tokens} tokens)`);
     }

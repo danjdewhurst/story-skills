@@ -449,6 +449,7 @@ pov: mara-finn
     const text = textOf(context);
     expect(text).toContain("## Target");
     expect(text).toContain("## Left out to fit the budget");
+    expect(text).toContain("Run again with a larger --budget or use the filtered text from --json.");
     expect(context.omitted.length).toBeGreaterThan(0);
     for (const entry of context.omitted) {
       expect(text).toContain(`- ${entry.label}: ${entry.source} (about ${entry.tokens} tokens)`);
