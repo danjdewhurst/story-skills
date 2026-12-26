@@ -1841,6 +1841,7 @@ var init_findings = __esm(() => {
     "merge-conflicts": "warning",
     "folder-not-removed": "warning",
     "note-unplaced": "warning",
+    "note-unknown-symbol": "warning",
     "note-hidden-text": "warning",
     "apply-conflict": "warning",
     "apply-kept-paragraph": "warning",
@@ -25971,7 +25972,8 @@ function blockMarkdown(runs, level, quote, chapterLine, verse = false, preformat
     return `${"#".repeat(level)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
   }
   const trim = preformatted ? (line) => line.trimEnd() : (line) => line.trim();
-  const kept = inlineMarkdown(runs).split(LINE_BREAK4).map(trim).filter((line, index, all) => line !== "" || index > 0 && index < all.length - 1);
+  const formatted = inlineMarkdown(runs).split(LINE_BREAK4).map(trim);
+  const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
   const plainBreaks = verse && !kept.some((line) => line === "" || isSceneBreakLine(line));
   const text = kept.join(plainBreaks ? `
 ` : "\\\n");
@@ -25994,7 +25996,7 @@ function inlineMarkdown(runs) {
     const text = run.text.replace(/[\t ]+/g, " ");
     const marker = (run.bold ? "**" : "") + (run.italic ? "*" : "");
     const lead = text.match(/^\s*/)[0];
-    const trail = lead.length === text.length ? "" : text.match(/\s*$/)[0];
+    const trail = lead.length === text.length ? "" : text.slice(text.trimEnd().length);
     const body = text.slice(lead.length, text.length - trail.length).replaceAll(` ${LINE_BREAK4}`, LINE_BREAK4).replaceAll(`${LINE_BREAK4} `, LINE_BREAK4);
     if (marker === "" || body.replaceAll(LINE_BREAK4, "") === "") {
       return escapeInline(text);
@@ -26024,6 +26026,19 @@ function fontCharacters(runs) {
 }
 function isOrnament(character) {
   return ORNAMENT.test(character);
+}
+function wordSymbol(name, attributes) {
+  if (name === "w:sym") {
+    return symbolCharacter(attributes["w:font"] ?? "", attributes["w:char"] ?? "");
+  }
+  const hex = attributes["w16se:char"] ?? "";
+  if (!/^[0-9a-f]{1,8}$/i.test(hex))
+    return null;
+  const code = Number.parseInt(hex, 16);
+  if (code > 1114111)
+    return null;
+  const character = String.fromCodePoint(code);
+  return /[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u.test(character) ? character : null;
 }
 function symbolCharacter(font, char) {
   const code = /^[0-9a-f]{1,4}$/i.test(char) ? Number.parseInt(char, 16) : 0;
@@ -26355,15 +26370,15 @@ function documentMarkdown(xml, styles, chapterLine) {
       } else if (name === "w:noBreakHyphen") {
         run.text += "‑";
         run.typed = true;
-      } else if (name === "w:sym") {
-        const font = attributes["w:font"] ?? "";
-        const code = attributes["w:char"] ?? "";
-        const character = symbolCharacter(font, code);
+      } else if (name === "w:sym" || name === "w16se:symEx") {
+        const font = attributes["w:font"] ?? attributes["w16se:font"] ?? "";
+        const code = attributes["w:char"] ?? attributes["w16se:char"] ?? "";
+        const character = wordSymbol(name, attributes);
         if (character === null) {
           unknownSymbols.add(printable(`${font.slice(0, 40) || "no font"} ${code.slice(0, 8) || "no code"}`));
         }
         run.text += character ?? "";
-        const ornament = character === null || isOrnament(character);
+        const ornament = character === null || name === "w:sym" && isOrnament(character);
         run.ornament ||= ornament;
         run.typed ||= !ornament && character.trim() !== "";
       }
@@ -26416,6 +26431,7 @@ var init_docx = __esm(() => {
     ["w:tblPrChange", null],
     ["mc:Fallback", null],
     ["w:rt", "ruby"],
+    ["m:oMath", "equations"],
     ["w:drawing", "images"],
     ["w:pict", "images"],
     ["w:object", "images"],
@@ -26425,6 +26441,7 @@ var init_docx = __esm(() => {
     "tracked-changes": "it has tracked changes; the import keeps the text as if every change were accepted",
     comments: "it has comments, which the import leaves out",
     footnotes: "it has footnotes or endnotes, which the import leaves out",
+    equations: "it has equations, which the import leaves out",
     images: "it has images or drawings, which the import leaves out",
     "text-boxes": "it has text boxes, whose text the import leaves out",
     tables: "it has tables, whose cells the import reads as plain paragraphs",
@@ -41834,6 +41851,13 @@ function readComments(xml, styles) {
       run.text += " ";
     } else if (name === "w:noBreakHyphen") {
       run.text += "‑";
+    } else if (name === "w:sym" || name === "w16se:symEx") {
+      const character = wordSymbol(name, attributes);
+      if (character === null) {
+        if (!runHidden(run, styles, paragraphStyle))
+          comment.unknownSymbol = true;
+      } else
+        run.text += character;
     }
   }
   return comments;
@@ -41877,6 +41901,7 @@ function documentParagraphs(xml, styles, comments) {
   const open = new Map;
   const changes = [];
   const leftOut = new Set;
+  const unknownSymbols = new Set;
   const leftOutCounts = new Map;
   const leaveOut = (kind) => {
     leftOut.add(kind);
@@ -42058,10 +42083,17 @@ function documentParagraphs(xml, styles, comments) {
         add(" ");
       } else if (name === "w:noBreakHyphen") {
         add("‑");
+      } else if (name === "w:sym" || name === "w16se:symEx") {
+        const character = wordSymbol(name, attributes);
+        if (character === null) {
+          if (!runHidden(run, styles, paragraph.style))
+            unknownSymbols.add(state());
+        } else
+          add(character);
       }
     }
   }
-  return { paragraphs, quoted, styled: paragraphs.some((entry) => entry.level > 0), leftOut, leftOutCounts };
+  return { paragraphs, quoted, styled: paragraphs.some((entry) => entry.level > 0), leftOut, leftOutCounts, unknownSymbols };
 }
 function skipped(skip, token) {
   if (token.name !== skip.name || token.type === "empty") {
@@ -42142,7 +42174,7 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
     entry.similarity = 1;
   }
 }
-function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, shortForm = false }, file) {
+function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
   const titles = partTitles(parts);
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
@@ -42234,6 +42266,9 @@ function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, s
   notes.push(...byPosition.map((entry) => entry.note));
   const unplaced = notes.filter((note) => note.label === null).length;
   const warnings = [];
+  if (unknownSymbols?.size || [...comments.values()].some((comment) => comment.unknownSymbol)) {
+    warnings.push(warn("note-unknown-symbol", `${file} contains symbols with no known plain character. Check the original Word file for omitted symbols.`));
+  }
   const currentTexts = new Set(labels.map((paragraph) => displayText(paragraph.text)));
   if (unplaced > 0 && unplaced === notes.length && previous.length > 0 && !previous.some((entry) => currentTexts.has(entry.text))) {
     warnings.push(warn("note-unplaced", `None of ${file}'s paragraphs match this book's chapters, so no note has a label; check that it was built from this book (story build . --format docx)`));
@@ -42447,6 +42482,7 @@ function count2(value, singular, plural = `${singular}s`) {
 }
 var SAMPLE_REFUSAL = "this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose", MAX_NOTES_FILE_BYTES, MAX_NOTES_PARAGRAPHS = 250000, COMMENTS_PART = "word/comments.xml", COMMENTS_EXTENDED_PART = "word/commentsExtended.xml", MAX_QUOTED_CHARACTERS = 300, CONTEXT_WORDS = 6, UNCHANGED_WORDS = 12, SKIPPED4, CHANGE_ELEMENTS, FORMAT_CHANGES, TRANSIENT = "transient", HIDING, LEFT_OUT;
 var init_notes = __esm(() => {
+  init_symbol_fonts();
   init_build();
   init_compare();
   init_docx();
@@ -42613,7 +42649,7 @@ function itemsOf(review, view) {
       italic: level === 0 && (segment.italic ?? characterStyle(segment.style).italic ?? style.italic) === true,
       bold: level === 0 && (segment.bold ?? characterStyle(segment.style).bold ?? style.bold) === true
     }));
-    const text = displayText(runs.map((run) => run.text === HARD_BREAK ? " " : run.text).join("")).replace(/^\s+|\s+$/gu, "");
+    const text = displayText(runs.map((run) => run.text === HARD_BREAK ? " " : run.text).join("")).trim();
     const quote = level === 0 && style.quote === true;
     const sceneBreak = level === 0 && isSceneBreak(text);
     return {
@@ -42913,6 +42949,9 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
     warnings.push(warn("apply-content-left-out", `${shown} has ${count3(review.comments.size, "comment")}, which story apply does not write into the chapters; story notes lists them`));
   }
   const leftOut = [...review.leftOut].filter((kind) => (review.leftOutCounts?.get(kind) ?? 1) > (sent.leftOutCounts.get(kind) ?? 0)).sort().map((kind) => LEFT_OUT_NAMES[kind]);
+  if (review.unknownSymbols.has("kept") || review.unknownSymbols.has(view === "before" ? "deleted" : "inserted")) {
+    leftOut.push(LEFT_OUT_NAMES.symbols);
+  }
   const builtNotes = new Map;
   for (const text of sent.footnoteTexts) {
     builtNotes.set(text, (builtNotes.get(text) ?? 0) + 1);
@@ -44560,7 +44599,7 @@ var init_apply = __esm(() => {
   UNCARRIED_MARKUP = /`|\[|\]|<[A-Za-z/!?]|^[ \t>]*#{1,6}(?:[ \t]|$)/m;
   PRIVATE_MARKS = /[\ue000\ue001\ue010\ue011]/g;
   INVISIBLE = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}\u2060-\u2064\uFEFF]/gu;
-  LEFT_OUT_NAMES = { footnotes: "footnotes or endnotes", images: "images or drawings", tables: "tables", "text-boxes": "text boxes" };
+  LEFT_OUT_NAMES = { symbols: "symbols with no known plain character", footnotes: "footnotes or endnotes", images: "images or drawings", tables: "tables", "text-boxes": "text boxes" };
   NOT_WRITTEN_REASONS = {
     outside: "is not chapter text (the title page, a byline, or a matter page), which story apply does not write",
     elsewhere: "is text from a chapter whose heading the document no longer has, or where that text may be, so story apply cannot tell where it belongs",

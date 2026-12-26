@@ -300,7 +300,7 @@ function itemsOf(review, view) {
     }));
     // The builds drop a paragraph's opening indent, and markdown its
     // closing spaces, so neither is part of the text compared.
-    const text = displayText(runs.map((run) => (run.text === HARD_BREAK ? " " : run.text)).join("")).replace(/^\s+|\s+$/gu, "");
+    const text = displayText(runs.map((run) => (run.text === HARD_BREAK ? " " : run.text)).join("")).trim();
     const quote = level === 0 && style.quote === true;
     const sceneBreak = level === 0 && isSceneBreak(text);
     return {
@@ -670,6 +670,9 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   // the editor's, so they are no news: only more of a kind than the build
   // of the version sent has are.
   const leftOut = [...review.leftOut].filter((kind) => (review.leftOutCounts?.get(kind) ?? 1) > (sent.leftOutCounts.get(kind) ?? 0)).sort().map((kind) => LEFT_OUT_NAMES[kind]);
+  if (review.unknownSymbols.has("kept") || review.unknownSymbols.has(view === "before" ? "deleted" : "inserted")) {
+    leftOut.push(LEFT_OUT_NAMES.symbols);
+  }
   // A note the build set, changed in place, is no more notes, so each
   // note's text is looked for among the build's. Without a version sent,
   // the build is the current project's, which the author may have changed.
@@ -743,7 +746,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   };
 }
 
-const LEFT_OUT_NAMES = { footnotes: "footnotes or endnotes", images: "images or drawings", tables: "tables", "text-boxes": "text boxes" };
+const LEFT_OUT_NAMES = { symbols: "symbols with no known plain character", footnotes: "footnotes or endnotes", images: "images or drawings", tables: "tables", "text-boxes": "text boxes" };
 
 function isHeading(item, styled) {
   return styled ? item.level > 0 : item.pageBreak;

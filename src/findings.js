@@ -403,6 +403,7 @@ export const FINDING_CODES = {
   "folder-not-removed": "warning",
   // story notes
   "note-unplaced": "warning",
+  "note-unknown-symbol": "warning",
   "note-hidden-text": "warning",
   // story apply
   "apply-conflict": "warning",

@@ -51,6 +51,20 @@ export function isOrnament(character) {
   return ORNAMENT.test(character);
 }
 
+// Extended symbols carry a Unicode scalar, even for a character such as
+// an emoji that needs more than four hexadecimal digits.
+export function wordSymbol(name, attributes) {
+  if (name === "w:sym") {
+    return symbolCharacter(attributes["w:font"] ?? "", attributes["w:char"] ?? "");
+  }
+  const hex = attributes["w16se:char"] ?? "";
+  if (!/^[0-9a-f]{1,8}$/i.test(hex)) return null;
+  const code = Number.parseInt(hex, 16);
+  if (code > 0x10ffff) return null;
+  const character = String.fromCodePoint(code);
+  return /[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u.test(character) ? character : null;
+}
+
 // The character of a `w:sym`, or null for one this has no character for.
 // `char` is the code in hexadecimal, which Word writes in the private use
 // area for a symbol font (F0AB for AB). A higher code outside that area is

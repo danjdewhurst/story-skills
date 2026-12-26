@@ -530,6 +530,28 @@ describe("story apply: cuts and the base version", () => {
 });
 
 describe("story apply: tracked changes", () => {
+  test("unknown symbols only warn in the selected revision", () => {
+    const book = sentBook();
+    const insert = `</w:t></w:r><w:ins w:id="42" ${EDITOR}><w:r><w:sym w:font="Unknown" w:char="F0FF"/></w:r></w:ins><w:r><w:t xml:space="preserve">`;
+    const file = returned(book, (xml) => xml.replace("The supply boat", `The supply${insert} boat`));
+    for (const choice of ["reject", "accept"]) {
+      const result = story(book.dir, "apply", file, "--path", "book", "--tracked", choice, "--dry-run");
+      expect(result.code).toBe(0);
+      expect(codes(result.stderr).includes("apply-content-left-out")).toBe(choice === "accept");
+    }
+  });
+
+  test("tracked symbols and alternate emoji survive acceptance only once", () => {
+    const book = sentBook();
+    const original = chapter(book, 1);
+    const insert = `</w:t></w:r><w:ins w:id="42" ${EDITOR}><w:r><w:sym w:font="Symbol" w:char="F0B0"/><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:char="1F60A"/></mc:Choice><mc:Fallback><w:t>😊</w:t></mc:Fallback></mc:AlternateContent></w:r></w:ins><w:r><w:t xml:space="preserve">`;
+    const file = returned(book, (xml) => xml.replace("The supply boat", `The supply${insert} boat`));
+    expect(story(book.dir, "apply", file, "--path", "book", "--tracked", "reject").code).toBe(0);
+    expect(chapter(book, 1)).toBe(original);
+    expect(story(book.dir, "apply", file, "--path", "book", "--tracked", "accept").code).toBe(0);
+    expect(chapter(book, 1)).toBe(original.replace("The supply boat backs", "The supply°😊 boat backs"));
+  });
+
   test("refuses a file with pending tracked changes, then accepts or rejects them on request", () => {
     const book = sentBook();
     const original = chapter(book, 1);
@@ -712,6 +734,26 @@ describe("story apply: what it reports and does not write", () => {
     expect(codes(result.stderr)).toEqual(["apply-chapters-reordered"]);
     expect(chapter(book, 1)).toContain("You call again for Tobias Wren.");
     expect(chapter(book, 2)).toBe(original);
+  });
+
+  testTextRule("unknown Word symbols are reported", () => {
+    const book = sentBook();
+    const file = returned(book, (xml) => xml.replace("The supply boat", 'The supply</w:t><w:sym w:font="Unknown" w:char="F0FF"/><w:t xml:space="preserve"> boat'));
+    const result = story(book.dir, "apply", file, "--path", "book");
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain("symbols with no known plain character");
+    expect(codes(result.stderr)).toContain("apply-content-left-out");
+  });
+
+  testTextRule("repeated edge breaks add no stray backslashes to a returned edit", () => {
+    for (const count of [2, 3]) {
+      const book = sentBook();
+      const original = chapter(book, 1);
+      const breaks = "<w:br/>".repeat(count);
+      const file = returned(book, (xml) => xml.replace(BOAT, `</w:t>${breaks}<w:t>${BOAT.replace("boat", "ship")}</w:t>${breaks}<w:t>`));
+      expect(story(book.dir, "apply", file, "--path", "book").code).toBe(0);
+      expect(chapter(book, 1)).toBe(original.replace(BOAT, BOAT.replace("boat", "ship")));
+    }
   });
 
   testTextRule("comments, footnotes, images, and tables are left out and named", () => {
