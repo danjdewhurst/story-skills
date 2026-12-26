@@ -99,6 +99,11 @@ describe("separateFootnotes", () => {
 });
 
 describe("divideFootnotes", () => {
+  test("a removed comment can precede a quote but cannot end an HTML block", () => {
+    expect(footnoteUses("<!-- check --> > [^1]: First").definitions).toEqual([{ label: "1", line: 0 }]);
+    expect(footnoteUses("<div>\n<!-- a\nb --> [^1]: x\n</div>").definitions).toEqual([]);
+  });
+
   test("comment chains preserve quote markers, indentation and prose", () => {
     for (const opening of ["> <!-- check\n> this -->", "<!-- a --> <!-- b --> <!-- c\nd -->"]) {
       const text = opening + " [^1]: First";
