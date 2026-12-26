@@ -17498,8 +17498,9 @@ function canPairEmphasis(opener, closer) {
   const ruleOfThree = both && (opener.original + closer.original) % 3 === 0 && !(opener.original % 3 === 0 && closer.original % 3 === 0);
   return opener.delimiter === closer.delimiter && !ruleOfThree;
 }
-function inlineText2(text) {
-  return inlineRuns(text.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("");
+function cleanHeadingText(text) {
+  const heading = scanComments(text).text.replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").trim();
+  return inlineRuns(heading.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("").trim();
 }
 function inlineHtml(text) {
   return inlineRuns(String(text)).map((run) => runMarkup(run, escapeHtml, "<br>")).join("");
@@ -37322,7 +37323,7 @@ function exportManuscriptOf(project, options) {
   };
   manuscript.front.forEach(pushMatter);
   for (const chapter of manuscript.chapters) {
-    const heading = inlineText2(chapter.heading) === chapter.heading ? chapter.heading : chapter.heading.replace(/[\\`*_&<]/g, "\\$&");
+    const heading = cleanHeadingText(chapter.heading) === chapter.heading && !chapter.heading.includes("<!--") ? chapter.heading : chapter.heading.replace(/[\\`*_&<#{-]/g, (char) => `&#${char.charCodeAt(0)};`);
     lines.push(`# ${heading}`, "", ...chapter.byline === "" ? [] : [`*${chapter.byline}*`, ""], chapter.body, "");
   }
   manuscript.back.forEach(pushMatter);
@@ -39843,20 +39844,21 @@ function storySkillsChapter(text, rules) {
   const outline = outlineLines(lines);
   const own = lines.find((line) => isOwnHeading(line.text, title));
   const skipped = lines.filter((line) => line !== own && !outline.has(line));
+  const chapter = { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
   if (!heading && skipped.length > 0) {
-    const before = masked.slice(0, boundary.index).split(`
-`);
-    if (own) {
-      before[own.line - firstLine] = "";
-    }
-    if (prose.trim() === "" || splitByChapterHeadings(before.join(`
-`), rules, null).sections.length > 0) {
+    const before = parsed.body.slice(0, boundary.index);
+    const { sections } = splitByChapterHeadings(before, rules, null);
+    if (sections.length > 1 || sections.length === 1 && splitByChapterHeadings(prose, rules, null).sections.length > 0) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
-      return { manuscript: parsed.body.slice(0, boundary.index) + blank + parsed.body.slice(start) };
+      return { manuscript: before + blank + parsed.body.slice(start) };
+    }
+    if (prose.trim() === "") {
+      const earlier = sections[0]?.prose ?? trimSourceSpace(stripTitleHeading(before, rules));
+      return { ...chapter, title: title || sections[0]?.title || "", prose: earlier, skipped: [] };
     }
   }
   const section = heading ? "## Chapter Text" : "## Outline";
-  return { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped, section };
+  return { ...chapter, section };
 }
 function isOwnHeading(text, title) {
   if (!/^#[ \t]/.test(text)) {
@@ -39891,7 +39893,7 @@ function frontmatterAuthors(source, body) {
   try {
     return importedNames(parseFrontmatter(block).data.author);
   } catch {
-    const author = /^author:[ \t]+\S.*$/m.exec(block);
+    const author = /^author:.*(?:\n(?:[ \t#].*|-[ \t].*|$))*/m.exec(block);
     if (!author) {
       return [];
     }
@@ -40132,10 +40134,6 @@ function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ 
   }
   return cleanHeadingText(text);
 }
-function cleanHeadingText(text) {
-  const heading = scanComments(text).text.replace(/\s*\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").replace(/\s*\{[#.-][^{}]*\}\s*$/, "").trim();
-  return inlineText2(heading).trim();
-}
 function plainChapterTitle(lines, index, rules) {
   const text = lines[index].trim();
   const alone = (lines[index - 1] ?? "").trim() === "" && (lines[index + 1] ?? "").trim() === "";
@@ -40163,7 +40161,7 @@ function finishChapter(section) {
 }
 function unnumberedHeading(lines, index, hidden, markdown, rules) {
   const line = lines[index];
-  if (markdown && /\{[^{}]*(?:\.unnumbered|(?:^|[{\s])-(?=[\s}]))[^{}]*\}[\s#]*$/.test(scanComments(line).text)) {
+  if (markdown && /(?<!\\)\{[^{}]*(?:\.unnumbered|(?:^|[{\s])-(?=[\s}]))[^{}]*\}[\s#]*$/.test(scanComments(line).text)) {
     return true;
   }
   const text = markdown ? setextHeadingText(lines, index, hidden) ?? atxHeadingText(line) : line.trim();
