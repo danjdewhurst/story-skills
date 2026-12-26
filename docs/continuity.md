@@ -1702,6 +1702,7 @@ All three commands build the same action list. It is sorted by priority, P0 firs
 | P0 | Fix broken references | `story links` has errors |
 | P0 | Fix continuity contradictions | `story continuity` has errors after exemptions |
 | P1 | Review validation warnings | `story validate` has warnings other than stale word counts and missing scene records (which have their own actions below), such as open research a final chapter relies on or an empty matter page |
+| P1 | Review link warnings | `story links` has warnings, such as a chapter in a branching book that no choice leads to |
 | P1 | Review continuity warnings | `story continuity` has warnings after exemptions |
 | P1 | Refresh word counts | A chapter's `word-count` differs from its prose |
 | P1 | Add scene records | A chapter has no scene files in `scenes/` |
