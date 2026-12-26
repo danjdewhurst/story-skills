@@ -2,6 +2,7 @@
 // project model ignores, and style-sheet samples.
 import fs from "node:fs";
 import path from "node:path";
+import { formatScalar, unquotedValues } from "./frontmatter.js";
 import { FRONTMATTER_KEYS } from "./frontmatter-keys.js";
 import { isPathInside, lstatIfExists, portablePath, TEMPORARY_FILE_PATTERN } from "./files.js";
 import { PROGRESS_FILE } from "./progress.js";
@@ -86,9 +87,17 @@ function resolvedSample(file) {
   }
 }
 
-export function readValidationData(file, root, label, errors) {
+export function warnUnquotedValues(data, label, warnings) {
+  for (const { line, value } of unquotedValues(data)) {
+    warnings.push(warn("unquoted-value", `${label} (line ${line}) has text that other YAML readers may reject or misread. Quote the value as ${formatScalar(value)}`, label));
+  }
+}
+
+export function readValidationData(file, root, label, errors, warnings) {
   try {
-    return readMarkdown(file, root).data;
+    const data = readMarkdown(file, root).data;
+    warnUnquotedValues(data, label, warnings);
+    return data;
   } catch (error) {
     const finding = fileErrorFinding(label, error);
     if (!hasMessage(errors, finding.message)) {
@@ -101,7 +110,7 @@ export function readValidationData(file, root, label, errors) {
 // An entity file's frontmatter, with a warning for each key that looks like a
 // misspelling of one its kind defines.
 export function readEntityData(file, root, label, errors, warnings, kind) {
-  const data = readValidationData(file, root, label, errors);
+  const data = readValidationData(file, root, label, errors, warnings);
   if (data) {
     // An entity's id comes from its file name, so a frontmatter id is never read (#694).
     if (Object.hasOwn(data, "id")) {
@@ -222,11 +231,11 @@ function entryKind(entry) {
     : "not a regular file, which story never makes; delete it";
 }
 
-export function validateOptionalRegistry(project, directory, expectedType, errors) {
+export function validateOptionalRegistry(project, directory, expectedType, errors, warnings) {
   const indexPath = path.join(project.root, directory, "_index.md");
   if (fs.existsSync(indexPath)) {
     const label = path.posix.join(directory, "_index.md");
-    const data = readValidationData(indexPath, project.root, label, errors);
+    const data = readValidationData(indexPath, project.root, label, errors, warnings);
     if (data && data.type !== expectedType) {
       errors.push(err("wrong-type", `${label} type must be ${expectedType}`, label));
     }

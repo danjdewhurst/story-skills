@@ -38,6 +38,12 @@ export function fieldLine(data, key, itemIndex = -1) {
   return source?.items?.[itemIndex] ?? source?.line;
 }
 
+const UNQUOTED_VALUES = Symbol("unquotedValues");
+
+export function unquotedValues(data) {
+  return data?.[UNQUOTED_VALUES] ?? [];
+}
+
 const SCALAR_TEXT = Symbol("scalarText");
 
 export function stringifyFrontmatter(data) {
@@ -358,6 +364,14 @@ function parseYamlBlocks(source, record) {
   const data = Object.create(null);
   const texts = Object.create(null);
   const positions = Object.create(null);
+  // Keep reading these as text for existing projects. Other YAML readers
+  // can reject them or interpret them as a mapping or sequence.
+  const unquoted = [];
+  const checkPlain = (value, index) => {
+    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+      unquoted.push({ line: index + 2, value });
+    }
+  };
   const blocks = [];
 
   // Every parse error names the file line and says how to write it instead.
@@ -430,6 +444,9 @@ function parseYamlBlocks(source, record) {
     if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
       fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
     }
+    if (first !== '"' && first !== "'" && first !== "[") {
+      checkPlain(value, index);
+    }
     return { value: parseScalar(value), text: value, comment };
   };
 
@@ -477,6 +494,7 @@ function parseYamlBlocks(source, record) {
         if (/:([ \t]|$)/.test(item)) {
           fail(index, "Flow mappings are not supported. Quote an entry that holds a colon, such as tags: [\"note: draft\"]");
         }
+        checkPlain(item, index);
         if (/^[&*!]/.test(item)) {
           fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
         }
@@ -708,6 +726,7 @@ function parseYamlBlocks(source, record) {
 
   // Not enumerable, so the data compares and serializes as before.
   const plain = toPlainObject(data);
+  if (unquoted.length) Object.defineProperty(plain, UNQUOTED_VALUES, { value: unquoted });
   Object.defineProperty(plain, FIELD_LINES, { value: positions });
   Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
   return { data: plain, blocks };

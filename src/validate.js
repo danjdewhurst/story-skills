@@ -49,7 +49,7 @@ import {
   validateEnum,
   requireFields
 } from "./validate-fields.js";
-import { readValidationData, entityFileNames, collectStrayFileWarnings } from "./validate-files.js";
+import { warnUnquotedValues, readValidationData, entityFileNames, collectStrayFileWarnings } from "./validate-files.js";
 import {
   storyIdMismatch,
   storyIdIsFallback,
@@ -106,7 +106,7 @@ export function validateProjectOf(project) {
     errors.push(scanError);
   }
   validateStoryFrontmatter(project, errors, warnings);
-  validateIndexFrontmatter(project, errors);
+  validateIndexFrontmatter(project, errors, warnings);
   validateCharacters(project, errors, warnings);
   validateLocations(project, errors, warnings);
   validateSystems(project, errors, warnings);
@@ -124,7 +124,7 @@ export function validateProjectOf(project) {
   validateStyleSheet(project, errors, warnings);
   validateMatter(project, errors, warnings);
   validateResearch(project, errors, warnings);
-  validateProgressLog(project, errors);
+  validateProgressLog(project, errors, warnings);
   warnings.push(...sessionsWithoutCharacters(project));
   validateFormRange(project, warnings);
   if (!project.story.unreadable) {
@@ -251,6 +251,7 @@ function validateStoryFrontmatter(project, errors, warnings) {
     return;
   }
   const data = project.story.data;
+  warnUnquotedValues(data, "story.md", warnings);
   warnNearMissKeys(data, FRONTMATTER_KEYS.story, "story.md", warnings);
   requireFields(data, ["title", "schema-version", "genre", "status", "themes", "pov", "tense"], "story.md", errors);
   requireScalar(data, "title", "story.md", errors);
@@ -329,14 +330,14 @@ function validateStoryFrontmatter(project, errors, warnings) {
   }
 }
 
-function validateIndexFrontmatter(project, errors) {
+function validateIndexFrontmatter(project, errors, warnings) {
   for (const [relativePath, expectedType] of INDEX_SCHEMAS) {
     const label = relativePath;
     // A missing registry is already reported as a missing required path.
     if (!fs.existsSync(path.join(project.root, relativePath))) {
       continue;
     }
-    const data = readValidationData(path.join(project.root, relativePath), project.root, label, errors);
+    const data = readValidationData(path.join(project.root, relativePath), project.root, label, errors, warnings);
     if (!data) {
       continue;
     }

@@ -68,7 +68,7 @@ import {
   validateEnum,
   requireFields
 } from "./validate-fields.js";
-import { sampleProblem, sampleDuplicate, readEntityData, validateOptionalRegistry } from "./validate-files.js";
+import { sampleProblem, sampleDuplicate, readEntityData, validateOptionalRegistry, warnUnquotedValues } from "./validate-files.js";
 import { storyIdMismatch, storyIdIsFallback, unusedTargetWarnings, validateFootnotes, validateProseImages, validateReleaseDate } from "./validate-story.js";
 
 // Per kind, the fields a progression may not change because they hold lists
@@ -537,6 +537,7 @@ export function validateContinuityState(project, errors, warnings) {
     return;
   }
   const data = project.continuity.data;
+  warnUnquotedValues(data, label, warnings);
   requireFields(data, ["type", "story", "current-chapter"], label, errors);
   requireScalar(data, "type", label, errors);
   requireScalar(data, "story", label, errors);
@@ -653,6 +654,7 @@ export function validateStyleSheet(project, errors, warnings) {
   }
   const data = project.styleSheet.data;
   const label = STYLE_SHEET_FILE;
+  warnUnquotedValues(data, label, warnings);
   if (data.type !== "style-sheet") {
     errors.push(err("wrong-type", `${label} type must be style-sheet`, label));
   }
@@ -718,7 +720,7 @@ function validateStyleLists(data, field, label, errors, warnings) {
 }
 
 export function validateResearch(project, errors, warnings) {
-  validateOptionalRegistry(project, RESEARCH_DIR, "research-registry", errors);
+  validateOptionalRegistry(project, RESEARCH_DIR, "research-registry", errors, warnings);
   const chapterStatus = new Map(project.chapters.map((chapter) => [chapter.id, chapter.status]));
   for (const note of project.research) {
     const label = relative(project, note.file);
@@ -761,7 +763,7 @@ export function validateResearch(project, errors, warnings) {
 }
 
 export function validateMatter(project, errors, warnings) {
-  validateOptionalRegistry(project, MATTER_DIR, "matter-registry", errors);
+  validateOptionalRegistry(project, MATTER_DIR, "matter-registry", errors, warnings);
   for (const matter of project.matter) {
     const label = relative(project, matter.file);
     if (matter.empty) {

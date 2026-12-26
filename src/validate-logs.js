@@ -9,7 +9,7 @@ import { customCodeId, definedCheckLevels } from "./custom-checks.js";
 import { EXEMPTIONS_FILE, exemptionFile, exemptionProblems, isChapterId } from "./exemptions.js";
 import { asArray } from "./scan.js";
 import { validateObjectArray } from "./validate-fields.js";
-import { readValidationData } from "./validate-files.js";
+import { readValidationData, warnUnquotedValues } from "./validate-files.js";
 
 // In a book counted in characters, the progress.md sessions logged with no
 // `characters` (before the book counted them), which progress leaves out of
@@ -34,7 +34,7 @@ export function validateExemptions(project, errors, warnings) {
   }
 
   const label = EXEMPTIONS_FILE;
-  const data = readValidationData(exemptionsPath, project.root, label, errors);
+  const data = readValidationData(exemptionsPath, project.root, label, errors, warnings);
   if (!data) {
     return;
   }
@@ -77,11 +77,12 @@ export function validateExemptions(project, errors, warnings) {
   }
 }
 
-export function validateProgressLog(project, errors) {
+export function validateProgressLog(project, errors, warnings = []) {
   if (project.progressLog === null) {
     return;
   }
   const data = project.progressLog.data;
+  warnUnquotedValues(data, PROGRESS_FILE, warnings);
   if (data.type !== "progress-log") {
     errors.push(err("wrong-type", `${PROGRESS_FILE} type must be progress-log`, PROGRESS_FILE));
   }
