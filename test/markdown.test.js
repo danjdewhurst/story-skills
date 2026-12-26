@@ -521,6 +521,10 @@ describe("soft line breaks (#599)", () => {
 
 describe("countTodoMarkers", () => {
   test("counts only the [TODO markers a reader sees (#557)", () => {
+    for (const prefix of ["fact.[^1]", "[sic]", "[a](https://example.com)"]) {
+      expect(countTodoMarkers(prefix + "[TODO: check]")).toBe(1);
+    }
+    expect(countTodoMarkers("[a][TODO: label]\n\n[TODO: label]: https://example.com")).toBe(0);
     expect(countTodoMarkers("ISBN [TODO: author to supply], [todo: later], [TODO check]")).toBe(3);
     expect(countTodoMarkers("No markers, not even TODO or [TODOS].")).toBe(0);
     // Link text is printed; a destination, link title, URL, or tag is not.

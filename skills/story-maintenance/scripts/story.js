@@ -12025,6 +12025,17 @@ function withoutLinks(source, images, keep) {
   }
   return result + source.slice(position);
 }
+function blankRanges(source, ranges) {
+  let result = "";
+  let cursor = 0;
+  for (const [start, end] of ranges) {
+    if (end <= cursor)
+      continue;
+    result += source.slice(cursor, start) + source.slice(Math.max(start, cursor), end).replace(/[^\r\n]/g, " ");
+    cursor = end;
+  }
+  return result + source.slice(cursor);
+}
 function linkCuts(source) {
   const cuts = [];
   for (const [start, end] of inlineBlocks(source)) {
@@ -12087,7 +12098,7 @@ function linkCuts(source) {
   }
   return removed;
 }
-function inlineBlocks(source) {
+function inlineBlocks(source, separateHeadings = true) {
   const blocks = [];
   let open = null;
   for (let lineStart = 0;lineStart <= source.length; ) {
@@ -12098,7 +12109,7 @@ function inlineBlocks(source) {
     const marker = /^(?:[ \t]*>[ \t]?)+/.exec(line);
     const content = marker ? line.slice(marker[0].length) : line;
     const blank = content.trim() === "";
-    const alone = !blank && (breaksParagraph(content) || ATX_HEADING.test(content));
+    const alone = !blank && (breaksParagraph(content) || separateHeadings && ATX_HEADING.test(content));
     if (blank || alone || marker && open !== null && !open.quote) {
       open = null;
     }
@@ -12431,7 +12442,7 @@ function setextSceneBreakLines(markdownBody) {
 function footnoteLabel(label) {
   return String(label).toLowerCase();
 }
-function footnoteBlocks(prose, masked = maskMarkup(prose)) {
+function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.includes("<!--") ? commentRanges(prose) : []) {
   const lines = String(prose).split(`
 `);
   const maskedLines = String(masked).split(`
@@ -12439,10 +12450,34 @@ function footnoteBlocks(prose, masked = maskMarkup(prose)) {
   const blocks = [];
   let html = null;
   let paragraph = false;
+  const prefixes = new Map;
+  let cursor = 0;
+  let prefix = "";
+  for (const comment of comments) {
+    const before = prose.slice(cursor, comment.start);
+    const newline = before.lastIndexOf(`
+`);
+    const fragment = before.slice(newline + 1);
+    if (newline !== -1)
+      prefix = "";
+    if (prefix !== null)
+      prefix = /[^> \t]/.test(fragment) ? null : prefix + fragment;
+    cursor = comment.end;
+    const spaces = /^[ \t]*/.exec(prose.slice(cursor))[0];
+    if (prose.startsWith("[^", cursor + spaces.length)) {
+      prefixes.set(cursor + spaces.length, prefix === null ? null : prefix + spaces);
+    }
+  }
+  let offset = 0;
   let note = null;
   for (const [index, line] of maskedLines.entries()) {
-    const marker = /^(?: {0,3}>[ \t]?)*/.exec(line)[0];
-    const content = expandTabs(line.slice(marker.length));
+    const at = line.indexOf("[^");
+    const leading = at < 0 ? undefined : prefixes.get(offset + at);
+    offset += line.length + 1;
+    const followsText = leading === null;
+    const visible = leading == null ? line : leading + line.slice(at);
+    const marker = /^(?: {0,3}>[ \t]?)*/.exec(visible)[0];
+    const content = expandTabs(visible.slice(marker.length));
     const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trim();
     if (html !== null) {
       html = (html.end === null ? content.trim() === "" : html.end.test(content)) ? null : html;
@@ -12457,7 +12492,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose)) {
     }
     const indent = indentOf(content);
     if (note !== null) {
-      const opens = marker !== "" && !note.quoted || indent <= 3 && (FOOTNOTE_DEFINITION.test(content) || breaksParagraph(content) || ATX_HEADING.test(content) || htmlBlock(content, true) !== null);
+      const opens = marker !== "" && !note.quoted || indent <= 3 && (!followsText && FOOTNOTE_DEFINITION.test(content) || breaksParagraph(content) || ATX_HEADING.test(content) || htmlBlock(content, true) !== null);
       if (!note.blank && !opens) {
         note.paragraphs.at(-1).push(text());
         note.end = index + 1;
@@ -12474,9 +12509,10 @@ function footnoteBlocks(prose, masked = maskMarkup(prose)) {
       paragraph = false;
       continue;
     }
-    const definition = FOOTNOTE_DEFINITION.exec(content);
+    const definition = followsText ? null : FOOTNOTE_DEFINITION.exec(content);
     if (definition !== null) {
-      const original = expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length)));
+      const raw = leading == null ? lines[index] : leading + lines[index].slice(at);
+      const original = expandTabs(raw.slice(marker.length));
       note = { label: definition[1], start: index, end: index + 1, paragraphs: [[original.slice(definition[0].length).trim()]], blank: false, quoted: marker !== "" };
       blocks.push(note);
       paragraph = false;
@@ -12531,31 +12567,33 @@ function footnoteMarkers(text) {
   if (!source.includes("[^")) {
     return found;
   }
-  const closeSpan = codeSpanCloser(source);
-  for (let index = 0;index < source.length; ) {
-    const character = source[index];
-    if (character === "\\" && ESCAPABLE.test(source[index + 1] ?? "")) {
-      index += 2;
-    } else if (character === "`") {
-      let run = index;
-      while (source[run] === "`") {
-        run += 1;
-      }
-      const close = closeSpan(index, run - index);
-      index = close === -1 ? run : close;
-    } else if (character === "<" && autolinkEnd(source, index) !== -1) {
-      index = autolinkEnd(source, index);
-    } else if (character === "[" && source[index + 1] === "^") {
-      FOOTNOTE_MARKER.lastIndex = index;
-      const marker = FOOTNOTE_MARKER.exec(source);
-      if (marker === null) {
-        index += 1;
+  for (const [start, end] of inlineBlocks(source, false)) {
+    const closeSpan = codeSpanCloser(source, end);
+    for (let index = start;index < end; ) {
+      const character = source[index];
+      if (character === "\\" && ESCAPABLE.test(source[index + 1] ?? "")) {
+        index += 2;
+      } else if (character === "`") {
+        let run = index;
+        while (source[run] === "`") {
+          run += 1;
+        }
+        const close = closeSpan(index, run - index);
+        index = close === -1 ? run : close;
+      } else if (character === "<" && autolinkEnd(source, index) !== -1) {
+        index = autolinkEnd(source, index);
+      } else if (character === "[" && source[index + 1] === "^") {
+        FOOTNOTE_MARKER.lastIndex = index;
+        const marker = FOOTNOTE_MARKER.exec(source);
+        if (marker === null) {
+          index += 1;
+        } else {
+          found.push({ label: marker[1], start: index, end: index + marker[0].length });
+          index += marker[0].length;
+        }
       } else {
-        found.push({ label: marker[1], start: index, end: index + marker[0].length });
-        index += marker[0].length;
+        index += 1;
       }
-    } else {
-      index += 1;
     }
   }
   return found;
@@ -12602,7 +12640,8 @@ function footnotePlaces(body, masked, start) {
 `).length - 1;
   const prose = body.slice(start);
   const maskedProse = masked.slice(start);
-  const blocks = footnoteBlocks(prose, maskedProse);
+  const comments = prose.includes("<!--") ? commentRanges(prose) : [];
+  const blocks = footnoteBlocks(prose, maskedProse, comments);
   const lineStarts = [start];
   for (const line of maskedProse.split(`
 `)) {
@@ -12612,7 +12651,7 @@ function footnotePlaces(body, masked, start) {
     label: block.label,
     start: first + block.start,
     end: first + block.end,
-    labelStart: body.indexOf("[^", lineStarts[block.start]) + 2
+    labelStart: masked.indexOf("[^", lineStarts[block.start]) + 2
   }));
   const lines = maskedProse.split(`
 `);
@@ -12621,25 +12660,23 @@ function footnotePlaces(body, masked, start) {
       lines[index] = " ".repeat(lines[index].length);
     }
   }
-  const unlinked = lines.join(`
+  const joined = lines.join(`
 `);
+  let unlinked = "";
+  let cursor = 0;
+  for (const { start, end } of comments) {
+    unlinked += joined.slice(cursor, start) + " ".repeat(end - start);
+    cursor = end;
+  }
+  unlinked += joined.slice(cursor);
   const cuts = unlinked.includes("](") ? linkCuts(unlinked) : [];
-  const linkEdges = new Set(cuts.map(([cutStart]) => cutStart));
-  const images = cuts.filter((cut) => cut[2] !== undefined);
-  let nextImage = 0;
-  const inImage = (at) => {
-    while (nextImage < images.length && images[nextImage][1] <= at) {
-      nextImage += 1;
-    }
-    return nextImage < images.length && images[nextImage][0] <= at;
-  };
-  const searched = maskLinkTargets(unlinked).text;
+  const searched = blankRanges(unlinked, cuts);
   const markers = [];
   let line = first;
   let position = 0;
-  for (const marker of footnoteMarkers(searched).filter(({ start, end }) => !linkEdges.has(start) && !linkEdges.has(end - 1) && !inImage(start))) {
+  for (const marker of footnoteMarkers(searched)) {
     for (;position < marker.start; position += 1) {
-      line += searched[position] === `
+      line += maskedProse[position] === `
 ` ? 1 : 0;
     }
     markers.push({ label: marker.label, line, labelStart: start + marker.start + 2 });
@@ -12765,7 +12802,7 @@ function todoMarkers(prose) {
   let count = 0;
   let first = null;
   if (TODO_MARKER.test(text)) {
-    for (const match of maskLinkTargets(text).text.matchAll(TODO_MARKERS)) {
+    for (const match of maskLinkTargets(text, " ", true).text.matchAll(TODO_MARKERS)) {
       first ??= match.index;
       count++;
     }
@@ -12845,7 +12882,7 @@ function linkDefinitions(source, blank = " ") {
   }
   return definitions;
 }
-function maskLinkTargets(text, blank = " ") {
+function maskLinkTargets(text, blank = " ", forTodo = false) {
   const source = String(text);
   const ranges = [];
   const labels = new Set;
@@ -12853,12 +12890,16 @@ function maskLinkTargets(text, blank = " ") {
     labels.add(referenceLabel(name));
     ranges.push([start, end]);
   }
-  for (const pattern of [LINK_TARGET, BARE_ADDRESS]) {
-    for (const match of source.matchAll(pattern)) {
+  const destinations = inlineDestinations(source, blank);
+  const addresses = forTodo ? blankRanges(source, destinations.sort((a, b) => a[0] - b[0])) : source;
+  for (const [pattern, input] of [[LINK_TARGET, source], [BARE_ADDRESS, addresses]]) {
+    for (const match of input.matchAll(pattern)) {
+      if (forTodo && match[0].startsWith("[") && !labels.has(referenceLabel(match[0].slice(1, -1))))
+        continue;
       ranges.push([match.index, match.index + match[0].length]);
     }
   }
-  ranges.push(...inlineDestinations(source, blank));
+  ranges.push(...destinations);
   ranges.sort((left, right) => left[0] - right[0]);
   const masked = [];
   let result = "";
