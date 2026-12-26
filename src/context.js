@@ -293,8 +293,11 @@ export function buildContext(project, targetId, readBody, options = {}) {
   // the target chapter. In a branching book, only the chapters on a path of
   // choices to it count.
   const upToTarget = (chapterId) => chronology.readBy(chapterId, target.chapter.id);
-  const before = earlierScenes(project, target, upToTarget);
-  if (chronology.branching) {
+  // readBy falls back to chapter numbers for unreachable chapters. Those
+  // scenes cannot precede a target on a reachable path.
+  const onPath = chronology.branching && chronology.placed(target.chapter.id);
+  const before = earlierScenes(project, target, (id) => (!onPath || chronology.placed(id)) && upToTarget(id));
+  if (onPath) {
     // Inside a loop the total reading order can put a predecessor after
     // the target. Its own earlier scenes always come last.
     const rank = (id) => id === target.chapter.id ? chronology.readingRank.size : chronology.readingRank.get(id);
@@ -441,7 +444,7 @@ export function buildContext(project, targetId, readBody, options = {}) {
     const currentChapter = project.continuity ? Number(project.continuity.data["current-chapter"]) : NaN;
     const current = Number.isInteger(currentChapter) ? project.chapters.find((chapter) => chapter.number === currentChapter) : undefined;
     const byPath = Boolean(chronology.branching && current);
-    const readBefore = byPath ? chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
+    const readBefore = byPath ? (!onPath || chronology.placed(current.id)) && chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
     const sibling = byPath && !readBefore && current.id !== target.chapter.id && !chronology.readAfter(current.id, target.chapter.id);
     const stateEntries = project.continuity ? asList(project.continuity.data["character-state"]).filter((entry) => isMapping(entry) && idText(entry.character) === pov) : [];
     if (stateEntries.length > 0 && readBefore && (!current || chronology.atOrBefore(current.id, target.chapter.id))) {

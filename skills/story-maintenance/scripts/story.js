@@ -21436,8 +21436,9 @@ function buildContext(project, targetId, readBody, options = {}) {
   const chronology = chapterChronology(project);
   const targetNumber = target.chapter.number;
   const upToTarget = (chapterId) => chronology.readBy(chapterId, target.chapter.id);
-  const before = earlierScenes(project, target, upToTarget);
-  if (chronology.branching) {
+  const onPath = chronology.branching && chronology.placed(target.chapter.id);
+  const before = earlierScenes(project, target, (id) => (!onPath || chronology.placed(id)) && upToTarget(id));
+  if (onPath) {
     const rank = (id) => id === target.chapter.id ? chronology.readingRank.size : chronology.readingRank.get(id);
     before.sort((a, b) => rank(a.chapter) - rank(b.chapter) || a.scene - b.scene);
   }
@@ -21528,7 +21529,7 @@ ${body}`)));
     const currentChapter = project.continuity ? Number(project.continuity.data["current-chapter"]) : NaN;
     const current = Number.isInteger(currentChapter) ? project.chapters.find((chapter) => chapter.number === currentChapter) : undefined;
     const byPath = Boolean(chronology.branching && current);
-    const readBefore = byPath ? chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
+    const readBefore = byPath ? (!onPath || chronology.placed(current.id)) && chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
     const sibling = byPath && !readBefore && current.id !== target.chapter.id && !chronology.readAfter(current.id, target.chapter.id);
     const stateEntries = project.continuity ? asList(project.continuity.data["character-state"]).filter((entry) => isMapping2(entry) && idText(entry.character) === pov) : [];
     if (stateEntries.length > 0 && readBefore && (!current || chronology.atOrBefore(current.id, target.chapter.id))) {
