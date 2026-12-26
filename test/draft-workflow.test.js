@@ -133,7 +133,9 @@ describe.skipIf(REPEATS_LINUX_CI)("draft-next-chapter guardrails (#294)", () => 
     const draft = jobText("draft");
     expect(draft).toContain("permissions:\n      contents: read\n      pull-requests: read");
     const allowed = /--allowedTools "([^"]+)"/.exec(draft)[1];
-    expect(allowed.split(",").filter((tool) => !tool.startsWith("Bash(story "))).toEqual(["Bash(git checkout -b draft/:*)", "Bash(git add:*)", "Bash(git commit:*)", "Read", "Write", "Edit", "Glob", "Grep"]);
+    // Claude Code's :* matches arguments after a whole word, not a branch suffix.
+    expect(allowed).not.toMatch(/\/:\*\)/);
+    expect(allowed.split(",").filter((tool) => !tool.startsWith("Bash(story "))).toEqual(["Bash(git checkout -b draft/*)", "Bash(git add:*)", "Bash(git commit:*)", "Read", "Write", "Edit", "Glob", "Grep"]);
     // Each story command is named, and none takes --out or --pdf-engine, so
     // the agent cannot write outside the checkout or run a program it wrote.
     const storyCommands = allowed.split(",").filter((tool) => tool.startsWith("Bash(story ")).map((tool) => /^Bash\(story ([a-z-]+):\*\)$/.exec(tool)?.[1]);

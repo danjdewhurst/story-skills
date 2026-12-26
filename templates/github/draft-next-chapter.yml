@@ -269,7 +269,7 @@ jobs:
             --permission-mode default
             --max-turns ${{ env.MAX_TURNS }}
             --max-budget-usd ${{ env.MAX_BUDGET_USD }}
-            --allowedTools "Bash(story next:*),Bash(story context:*),Bash(story reindex:*),Bash(story wordcount:*),Bash(story check:*),Bash(story validate:*),Bash(story links:*),Bash(story continuity:*),Bash(story knowledge:*),Bash(story timeline:*),Bash(story progress:*),Bash(story pacing:*),Bash(story clues:*),Bash(story list:*),Bash(story mentions:*),Bash(story names:*),Bash(story voices:*),Bash(story prose:*),Bash(story report:*),Bash(story doctor:*),Bash(story add:*),Bash(story rename:*),Bash(story move:*),Bash(story remove:*),Bash(story split:*),Bash(story merge:*),Bash(story migrate:*),Bash(story impact:*),Bash(git checkout -b draft/:*),Bash(git add:*),Bash(git commit:*),Read,Write,Edit,Glob,Grep"
+            --allowedTools "Bash(story next:*),Bash(story context:*),Bash(story reindex:*),Bash(story wordcount:*),Bash(story check:*),Bash(story validate:*),Bash(story links:*),Bash(story continuity:*),Bash(story knowledge:*),Bash(story timeline:*),Bash(story progress:*),Bash(story pacing:*),Bash(story clues:*),Bash(story list:*),Bash(story mentions:*),Bash(story names:*),Bash(story voices:*),Bash(story prose:*),Bash(story report:*),Bash(story doctor:*),Bash(story add:*),Bash(story rename:*),Bash(story move:*),Bash(story remove:*),Bash(story split:*),Bash(story merge:*),Bash(story migrate:*),Bash(story impact:*),Bash(git checkout -b draft/*),Bash(git add:*),Bash(git commit:*),Read,Write,Edit,Glob,Grep"
             --disallowedTools "Edit(.git/**),Write(.git/**)"
 
       - name: Explain a stopped agent

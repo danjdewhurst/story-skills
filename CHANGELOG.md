@@ -24,6 +24,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
+- The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.
+  - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.
