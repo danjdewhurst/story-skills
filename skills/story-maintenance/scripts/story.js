@@ -16787,8 +16787,8 @@ function docxScript(meta) {
     lang: written === "en" || written === "und" ? "" : `<w:lang w:val="${tag}"${eastAsian ? ` w:eastAsia="${tag}"` : ""}${complex ? ` w:bidi="${tag}"` : ""}/>`,
     bidi: type.rtl ? "<w:bidi/>" : "",
     rtl: type.rtl ? "<w:rtl/>" : "",
-    bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
-    italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
+    bold: complex || type.rtl ? "<w:b/><w:bCs/>" : "<w:b/>",
+    italic: complex || type.rtl ? "<w:i/><w:iCs/>" : "<w:i/>",
     sizeCs: complex,
     fonts: `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia=${font(eastAsia)} w:cs=${font(cs)}${eastAsian ? ` w:hint="eastAsia"` : ""}/>`,
     direction: type.vertical ? `<w:textDirection w:val="tbRl"/>` : type.rtl ? "<w:bidi/>" : ""

@@ -585,8 +585,8 @@ function traceEntry(kind, part, index = null) {
 // Word's settings for the book's language and script, as XML fragments:
 // `lang` for the run defaults (left out for the default language, en, so
 // Word keeps the reader's own), `bidi` and `rtl` to mark each paragraph and
-// run right to left, `bold` and `italic` that reach complex-script text
-// too (bCs, iCs), `sizeCs` for complex-script text sizes, `fonts` for the
+// run right to left, `bold` and `italic` that reach complex-script and
+// right-to-left text too (bCs, iCs), `sizeCs` for complex-script text sizes, `fonts` for the
 // run defaults, and the section's `direction`: columns set top to bottom
 // and right to left for a vertical book, or a right-to-left section.
 function docxScript(meta) {
@@ -600,8 +600,8 @@ function docxScript(meta) {
     lang: written === "en" || written === "und" ? "" : `<w:lang w:val="${tag}"${eastAsian ? ` w:eastAsia="${tag}"` : ""}${complex ? ` w:bidi="${tag}"` : ""}/>`,
     bidi: type.rtl ? "<w:bidi/>" : "",
     rtl: type.rtl ? "<w:rtl/>" : "",
-    bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
-    italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
+    bold: complex || type.rtl ? "<w:b/><w:bCs/>" : "<w:b/>",
+    italic: complex || type.rtl ? "<w:i/><w:iCs/>" : "<w:i/>",
     sizeCs: complex,
     // The eastAsia hint sets quotation marks and other shared punctuation in
     // the East Asian font.
