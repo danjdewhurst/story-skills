@@ -159,7 +159,9 @@ export function validateStringArray(data, field, label, errors) {
 export function warnNearMissKeys(data, keys, label, warnings, file = label) {
   for (const key of Object.keys(data)) {
     const intended = nearMissKeys(key, keys).filter((candidate) => !Object.hasOwn(data, candidate));
-    if (intended.length > 0) {
+    if (intended.includes("id")) {
+      warnings.push(warn("near-miss-key", `${label} has ${key}, which is ignored: the file name sets the id, so remove the ${key} line`, file));
+    } else if (intended.length > 0) {
       warnings.push(warn("near-miss-key", `${label} has ${key}; did you mean ${intended.join(" or ")}?`, file));
     }
   }
