@@ -379,9 +379,8 @@ node skills/story-maintenance/scripts/story.js --version
 Skills look for a CLI in this order:
 
 1. `story <command>`, when the package is installed (`npm install -g story-skills`)
-2. `npx story-skills <command>`, which runs the published package without installing it
-3. `node ../story-maintenance/scripts/story.js <command>`, resolved relative to the skill's own folder (the `story-maintenance` skill itself uses `node scripts/story.js`)
-4. `node <checkout>/bin/story.js <command>`, only when the user names a checkout of this repository or the agent is working in one
+2. `node ../story-maintenance/scripts/story.js <command>`, resolved relative to the skill's own folder (the `story-maintenance` skill itself uses `node scripts/story.js`)
+3. `node <checkout>/bin/story.js <command>`, only when the user names a checkout of this repository or the agent is working in one
 
 For the last two, the agent writes the script as an absolute path and runs the command with Node from the folder it would run `story` from, so `.` still means the story project. The skills do not use Bun there: Bun loads the `bunfig.toml` (whose `preload` runs code) and `.env` of the folder it starts in, and `bun run story --` runs from the checkout's root, so `.` would point at the checkout.
 
