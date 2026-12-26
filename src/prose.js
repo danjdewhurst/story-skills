@@ -123,11 +123,10 @@ export function proseRules(styleData, names, pack = languagePack()) {
   // longest match at each position consumes the span before the next search.
   const filterWords = allowed("filterWords");
   const unspaced = [...(filterWords ?? [])].filter((word) => UNSPACED_LETTER.test(word));
-  let filterPattern = null;
+  let filterPatterns = [];
   if (unspaced.some((word) => splitWords(word).length > 1)) {
     for (const word of unspaced) filterWords.delete(word);
-    const alternatives = unspaced.sort((a, b) => b.length - a.length).map((word) => phrasePattern(word, pack).source);
-    filterPattern = new RegExp(alternatives.join("|"), "giu");
+    filterPatterns = unspaced.map((word) => phrasePattern(word, pack));
   }
   const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
   return {
@@ -137,7 +136,7 @@ export function proseRules(styleData, names, pack = languagePack()) {
     variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern(variant.avoid, pack) })),
     watch: stringList(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern(word, pack) })),
     filterWords,
-    filterPattern,
+    filterPatterns,
     // Dialogue tags need all three lists, so they are all null without one.
     bookisms: tags ? allowed("saidBookisms") : null,
     plainTags: tags ? checkSet(pack, "plainTags") : null,
@@ -168,7 +167,7 @@ export function analyzeChapter(prose, rules) {
 
   // A skipped check counts nothing.
   const filterWords = rules.filterWords === null ? [] : countMatching(
-    rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPattern
+    rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPatterns
   );
   const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
   const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
@@ -664,7 +663,7 @@ function sentenceStats(lengths) {
   return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
 }
 
-function countMatching(words, predicate, pack, text, pattern) {
+function countMatching(words, predicate, pack, text, patterns = []) {
   const counts = new Map();
   for (const raw of words) {
     const word = normalizeWord(raw, pack);
@@ -672,9 +671,15 @@ function countMatching(words, predicate, pack, text, pattern) {
       increment(counts, word);
     }
   }
-  if (pattern) {
+  if (patterns.length) {
     const find = wordMatcher(text, matchingText(text, pack));
-    for (const [start, end] of find(pattern)) {
+    // Check word boundaries before choosing the longest span at each start.
+    const spans = patterns.flatMap((pattern) => find(pattern));
+    spans.sort(([a, b], [c, d]) => a - c || d - b);
+    let consumed = 0;
+    for (const [start, end] of spans) {
+      if (start < consumed) continue;
+      consumed = end;
       increment(counts, normalizeWord(text.slice(start, end), pack));
     }
   }
