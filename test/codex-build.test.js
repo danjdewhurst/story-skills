@@ -311,6 +311,12 @@ describe("build --format codex", () => {
     expect(notes("彼女は毎朝、", "駅の改札を", "通る。", "", "- 她每天", "  乘车。")).toBe("<p>彼女は毎朝、駅の改札を通る。</p>\n<ul>\n<li>她每天乘车。</li>\n</ul>");
   });
 
+  test("long wrapped list items keep combining marks and emphasis at line ends", () => {
+    const notes = noteRenderer();
+    const lines = Array(2000).fill("  か\u3099");
+    expect(notes("- Start", ...lines, "  山", "  *ends*", "  here")).toBe(`<ul>\n<li>Start ${"か\u3099".repeat(lines.length)}山 <em>ends</em> here</li>\n</ul>`);
+  });
+
   test("notes use content columns to distinguish siblings from children", () => {
     const notes = noteRenderer();
     expect(notes("1. a.", " 2. b.", " 3. c.")).toBe("<ol>\n<li>a.</li>\n<li>b.</li>\n<li>c.</li>\n</ol>");
