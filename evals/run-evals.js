@@ -19,6 +19,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../scripts/is-main.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const FIXTURES_DIR = path.join(here, "fixtures");
@@ -790,5 +791,4 @@ export function main(argv) {
   }
 }
 
-const invoked = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invoked) process.exit(main(process.argv.slice(1)));
+if (isMain(import.meta.url)) process.exit(main(process.argv.slice(1)));

@@ -2,7 +2,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.js";
 import { spawnCommand } from "./spawn-command.js";
 import { bumpDocVersions, docVersionFiles, STORY_VERSION_FILES, STORY_VERSION_LINE } from "./doc-versions.js";
 import { missingBunMessage } from "./bun-missing.js";
@@ -665,7 +666,7 @@ function pushRef(deps, ref, oid) {
   fail(`Could not confirm the push of ${ref}. ${problem}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   runRelease(process.argv.slice(2)).then((status) => {
     process.exitCode = status;
   });

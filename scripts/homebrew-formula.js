@@ -7,7 +7,7 @@
 // Usage:
 //   node scripts/homebrew-formula.js <version> <checksums-file> > story-skills.rb
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 import { TARGETS, archiveName } from "./build-binaries.js";
 
 export const REPOSITORY = "danjdewhurst/story-skills";
@@ -89,7 +89,7 @@ export function main(argv, write = (text) => process.stdout.write(text)) {
   write(formula(version, parseChecksums(fs.readFileSync(checksumsFile, "utf8"))));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (error) {

@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.js";
 import { checkProjectSchema } from "./check-schema.js";
 import { applySeverity, findingOverrides, readCliConfig } from "../src/config.js";
 import { checkContinuity } from "../src/continuity.js";
@@ -235,6 +236,6 @@ export function checkExamples(examplesDir = examplesRoot, { log = console.log, e
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = checkExamples();
 }

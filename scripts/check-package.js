@@ -8,7 +8,8 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.js";
 import { extractLinks, isSkipped } from "./check-links.js";
 import { packageBin, spawnCommand } from "./spawn-command.js";
 
@@ -155,6 +156,6 @@ export function checkPackage({
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = checkPackage();
 }

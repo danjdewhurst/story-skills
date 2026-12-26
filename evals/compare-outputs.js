@@ -38,7 +38,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../scripts/is-main.js";
 import { FIXTURES_DIR, checkDraft, fillTemplate, loadFixture } from "./run-evals.js";
 
 const CLAUDE_TIMEOUT_MS = 300_000;
@@ -216,6 +216,4 @@ export function main(argv, { spawn = spawnSync } = {}) {
   return missing > 0 || margins.missed > 0 || compared === 0 ? 1 : 0;
 }
 
-const invoked =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invoked) process.exit(main(programArgs()));
+if (isMain(import.meta.url)) process.exit(main(programArgs()));

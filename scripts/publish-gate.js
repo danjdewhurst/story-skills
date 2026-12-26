@@ -12,7 +12,7 @@
 //             passes only once it has succeeded. A cancelled run fails.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 
 const RELEASE_BRANCH = "main";
 // The gate looks CI up by file name, so renaming ci.yml means updating this.
@@ -285,6 +285,6 @@ export async function main(argv, overrides = {}) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = await main(process.argv.slice(2));
 }
