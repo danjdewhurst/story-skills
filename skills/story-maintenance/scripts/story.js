@@ -36516,7 +36516,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       blank = false;
       continue;
     }
-    if (blank && lists.length) {
+    if ((blank || paragraphs.length === 0) && lists.length) {
       const indent = sourceIndent(line);
       while (lists.at(-1)?.content > indent) {
         closeList();

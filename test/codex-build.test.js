@@ -324,6 +324,7 @@ describe("build --format codex", () => {
   });
 
   test("notes keep an empty bullet between items", () => {
+    expect(noteRenderer()("- One", "- ", "Plain line")).toBe("<ul>\n<li>One</li>\n<li></li>\n</ul>\n<p>Plain line</p>");
     expect(noteRenderer()("- One", "- ", "- Two")).toBe("<ul>\n<li>One</li>\n<li></li>\n<li>Two</li>\n</ul>");
   });
 
