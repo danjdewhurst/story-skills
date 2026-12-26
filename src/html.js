@@ -343,7 +343,8 @@ function printDropCap(html) {
   // Match only punctuation and whole quote entities. A raw ampersand
   // could start any entity, so it must never count as punctuation.
   const prefix = /^(?:&quot;|(?!&)[\p{Pi}\p{Pf}\p{Ps}\p{Pe}\p{Po}\u00a0\u202f])*/u;
-  const leading = html.match(/^\s*/u)[0];
+  // Keep generated note links intact before the first printed letter.
+  const leading = html.match(/^\s*(?:<sup class="noteref"><a [^>]+>\d+<\/a><\/sup>\s*)*/u)[0];
   const quote = html.slice(leading.length).match(prefix)[0];
   const rest = html.slice(leading.length + quote.length);
   const tags = rest.match(/^(?:<strong>)?(?:<em>)?/)[0];
