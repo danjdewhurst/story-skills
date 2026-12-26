@@ -1110,6 +1110,29 @@ object-state:
     expect(messages(continuity(root).errors)).toEqual(["scenes/chapter-03-scene-01.md state-change has bob learn something in chapter-03, after they died in chapter-02"]);
   });
 
+  test("an earlier-dated chapter read last cannot hide object-state drift", () => {
+    const root = baseProject(3);
+    writeBaseChapter(root, 1, "date: 2020-01-01");
+    writeBaseChapter(root, 2, "date: 2020-01-02");
+    writeBaseChapter(root, 3, "date: 2005-01-05");
+    writeBaseScene(root, 2, 1, "state-changes:\n  - target: ring\n    owner: bob");
+    writeBaseScene(root, 3, 1, "state-changes:\n  - target: ring\n    owner: ann");
+    writeState(root, "object-state:\n  - artifact: ring\n    owner: ann\n    since: chapter-01", 3);
+    const drift = continuity(root).warnings.filter((warning) => warning.code === "state-object-drift");
+    expect(drift.map((warning) => warning.chapter)).toEqual(["chapter-02"]);
+  });
+
+  test("a flashback scene does not overwrite the current artifact location", () => {
+    const root = baseProject(2);
+    addPlaces(root, "vault", "hall");
+    writeBaseChapter(root, 1, "date: 2020-01-01");
+    writeBaseChapter(root, 2, "date: 2020-01-02");
+    writeBaseScene(root, 1, 1, "state-changes:\n  - target: ring\n    location: vault");
+    writeBaseScene(root, 2, 1, "flashback-to: the summer of 2005\nstate-changes:\n  - target: ring\n    location: hall");
+    writeState(root, "object-state:\n  - artifact: ring\n    location: vault\n    since: chapter-01", 2);
+    expect(continuity(root).warnings.filter((warning) => warning.code === "state-object-drift")).toEqual([]);
+  });
+
   test("object-state history follows story time", () => {
     const root = baseProject(4);
     writeBaseChapter(root, 1, "strand: past\ndate: 1990-01-01");

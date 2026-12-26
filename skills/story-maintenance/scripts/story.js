@@ -20080,7 +20080,7 @@ function checkStateAgainstStory(project, context, warnings) {
   }
   const lastSet = new Map;
   for (const { unit: scene, isChapter } of readingUnits(project)) {
-    if (isChapter || !tracked(scene.chapter)) {
+    if (isChapter || scene.flashbackTo || !tracked(scene.chapter)) {
       continue;
     }
     for (const change of scene.stateChanges) {
@@ -20091,20 +20091,22 @@ function checkStateAgainstStory(project, context, warnings) {
       for (const field of ["owner", "location"]) {
         if (artifact && context.artifacts.has(artifact) && idText(change[field]) !== "") {
           const key = byPath ? `${artifact}\x00${field}\x00${scene.chapter}` : `${artifact}\x00${field}`;
+          const previous = lastSet.get(key);
+          if (previous && chronology.after(previous.scene.chapter, scene.chapter)) {
+            continue;
+          }
           lastSet.set(key, { artifact, field, value: idText(change[field]), scene });
         }
       }
     }
   }
   const latestSets = [...lastSet.values()].filter((set, _, all) => {
-    if (!byPath || set.scene.chapter === current.id) {
+    if (!byPath) {
       return true;
     }
-    const others = all.filter((other) => other.artifact === set.artifact && other.field === set.field && other.scene.chapter !== set.scene.chapter);
-    if (!chronology.placed(set.scene.chapter) || !chronology.placed(current.id)) {
-      return !others.some((other) => chronology.readAfter(other.scene.chapter, set.scene.chapter));
-    }
-    return chronology.reachesAvoiding(set.scene.chapter, current.id, new Set(others.map((other) => other.scene.chapter)));
+    const chapter = set.scene.chapter;
+    const others = all.filter((other) => other.artifact === set.artifact && other.field === set.field && other.scene.chapter !== chapter);
+    return chronology.latestOnPath(chapter, current.id, others.map((other) => other.scene.chapter));
   });
   const byField = new Map;
   for (const set of latestSets) {
@@ -20112,31 +20114,30 @@ function checkStateAgainstStory(project, context, warnings) {
     byField.set(key, [...byField.get(key) ?? [], set]);
   }
   const settled = [];
+  const entryAfter = byPath ? chronology.objectEntryAfter : chronology.after;
   for (const sets of byField.values()) {
     const values = [...new Set(sets.map((set) => set.value))];
-    const entry = latestObjectEntry(data, sets[0].artifact, context);
-    if (values.length === 1 || !entry) {
-      settled.push(sets[sets.length - 1]);
+    const entry = latestObjectEntry(data, sets[0].artifact, context, byPath);
+    const since = idText(entry?.since);
+    const remaining = since !== "" && context.chapterNumbers.has(since) ? sets.filter((set) => !entryAfter(since, set.scene.chapter)) : sets;
+    if (!remaining.length) {
       continue;
     }
-    const since = idText(entry.since);
-    if (since !== "" && context.chapterNumbers.has(since) && sets.every((set) => chronology.after(since, set.scene.chapter))) {
+    if (values.length === 1 || !entry) {
+      settled.push({ ...remaining.at(-1), entry });
       continue;
     }
     const { artifact, field } = sets[0];
     const where = sets.map((set) => `${relative2(project, set.scene.file)} sets ${set.value}`).join(", ");
     warnings.push(warn("state-differs-by-path", `${label} object-state for ${artifact} cannot match every path to ${current.id}: ${where}; set ${artifact} ${field} again in a chapter the branches share, or check each path by hand`, label, current.id));
   }
-  for (const { artifact, field, value, scene } of settled) {
-    const entry = latestObjectEntry(data, artifact, context);
+  for (const { artifact, field, value, scene, entry } of settled) {
     if (!entry) {
       warnings.push(warn("object-not-recorded", `${relative2(project, scene.file)} state-changes set ${artifact} ${field} ${value} but ${label} has no object-state entry for ${artifact}`, relative2(project, scene.file), chapterOf(scene)));
       continue;
     }
-    const since = idText(entry.since);
-    const newer = since !== "" && context.chapterNumbers.has(since) && chronology.after(since, scene.chapter);
     const stated = idText(entry[field]);
-    if (!newer && stated !== value) {
+    if (stated !== value) {
       const index = stateEntries(data["object-state"]).indexOf(entry);
       warnings.push(warn("state-object-drift", `${label} object-state[${index}] gives ${artifact} ${field} ${stated || "(unset)"}, but ${relative2(project, scene.file)} state-changes last set it to ${value}`, label, chapterOf(scene)));
     }
@@ -20145,7 +20146,9 @@ function checkStateAgainstStory(project, context, warnings) {
 function normalizeKnowledge(value) {
   return typeof value === "string" ? value.trim().toLowerCase().replace(/\s+/g, " ").replace(/(?<![.!])[.!]+$/, "") : "";
 }
-function latestObjectEntry(data, artifactId, context) {
+function latestObjectEntry(data, artifactId, context, byPath = false) {
+  const { after, objectEntryAfter } = context.chronology;
+  const history = [];
   let latest = null;
   let latestSince = "";
   for (const entry of stateEntries(data["object-state"])) {
@@ -20153,18 +20156,24 @@ function latestObjectEntry(data, artifactId, context) {
       continue;
     }
     const since = context.chapterNumbers.has(idText(entry.since)) ? idText(entry.since) : "";
-    if (latest === null || compareSince(since, latestSince, context) >= 0) {
+    if (byPath) {
+      history.push({ entry, since });
+    } else if (latest === null || compareSince(since, latestSince, after) >= 0) {
       latest = entry;
       latestSince = since;
     }
   }
+  if (history.length) {
+    history.reverse();
+    const winner = history.find((candidate) => !history.some((other) => compareSince(other.since, candidate.since, objectEntryAfter) > 0));
+    return (winner ?? history[0]).entry;
+  }
   return latest;
 }
-function compareSince(left, right, context) {
+function compareSince(left, right, after) {
   if (left === "" || right === "") {
     return (left === "" ? 0 : 1) - (right === "" ? 0 : 1);
   }
-  const { after } = context.chronology;
   return after(left, right) ? 1 : after(right, left) ? -1 : 0;
 }
 function idText(value) {
@@ -20274,7 +20283,7 @@ function goneWindows(project, context) {
         windows.push(open);
       } else if (entry.gone) {
         open.destroyed ||= entry.destroyed;
-      } else if (open !== null && !open.destroyed && compareSince(entry.since, open.since, context) > 0) {
+      } else if (open !== null && !open.destroyed && compareSince(entry.since, open.since, context.chronology.after) > 0) {
         open.until = entry.since;
         open = null;
       }
@@ -20912,6 +20921,63 @@ function pathChronology(linear, passages) {
     }
   }
   const { compare, order } = storyOrder([...rank.keys()], numbers, days);
+  const changeDays = new Map(days);
+  const changeDay = (chapter) => {
+    let day = changeDays.get(chapter);
+    if (day === undefined) {
+      day = -Infinity;
+      for (const [id, date] of days) {
+        if (date > day && placed(id) && reaches(id, chapter)) {
+          day = date;
+        }
+      }
+      changeDays.set(chapter, day);
+    }
+    return day;
+  };
+  const objectEntryAfter = (left, right) => {
+    if (!placed(left) || !placed(right) || left === right || pathOrder(left, right) === 0) {
+      return after(left, right);
+    }
+    const leftDay = changeDay(left);
+    const rightDay = changeDay(right);
+    return leftDay === rightDay ? after(left, right) : leftDay > rightDay;
+  };
+  const latestOnPath = (chapter, to, others) => {
+    if (!placed(chapter) || !placed(to)) {
+      return !others.some((id) => linear.after(id, chapter));
+    }
+    const day = changeDay(chapter);
+    const blocked = new Set(others.filter((id) => !days.has(id) || days.get(id) >= day));
+    if (chapter !== to && blocked.size && !reach(chapter, blocked).has(to)) {
+      return false;
+    }
+    if (!days.has(chapter) || !blocked.size) {
+      return true;
+    }
+    const seen = new Set;
+    const seenLater = new Set;
+    const pending = [[start, false]];
+    while (pending.length) {
+      const [id, later] = pending.pop();
+      if (id === chapter) {
+        return true;
+      }
+      const visited = later ? seenLater : seen;
+      if (visited.has(id)) {
+        continue;
+      }
+      visited.add(id);
+      const laterDay = days.get(id) > day;
+      if (blocked.has(id) && (laterDay || !days.has(id) && later)) {
+        continue;
+      }
+      for (const next of links.get(id) ?? []) {
+        pending.push([next, later || laterDay]);
+      }
+    }
+    return false;
+  };
   return {
     numbers,
     days,
@@ -20923,7 +20989,9 @@ function pathChronology(linear, passages) {
     readBy: (earlier, later) => numbers.has(earlier) && numbers.has(later) && (earlier === later || readAfter(later, earlier)),
     readAfter: (later, earlier) => numbers.has(later) && numbers.has(earlier) && readAfter(later, earlier),
     placed,
-    reachesAvoiding: (from, to, avoid) => reach(from, avoid).has(to)
+    reachesAvoiding: (from, to, avoid) => reach(from, avoid).has(to),
+    latestOnPath,
+    objectEntryAfter
   };
 }
 function chronologyFrom(numbers, days) {

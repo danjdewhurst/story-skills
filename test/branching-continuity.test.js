@@ -413,6 +413,168 @@ state-changes:
     expect(codes(checkProjectContinuity(again), "state-duplicate-fact")).toHaveLength(1);
   });
 
+  test("an earlier-dated reunion cannot overwrite a later change on every path", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 1, { links: [2, 3], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    scene(root, 1, "  - target: brass-key\n    owner: jonas-reed");
+    scene(root, 4, "  - target: brass-key\n    owner: mara-finn");
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n" });
+    const result = checkProjectContinuity(root);
+    expect(codes(result, "state-object-drift")).toHaveLength(1);
+    expect(codes(result, "state-differs-by-path")).toEqual([]);
+  });
+
+  test("an earlier-dated reunion still sets the owner on a path without a later change", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 2, { links: [4], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    scene(root, 2, "  - target: brass-key\n    owner: jonas-reed");
+    scene(root, 4, "  - target: brass-key\n    owner: mara-finn");
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n" });
+    expect(codes(checkProjectContinuity(root), "state-differs-by-path")).toHaveLength(1);
+  });
+
+  test("an undated change between dated chapters survives a flashback", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 1, { links: [2, 3], extra: "date: 2020-01-01\n" });
+    chapter(root, 2, { links: [4] });
+    chapter(root, 3);
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    for (const number of [1, 2, 4]) {
+      scene(root, number, "  - target: brass-key\n    owner: jonas-reed");
+    }
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n" });
+    expect(codes(checkProjectContinuity(root), "state-object-drift")[0]).toContain("chapter-02-scene-01");
+  });
+
+  test("returning through a loop resets the owner before the exit", () => {
+    for (const first of [2, 3]) {
+      const root = diamond();
+      brassKey(root);
+      chapter(root, 1, { links: [first] });
+      chapter(root, 2, { links: [3, 4] });
+      chapter(root, 3, { links: [2] });
+      scene(root, 2, "  - target: brass-key\n    owner: mara-finn");
+      scene(root, 3, "  - target: brass-key\n    owner: jonas-reed");
+      setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n" });
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "state-object-drift")).toEqual([]);
+      expect(codes(result, "state-differs-by-path")).toEqual([]);
+    }
+  });
+
+  test("matching owners on different paths still expose a stale entry on one path", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 2, { links: [4], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    for (const number of [2, 4]) {
+      scene(root, number, "  - target: brass-key\n    owner: jonas-reed");
+    }
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n    since: chapter-02\n" });
+    expect(codes(checkProjectContinuity(root), "state-object-drift")[0]).toContain("chapter-02-scene-01");
+  });
+
+  test("dates on a separate ending cannot move an undated change past the exit", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 2, { extra: "date: 2030-06-01\n" });
+    chapter(root, 4, { extra: "date: 2030-03-01\n" });
+    scene(root, 3, "  - target: brass-key\n    owner: mara-finn");
+    scene(root, 4, "  - target: brass-key\n    owner: jonas-reed");
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n" });
+    expect(codes(checkProjectContinuity(root), "state-object-drift")[0]).toContain("chapter-04-scene-01");
+  });
+
+  test("a lower-numbered exit still changes the owner after a loop", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 1, { links: [3] });
+    chapter(root, 2);
+    chapter(root, 4, { links: [3, 2] });
+    scene(root, 3, "  - target: brass-key\n    owner: mara-finn");
+    scene(root, 2, "  - target: brass-key\n    owner: jonas-reed");
+    setState(root, 2, { "object-state": "  - artifact: brass-key\n    owner: jonas-reed\n" });
+    const result = checkProjectContinuity(root);
+    expect(codes(result, "state-object-drift")).toEqual([]);
+    expect(codes(result, "state-differs-by-path")).toEqual([]);
+  });
+
+  test("an undated change inherits the opening date only on paths that visit it", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 1, { links: [2, 3], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    scene(root, 2, "  - target: brass-key\n    owner: jonas-reed");
+    scene(root, 4, "  - target: brass-key\n    owner: mara-finn");
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: jonas-reed\n" });
+    expect(codes(checkProjectContinuity(root), "state-differs-by-path")).toHaveLength(1);
+    scene(root, 3, "  - target: brass-key\n    owner: jonas-reed");
+    const result = checkProjectContinuity(root);
+    expect(codes(result, "state-differs-by-path")).toEqual([]);
+    expect(codes(result, "state-object-drift")).toEqual([]);
+  });
+
+  test("a dated entry cannot settle a change that inherits a later day", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 1, { links: [2, 3], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    for (const number of [2, 3]) {
+      scene(root, number, "  - target: brass-key\n    owner: jonas-reed");
+    }
+    scene(root, 4, "  - target: brass-key\n    owner: mara-finn");
+    setState(root, 4, { "object-state": "  - artifact: brass-key\n    owner: mara-finn\n    since: chapter-04\n" });
+    expect(codes(checkProjectContinuity(root), "state-object-drift")).toHaveLength(1);
+    chapter(root, 4, { extra: "date: 2020-01-02\n" });
+    expect(codes(checkProjectContinuity(root), "state-object-drift")).toEqual([]);
+  });
+
+  test("a flashback entry cannot displace a later owner in either history order", () => {
+    for (const reverse of [false, true]) {
+      const root = diamond();
+      brassKey(root);
+      chapter(root, 1, { links: [2, 3], extra: "date: 2020-01-01\n" });
+      chapter(root, 4, { extra: "date: 2005-01-05\n" });
+      for (const number of [2, 3]) {
+        scene(root, number, "  - target: brass-key\n    owner: jonas-reed");
+      }
+      scene(root, 4, "  - target: brass-key\n    owner: mara-finn");
+      const history = [
+        "  - artifact: brass-key\n    owner: jonas-reed\n    since: chapter-02\n",
+        "  - artifact: brass-key\n    owner: mara-finn\n    since: chapter-04\n"
+      ];
+      setState(root, 4, { "object-state": (reverse ? history.reverse() : history).join("") });
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "state-object-drift")).toEqual([]);
+      expect(codes(result, "state-differs-by-path")).toEqual([]);
+    }
+  });
+
+  test("a superseded sibling entry stays superseded in every history order", () => {
+    for (const order of [[2, 4, 5], [2, 5, 4], [4, 2, 5], [4, 5, 2], [5, 2, 4], [5, 4, 2]]) {
+      const root = diamond();
+      brassKey(root);
+      chapter(root, 2, { links: [5] });
+      chapter(root, 3, { links: [4], extra: "date: 2020-01-01\n" });
+      chapter(root, 4, { links: [5] });
+      chapter(root, 5, { extra: "date: 2005-01-05\n" });
+      const history = order.map((number) => {
+        const owner = number === 2 ? "mara-finn" : "jonas-reed";
+        scene(root, number, "  - target: brass-key\n    owner: " + owner);
+        return "  - artifact: brass-key\n    owner: " + owner + "\n    since: " + id(number) + "\n";
+      });
+      setState(root, 5, { "object-state": history.join("") });
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "state-object-drift")).toEqual([]);
+      expect(codes(result, "state-differs-by-path")).toEqual([]);
+    }
+  });
+
   test("a change made before the split still holds on the branch that keeps it", () => {
     const root = diamond();
     brassKey(root);
