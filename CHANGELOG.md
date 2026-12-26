@@ -24,6 +24,12 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story lsp` now finds, completes and renames entities before their first save.
   - Completion waits for a space after a list dash. Comments, block scalar text and the narrative `pov` in `story.md` no longer count as id fields.
   - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
+- `story init` now rejects a separate trailing project path and explains how to use `--dir`.
+- The CLI option index now includes zero and decimal book numbers for prequels and novellas.
+- Rerunning an interrupted `story add matter` without `--order` now finishes the registry update.
+- `story build --format epub` and other format overrides now drop the default codex `--spoilers` setting.
+- Snapshot commands now prefer exact IDs and list the matching IDs when a name is ambiguous.
+- Snapshot and restore errors for unreadable Markdown now identify the project-relative file in text and JSON.
 
 - `story context` now directs you to filtered text when the budget leaves items out. Drafting guides clarify when to mark scenes as drafted, and copied skills link to examples online.
 - After a merge, `story apply` places the second chapter’s new or moved opening paragraphs after the scene break and preserves their order on repeat runs. ([#983](https://github.com/danjdewhurst/story-skills/issues/983))

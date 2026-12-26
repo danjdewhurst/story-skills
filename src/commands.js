@@ -154,7 +154,7 @@ export const COMMANDS = [
     options: ["dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "form", "synopsis", "series", "book-number", "follows", "precedes", "force", ...WRITE_OPTIONS],
     run({ parsed, io, cwd }) {
       const dryRun = isTruthy(parsed.options["dry-run"]);
-      const title = parsed.positionals.slice(1).join(" ");
+      const title = nameWords(parsed, 1, cwd, "init").join(" ");
       // The changes are listed relative to the new project's folder. init
       // writes nothing it reads back, so a --dry-run plans the writes
       // without making them (planChanges).
@@ -1323,6 +1323,9 @@ function nameWords(parsed, from, cwd, command) {
   const words = parsed.positionals.slice(from);
   for (const word of words) {
     if (word === "." || word === ".." || (/[\\/]/.test(word) && fs.existsSync(path.join(path.resolve(cwd, word), "story.md")))) {
+      if (command === "init") {
+        throw usageError(`"${word}" looks like a project path: story init takes the target as --dir ${word}. An existing folder requires --force`);
+      }
       throw usageError(`"${word}" looks like a project path: story ${command} takes the project as --path ${word}`);
     }
   }

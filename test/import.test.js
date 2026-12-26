@@ -684,7 +684,7 @@ describe("import --force into an existing project", () => {
     const outside = makeTempDir();
     fs.mkdirSync(path.join(outside, "before-import-5"));
     const cases = [
-      [(root) => fs.writeFileSync(path.join(root, "chapters", "chapter-03.md"), Buffer.from([0xff, 0xfe, 0x41])), 3, "chapter-03.md is not valid UTF-8 (byte 0xff at offset 0): re-save it as UTF-8. "],
+      [(root) => fs.writeFileSync(path.join(root, "chapters", "chapter-03.md"), Buffer.from([0xff, 0xfe, 0x41])), 3, "chapters/chapter-03.md: is not valid UTF-8 (byte 0xff at offset 0): re-save it as UTF-8. "],
       // A file or a symlink at .snapshots is refused before anything is
       // looked up through it, on every system. The symlink is not read for
       // numbering either.

@@ -291,6 +291,20 @@ describe("severity", () => {
 });
 
 describe("cli-defaults", () => {
+  test("a format override drops codex spoilers and the usual output", () => {
+    const { root, cwd } = project();
+    writeChapter(root, 1, "status: draft", "Words here.");
+    configure(root, "cli-defaults:\n  - command: build\n    format: codex\n    spoilers: true\n    out: dist/private");
+    const epub = invoke(cwd, ["build", root, "--format", "epub"]);
+    expect(epub.err).toBe("");
+    expect(epub.code).toBe(0);
+    expect(fs.existsSync(path.join(root, "dist", "configured.epub"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "dist", "private"))).toBe(false);
+    const defaults = { build: { format: "codex", spoilers: true, out: "dist/private" } };
+    expect(applyDefaults({ defaults }, "build", { format: "codex" })).toEqual([]);
+    expect(applyDefaults({ defaults }, "build", { spoilers: false })).toEqual(["format"]);
+  });
+
   test("fills in a flag the command line did not give, and the command line wins", () => {
     const { root, cwd } = project();
     writeNoisyFiles(root);

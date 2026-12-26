@@ -99,6 +99,46 @@ function json(result) {
 }
 
 describe("story snapshot", () => {
+  test("duplicate names require an id before restore or compare", () => {
+    const { root } = small();
+    snapshotProject(root, { name: "Draft", id: "jan" });
+    snapshotProject(root, { name: "Draft", id: "feb" });
+    writeChapter(root, 1, "March.");
+    const before = treeSnapshot(root);
+    for (const args of [["snapshot", "--restore"], ["compare", "--snapshot"]]) {
+      const result = invoke(root, [...args, "Draft"]);
+      expect(result.code).toBe(2);
+      expect(result.err).toContain("jan");
+      expect(result.err).toContain("feb");
+    }
+    expect(treeSnapshot(root)).toEqual(before);
+  });
+
+  test("an exact snapshot id wins over another snapshot's name", () => {
+    const { root } = small();
+    snapshotProject(root, { name: "First", id: "one" });
+    writeChapter(root, 1, "Second.");
+    snapshotProject(root, { name: "one", id: "two" });
+    expect(invoke(root, ["compare", "--snapshot", "one"]).out).toContain("Compared with snapshot one");
+    expect(invoke(root, ["snapshot", "--restore", "one"]).out).toContain("Restored snapshot one");
+  });
+
+  test("snapshot and restore identify unreadable markdown in JSON", () => {
+    const { root } = small();
+    snapshotProject(root, { name: "good" });
+    fs.mkdirSync(path.join(root, "notes"));
+    for (const file of ["notes/old.md", "chapters/chapter-01.md"]) {
+      fs.writeFileSync(path.join(root, file), Buffer.from([0xe9]));
+      for (const args of [["snapshot", "--restore", "good"], ["snapshot", "new"]]) {
+        const result = invoke(root, [...args, "--json"]);
+        expect(result.code).toBe(3);
+        expect(json(result).diagnostics[0]).toMatchObject({ file, message: expect.stringContaining(`${file}: is not valid UTF-8`) });
+        expect(result.out).not.toContain(root);
+      }
+      fs.rmSync(path.join(root, file));
+    }
+  });
+
   test("copies the project's markdown to .snapshots/<id>/ with a manifest", () => {
     const { cwd, root } = project();
     fs.mkdirSync(path.join(root, "dist"));
@@ -263,7 +303,7 @@ describe("story snapshot", () => {
     fs.writeFileSync(path.join(root, "notes", "latin1.md"), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
     const failed = invoke(cwd, ["snapshot", "draft", "--force", "--path", root]);
     expect(failed.code).toBe(3);
-    expect(failed.err).toContain("is not valid UTF-8");
+    expect(failed.err).toContain("notes/latin1.md: is not valid UTF-8");
     expect(fs.readFileSync(path.join(dir, "snapshot.json"), "utf8")).toBe(manifest);
     expect(fs.existsSync(path.join(dir, "chapters", "chapter-02.md"))).toBe(true);
     expect(fs.readFileSync(path.join(dir, "chapters", "chapter-01.md"), "utf8")).toContain("First paragraph.");

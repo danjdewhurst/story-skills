@@ -128,6 +128,16 @@ function readOnly(file, run) {
 }
 
 describe("init", () => {
+  test("init refuses a separate project path before creating the book", () => {
+    const cwd = makeTempDir();
+    const failed = invoke(cwd, ["init", "My Novel", "."]);
+    expect(failed.code).toBe(2);
+    expect(failed.err).toContain("--dir .");
+    expect(failed.err).toContain("--force");
+    expect(fs.readdirSync(cwd)).toEqual([]);
+    expect(invoke(cwd, ["init", "My", "Novel"]).code).toBe(0);
+  });
+
   test("a title with no kebab-case form takes its story id from --dir", () => {
     const cwd = makeTempDir();
     expect(() => createStoryProject({ cwd, title: "東京物語" })).toThrow("Cannot derive a story id");
@@ -677,6 +687,22 @@ describe("add, rename, and scan limits", () => {
 });
 
 describe("interrupted add (#202)", () => {
+  test("matter reuses the interrupted page's order only for an exact match", () => {
+    const root = bareBook();
+    createEntity(root, { kind: "matter", name: "Dedication" });
+    const registry = path.join(root, "matter", "_index.md");
+    const before = fs.readFileSync(registry);
+    const page = createEntity(root, { kind: "matter", name: "Epigraph" });
+    fs.writeFileSync(registry, before);
+    const args = ["add", "matter", "Epigraph"];
+    expect(invoke(root, [...args, "--order", "3"]).code).toBe(4);
+    expect(invoke(root, [...args, "--placement", "back"]).code).toBe(4);
+    expect(invoke(root, args).out).toContain("Finished an interrupted add of matter epigraph");
+    expect(frontmatter(page.file).order).toBe(2);
+    expect(fs.readFileSync(registry, "utf8")).toContain("epigraph.md");
+    expect(invoke(root, args).code).toBe(4);
+  });
+
   test.skipIf(CHMOD_IGNORED)("rerunning an add whose backlink step failed finishes it", () => {
     const root = bareBook();
     writeLocation(root, "port-kestrel", "Port Kestrel");

@@ -9,7 +9,7 @@ import { plural } from "./plural.js";
 import { EXIT_CODES, exitCodeFor, refusedError, usageError } from "./exit-codes.js";
 import { outputText, warn } from "./findings.js";
 import { reindexProject } from "./mutate.js";
-import { MAX_SCAN_DEPTH, MAX_SCAN_FILES, PROJECT_DIRECTORIES, assertProjectParses, markdownFiles, requireStoryFile, scanProject } from "./scan.js";
+import { MAX_SCAN_DEPTH, MAX_SCAN_FILES, PROJECT_DIRECTORIES, assertProjectParses, fileErrorFinding, markdownFiles, relativePathError, requireStoryFile, scanProject } from "./scan.js";
 
 // Named snapshots: `story snapshot <name>` copies the project's markdown to
 // .snapshots/<name>/, so a writer without git can keep a draft and compare
@@ -165,6 +165,18 @@ export function snapshotProject(root, options = {}) {
   }
 }
 
+function readSnapshotText(root, file) {
+  try {
+    return readTextFile(file);
+  } catch (error) {
+    const failure = relativePathError(error, file, root);
+    const finding = fileErrorFinding(projectPath(root, file), failure);
+    failure.message = finding.message;
+    failure.diagnosticFile = finding.file;
+    throw failure;
+  }
+}
+
 // Each copy keeps its source's permissions, with read and write for its
 // owner, so a file only its owner may read stays that way. The counts leave
 // out a file that does not parse (one a safety snapshot keeps); `unparsed`
@@ -185,7 +197,7 @@ function writeSnapshot(project, target, id, options, previous) {
   const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path.join(target, path.relative(projectRoot, file));
-    const text = readTextFile(file);
+    const text = readSnapshotText(projectRoot, file);
     writeFile(copy, text, { root: projectRoot, mode: (fs.statSync(file).mode & 0o777) | 0o600 });
     sha256[projectPath(projectRoot, file)] = contentHash(text);
   }
@@ -301,8 +313,14 @@ export function existingSnapshot(root, value, { withHash = false } = {}) {
   } catch {
     // A name only an exact match finds.
   }
-  const found = snapshots.find((snapshot) => snapshot.name === text)
-    ?? snapshots.find((snapshot) => snapshot.id === text || snapshot.id === derived);
+  let found = snapshots.find((snapshot) => snapshot.id === text);
+  if (!found) {
+    const named = snapshots.filter((snapshot) => snapshot.name === text);
+    if (named.length > 1) {
+      throw usageError(`Several snapshots are named ${text}: choose an id from ${named.map((snapshot) => snapshot.id).join(", ")}`);
+    }
+    found = named[0] ?? snapshots.find((snapshot) => snapshot.id === derived);
+  }
   if (found === undefined) {
     const list = snapshots.length === 0 ? "this project has none yet (story snapshot <name> takes one)" : `story snapshot --list shows them: ${snapshots.map((snapshot) => snapshot.id).join(", ")}`;
     throw usageError(`No snapshot named ${text}: ${list}`);
@@ -403,7 +421,7 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
     }
     reached.set(spelled, relative);
     const target = path.join(projectRoot, ...spelled.split("/"));
-    const text = readTextFile(source);
+    const text = readSnapshotText(projectRoot, source);
     // Verify the very text the plan will write, even on a no-op restore.
     if (hashes && hashes.get(relative) !== contentHash(text)) {
       throw restoreRefusal(id, `${relative} differs from its saved SHA-256 hash`);
@@ -422,7 +440,7 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot)
     .map((file) => projectPath(projectRoot, file))
     .filter((file) => !reached.has(file))
-    .map((file) => ({ path: file, original: readTextFile(path.join(projectRoot, ...file.split("/"))) }));
+    .map((file) => ({ path: file, original: readSnapshotText(projectRoot, path.join(projectRoot, ...file.split("/"))) }));
   const folders = emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity);
   return { id, name: savedName, verified: hashes !== null, writes, deletes, folders };
 }
