@@ -26,6 +26,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Footnotes stay with their markers after links, adjacent notes and stray backticks. ([#1247](https://github.com/danjdewhurst/story-skills/pull/1247))
   - Validation now finds TODOs immediately after links and brackets and recognises footnote definitions after comments.
   - If moving a definition would split a multiline comment, `story split` stops without changing the chapter. Close the comment before the definition or move the note beside its marker, then retry.
+- Snapshot recovery and comparison commands now keep the project path when you run them outside the book. ([#1168](https://github.com/danjdewhurst/story-skills/issues/1168))
+- An explicit `story apply --ref` or `--snapshot` now overrides a default for the other option. ([#1167](https://github.com/danjdewhurst/story-skills/issues/1167))
+- `story passes` reports unreadable project or chapter records instead of silently omitting revision passes. ([#1196](https://github.com/danjdewhurst/story-skills/issues/1196))
 - Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))

@@ -155,6 +155,25 @@ describe("story passes", () => {
     ]);
   });
 
+  test.each(["story.md", "chapters/chapter-01.md"])("reports unreadable revision passes in %s", (file) => {
+    const { root, cwd } = reviewProject();
+    fs.writeFileSync(path.join(root, file), "---\ntitle: Broken\n      - boat\n---\n");
+    for (const flags of [[], ["--chapter", "chapter-01"], ["--chapter", "1"], ["--json"]]) {
+      const result = invoke(cwd, ["passes", root, ...flags]);
+      expect(result.code).toBe(3);
+      expect(result.err + result.out).toContain(`${file}: Unsupported frontmatter line: - boat (line 3)`);
+      if (flags.includes("--json")) expect(JSON.parse(result.out).ok).toBe(false);
+    }
+  });
+
+  test("a broken chapter does not block a pass on another chapter", () => {
+    const { root, cwd } = reviewProject();
+    fs.writeFileSync(path.join(root, "chapters/chapter-02.md"), "---\ntitle: [broken\n---\n");
+    expect(invoke(cwd, ["passes", root]).code).toBe(3);
+    expect(invoke(cwd, ["passes", root, "--chapter", "1", "--done", "line"]).code).toBe(0);
+    expect(invoke(cwd, ["passes", root, "--chapter", "chapter-01"]).code).toBe(0);
+  });
+
   test("CLI prints the checklist and reports updates", () => {
     const { root, cwd } = project();
     const result = invoke(cwd, ["passes", root, "--init", "--start", "structure"]);
@@ -167,7 +186,7 @@ describe("story passes", () => {
     fs.writeFileSync(path.join(root, "story.md"), "---\ntitle: Broken\n      - boat\n---\n", "utf8");
     const broken = invoke(cwd, ["passes", root, "--done", "proof"]);
     expect(broken.code).toBe(3);
-    expect(broken.err).toContain("story.md cannot be parsed");
+    expect(broken.err).toContain("story.md: Unsupported frontmatter line");
   });
 });
 

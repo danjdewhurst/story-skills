@@ -25641,6 +25641,7 @@ var init_config = __esm(() => {
   TARGETED_FLAGS = { passes: ["start", "done", "chapter", "expect-hash"], progress: ["date"], next: ["date"], submissions: ["date"], translation: ["chapter"], build: ["chapter", "from", "to"] };
   ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format", "since"] };
   LINKED_FLAGS = {
+    apply: [["ref", "snapshot"]],
     build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
     compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
     similarity: [["against", "snapshot"]]
@@ -34682,7 +34683,7 @@ function restoreSnapshot(root, options = {}) {
     const changed = done.created.length + done.updated.length + done.deleted.length;
     const state = changed === 0 ? "no file was restored" : `the project is part restored (${changed} of ${plan.writes.length + plan.deletes.length} files changed)`;
     const code = exitCodeFor(error);
-    const undo = changed === 0 ? "" : `: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`;
+    const undo = changed === 0 ? "" : `: ${restoreUndo(safetyId, restored, done.created.length, options.pathFlag)} puts it back`;
     throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}
 ${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before${undo}`), {
       exitCode: code === EXIT_CODES.findings ? EXIT_CODES.refused : code
@@ -34873,12 +34874,16 @@ function restoreSources(projectRoot, name, only) {
 function nextSafetyId(projectRoot, id) {
   return nextSnapshotId(projectRoot, `before-restore-${id}-`);
 }
-function restoreUndo(id, restored, created) {
-  if (restored.only && created)
-    return `remove the recovered file ${restored.only} and run story reindex`;
-  return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}`;
+function snapshotPathFlag(cwd, root) {
+  const where = path38.relative(cwd, root).split(path38.sep).join("/");
+  return where === "" ? "" : ` --path ${shellWord(/^[-~]/.test(where) ? "./" + where : where)}`;
 }
-function formatRestore(result) {
+function restoreUndo(id, restored, created, pathFlag = "") {
+  if (restored.only && created)
+    return `remove the recovered file ${restored.only} and run story reindex${pathFlag}`;
+  return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}${pathFlag}`;
+}
+function formatRestore(result, pathFlag = "") {
   const note = verificationNote(result.restored);
   if (result.safety === null) {
     return `${note}${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore
@@ -34891,8 +34896,8 @@ function formatRestore(result) {
     ...result.created.map((file) => `  create  ${file}`),
     ...result.deleted.map((file) => `  delete  ${file}`),
     ...result.removedFolders.map((folder) => `  rmdir   ${folder}`),
-    ...result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"],
-    `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length)}`
+    ...result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : [`Registries not rebuilt: some restored files do not parse. Fix them (story validate${pathFlag} lists them), then run story reindex${pathFlag}`],
+    `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length, pathFlag)}`
   ];
   return `${note}${lines.join(`
 `)}
@@ -34910,13 +34915,13 @@ function formatRestorePreview(result) {
   return `${verificationNote(result.restored)}Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}
 `;
 }
-function formatSnapshot(result) {
+function formatSnapshot(result, pathFlag = "") {
   const counts = [`${result.chapters} ${result.chapters === 1 ? "chapter" : "chapters"}`, `${formatNumber4(result.words)} words`];
   if (result.characters !== undefined) {
     counts.push(`${formatNumber4(result.characters)} characters`);
   }
   return `${result.replaced ? "Replaced" : "Saved"} snapshot ${result.id} in ${result.dir}/ (${counts.join(", ")}; ${result.files} ${result.files === 1 ? "file" : "files"}${unparsedNote(result)})
-Compare with it later: story compare --snapshot ${result.id}
+Compare with it later: story compare --snapshot ${result.id}${pathFlag}
 `;
 }
 function formatSnapshotList(report) {
@@ -38607,6 +38612,17 @@ function diagramProject(root, options = {}) {
 }
 function projectPasses(root, change = {}) {
   const project = scanProject(root);
+  const requested = change.chapter === undefined ? null : String(change.chapter).trim();
+  assertProjectParses(project, "read revision passes", ({ file }) => {
+    if (file === "story.md")
+      return false;
+    if (!file.startsWith("chapters/"))
+      return true;
+    if (requested === null || file === `chapters/${requested}.md`)
+      return false;
+    const match = CHAPTER_FILENAME_PATTERN.exec(path41.basename(file));
+    return !match || !/^\d+$/.test(requested) || Number(match[1]) !== Number(requested);
+  });
   const chapter = change.chapter === undefined ? null : project.chapters[chapterIndex2(project.chapters, change.chapter, "--chapter")];
   const file = chapter ? projectPath(project.root, chapter.file) : "story.md";
   const target = chapter?.file ?? path41.join(project.root, file);
@@ -38633,9 +38649,6 @@ function projectPasses(root, change = {}) {
   const wantsChange = Boolean(change.init) || change.start !== undefined || change.done !== undefined;
   if (!wantsChange) {
     return report(document.data, { changed: false });
-  }
-  if (project.fileErrors.some((error) => error.file === file)) {
-    throw projectError(`${file} cannot be parsed; fix it before recording revision passes`);
   }
   const passErrors = [];
   validatePasses(document.data, file, passErrors);
@@ -39146,14 +39159,10 @@ function snapshotBeforeImport(root, cwd, preview) {
     }
     id = nextSnapshotId(root, "before-import-");
     const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-    return { id: snapshot.id, dir: snapshot.dir, restore: restoreCommand(cwd, preview?.root ?? root, snapshot.id) };
+    return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${snapshotPathFlag(cwd, preview?.root ?? root)}` };
   } catch (error) {
     throw withHint(error, `The import stopped before deleting any chapter: it could not save the project as snapshot ${id} first`);
   }
-}
-function restoreCommand(cwd, root, id) {
-  const where = path42.relative(cwd, root).split(path42.sep).join("/");
-  return `story snapshot --restore ${id}${where === "" ? "" : ` --path ${shellWord(where)}`}`;
 }
 function withHint(error, hint) {
   error.hint = typeof error.hint === "string" ? `${error.hint}. ${hint}` : hint;
@@ -40034,8 +40043,7 @@ function snapshotBeforeCollect(root, sourceRoot, cwd) {
   }
   const id = nextSnapshotId(root, "before-collect-");
   const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-  const where = path43.relative(cwd, sourceRoot).split(path43.sep).join("/");
-  return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${where === "" ? "" : ` --path ${shellWord(where)}`}` };
+  return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${snapshotPathFlag(cwd, sourceRoot)}` };
 }
 function storyContent(story, ownAuthors, cwd) {
   const project = scanProject(story.root);
@@ -42626,8 +42634,7 @@ function snapshotBeforeApply(root, cwd) {
   try {
     id = nextSnapshotId(root, "before-apply-");
     const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-    const where = path48.relative(cwd, root).split(path48.sep).join("/");
-    return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${where === "" ? "" : ` --path ${shellWord(where)}`}` };
+    return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${snapshotPathFlag(cwd, root)}` };
   } catch (error) {
     error.hint = joinHint(error.hint, `story apply stopped before writing any chapter: it could not save the project as snapshot ${id} first`);
     throw error;
@@ -44854,7 +44861,8 @@ function runRestore(context, name) {
     }
     return plan;
   };
-  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target) }), formatRestore, formatRestorePreview);
+  const pathFlag = snapshotPathFlag(context.cwd, projectRoot);
+  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target), pathFlag }), (result) => formatRestore(result, pathFlag), formatRestorePreview);
 }
 function runWrite({ parsed, io, root, overrides }, command, write, describe, detail = () => "") {
   const projectRoot = root();
@@ -45984,7 +45992,7 @@ var init_commands = __esm(() => {
         return runWrite(context, "snapshot", (target) => {
           seed(target);
           return snapshotProject(target, { name, id, force });
-        }, formatSnapshot);
+        }, (result) => formatSnapshot(result, snapshotPathFlag(context.cwd, projectRoot)));
       }
     },
     {

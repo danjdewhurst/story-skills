@@ -16,9 +16,9 @@ import { MAX_READ_BYTES, currentText, lstatIfExists, readFileBytes, removeFile }
 import { withProjectLock } from "./lock.js";
 import { mirrorFolderNames } from "./preview.js";
 import { buildLabels, nameList } from "./publishing.js";
-import { SNAPSHOTS_DIR, nextSnapshotId, snapshotProject } from "./snapshots.js";
+import { SNAPSHOTS_DIR, nextSnapshotId, snapshotPathFlag, snapshotProject } from "./snapshots.js";
 import { STDIN_ARG, decodeUtf8 } from "./stdin.js";
-import { assertProjectParses, createStoryProject, existingStoryData, existingStoryLanguage, existingStyleData, newProjectRoot, reindexProject, scanProject, shellWord, writeFile } from "./story.js";
+import { assertProjectParses, createStoryProject, existingStoryData, existingStoryLanguage, existingStyleData, newProjectRoot, reindexProject, scanProject, writeFile } from "./story.js";
 import { EXIT_CODES, exitCodeFor, refusedError, usageError, withDefaultExitCode } from "./exit-codes.js";
 
 // A lone "I" before a word is the pronoun ("Chapter I Am Legend"), not a
@@ -386,17 +386,10 @@ function snapshotBeforeImport(root, cwd, preview) {
     }
     id = nextSnapshotId(root, "before-import-");
     const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-    return { id: snapshot.id, dir: snapshot.dir, restore: restoreCommand(cwd, preview?.root ?? root, snapshot.id) };
+    return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${snapshotPathFlag(cwd, preview?.root ?? root)}` };
   } catch (error) {
     throw withHint(error, `The import stopped before deleting any chapter: it could not save the project as snapshot ${id} first`);
   }
-}
-
-// The command that puts the project back as snapshot `id` holds it, with
-// the project's path from where import ran (none from inside it).
-function restoreCommand(cwd, root, id) {
-  const where = path.relative(cwd, root).split(path.sep).join("/");
-  return `story snapshot --restore ${id}${where === "" ? "" : ` --path ${shellWord(where)}`}`;
 }
 
 // Adds a sentence after the error's message and any hint it has.

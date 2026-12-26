@@ -28,7 +28,7 @@ import { lockedByAnother } from "./lock.js";
 import { separateFootnotes } from "./footnotes.js";
 import { removeEntityReferences, samplesChapter } from "./mutate-references.js";
 import { mirrorFolderNames } from "./preview.js";
-import { SNAPSHOTS_DIR, nextSnapshotId, snapshotProject } from "./snapshots.js";
+import { SNAPSHOTS_DIR, nextSnapshotId, snapshotPathFlag, snapshotProject } from "./snapshots.js";
 import { PATH_CONTROL_CHARACTERS } from "./scan-ids.js";
 import { shellWord } from "./report.js";
 import { projectError, refusedError } from "./exit-codes.js";
@@ -301,8 +301,7 @@ function snapshotBeforeCollect(root, sourceRoot, cwd) {
   }
   const id = nextSnapshotId(root, "before-collect-");
   const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-  const where = path.relative(cwd, sourceRoot).split(path.sep).join("/");
-  return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${where === "" ? "" : ` --path ${shellWord(where)}`}` };
+  return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${snapshotPathFlag(cwd, sourceRoot)}` };
 }
 
 // The chapter a story becomes: its story.md title, its writer when that is

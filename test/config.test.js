@@ -344,6 +344,14 @@ describe("cli-defaults", () => {
     expect(options).toEqual({ against: "../old", anchor: "ch01-p1" });
   });
 
+  test("an explicit apply base overrides the other base default", () => {
+    for (const [flag, other] of [["ref", "snapshot"], ["snapshot", "ref"]]) {
+      const options = { [flag]: "sent" };
+      expect(applyDefaults({ defaults: { apply: { [other]: "old" } } }, "apply", options)).toEqual([]);
+      expect(options).toEqual({ [flag]: "sent" });
+    }
+  });
+
   test("a build in another format, or a sample, does not take the default out", () => {
     const { root, cwd } = project();
     writeChapter(root, 1, "status: draft", "Words here.");
