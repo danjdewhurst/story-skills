@@ -4,6 +4,7 @@ import { replaceFrontmatter, stringifyFrontmatter } from "./frontmatter.js";
 import { projectPath, writeFile } from "./files.js";
 import { chapterHeading, commentRanges, maskMarkup, splitFootnotes } from "./markdown.js";
 import { divideFootnotes } from "./footnotes.js";
+import { artifactsGoneSince, idText } from "./continuity.js";
 import { warn } from "./findings.js";
 import { refusedError, usageError } from "./exit-codes.js";
 import {
@@ -305,6 +306,14 @@ function splitNow(root, options) {
     if (departed.length > 0) {
       copied.characters = asArray(copied.characters).filter((id) => !dead.has(id));
       copied.mentions = [...new Set([...asArray(copied.mentions), ...departed])];
+    }
+    if (chapter.mentions.length > 0) {
+      const gone = artifactsGoneSince(project, chapter.id);
+      const omitted = chapter.mentions.filter((id) => gone.has(id));
+      if (omitted.length > 0) {
+        copied.mentions = asArray(copied.mentions).filter((id) => !gone.has(idText(id)));
+        warnings.push(warn("split-references", `left ${omitted.join(", ")} out of ${newId}'s mentions because continuity/state.md records loss or destruction in ${chapter.id}. If it happens in ${newId}, update since and restore the mentions`, label));
+      }
     }
     // An unnumbered chapter (a prologue) is headed by its title alone.
     const secondBody = `# ${markdown.data.numbered === false ? title : chapterHeading(number, title)}\n\n${CHAPTER_TEXT}${split.second}`;
