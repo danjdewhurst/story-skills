@@ -171,6 +171,18 @@ describe("rename and remove reference rewriting", () => {
     expect(read(root, "characters", "sera.md")).toContain(relationship.replace("kael", "zed"));
   });
 
+  test("rename keeps comments and number spelling in a widely indented relationship (#959)", () => {
+    const root = newProject();
+    place(root, { kind: "character", name: "Kael" });
+    place(root, { kind: "character", name: "Sera" });
+    const relationship = "relationships:\n  -   character: kael\n      # they no longer speak\n      type: sibling\n      case-no: 0451";
+    edit(root, "characters/sera.md", "relationships: []", relationship);
+    edit(root, "characters/kael.md", "relationships: []", "relationships:\n  - character: sera\n    type: sibling");
+
+    renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
+    expect(read(root, "characters", "sera.md")).toContain(relationship.replace("kael", "zed"));
+  });
+
   // Several findings about what one character rename rewrites and leaves.
   test("rename follows fields, links and saved queries, and leaves everything else as written", () => {
     const root = newProject();
