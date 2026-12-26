@@ -1573,6 +1573,7 @@ var init_findings = __esm(() => {
     "id-not-kebab": "error",
     "shared-id": "warning",
     "near-miss-key": "warning",
+    "unquoted-value": "warning",
     "frontmatter-id": "warning",
     "wrong-type": "error",
     "story-id-mismatch": "error",
@@ -2070,6 +2071,9 @@ function fieldLine(data, key, itemIndex = -1) {
   const source = data?.[FIELD_LINES]?.[key];
   return source?.items?.[itemIndex] ?? source?.line;
 }
+function unquotedValues(data) {
+  return data?.[UNQUOTED_VALUES] ?? [];
+}
 function stringifyFrontmatter(data) {
   const lines = ["---"];
   for (const [key, value] of Object.entries(data)) {
@@ -2300,6 +2304,12 @@ function parseYamlBlocks(source, record) {
   const data = Object.create(null);
   const texts = Object.create(null);
   const positions = Object.create(null);
+  const unquoted = [];
+  const checkPlain = (value, index) => {
+    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+      unquoted.push({ line: index + 2, value });
+    }
+  };
   const blocks = [];
   const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
     const number = index + 2;
@@ -2351,6 +2361,9 @@ function parseYamlBlocks(source, record) {
     if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
       fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
     }
+    if (first !== '"' && first !== "'" && first !== "[") {
+      checkPlain(value, index);
+    }
     return { value: parseScalar(value), text: value, comment };
   };
   const parseFlowList = (value, index) => {
@@ -2397,6 +2410,7 @@ function parseYamlBlocks(source, record) {
         if (/:([ \t]|$)/.test(item)) {
           fail(index, 'Flow mappings are not supported. Quote an entry that holds a colon, such as tags: ["note: draft"]');
         }
+        checkPlain(item, index);
         if (/^[&*!]/.test(item)) {
           fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
         }
@@ -2600,6 +2614,8 @@ function parseYamlBlocks(source, record) {
     index = list.nextIndex;
   }
   const plain = toPlainObject(data);
+  if (unquoted.length)
+    Object.defineProperty(plain, UNQUOTED_VALUES, { value: unquoted });
   Object.defineProperty(plain, FIELD_LINES, { value: positions });
   Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
   return { data: plain, blocks };
@@ -2835,12 +2851,13 @@ function withoutLeadingFrontmatter(text) {
   }
   return text.slice(match[0].length);
 }
-var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
+var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, UNQUOTED_VALUES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
 var init_frontmatter = __esm(() => {
   init_exit_codes();
   FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
   FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
   FIELD_LINES = Symbol("fieldLines");
+  UNQUOTED_VALUES = Symbol("unquotedValues");
   SCALAR_TEXT = Symbol("scalarText");
   FRONTMATTER_PARTS_PATTERN = /^((?:\uFEFF)?---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))?(---[ \t]*(?:\r?\n|$))/;
   KEY_PATTERN = /^([A-Za-z0-9_-]+):([^\r]*)$/;
@@ -27909,9 +27926,16 @@ function resolvedSample(file) {
     return null;
   }
 }
-function readValidationData(file, root, label, errors) {
+function warnUnquotedValues(data, label, warnings) {
+  for (const { line, value } of unquotedValues(data)) {
+    warnings.push(warn("unquoted-value", `${label} (line ${line}) has text that other YAML readers may reject or misread. Quote the value as ${formatScalar(value)}`, label));
+  }
+}
+function readValidationData(file, root, label, errors, warnings) {
   try {
-    return readMarkdown(file, root).data;
+    const data = readMarkdown(file, root).data;
+    warnUnquotedValues(data, label, warnings);
+    return data;
   } catch (error) {
     const finding = fileErrorFinding(label, error);
     if (!hasMessage(errors, finding.message)) {
@@ -27921,7 +27945,7 @@ function readValidationData(file, root, label, errors) {
   }
 }
 function readEntityData(file, root, label, errors, warnings, kind) {
-  const data = readValidationData(file, root, label, errors);
+  const data = readValidationData(file, root, label, errors, warnings);
   if (data) {
     if (Object.hasOwn(data, "id")) {
       warnings.push(warn("frontmatter-id", `${label} has an id field, which is ignored: the file name sets the id, so remove the id line`, label));
@@ -28011,17 +28035,18 @@ function entryKind(entry) {
   }
   return entry.isDirectory() ? "a folder, which story never makes; it may hold files, so check them before you delete it" : "not a regular file, which story never makes; delete it";
 }
-function validateOptionalRegistry(project, directory, expectedType, errors) {
+function validateOptionalRegistry(project, directory, expectedType, errors, warnings) {
   const indexPath = path21.join(project.root, directory, "_index.md");
   if (fs9.existsSync(indexPath)) {
     const label = path21.posix.join(directory, "_index.md");
-    const data = readValidationData(indexPath, project.root, label, errors);
+    const data = readValidationData(indexPath, project.root, label, errors, warnings);
     if (data && data.type !== expectedType) {
       errors.push(err("wrong-type", `${label} type must be ${expectedType}`, label));
     }
   }
 }
 var init_validate_files = __esm(() => {
+  init_frontmatter();
   init_frontmatter_keys();
   init_files();
   init_progress();
@@ -28234,7 +28259,7 @@ function validateExemptions(project, errors, warnings) {
     return;
   }
   const label = EXEMPTIONS_FILE;
-  const data = readValidationData(exemptionsPath, project.root, label, errors);
+  const data = readValidationData(exemptionsPath, project.root, label, errors, warnings);
   if (!data) {
     return;
   }
@@ -28270,11 +28295,12 @@ function validateExemptions(project, errors, warnings) {
     }
   }
 }
-function validateProgressLog(project, errors) {
+function validateProgressLog(project, errors, warnings = []) {
   if (project.progressLog === null) {
     return;
   }
   const data = project.progressLog.data;
+  warnUnquotedValues(data, PROGRESS_FILE, warnings);
   if (data.type !== "progress-log") {
     errors.push(err("wrong-type", `${PROGRESS_FILE} type must be progress-log`, PROGRESS_FILE));
   }
@@ -28822,6 +28848,7 @@ function validateContinuityState(project, errors, warnings) {
     return;
   }
   const data = project.continuity.data;
+  warnUnquotedValues(data, label, warnings);
   requireFields(data, ["type", "story", "current-chapter"], label, errors);
   requireScalar(data, "type", label, errors);
   requireScalar(data, "story", label, errors);
@@ -28931,6 +28958,7 @@ function validateStyleSheet(project, errors, warnings) {
   }
   const data = project.styleSheet.data;
   const label = STYLE_SHEET_FILE;
+  warnUnquotedValues(data, label, warnings);
   if (data.type !== "style-sheet") {
     errors.push(err("wrong-type", `${label} type must be style-sheet`, label));
   }
@@ -28991,7 +29019,7 @@ function validateStyleLists(data, field, label, errors, warnings) {
   }
 }
 function validateResearch(project, errors, warnings) {
-  validateOptionalRegistry(project, RESEARCH_DIR, "research-registry", errors);
+  validateOptionalRegistry(project, RESEARCH_DIR, "research-registry", errors, warnings);
   const chapterStatus = new Map(project.chapters.map((chapter) => [chapter.id, chapter.status]));
   for (const note of project.research) {
     const label = relative(project, note.file);
@@ -29031,7 +29059,7 @@ function validateResearch(project, errors, warnings) {
   }
 }
 function validateMatter(project, errors, warnings) {
-  validateOptionalRegistry(project, MATTER_DIR, "matter-registry", errors);
+  validateOptionalRegistry(project, MATTER_DIR, "matter-registry", errors, warnings);
   for (const matter of project.matter) {
     const label = relative(project, matter.file);
     if (matter.empty) {
@@ -29644,7 +29672,7 @@ function validateProjectOf(project) {
     errors.push(scanError);
   }
   validateStoryFrontmatter(project, errors, warnings);
-  validateIndexFrontmatter(project, errors);
+  validateIndexFrontmatter(project, errors, warnings);
   validateCharacters(project, errors, warnings);
   validateLocations(project, errors, warnings);
   validateSystems(project, errors, warnings);
@@ -29662,7 +29690,7 @@ function validateProjectOf(project) {
   validateStyleSheet(project, errors, warnings);
   validateMatter(project, errors, warnings);
   validateResearch(project, errors, warnings);
-  validateProgressLog(project, errors);
+  validateProgressLog(project, errors, warnings);
   warnings.push(...sessionsWithoutCharacters(project));
   validateFormRange(project, warnings);
   if (!project.story.unreadable) {
@@ -29751,6 +29779,7 @@ function validateStoryFrontmatter(project, errors, warnings) {
     return;
   }
   const data = project.story.data;
+  warnUnquotedValues(data, "story.md", warnings);
   warnNearMissKeys(data, FRONTMATTER_KEYS.story, "story.md", warnings);
   requireFields(data, ["title", "schema-version", "genre", "status", "themes", "pov", "tense"], "story.md", errors);
   requireScalar(data, "title", "story.md", errors);
@@ -29827,13 +29856,13 @@ function validateStoryFrontmatter(project, errors, warnings) {
     errors.push(err("schema-version-mismatch", `story.md schema-version must be ${STORY_SCHEMA_VERSION}`, "story.md"));
   }
 }
-function validateIndexFrontmatter(project, errors) {
+function validateIndexFrontmatter(project, errors, warnings) {
   for (const [relativePath, expectedType] of INDEX_SCHEMAS) {
     const label = relativePath;
     if (!fs12.existsSync(path25.join(project.root, relativePath))) {
       continue;
     }
-    const data = readValidationData(path25.join(project.root, relativePath), project.root, label, errors);
+    const data = readValidationData(path25.join(project.root, relativePath), project.root, label, errors, warnings);
     if (!data) {
       continue;
     }

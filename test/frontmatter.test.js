@@ -1156,3 +1156,42 @@ describe("#91 frontmatter rewrites keep each line's ending", () => {
     expect(after.replace(/^word-count: \d+$/m, "word-count: 1")).toBe(mixed);
   });
 });
+
+describe("plain values that need YAML quotes (#961)", () => {
+  test("warns without rejecting the chapter or changing its title", () => {
+    const root = newProject();
+    createEntity(root, { kind: "chapter", name: "One", number: 1 });
+    const file = path.join(root, "chapters", "chapter-01.md");
+    const source = fs.readFileSync(file, "utf8").replace(/^title:.*/m, "title: Dawn: Part One # note");
+    fs.writeFileSync(file, source);
+    expect(parseFrontmatter(source).data.title).toBe("Dawn: Part One");
+    const result = invoke(root, ["validate", "."]);
+    expect(result.code).toBe(0);
+    expect(result.err).toContain('chapters/chapter-01.md (line 2) has text that other YAML readers may reject or misread. Quote the value as "Dawn: Part One" [unquoted-value]');
+    for (const title of ['"Dawn: Part One"', "'Dawn: Part One'", "https://example.com", "-one", "?what"]) {
+      fs.writeFileSync(file, source.replace("Dawn: Part One", title));
+      const checked = invoke(root, ["validate", "."]);
+      expect(checked.code).toBe(0);
+      expect(checked.err).not.toContain("[unquoted-value]");
+    }
+  });
+
+  test("checks list entries but skips quoted text, comments, placeholders and block scalars", () => {
+    const root = newProject();
+    const file = path.join(root, "story.md");
+    const values = ["- one", "? two", "@three", "%four", "`five", "six:", "seven:\teight"];
+    const fields = [
+      ...values.map((value, i) => `note${i}: ${value}`),
+      'more: [@nine, "ten: ok"] # comment: ok',
+      "notes:", "  - text: Eleven: Dawn", "placeholder: [TODO: author to supply]",
+      "summary: |", "  Dawn: Part One"
+    ];
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^---/m, ["---", ...fields].join("\n")));
+    const result = invoke(root, ["validate", "."]);
+    expect(result.code).toBe(0);
+    expect(result.err.match(/\[unquoted-value\]/g)).toHaveLength(values.length + 2);
+    for (const value of [...values, "@nine", "Eleven: Dawn"]) {
+      expect(result.err).toContain(`Quote the value as ${JSON.stringify(value)}`);
+    }
+  });
+});
