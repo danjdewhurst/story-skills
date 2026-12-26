@@ -117,6 +117,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The guide to `story check --since` on GitLab now gives a complete job that installs git, which the template's image does not include. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Without git the job always stopped with `check --since needs git`.
   - The guide also names an image that already includes git.
+- The concepts guide now shows that skills use the bundled CLI when `story` is unavailable.
 
 ### Changed
 
