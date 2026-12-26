@@ -2342,8 +2342,10 @@ function parseYamlBlocks(source, record) {
       fail(index, `Anchors, aliases, and tags are not supported. Quote the value, such as note: ${JSON.stringify(value)}`);
     }
     const unsplit = trimSpaces(text);
-    if (unsplit[0] === '"' && quoteEnd(unsplit, 0) < 0) {
-      fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
+    const quote = unsplit[0];
+    if ((quote === '"' || quote === "'") && quoteEnd(unsplit, 0) < 0) {
+      const hint = quote === "'" ? `Add a closing ' at the end of the value, such as title: 'The Last Ember', or use double quotes for a leading apostrophe, such as title: "'Tis the Season"` : 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines';
+      fail(index, hint, "Unclosed quoted value");
     }
     return { value: parseScalar(value), text: value, comment };
   };
