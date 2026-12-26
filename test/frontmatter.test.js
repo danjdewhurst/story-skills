@@ -667,11 +667,29 @@ Body`);
     }
   });
 
+  test("a new first key cannot move comments or blanks into the previous pass (#959)", () => {
+    for (const [style, gap] of [["|", "      # keep this"], ["|+", ""]]) {
+      const markdown = `---\npasses:\n  - pass: draft\n    note: ${style}\n      hi\n  - reviewed-hash: abc\n${gap}\n    pass: structure\n    status: done\n---\n`;
+      const { data } = parseFrontmatter(markdown);
+      delete data.passes[1]["reviewed-hash"];
+      const next = replaceFrontmatter(markdown, data);
+      expect(parseFrontmatter(next).data).toEqual(data);
+      expect(next).toContain(`  - pass: structure\n${gap}\n    status: done`);
+    }
+  });
+
+  test("appending a hash keeps numeric keys in place and preserves ordinary blocks (#959)", () => {
+    const markdown = "---\npasses:\n  - pass: draft\n    note: |\n      hi\n  - pass: structure\n      # keep this\n    1998: x\n    note: |\n      text\n---\n";
+    const { data } = parseFrontmatter(markdown);
+    data.passes[1]["reviewed-hash"] = "abc";
+    expect(replaceFrontmatter(markdown, data)).toBe(markdown.replace("text\n", "text\n    reviewed-hash: abc\n"));
+  });
+
   test("moves the dash when the first key changes and keeps multiline values (#959)", () => {
     const markdown = "---\nrel:\n  -   id: old\n      # note\n      text: |\n        Hello\n      code: 0451\n---\nBody";
     const rel = [{ text: "Hello\n", code: 451, added: true }];
     const next = replaceFrontmatter(markdown, { rel });
-    expect(next).toBe("---\nrel:\n      # note\n  -   text: |\n        Hello\n      code: 0451\n      added: true\n---\nBody");
+    expect(next).toBe("---\nrel:\n  -   text: \"Hello\\n\"\n      # note\n      code: 0451\n      added: true\n---\nBody");
     expect(parseFrontmatter(next).data.rel).toEqual(rel);
   });
 

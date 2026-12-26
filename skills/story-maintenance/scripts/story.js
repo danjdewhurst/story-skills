@@ -2223,27 +2223,35 @@ function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   if (!isPlainObject(item)) {
     return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
   }
-  const entries = original.keyLines && sameKeys(original.value, item) ? original.keyLines.map(({ key }) => [key, item[key]]) : Object.entries(item);
-  if (entries.length === 0) {
+  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
+  let keys = Object.keys(item);
+  if (keys.length === 0) {
     throw new Error("Cannot stringify empty mapping in " + key);
   }
-  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
+  if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
+    keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
+  }
   const width = original.keyLines ? original.childIndent : indent.length + 2;
   const first = indent + "-" + " ".repeat(width - indent.length - 1);
   const rest = " ".repeat(width);
   const lines = [];
-  entries.forEach(([childKey, childValue], index) => {
+  keys.forEach((childKey, index) => {
+    const childValue = item[childKey];
     const source = keyed.get(childKey);
     const prefix = index === 0 ? first : rest;
-    if (source) {
-      lines.push(...source.before);
-      const safeBlock = !source.block || source.nextKey === entries[index + 1]?.[0];
-      if (safeBlock && isDeepEqual(original.value[childKey], childValue)) {
-        lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
-        return;
-      }
+    const gap = source?.before ?? [];
+    const moveGap = index === 0 && gap.length > 0;
+    if (!moveGap)
+      lines.push(...gap);
+    const next = keys[index + 1];
+    const safeBlock = !source?.block || !moveGap && (source.nextKey === next || next !== undefined && !keyed.has(next) && !source.block.includes("+"));
+    if (source && safeBlock && isDeepEqual(original.value[childKey], childValue)) {
+      lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
+    } else {
+      lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
     }
-    lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
+    if (moveGap)
+      lines.push(...gap);
   });
   return lines;
 }
@@ -2455,7 +2463,7 @@ function parseYamlBlocks(source, record) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
       record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
-      source.block = true;
+      source.block = parsed.header[0];
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
