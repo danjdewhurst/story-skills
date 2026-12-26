@@ -2185,7 +2185,7 @@ export function splitFences(text) {
 
 // A `## Heading` line as CommonMark reads it: up to three spaces of indent,
 // any run of spaces after the hashes, and optional closing hashes.
-function sectionHeadingPattern(heading) {
+export function sectionHeadingPattern(heading) {
   return new RegExp(`^ {0,3}##[ \\t]+${escapeRegExp(heading)}(?:[ \\t]+#+)?[ \\t]*\\r?$`, "im");
 }
 
