@@ -35,8 +35,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - An explicit `story apply --ref` or `--snapshot` now overrides a default for the other option. ([#1167](https://github.com/danjdewhurst/story-skills/issues/1167))
 - `story passes` reports unreadable project or chapter records instead of silently omitting revision passes. ([#1196](https://github.com/danjdewhurst/story-skills/issues/1196))
 - `story import` recognises more German, French and Spanish ordinal headings, including `Dreizehntes Kapitel`, `Chapitre Ier` and `Capítulo 1.º`.
+  - Set `first-ordinals` and `ordinal-suffixes` in the style sheet to customise these forms. Spanish headings also accept `Vigésimo primer capítulo`.
 - `story import` matches whole heading and front matter words across scripts and recognises decomposed accents.
-- Folder import sorts Unicode decimal digits numerically and removes extra spaces from titles derived from filenames.
+- Folder import sorts Unicode decimal digits numerically and collapses repeated ASCII spaces in titles derived from filenames.
 - Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))

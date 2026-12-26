@@ -39,6 +39,8 @@ export const STYLE_LISTS = {
   "section-words": { list: "sectionWords" },
   "part-words": { list: "partWords" },
   "front-matter-words": { list: "frontMatterWords" },
+  "first-ordinals": { list: "firstOrdinals" },
+  "ordinal-suffixes": { list: "ordinalSuffixes" },
   "ordinal-words": { list: "ordinalWords" },
   // The `words` and `joiners` of numberWords; see wordNumeral in ../import.js.
   "number-words": { list: "numberWords", part: "words" },

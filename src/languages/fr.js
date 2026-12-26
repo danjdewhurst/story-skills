@@ -53,7 +53,6 @@ const ORDINALS = [
 ];
 
 export default {
-  firstOrdinals: ["1er", "1re", "Ier", "Ire"],
   code: "fr",
   name: "French",
   // Any capital before a full stop is an initial (É. Zola, Á. Pérez).
@@ -396,6 +395,7 @@ export default {
       joiners: ["et"]
     },
     ordinalWords: ORDINALS,
+    firstOrdinals: ["1er", "1re", "ier", "ire"],
 
     candidateStopwords: [
       "À", "Alors", "Après", "Au", "Aux", "Avec", "Ce", "Cela", "Ces", "Cette", "Comme", "Dans", "De", "Des",
