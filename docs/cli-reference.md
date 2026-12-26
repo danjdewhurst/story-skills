@@ -2544,7 +2544,7 @@ Each kind is drawn from a small model of nodes and edges, and `--json` returns i
 
 | Kind | `nodes` | `edges` |
 |---|---|---|
-| `relationships` | Characters, `kind: "character"`, with `state` (`alive`, `deceased`, or `revived`) | One per pair, `label` the relationship type; `kind` is `family-directed` (from the elder), `family`, or `relationship` |
+| `relationships` | Characters, `kind: "character"`, with `state` (`alive`, `deceased`, or `revived`) | One per pair. `label` gives the relationship type. In order of preference, `kind` is `family-directed` (from the elder), `family`, or `relationship`. Ties use character id order, then list order. |
 | `locations` | Locations, `kind: "location"`, with `region` (or `null`) | Each usable route, `kind: "route"`, with `hours`, `mode` (or `null`), and `reverse` (true when the destination declares a route back) |
 | `timeline` | Dated entries in story order, `kind: "event"`, with `date`, `time` (or `null`), and `toldLateIn` (the chapter an entry told out of order is read in, or `null`) | None. `data.groups` lists each date section (`label`, `kind: "date"`, and the event ids in `nodes`), and `data.title` is the timeline title |
 | `clues` | Chapters by number, `kind: "chapter"`, with `number`; plus `{ "id": "unrevealed", "kind": "unrevealed" }` when a clue has no payoff chapter | `kind: "sequence"` between consecutive chapters (`label: null`), then each clue from plant to payoff, `kind` `clue` or `red-herring`, with `clue` (its id) and `revealed` |

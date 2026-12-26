@@ -163,6 +163,39 @@ describe("story diagram", () => {
 `);
   });
 
+  test("relationships keeps one family edge per pair in either list order", () => {
+    const root = sweepProject();
+    for (const reverse of [false, true]) {
+      const order = (links) => reverse ? links.reverse() : links;
+      writeCharacter(root, "ada", "Ada", "alive", [
+        ...order([["ben", "rival"], ["ben", "sibling"]]),
+        ...order([["zed", "student"], ["zed", "niece"]])
+      ]);
+      writeCharacter(root, "ben", "Ben", "alive", order([["ada", "rival"], ["ada", "sibling"]]));
+      writeCharacter(root, "zed", "Zed", "alive", order([["ada", "mentor"], ["ada", "uncle"]]));
+      const { edges, text } = diagramProject(root, { kind: "relationships" });
+      expect(edges).toEqual([
+        { from: "ada", to: "ben", label: "sibling", kind: "family" },
+        { from: "zed", to: "ada", label: "uncle", kind: "family-directed" }
+      ]);
+      expect(text).toContain('ada ===|"sibling"| ben');
+      expect(text).toContain('zed ==>|"uncle"| ada');
+    }
+  });
+
+  test("elder links outrank other family links and equal priorities keep the first type", () => {
+    const root = sweepProject();
+    writeCharacter(root, "ada", "Ada", "alive", [
+      ["ben", "cousin"], ["ben", "niece"], ["cy", "rival"], ["cy", "friend"]
+    ]);
+    writeCharacter(root, "ben", "Ben", "alive", [["ada", "cousin"], ["ada", "uncle"]]);
+    writeCharacter(root, "cy", "Cy", "alive", [["ada", "friend"], ["ada", "rival"]]);
+    expect(diagramProject(root, { kind: "relationships" }).edges).toEqual([
+      { from: "ben", to: "ada", label: "uncle", kind: "family-directed" },
+      { from: "ada", to: "cy", label: "rival", kind: "relationship" }
+    ]);
+  });
+
   test("locations draws a route declared once as a line and a route declared both ways as two arrows", () => {
     expect(buildDiagram(graph(), "locations").text).toBe(`flowchart LR
   fort["Fort"]
@@ -487,9 +520,18 @@ describe("review fixes", () => {
 describe("reports and views", () => {
   test("diagram ids never collide with Mermaid keywords", () => {
     const root = sweepProject();
-    createEntity(root, { kind: "character", name: "End" });
-    const text = diagramProject(root, { kind: "relationships" }).text;
-    expect(text).toContain('end_node["End"]');
-    expect(text).not.toMatch(/^\s+end\[/m);
+    const names = ["End", "Graph", "Flowchart", "Subgraph", "Direction", "Style", "Class",
+      "Classdef", "Click", "Linkstyle", "Default", "Call", "Href", "Interpolate"];
+    writeCharacter(root, "gus", "Gus", "alive", []);
+    for (const name of names) {
+      writeCharacter(root, name.toLowerCase(), name, "alive", [["gus", "friend"]]);
+    }
+    const { text, edges } = diagramProject(root, { kind: "relationships" });
+    for (const name of names) {
+      const id = name.toLowerCase();
+      expect(text).toContain(`${id}_node["${name}"]`);
+      expect(text).toContain(`${id}_node -.-|"friend"| gus`);
+      expect(edges.some((edge) => edge.from === id)).toBe(true);
+    }
   });
 });

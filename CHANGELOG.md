@@ -72,6 +72,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
 - `story notes` no longer marks a uniquely matched Shunn paragraph as edited when only its raised footnote numbers differ from the prose. ([#953](https://github.com/danjdewhurst/story-skills/issues/953))
 - `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread. ([#961](https://github.com/danjdewhurst/story-skills/issues/961))
+- `story diagram relationships` now draws one edge per pair and gives family links priority over other relationships. ([#1043](https://github.com/danjdewhurst/story-skills/issues/1043))
+- Mermaid flowcharts from `story diagram` now render when an entity id is `call`, `href` or `interpolate`. ([#1042](https://github.com/danjdewhurst/story-skills/issues/1042))
 - `story diagram timeline` keeps events on the same custom-calendar day together even when their dates are written differently. ([#1062](https://github.com/danjdewhurst/story-skills/issues/1062))
 - The reference guides now explain which commands write project files, how chapter numbers and relationship backlinks work, and how to read CLI results.
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.

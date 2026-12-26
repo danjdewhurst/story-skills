@@ -35493,8 +35493,7 @@ function relationshipModel(project) {
     const state = lifeline.deadAtEnd ? "deceased" : lifeline.events.some((event) => event.type === "revival") ? "revived" : "alive";
     return { id: character.id, label: plainText(character.name), kind: "character", state };
   });
-  const edges = [];
-  const drawn = new Set;
+  const byPair = new Map;
   for (const character of characters) {
     for (const relationship of character.relationships) {
       if (!relationship || typeof relationship !== "object" || typeof relationship.character !== "string") {
@@ -35506,15 +35505,14 @@ function relationshipModel(project) {
         continue;
       }
       const pair = [character.id, other].sort().join(" ");
-      if (!ELDER_TYPES.has(type) && drawn.has(pair)) {
-        continue;
-      }
-      drawn.add(pair);
       const kind = ELDER_TYPES.has(type) ? "family-directed" : FAMILY_TYPES.has(type) ? "family" : "relationship";
-      edges.push({ from: character.id, to: other, label: plainText(type || "related"), kind });
+      const previous = byPair.get(pair);
+      if (!previous || RELATIONSHIP_PRIORITY[kind] > RELATIONSHIP_PRIORITY[previous.kind]) {
+        byPair.set(pair, { from: character.id, to: other, label: plainText(type || "related"), kind });
+      }
     }
   }
-  return { nodes, edges };
+  return { nodes, edges: [...byPair.values()] };
 }
 function renderRelationships({ nodes, edges }) {
   const lines = ["flowchart LR"];
@@ -35728,7 +35726,7 @@ function edgeLabel(text) {
 function timelineText(text) {
   return String(text).replace(/:/g, "∶").replace(/\s+/g, " ").trim().replace(/[#;%<]/g, (char) => `#${char.charCodeAt(0)};`);
 }
-var DIAGRAM_KINDS, FAMILY_TYPES, ELDER_TYPES, YOUNGER_TYPES, KINDS2, RELATIONSHIP_ARROWS, UNREVEALED = "unrevealed", UNREVEALED_NODE = "clue__unrevealed", MERMAID_KEYWORDS, LABEL_ESCAPES;
+var DIAGRAM_KINDS, FAMILY_TYPES, ELDER_TYPES, YOUNGER_TYPES, KINDS2, RELATIONSHIP_PRIORITY, RELATIONSHIP_ARROWS, UNREVEALED = "unrevealed", UNREVEALED_NODE = "clue__unrevealed", MERMAID_KEYWORDS, LABEL_ESCAPES;
 var init_diagram = __esm(() => {
   init_chronology();
   init_continuity();
@@ -35759,8 +35757,24 @@ var init_diagram = __esm(() => {
     clues: { model: clueModel, render: renderClues },
     arcs: { model: arcModel, render: renderArcs }
   };
+  RELATIONSHIP_PRIORITY = { "family-directed": 2, family: 1, relationship: 0 };
   RELATIONSHIP_ARROWS = { "family-directed": "==>", family: "===", relationship: "-.-" };
-  MERMAID_KEYWORDS = new Set(["end", "graph", "flowchart", "subgraph", "direction", "style", "class", "classdef", "click", "linkstyle", "default"]);
+  MERMAID_KEYWORDS = new Set([
+    "end",
+    "graph",
+    "flowchart",
+    "subgraph",
+    "direction",
+    "style",
+    "class",
+    "classdef",
+    "click",
+    "linkstyle",
+    "default",
+    "call",
+    "href",
+    "interpolate"
+  ]);
   LABEL_ESCAPES = { "#": "#35;", '"': "#quot;", "|": "#124;", "%": "#37;", "`": "#96;", ":": "#58;", "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 });
 
