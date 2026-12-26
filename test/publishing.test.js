@@ -172,3 +172,24 @@ describe("publishing skill checklist rows", () => {
     }
   });
 });
+
+describe("publishing skill copyright page template", () => {
+  test("each ISBN, credit, and website prints on its own line", () => {
+    const reference = fs.readFileSync(path.join(import.meta.dir, "..", "skills", "publishing", "references", "copyright-page.md"), "utf8");
+    const template = /```markdown\n([\s\S]*?)```/.exec(reference.replaceAll("\r\n", "\n"))[1];
+    const filled = template
+      .replace("{ebook ISBN}", "9781234567897")
+      .replace("{paperback ISBN}", "9780306406157")
+      .replace("{Publisher or imprint}", "Ember Lane Press")
+      .replace("{Publisher website}", "www.emberlane.example")
+      .replace("Cover design by {name}", "Cover design by Ann Ray")
+      .replace("Edited by {name}", "Edited by Bo Lee");
+    const root = project();
+    fs.mkdirSync(path.join(root, "matter"), { recursive: true });
+    fs.writeFileSync(path.join(root, "matter", "copyright.md"), filled, "utf8");
+    const print = fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8");
+    expect(print).toContain("<p>ISBN 9781234567897 (ebook)<br>ISBN 9780306406157 (paperback)</p>");
+    expect(print).toContain("<p>Published by Ember Lane Press<br>www.emberlane.example</p>");
+    expect(print).toContain("<p>Cover design by Ann Ray<br>Edited by Bo Lee</p>");
+  });
+});
