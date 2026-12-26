@@ -1674,13 +1674,21 @@ describe.skipIf(REPEATS_LINUX_CI)("github workflows", () => {
     const text = readRepo(".github/workflows/publish.yml");
     expect(publishGateProblems(text)).toEqual([]);
     const jobs = workflowJobs(text);
-    expect(Object.keys(jobs)).toEqual(["verify", "ci", "binaries", "release-assets", "publish", "homebrew"]);
+    expect(Object.keys(jobs)).toEqual(["verify", "ci", "binaries", "vscode", "release-assets", "publish", "homebrew"]);
     expect(allNeeds(jobs, "verify")).toEqual([]);
     expect(allNeeds(jobs, "ci")).toEqual(["verify"]);
     expect(allNeeds(jobs, "binaries")).toEqual(["verify"]);
-    expect(allNeeds(jobs, "release-assets")).toEqual(["binaries", "ci", "verify"]);
-    expect(allNeeds(jobs, "publish")).toEqual(["binaries", "ci", "release-assets", "verify"]);
-    expect(allNeeds(jobs, "homebrew")).toEqual(["binaries", "ci", "release-assets", "verify"]);
+    expect(allNeeds(jobs, "vscode")).toEqual(["verify"]);
+    expect(jobs.vscode).toContain("contents: read");
+    expect(jobs.vscode).toContain("npm ci --ignore-scripts");
+    const packageExtension = 'npx --no-install vsce package "$version" --no-git-tag-version --out "story-skills_${version}_vscode.vsix"';
+    expect(jobs.vscode).toContain(packageExtension);
+    expect(workflowJobs(readRepo(".github/workflows/ci.yml")).node).toContain(packageExtension);
+    expect(jobs.vscode).toContain("name: binary-vscode");
+    expect(jobs.vscode).toContain("path: editors/vscode/story-skills_*_vscode.vsix");
+    expect(allNeeds(jobs, "release-assets")).toEqual(["binaries", "ci", "verify", "vscode"]);
+    expect(allNeeds(jobs, "publish")).toEqual(["binaries", "ci", "release-assets", "verify", "vscode"]);
+    expect(allNeeds(jobs, "homebrew")).toEqual(["binaries", "ci", "release-assets", "verify", "vscode"]);
 
     // verify reads every branch and tag, and can write nothing.
     expect(jobs.verify).toContain("run: node scripts/publish-gate.js verify\n");
@@ -1702,7 +1710,7 @@ describe.skipIf(REPEATS_LINUX_CI)("github workflows", () => {
     expect(Object.keys(jobs).filter((id) => /^ {4}environment:/m.test(jobs[id]))).toEqual(["publish"]);
 
     // The tag is named only through verify's output.
-    for (const id of ["binaries", "release-assets", "publish", "homebrew"]) {
+    for (const id of ["binaries", "vscode", "release-assets", "publish", "homebrew"]) {
       expect(jobs[id], id).toContain("TAG: ${{ needs.verify.outputs.tag }}");
       expect(jobs[id], id).not.toContain("refs/tags/${{");
       expect(jobs[id], id).not.toContain("inputs.tag");
@@ -1750,7 +1758,7 @@ describe.skipIf(REPEATS_LINUX_CI)("github workflows", () => {
   test("release-assets attaches nothing once the tag has moved (#544)", () => {
     const jobs = workflowJobs(readRepo(".github/workflows/publish.yml"));
     expect(jobs["release-assets"]).toContain("RELEASE_SHA: ${{ needs.verify.outputs.sha }}");
-    const match = /- name: Attach the binaries and skill zips to the GitHub release\n(?:.*\n)*? {8}run: \|\n((?: {10}.*\n)+)/.exec(jobs["release-assets"]);
+    const match = /- name: Attach the downloads to the GitHub release\n(?:.*\n)*? {8}run: \|\n((?: {10}.*\n)+)/.exec(jobs["release-assets"]);
     const script = match[1].replace(/^ {10}/gm, "");
     // Runs the step with a fake gh that logs its calls and names `tagged` as
     // the tag's commit, or fails the lookup when tagged is empty.

@@ -10,7 +10,7 @@ name: Publish
 # Behind the gate it builds the standalone `story` binaries, each on its own
 # OS so it can be smoke-tested there (and so macOS builds are signed as they
 # need), packs each skill as a zip for claude.ai's Skills upload (plus an
-# all-skills zip), attests the build provenance of the binaries and zips, and
+# all-skills zip), packs the VS Code extension, attests the build outputs, and
 # attaches them and a checksums file to the GitHub release. Then it publishes
 # to npm through trusted publishing (OIDC) from the `npm` environment, and,
 # when a HOMEBREW_TAP_DEPLOY_KEY secret is set, updates the formula in
@@ -169,8 +169,43 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  vscode:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Package the VS Code extension
+        working-directory: editors/vscode
+        run: |
+          npm ci --ignore-scripts
+          version="${TAG#v}"
+          npx --no-install vsce package "$version" --no-git-tag-version --out "story-skills_${version}_vscode.vsix"
+
+      - name: Keep the extension for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binary-vscode
+          path: editors/vscode/story-skills_*_vscode.vsix
+          retention-days: 7
+          if-no-files-found: error
+
   release-assets:
-    needs: [verify, ci, binaries]
+    needs: [verify, ci, binaries, vscode]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -201,12 +236,12 @@ jobs:
 
       # One zip per skill, with the skill's folder at the top as claude.ai's
       # Customize > Skills upload expects, plus all-skills.zip. They go beside
-      # the binaries so one checksums file and one attestation cover both.
+      # the binaries so one checksums file and one attestation cover all downloads.
       - name: Pack the skill zips
         run: node scripts/build-skill-zips.js --out dist/binaries
 
       # One checksums file for every archive and skill zip, in sha256sum format:
-      # seven binaries, one zip per skill folder, and all-skills.zip.
+      # seven binaries, one zip per skill folder, all-skills.zip and the VSIX.
       - name: Write the checksums
         working-directory: dist/binaries
         run: |
@@ -218,9 +253,9 @@ jobs:
           mv "$RUNNER_TEMP/$sums" "$sums"
           cat "$sums"
           skills="$(find ../../skills -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l)"
-          [ "$(wc -l < "$sums")" -eq "$((7 + skills + 1))" ]
+          [ "$(wc -l < "$sums")" -eq "$((7 + skills + 2))" ]
 
-      # Signed SLSA build provenance for each archive, skill zip, and the checksums file,
+      # Signed SLSA build provenance for each download and the checksums file,
       # so `gh attestation verify <file> --repo danjdewhurst/story-skills`
       # proves a download was built by this workflow from this repository.
       # The attestation names the run's ref and commit, so it is made only
@@ -233,7 +268,7 @@ jobs:
           if [ "$GITHUB_REF" = "refs/tags/$TAG" ]; then
             echo "attest=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::This run is on $GITHUB_REF, not refs/tags/$TAG, so the binaries and skill zips were not attested. Re-run with: gh workflow run publish.yml --ref $TAG -f tag=$TAG"
+            echo "::warning::This run is on $GITHUB_REF, not refs/tags/$TAG, so the release downloads were not attested. Re-run with: gh workflow run publish.yml --ref $TAG -f tag=$TAG"
             echo "attest=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -247,7 +282,7 @@ jobs:
       # tag, so give it a few minutes to appear. The release is found by its
       # tag, so check just before the upload that the tag still names the
       # commit this run built; a failed lookup fails the step.
-      - name: Attach the binaries and skill zips to the GitHub release
+      - name: Attach the downloads to the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_SHA: ${{ needs.verify.outputs.sha }}

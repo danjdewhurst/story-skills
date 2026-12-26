@@ -178,8 +178,8 @@ describe("skill zips for claude.ai and release downloads (#394)", () => {
     expect(pack).toBeGreaterThan(publish.indexOf("pattern: binary-*"));
     expect(pack).toBeLessThan(publish.indexOf("sha256sum story-skills_"));
     expect(publish).toContain('sha256sum story-skills_"$version"_* *.zip');
-    // One line per binary, one per skill folder, and all-skills.zip.
-    expect(publish).toContain(`[ "$(wc -l < "$sums")" -eq "$((${TARGETS.length} + skills + 1))" ]`);
+    // One line per binary, one per skill folder, all-skills.zip and the VSIX.
+    expect(publish).toContain(`[ "$(wc -l < "$sums")" -eq "$((${TARGETS.length} + skills + 2))" ]`);
     expect(publish).toContain("subject-path: dist/binaries/*\n");
   });
 
