@@ -1092,3 +1092,16 @@ test("reindex preserves conflicts outside generated chapter tables", () => {
     }
   }
 });
+
+test("reindex resolves a conflict that starts before both generated headers in one pass", () => {
+  const root = threeChapters();
+  const file = "chapters/_index.md";
+  const clean = read(root, file);
+  const table = clean.slice(clean.indexOf("| # |")).trimEnd();
+  const other = table.replaceAll("Word Count", "Character Count");
+  edit(root, file, () => clean.replace(table, `<<<<<<< HEAD\n${table}\n=======\n${other}\n>>>>>>> edits`));
+  for (let pass = 0; pass < 2; pass++) {
+    expect(invoke(root, ["reindex"]).code).toBe(0);
+    expect(read(root, file)).toBe(clean);
+  }
+});
