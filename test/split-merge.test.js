@@ -1076,3 +1076,15 @@ describe("chapter edit safeguards", () => {
     }
   });
 });
+
+test("reindex preserves a conflicted note row with a non-chapter link", () => {
+  const root = threeChapters();
+  const file = "chapters/_index.md";
+  const note = "| 99 | Private note | Editorial | note | 7 | [memo](memo.md) |";
+  const conflict = `<<<<<<< HEAD\n${note}\n=======\n## Total Word Count: 12\n>>>>>>> edits`;
+  edit(root, file, (text) => text + "\n## Editorial notes\n\n" + conflict + "\n");
+  expect(invoke(root, ["reindex"]).code).toBe(0);
+  for (const line of [note, "<<<<<<< HEAD", "=======", ">>>>>>> edits"]) {
+    expect(read(root, file)).toContain(line);
+  }
+});
