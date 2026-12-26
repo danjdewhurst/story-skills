@@ -224,6 +224,23 @@ describe("story split", () => {
     expect(errors(root)).toEqual([]);
   });
 
+  test("keeps a lost artifact's mention when it could name a character", () => {
+    const root = threeChapters();
+    expect(invoke(root, ["add", "artifact", "Key", "--status", "lost"]).code).toBe(0);
+    writeMarkdown(path.join(root, "characters", "key.md"), "name: Key\nrole: supporting\nstatus: alive", "\n# Key\n");
+    edit(root, "chapters/chapter-02.md", (text) => text.replace("mentions: []", "mentions: [key]"));
+    edit(root, "continuity/state.md", (text) => text.replace("object-state: []", "object-state:\n  - artifact: key\n    status: lost\n    since: chapter-02"));
+    expect(errors(root)).toEqual([]);
+
+    const result = splitChapter(root, { id: "chapter-02", at: "1" });
+
+    expect(data(root, "chapters", "chapter-03.md").mentions).toEqual(["key"]);
+    expect(result.warnings).toContainEqual(expect.objectContaining({
+      code: "split-references", message: expect.stringContaining("kept key in chapter-03's mentions")
+    }));
+    expect(errors(root).map(({ code }) => code)).toEqual(["gone-artifact-mentioned"]);
+  });
+
   test("splits before a heading, which --title can repeat, and keeps an unnumbered chapter unnumbered and its dead out of the cast", () => {
     const root = book();
     edit(root, "characters/mara-quill.md", (text) => text.replace("status: alive", "status: deceased\ndied-in: chapter-02"));
