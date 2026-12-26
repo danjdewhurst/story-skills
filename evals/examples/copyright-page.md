@@ -17,7 +17,7 @@ This is a work of fiction. Names, characters, places, and incidents either are t
 
 First edition [TODO: author to supply month and year]
 
-ISBN [TODO: author to supply] (ebook)
+ISBN [TODO: author to supply] (ebook)\
 ISBN [TODO: author to supply] (paperback)
 
 Cover design by Jo Arden
