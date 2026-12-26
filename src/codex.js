@@ -23,7 +23,7 @@ import { inlineHtml, LINE_BREAK } from "./packaging.js";
 import { typesetting } from "./typesetting.js";
 import { chapterByline, creditLines, nameList, publishingMeta } from "./publishing.js";
 import { fillLabel } from "./languages/index.js";
-import { extractSection, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, sourceIndent, sourceListItem } from "./markdown.js";
+import { escaped, extractSection, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, sourceIndent, sourceListItem } from "./markdown.js";
 import { asArray, readMarkdown } from "./scan.js";
 
 // The entity kinds with a page each, in the order the index lists them.
@@ -636,7 +636,7 @@ function markdownHtml(lines, titled = false) {
         if (index === paragraph.length - 1) {
           return line.trim();
         }
-        if (/\\$/.test(line)) {
+        if (escaped(line, line.length)) {
           return `${line.slice(0, -1).trim()}${LINE_BREAK}`;
         }
         return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK}` : `${line.trim()}${softBreak(line.trim(), paragraph[index + 1].trim())}`;

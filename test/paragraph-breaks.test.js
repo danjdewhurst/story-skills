@@ -307,3 +307,50 @@ describe("sweep fixes", () => {
     expect(narration.match(/\[pause\]/g)).toHaveLength(2);
   });
 });
+
+describe("line ends and inline markup in builds", () => {
+  const html = (prose) => file(project("en", prose), { format: "html" });
+
+  test("emphasis beside supplementary symbols uses the whole character (#966)", () => {
+    expect(html("**Wow!**😀 and 😀_really_ 😀")).toContain("<strong>Wow!</strong>😀 and 😀<em>really</em> 😀");
+  });
+
+  test("only spaces after a closing comment make a break (#967)", () => {
+    const prose = "Late.  <!-- one --> <!-- two -->\nAlone.  <!-- three -->\nHere. <!-- four --> \nNow.<!-- five -->  \nEnd.";
+    expect(html(prose)).toContain("Late. Alone. Here. Now.<br>End.");
+    expect(html("Path\\  <!-- draft -->\ncontinues.")).toContain("Path\\ continues.");
+  });
+
+  test("a backslash escapes a comment opener unless itself escaped (#970)", () => {
+    const root = project("en", "Type \\<!-- this --> here.\n\nPath\\\\<!-- hidden --> home.\n\nOpen \\<!--");
+    const text = file(root, { format: "html" });
+    expect(text).toContain("Type &lt;!-- this --&gt; here.");
+    expect(text).toContain("Path\\ home.");
+    expect(text).toContain("Open &lt;!--");
+    expect(validateProject(root).warnings.filter(({ code }) => code === "unclosed-comment")).toEqual([]);
+  });
+
+  test("only an odd run of backslashes breaks a line (#971)", () => {
+    expect(html("Path\\\\\ncontinues\\\\\\\nhere.")).toContain("Path\\ continues\\<br>here.");
+  });
+
+  test("a final verse break disappears at stanza boundaries and chapter end (#972)", () => {
+    const root = project("en", "Tide\\\nout\\\n\nGulls\\\nreturn\\");
+    writeMarkdown(path.join(root, "story.md"), "title: Breaks\nschema-version: 2\nlanguage: en\nform: poetry-collection");
+    const text = file(root, { format: "html" });
+    expect(text).toContain("Tide<br>out</p>");
+    expect(text).toContain("Gulls<br>return</p>");
+    expect(file(root, { format: "ink" })).toContain("Tide\nout\n\nGulls\nreturn\n");
+  });
+
+  test("two spaces break both opening and continuation lines in a note (#981)", () => {
+    expect(html("Verse.[^1]\n\n[^1]: Roses  \nViolets  \nBlue.")).toContain("Roses<br>Violets<br>Blue.");
+  });
+
+  test("a fenced command keeps its continuation backslash (#1034)", () => {
+    const root = project("en", "```\nmake \\\n  all\n```");
+    expect(file(root, { format: "html" })).toContain("make \\<br>all");
+    expect(file(root, { format: "narration" })).toContain("make \\\n  all");
+    expect(readArchiveText(buildBook(root, { format: "docx" }).outFile)).toContain("make \\</w:t><w:br/>");
+  });
+});

@@ -1,4 +1,4 @@
-import { breaksParagraph, fencedLineIndexes, isHeadingLine, quotedFenceLines, softBreak } from "./markdown.js";
+import { escaped, breaksParagraph, fencedLineIndexes, isHeadingLine, quotedFenceLines, softBreak } from "./markdown.js";
 
 // ink source for inkle's ink (Inky, inklecate, inkjs): the title, author,
 // and IFID as global tags, then one knot per chapter. A branching book gives
@@ -49,9 +49,7 @@ function inkLine(line) {
 // dropped) that keeps verse on its lines. In a `verse` chapter (see
 // isVerseChapter) every line is a hard break. ink has no block quotes, so
 // each line a quoted paragraph prints opens with one `>`, and the markers of
-// the lines joined into it go. The spaces match only from the start of a
-// run, so a long run inside a line stays linear.
-const HARD_BREAK = /(?:(?<! ) {2,}|(?:^|[^\\])(?:\\\\)*\\)$/;
+// the lines joined into it go.
 
 // The paragraphs of a chapter body, each { quote, lines }, with the block
 // quote markers off its lines. Lines in a code fence stay as written.
@@ -69,7 +67,7 @@ function inkParagraphs(body) {
       continue;
     }
     if (!code.has(index) && breaksParagraph(line)) {
-      paragraphs.push({ quote: false, lines: [line] });
+      paragraphs.push({ quote: false, lines: [{ line }] });
       open = null;
       continue;
     }
@@ -79,7 +77,7 @@ function inkParagraphs(body) {
       open = { quote: marker !== null, lines: [] };
       paragraphs.push(open);
     }
-    open.lines.push(line);
+    open.lines.push({ line, literal: code.has(index) || quotedCode.has(index) });
   }
   return paragraphs;
 }
@@ -90,10 +88,11 @@ function inkProse(body, verse = false) {
     // The pieces of the output line so far, and the source line before.
     let pieces = [];
     let previous = null;
-    lines.forEach((line, index) => {
+    lines.forEach(({ line, literal }, index) => {
       const last = index === lines.length - 1;
-      const broken = !last && (verse || HARD_BREAK.test(line));
-      const text = (broken && HARD_BREAK.test(line) ? line.replace(/\\$/, "") : line).trim();
+      const slash = escaped(line, line.length);
+      const broken = !last && (verse || slash || line.endsWith("  "));
+      const text = (slash && !literal && (verse || !last) ? line.slice(0, -1) : line).trim();
       if (previous !== null) {
         pieces.push(isHeadingLine(previous.line) || isHeadingLine(line) ? " " : softBreak(previous.text, text));
       }

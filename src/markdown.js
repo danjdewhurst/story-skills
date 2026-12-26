@@ -150,11 +150,11 @@ const URL_OR_EMAIL = new RegExp(`${COUNTED_URL}(?<![.,;:!?'"\\u2019\\u201D*_~]|:
 // backtick fences, autolinks, and backslash-escaped brackets.
 // With `images`, an array, each image `keep` takes ({ alt, destination },
 // alt as written) is kept as an IMAGE_TOKEN and added to the array, for the
-// builds that place images; any other is dropped as before.
-export function plainLinks(text, images = null, keep = () => true) {
+// builds that place images; any other leaves only the optional omitted-image mark.
+export function plainLinks(text, images = null, keep = () => true, omitted = "") {
   const source = String(text);
   if (!source.includes("[")) return source;
-  return splitFences(source).map((part) => (part.fenced ? part.text : withoutLinks(part.text, images, keep))).join("");
+  return splitFences(source).map((part) => (part.fenced ? part.text : withoutLinks(part.text, images, keep, omitted))).join("");
 }
 
 // The images in the prose of a body, as [{ alt, destination }], in order:
@@ -216,7 +216,7 @@ export function autolinkEnd(text, index) {
 // the `](` of a link nested in it, and a title is read only up to the next
 // quote or parenthesis of its kind: a long run of unclosed `[`, `![`, `](`,
 // or backticks stays linear.
-function withoutLinks(source, images, keep) {
+function withoutLinks(source, images, keep, omitted) {
   let result = "";
   let position = 0;
   for (const [start, end, image] of linkCuts(source)) {
@@ -224,6 +224,8 @@ function withoutLinks(source, images, keep) {
     if (images !== null && image !== undefined && keep(image)) {
       result += imageToken(images.length);
       images.push(image);
+    } else if (image !== undefined) {
+      result += omitted;
     }
     position = end;
   }
@@ -890,7 +892,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     const visible = leading == null ? line : leading + line.slice(at);
     const marker = /^(?: {0,3}>[ \t]?)*/.exec(visible)[0];
     const content = expandTabs(visible.slice(marker.length));
-    const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trim();
+    const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trimStart();
     if (html !== null) {
       // A newline removed with a comment cannot close an HTML block.
       while (nextComment < comments.length && comments[nextComment].end < offset) nextComment++;
@@ -930,7 +932,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     if (definition !== null) {
       const raw = leading == null ? lines[index] : leading + lines[index].slice(at);
       const original = expandTabs(raw.slice(marker.length));
-      note = { label: definition[1], start: index, end: index + 1, paragraphs: [[original.slice(definition[0].length).trim()]], blank: false, quoted: marker !== "" };
+      note = { label: definition[1], start: index, end: index + 1, paragraphs: [[original.slice(definition[0].length).trimStart()]], blank: false, quoted: marker !== "" };
       blocks.push(note);
       paragraph = false;
       continue;
@@ -1348,7 +1350,7 @@ export function todoBodyLine(body, first) {
   let offset = first;
   const section = body.slice(start);
   if (section.includes("<!--")) {
-    for (const range of commentRanges(section)) {
+    for (const range of commentCuts(section, commentRanges(section))) {
       if (range.start > offset) break;
       offset += range.end - range.start;
     }
@@ -1356,6 +1358,30 @@ export function todoBodyLine(body, first) {
   return body.slice(0, start + offset).split("\n").length - 1;
 }
 
+
+// Spaces before a final comment are not a hard break. Work backwards so
+// adjacent comments can share a line end. Keep spaces after the last one,
+// and never expose a backslash as a new break. Use the same cuts to map
+// TODO offsets back to the source.
+function commentCuts(source, ranges) {
+  let next = -1;
+  let trailing = 0;
+  for (let index = ranges.length - 1; index >= 0; index--) {
+    const range = ranges[index];
+    if (range.end !== next) {
+      let end = range.end;
+      while (source[end] === " ") end++;
+      if (end !== source.length && source[end] !== "\n" && source[end] !== "\r") continue;
+      trailing = end - range.end;
+    }
+    let start = range.start;
+    while (source[start - 1] === " ") start--;
+    if (trailing === 0 && start < range.start && escaped(source, start)) start++;
+    range.start = start;
+    next = start;
+  }
+  return ranges;
+}
 
 // Removes HTML comments. `replacement` stands in for each comment: builds
 // drop comments outright, as CommonMark does, while prose analysis keeps
@@ -1366,11 +1392,10 @@ export function scanComments(text, replacement = "") {
   const { ranges, unclosed } = scanMarkup(source);
   let result = "";
   let position = 0;
-  for (const range of ranges) {
-    if (range.kind === "comment") {
-      result += source.slice(position, range.start) + replacement;
-      position = range.end;
-    }
+  const comments = ranges.filter((range) => range.kind === "comment");
+  for (const range of replacement === "" ? commentCuts(source, comments) : comments) {
+    result += source.slice(position, range.start) + replacement;
+    position = range.end;
   }
   return { text: result + source.slice(position), unclosed };
 }
@@ -1814,7 +1839,7 @@ function referenceLabel(value) {
 
 // True when the character at `index` follows an odd run of backslashes,
 // which escapes it; an even run is escaped backslashes.
-function escaped(text, index) {
+export function escaped(text, index) {
   let start = index;
   while (start > 0 && text[start - 1] === "\\") {
     start -= 1;
@@ -1955,6 +1980,10 @@ function scanMarkup(text) {
     }
     if (open === -1) {
       position = lineEnd + 1;
+      continue;
+    }
+    if (escaped(text, open)) {
+      position = open + 1;
       continue;
     }
     const close = text.indexOf("-->", open + 4);

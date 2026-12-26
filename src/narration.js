@@ -1,6 +1,6 @@
 import { fillLabel, joinNames } from "./languages/index.js";
 import { compareText } from "./languages/locale.js";
-import { characterCount, collapseSourceSpace, flattenHeadings, isSceneBreakLine, plainLinks, quotedFenceLines, separateSceneBreaks, splitFences, trimSourceSpace, withoutFootnotes, wordCount } from "./markdown.js";
+import { escaped, characterCount, collapseSourceSpace, flattenHeadings, isSceneBreakLine, plainLinks, quotedFenceLines, separateSceneBreaks, splitFences, trimSourceSpace, withoutFootnotes, wordCount } from "./markdown.js";
 
 // Audiobook narration script: a pronunciation guide from the bible, opening
 // and closing credits, and each section with its estimated finished runtime.
@@ -43,7 +43,7 @@ export function narrationScript(manuscript, guide) {
   const collection = collectionCredits(manuscript.meta, manuscript.chapters);
   const sections = [
     ...manuscript.front.filter((entry) => !entry.copyright).map((entry) => ({ title: entry.title, body: entry.body, credits: [] })),
-    ...manuscript.chapters.map((chapter) => ({ title: chapter.heading, body: chapter.body, credits: collection.story(chapter) })),
+    ...manuscript.chapters.map((chapter) => ({ title: chapter.heading, body: chapter.body, verse: chapter.verse, credits: collection.story(chapter) })),
     ...manuscript.back.map((entry) => ({ title: entry.title, body: entry.body, credits: [] }))
   ].map((section) => ({ ...section, title: oneLine(section.title), words: count(section.body) }));
   const totalWords = sections.reduce((sum, section) => sum + section.words, 0);
@@ -75,7 +75,7 @@ export function narrationScript(manuscript, guide) {
     const minutes = Math.round(wordsSoFar / rate) - before;
     // A story's credit is spoken after its heading. Like the opening and
     // closing credits, it is not prose, so it is left out of the runtime.
-    lines.push("", `## ${section.title}`, "", `[${minutes < 1 ? "under 1 min" : `about ${minutes} min`}]`, "", ...section.credits.flatMap((line) => [line, ""]), narrationBody(section.body));
+    lines.push("", `## ${section.title}`, "", `[${minutes < 1 ? "under 1 min" : `about ${minutes} min`}]`, "", ...section.credits.flatMap((line) => [line, ""]), narrationBody(section.body, section.verse));
   }
   lines.push("", "## Closing Credits", "", credit("narration-closing"), "");
   return lines.join("\n");
@@ -141,20 +141,23 @@ export function pronunciationGuide(project) {
   return guide.sort((left, right) => compare(left.name, right.name) || left.kind.localeCompare(right.kind, "en"));
 }
 
-function spokenHeadings(text) {
+function spokenHeadings(text, verse) {
   const lines = text.split("\n");
   const code = quotedFenceLines(lines);
-  return lines.map((line, index) => (code.has(index) ? line : flattenHeadings(line))).join("\n");
+  return lines.map((line, index) => {
+    if (code.has(index)) return line;
+    const prose = flattenHeadings(line);
+    return (verse || index < lines.length - 1) && escaped(prose, prose.length) ? prose.slice(0, -1) : prose;
+  }).join("\n");
 }
 
-function narrationBody(body) {
+function narrationBody(body, verse) {
   // In-prose headings read as paragraphs, so each chapter stays one
   // section, and links read as their text, as in every other build. A
   // footnote is not read: its marker and its note go.
   const text = splitFences(plainLinks(withoutFootnotes(String(body).replace(/\r\n?/g, "\n"))))
-    .map((part) => (part.fenced ? part.text : spokenHeadings(part.text)))
+    .map((part) => (part.fenced ? part.text : spokenHeadings(part.text, verse)))
     .join("")
-    .replace(/\\\n/g, "\n")
     // A line of nothing but whitespace, typed spaces included, is blank, as
     // in the other builds.
     .replace(/^[^\S\n]+$/gm, "");
