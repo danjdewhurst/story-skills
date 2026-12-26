@@ -2065,7 +2065,7 @@ When `submission/tracker.md` has rows that have waited `--days` days (default 90
 | Priority | Actions |
 |---|---|
 | `P0` | Fix validation errors, broken references, or continuity contradictions |
-| `P1` | Draft a serial episode that is due, review continuity warnings, refresh stale word counts, add scene records for chapters without them, reconcile `mode: discovered` chapters that have no `## Chapter Notes (post-hoc)` heading; when `story.md` has `status: revising`, plan revision passes or work the next one |
+| `P1` | Draft a serial episode that is due, review link and continuity warnings, refresh stale word counts, add scene records for chapters without them, reconcile `mode: discovered` chapters that have no `## Chapter Notes (post-hoc)` heading; when `story.md` has `status: revising`, plan revision passes or work the next one |
 | `P2` | Follow up on submissions, track open questions, review pending promises and open clues, draft the next chapter, create a first character |
 | `P3` | Nothing is blocking the next writing pass |
 

@@ -116,6 +116,50 @@ describe("#111 validation warnings in next", () => {
   });
 });
 
+describe("#1140 link warnings in next", () => {
+  // Chapter 1 offers one choice, to chapter 3, so nothing leads to the others.
+  function branching(...unreachable) {
+    const root = newProject();
+    writeChapter(root, 1, "Words.", "status: draft\nchoices:\n  - text: Go on\n    to: chapter-03");
+    for (const number of [3, ...unreachable]) {
+      writeChapter(root, number, "Words.");
+    }
+    return root;
+  }
+
+  test("a links warning gets an action in next and doctor", () => {
+    const root = branching(2);
+    expect(actionLines(root)).toContain("[P1] Review link warnings: Run story links . and review 1 warning.\n");
+    expect(invoke(root, ["doctor"]).out).toContain("- [P1] Review link warnings: Run story links . and review 1 warning.\n");
+    expect(actionLines(branching(2, 4))).toContain("[P1] Review link warnings: Run story links . and review 2 warnings.\n");
+  });
+
+  test("a links warning turned off in story.md, or made an error, is not one to review", () => {
+    for (const level of ["off", "error"]) {
+      const root = branching(2);
+      const story = path.join(root, "story.md");
+      fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^status: /m, `severity:\n  - warning: unreachable-chapter\n    level: ${level}\nstatus: `));
+      const { out } = invoke(root, ["next", "."]);
+      expect(out).toContain("Review continuity warnings");
+      expect(out).not.toContain("Review link warnings");
+      expect(out.includes("Fix broken references")).toBe(level === "error");
+    }
+  });
+
+  test("a project whose only finding is a links warning is not called healthy", () => {
+    const root = branching(2);
+    for (const number of [1, 2, 3]) {
+      createEntity(root, { kind: "scene", name: `Scene ${number}`, chapter: `chapter-0${number}` });
+    }
+    const state = path.join(root, "continuity", "state.md");
+    fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace(/^current-chapter: 0/m, "current-chapter: 3"));
+    invoke(root, ["reindex", "."]);
+    invoke(root, ["wordcount", ".", "--write"]);
+    const maintenance = projectActions(root).actions.filter((item) => item.priority !== "P2");
+    expect(maintenance.map((item) => item.title)).toEqual(["Review link warnings"]);
+  });
+});
+
 describe("#77 next drafts an empty outlined chapter before adding one", () => {
   test("suggests the first chapter with no prose", () => {
     const root = newProject();

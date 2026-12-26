@@ -338,6 +338,9 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   if (otherWarnings.length > 0) {
     actions.push(action("P1", "Review validation warnings", `Run story validate ${where} and review ${otherWarnings.length} warning${otherWarnings.length === 1 ? "" : "s"}.`));
   }
+  if (links.warnings.length > 0) {
+    actions.push(action("P1", "Review link warnings", `Run story links ${where} and review ${plural(links.warnings.length, "warning")}.`));
+  }
   if (continuity.warnings.length > 0) {
     actions.push(action("P1", "Review continuity warnings", `Run story continuity ${where} and review ${plural(continuity.warnings.length, "continuity warning")}.`));
   }
