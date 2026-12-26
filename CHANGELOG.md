@@ -63,6 +63,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - This includes a command that starts but never answers. A `story.server.args` that is not a list of strings now gives an error that names the setting.
 - Split and merge check write access for saved filters before any move.
 - Repository checks, build scripts and evals now run when their path goes through a symlink instead of silently succeeding.
+- The `publishing` skill's metadata checklist now says to quote a value that has a space or tab before `#`. ([#1191](https://github.com/danjdewhurst/story-skills/issues/1191))
+  - It said the text after `#` stays in the value. It is a comment, so an unquoted description was cut off there with no warning.
 - Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
 - A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))

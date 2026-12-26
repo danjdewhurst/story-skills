@@ -35,7 +35,7 @@ labels:
 ---
 ```
 
-`count-unit` is `characters` by default for Chinese and Japanese and `words` for every other language, so set it only to count the other way. `target-characters` is the length target for a book counted in characters. `writing-mode: vertical` is for Japanese, Chinese, or Korean only. `chapter-numerals: native` writes chapter numbers in kanji (`第十二話`). `labels` replaces any generated build text, here the chapter heading. The CLI's YAML has no comments, so keep notes out of the frontmatter.
+`count-unit` is `characters` by default for Chinese and Japanese and `words` for every other language, so set it only to count the other way. `target-characters` is the length target for a book counted in characters. `writing-mode: vertical` is for Japanese, Chinese, or Korean only. `chapter-numerals: native` writes chapter numbers in kanji (`第十二話`). `labels` replaces any generated build text, here the chapter heading. In unquoted text, `#` after a space or tab starts a [comment](project-format.md#frontmatter-syntax), so quote a label that contains one.
 
 - `story init` has no `--language` flag. The `story-init` skill asks for the language and writes it into `story.md`; by hand, add the line after init. `story init --follows` or `--precedes` copies the linked book's `language`.
 - `story import --language <tag>` writes `language` to the new `story.md` and splits the manuscript on that language's chapter headings: `Chapter` in English, `Capítulo` in Spanish, `Chapitre` in French, and `Kapitel` in German, with spelled-out numbers (`Chapitre vingt et un`). In other languages, import a folder with one file per chapter.
