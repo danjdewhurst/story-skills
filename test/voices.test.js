@@ -190,6 +190,12 @@ const rules = (style = {}, names = []) => proseRules(style, names);
 describe("voices (#83, #210, #214, #215, #216, #217)", () => {
   const project = (names) => ({ characters: names.map((name) => ({ id: name.toLowerCase(), name, aliases: [], status: "alive" })) });
 
+  test("#1111 formatted numbers are not signature words", () => {
+    const line = "10,000 3.14159 10:30 １２３４ B123";
+    const report = buildVoices(project(["Mara"]), [{ id: "chapter-01", paragraphs: [`"${line} ${line}," Mara said.`] }]);
+    expect(report.profiles[0].signature).toEqual(["b123"]);
+  });
+
   test("#83 single quotes, dash dialogue, and possessives inside British quotes", () => {
     const report = buildVoices(project(["Bo", "Cy"]), [{
       id: "chapter-01",

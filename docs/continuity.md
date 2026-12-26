@@ -1039,11 +1039,11 @@ warning: characters sera-voss and seren-hale have similar first names (Sera Voss
 | Filter words | `felt`, `saw`, `heard`, `noticed`, `realized`, `realised`, `wondered`, `seemed`, `watched`, `knew`, `decided`, `thought`, `sensed` in narration, per 1,000 narration words | Over 10 per 1,000, once the chapter has at least 300 narration words |
 | -ly adverbs | Words over four letters ending in `-ly`, minus a built-in list of non-adverbs (`family`, `early`, `only`, `cowardly`, ...) and the words of every name and alias in the bible (characters, locations, factions, artifacts, systems, glossary terms), also in the possessive, per 1,000 narration words | Over 12 per 1,000, once the chapter has at least 300 narration words |
 | Dialogue tags | The first of `said`, `asked`, `says`, `asks`, or a said-bookism within three words after a closing quote, including a single quote that closes a single-quoted line. A quote ending in a full stop is followed by an action beat, not a tag (`"We leave at dawn." She smiled.`), and after `?` or `!` a capitalised word starts a beat unless it is a name before a plain tag (`"Now?" Mara asked.`) | 3 or more said-bookisms in a chapter |
-| Echoes | Words of five or more letters repeated within 30 words, excluding common words, names from the bible (also possessive), and numbers | Never; the counts are for rereading |
+| Echoes | Words of five or more letters repeated within 30 words, excluding common words, names from the bible (also possessive), and numbers (including `10,000`, `3.14` and `10:30`) | Never; the counts are for rereading |
 | Watch words | Each `watch-words` entry from the style sheet | Never; the counts are for rereading |
 | Spelling | Uses of each `avoid` spelling from the style sheet or the chosen dialect | Always, one warning per spelling per chapter |
 | Repeated 4-word phrases | The ten most frequent four-word phrases used three or more times across the manuscript, ignoring phrases made only of common words | Never |
-| Similar character names | First names (the first word that is not a title, so `Captain Mara Dole` is Mara) of three or more letters that are identical, share their first three letters, or are one edit apart (two edits when both names have five or more letters) | Always: `characters <a> and <b> have similar first names` |
+| Similar character names | Excludes cut characters. First names (the first word that is not a title, so `Captain Mara Dole` is Mara) of three or more letters that are identical, share their first three letters, or are one edit apart (two edits when both names have five or more letters) | Always: `characters <a> and <b> have similar first names` |
 
 The said-bookism list includes tags such as `barked`, `growled`, `hissed`, `laughed`, `smiled`, `snapped`, and `sighed`. `whispered`, `muttered`, and `shouted` are left out on purpose, because they describe volume, which `said` cannot.
 
@@ -1213,7 +1213,7 @@ warning: "Ilse Varn" shares an initial with antagonist ilya-venn (Councillor Ily
 warning: "Ivo" shares an initial with antagonist ilya-venn (Councillor Ilya Venn) [name-shared-initial]
 ```
 
-Each candidate gets one verdict on stdout: `taken` (an error), `check` (a warning), or `clear`. Names are compared ignoring case, accents, and punctuation.
+Each candidate gets one verdict on stdout: `taken` (an error), `check` (a warning), or `clear`. Names are compared ignoring case, Latin accents, and punctuation. A shared initial such as the `J` in `J. Smith` and `J. R. Dunn` can warn without causing a clash.
 
 | Severity | Message | Appears when |
 |----------|---------|--------------|
@@ -1483,7 +1483,7 @@ story similarity . --against draft-1
 
 `story similarity` finds passages of chapter prose that share a run of words with other text: your earlier books, a previous draft, or a source you worked from. `--against` is a file, a folder, or a git ref. A folder with `story.md` is compared chapter by chapter; any other folder contributes all its `.md`, `.markdown`, and `.txt` files.
 
-Words are compared lowercased with punctuation dropped. Each run of `--min-words` (default 8) or more shared words is one `similarity-shared-passage` warning. The warning gives the chapter's review-copy label, where the run is in the reference, and the shared words:
+Both texts are lowercased in the book's language before comparison. Punctuation is dropped. Each run of `--min-words` (default 8) or more shared words is one `similarity-shared-passage` warning. The warning gives the chapter's review-copy label, where the run is in the reference, and the shared words:
 
 ```text
 warning: chapters/chapter-02.md (ch02-p1) shares 9 words with ../sources/parish-notes.txt (p2): "was pulled from the millpond on a grey Tuesday" [similarity-shared-passage]

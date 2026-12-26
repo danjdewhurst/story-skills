@@ -25,6 +25,11 @@ export const WORD_PATTERN = new RegExp(
   "gu"
 );
 
+// A numeric token, including the separators WORD_PATTERN keeps between digits.
+export function isNumberWord(word) {
+  return /^\p{N}+(?:[.,:]\p{N}+)*$/u.test(word);
+}
+
 // One Han, Hiragana, or Katakana character, or the Katakana long-vowel mark,
 // which Unicode files under no single script. Chinese and Japanese count a
 // word per character, as Word and Scrivener count them. A combining mark

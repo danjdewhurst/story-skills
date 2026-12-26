@@ -11689,6 +11689,9 @@ var init_numerals = __esm(() => {
 });
 
 // src/words.js
+function isNumberWord(word) {
+  return /^\p{N}+(?:[.,:]\p{N}+)*$/u.test(word);
+}
 function segmentRun(run, window = WINDOW) {
   segmenter ??= new Intl.Segmenter("en", { granularity: "word" });
   const words = [];
@@ -13027,6 +13030,12 @@ function inlineDestinations(source, blank) {
   return ranges;
 }
 function countedText(markdown) {
+  return stripCountedMarkup(markdown, false);
+}
+function withoutLinkReferences(markdown) {
+  return markdown.includes("]:") ? stripCountedMarkup(markdown, true) : markdown;
+}
+function stripCountedMarkup(markdown, referencesOnly) {
   const source = String(markdown);
   if (!/[<&\[`~]/.test(source))
     return source;
@@ -13048,10 +13057,10 @@ function countedText(markdown) {
   let next = 0;
   return parts.map((part) => {
     if (part.fenced) {
-      return withoutFenceMarkers(part.text);
+      return referencesOnly ? part.text : withoutFenceMarkers(part.text);
     }
     const { text, code } = prose[next];
-    const edits = markupEdits(text, code, definitions[next], defined);
+    const edits = markupEdits(text, code, definitions[next], defined, referencesOnly);
     next += 1;
     return applyEdits(text, edits);
   }).join("");
@@ -13126,13 +13135,15 @@ function urlEdits(text) {
   }
   return edits.sort((left, right) => left[0] - right[0]);
 }
-function markupEdits(text, code = literalSpans(text), definitions = [], defined = NO_LABELS) {
+function markupEdits(text, code = literalSpans(text), definitions = [], defined = NO_LABELS, referencesOnly = false) {
   const edits = definitions.map(([start, end]) => [start, end, text.slice(start, end).replace(/[^\r\n]/g, "")]);
   for (const match of defined.size === 0 ? [] : text.matchAll(FULL_REFERENCE_LABELS)) {
     if (defined.has(referenceLabel(match[0].slice(1, -1)))) {
       edits.push([match.index, match.index + match[0].length, ""]);
     }
   }
+  if (referencesOnly)
+    return outsideLiteralSpans(edits, code);
   for (const match of text.matchAll(TASK_BOX)) {
     const start = match.index + match[1].length;
     edits.push([start, start + 3, ""]);
@@ -13142,18 +13153,21 @@ function markupEdits(text, code = literalSpans(text), definitions = [], defined 
       edits.push([match.index, match.index + match[0].length, markupText(match[0])]);
     }
   }
+  const kept = outsideLiteralSpans(edits, code);
+  const autolinks = code.filter((span) => span[2] === "autolink").flatMap(([start, end]) => [[start, start + 1, ""], [end - 1, end, ""]]);
+  return [...kept, ...autolinks].sort((left, right) => left[0] - right[0]);
+}
+function outsideLiteralSpans(edits, code) {
   edits.sort((left, right) => left[0] - right[0]);
   const outsideCode = missesAll(code);
   let position = 0;
-  const kept = edits.filter(([start, end]) => {
+  return edits.filter(([start, end]) => {
     if (start < position || !outsideCode(start, end)) {
       return false;
     }
     position = end;
     return true;
   });
-  const autolinks = code.filter((span) => span[2] === "autolink").flatMap(([start, end]) => [[start, start + 1, ""], [end - 1, end, ""]]);
-  return [...kept, ...autolinks].sort((left, right) => left[0] - right[0]);
 }
 function applyEdits(text, edits) {
   let result = "";
@@ -14411,6 +14425,9 @@ function givenName(name, pack = languagePack()) {
   const index = words.findIndex((word) => !titles.has(lowerCase(word, pack).replace(/[.’']/g, "")));
   return index === -1 ? "" : words[index];
 }
+function isInitial(word) {
+  return /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(word);
+}
 function existingNames(project, { cut = false } = {}) {
   const pack = project.pack ?? languagePack();
   const names = [];
@@ -14465,7 +14482,9 @@ function checkNames(candidates, names, pack = languagePack()) {
     for (const entry of names) {
       const tag = `${entry.kind} ${entry.id}`;
       const existing = normalize(entry.name);
-      if (existing === key || entry.given && existing === first) {
+      const initial = entry.given && isInitial(entry.name);
+      const wholeMatch = existing === key && (!initial || entry.name === entry.full);
+      if (wholeMatch || entry.given && !initial && existing === first) {
         if (!seen.has(`clash ${tag}`)) {
           clashes.push(entry);
           seen.add(`clash ${tag}`);
@@ -14511,7 +14530,7 @@ function looksAlike(left, right) {
   return left[0] === right[0] && editDistance(left, right) <= limit;
 }
 function normalize(value) {
-  return foldLatin(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return nfc(foldLatin(value).toLowerCase()).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 function formatNames(report) {
   const lines = [];
@@ -19218,9 +19237,6 @@ function mentionNames(project) {
 function proseGivenName(name, pack) {
   const given = givenName(name, pack);
   return given === "" || isInitial(given) ? "" : given;
-}
-function isInitial(word) {
-  return /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(word);
 }
 function withoutTitles(name, titles, pack) {
   const words = name.split(/\s+/);
@@ -24374,7 +24390,7 @@ function wordCounts(words, stopwords, pack) {
   }
   for (const raw of words) {
     const word = lowerCase(raw, pack).replace(/’/g, "'");
-    if (word.length >= 4 && !stopwords.has(word) && !/^\d+$/.test(word)) {
+    if (word.length >= 4 && !stopwords.has(word) && !isNumberWord(word)) {
       counts.set(word, (counts.get(word) ?? 0) + 1);
     }
   }
@@ -24525,6 +24541,14 @@ function proseRules(styleData, names, pack = languagePack()) {
     const list = checkList(pack, name);
     return list === null ? null : new Set(list.filter((word) => !allow.has(word)));
   };
+  const filterWords = allowed("filterWords");
+  const filterPhrases = [];
+  for (const word of filterWords ?? []) {
+    if (UNSPACED_LETTER.test(word) && splitWords(word).length > 1) {
+      filterPhrases.push({ word, pattern: phrasePattern2(word, pack) });
+      filterWords.delete(word);
+    }
+  }
   const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
   return {
     pack,
@@ -24532,7 +24556,8 @@ function proseRules(styleData, names, pack = languagePack()) {
     allow,
     variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern2(variant.avoid, pack) })),
     watch: stringList2(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern2(word, pack) })),
-    filterWords: allowed("filterWords"),
+    filterWords,
+    filterPhrases,
     bookisms: tags ? allowed("saidBookisms") : null,
     plainTags: tags ? checkSet(pack, "plainTags") : null,
     beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
@@ -24557,7 +24582,7 @@ function analyzeChapter(prose, rules) {
   const narration = narrationText === text ? words : splitWords(narrationText);
   const phraseSentences = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack }).map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack))));
   const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
-  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack);
+  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPhrases);
   const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
   const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
   const find = rules.watch.length + rules.variants.length === 0 ? null : wordMatcher(text, matchingText(text, rules.pack));
@@ -24631,7 +24656,7 @@ function contentWords(prose, rules) {
   }
   return splitWords(proseParagraphs2(prose).join(`
 
-`)).map((word) => normalizeWord(word, rules.pack)).filter((word) => word.length >= 4 && !rules.echoStopwords.has(word) && !rules.phraseStopwords.has(word) && !isName2(word, rules) && !/^\p{N}+$/u.test(word));
+`)).map((word) => normalizeWord(word, rules.pack)).filter((word) => word.length >= 4 && !rules.echoStopwords.has(word) && !rules.phraseStopwords.has(word) && !isName2(word, rules) && !isNumberWord(word));
 }
 function sentenceLengths(prose, pack = languagePack()) {
   return proseParagraphs2(prose).flatMap((paragraph) => splitSentences(paragraph, { pack })).map((sentence) => splitWords(sentence).length).filter((count) => count > 0);
@@ -24792,7 +24817,7 @@ function formatProseReport(report) {
 `;
 }
 function proseParagraphs2(prose) {
-  const text = withoutFootnotes(scanComments(String(prose), " ").text);
+  const text = withoutLinkReferences(withoutFootnotes(scanComments(String(prose), " ").text));
   const lines = text.split(/\r?\n/);
   const code = fencedLineIndexes(lines);
   const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line));
@@ -24907,7 +24932,7 @@ function echoes(words, rules) {
   const counts = new Map;
   words.forEach((raw, index) => {
     const word = normalizeWord(raw, rules.pack);
-    if (word.length < PROSE_THRESHOLDS.echoMinLength || rules.echoStopwords.has(word) || isName2(word, rules) || rules.allow.has(word) || /^\p{N}+$/u.test(word)) {
+    if (word.length < PROSE_THRESHOLDS.echoMinLength || rules.echoStopwords.has(word) || isName2(word, rules) || rules.allow.has(word) || isNumberWord(word)) {
       return;
     }
     if (lastSeen.has(word) && index - lastSeen.get(word) <= PROSE_THRESHOLDS.echoWindow) {
@@ -24926,12 +24951,20 @@ function sentenceStats(lengths) {
   const longest = lengths.reduce((most, value) => Math.max(most, value));
   return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
 }
-function countMatching(words, predicate, pack) {
+function countMatching(words, predicate, pack, text, phrases = []) {
   const counts = new Map;
   for (const raw of words) {
     const word = normalizeWord(raw, pack);
     if (predicate(word)) {
       increment(counts, word);
+    }
+  }
+  if (phrases.length > 0) {
+    const find = wordMatcher(text, matchingText(text, pack));
+    for (const { word, pattern } of phrases) {
+      const count = find(pattern).length;
+      if (count > 0)
+        counts.set(word, count);
     }
   }
   return sortCounts(counts, pack);
@@ -25039,11 +25072,11 @@ function similarityOptions(options = {}) {
   }
   return settings;
 }
-function tokenizeDocument(paragraphs) {
+function tokenizeDocument(paragraphs, pack) {
   const words = [];
   paragraphs.forEach((paragraph, index) => {
     for (const { word, start, end } of proseWordSpans(paragraph.text.normalize("NFC"))) {
-      const folded = word.toLowerCase().replace(/[’ʼ\u05f3]/g, "'").replace(/[\u2010\u2011\u05be]/g, "-").replace(/\u05f4/g, '"').replace(/\u00ad/g, "");
+      const folded = lowerCase(word, pack).replace(/[’ʼ\u05f3]/g, "'").replace(/[\u2010\u2011\u05be]/g, "-").replace(/\u05f4/g, '"').replace(/\u00ad/g, "");
       words.push({ word: folded, paragraph: index, start, end });
     }
   });
@@ -25161,9 +25194,9 @@ function quote2(text) {
   const words = text.split(" ");
   return words.length > QUOTE_WORDS ? `${words.slice(0, QUOTE_WORDS).join(" ")}…` : text;
 }
-function compareSimilarity(chapters, references, { minWords, label }) {
-  const sources = chapters.map((chapter) => ({ ...chapter, words: tokenizeDocument(chapter.paragraphs) }));
-  const targets = references.map((reference) => ({ ...reference, words: tokenizeDocument(reference.paragraphs) }));
+function compareSimilarity(chapters, references, { minWords, label, pack }) {
+  const sources = chapters.map((chapter) => ({ ...chapter, words: tokenizeDocument(chapter.paragraphs, pack) }));
+  const targets = references.map((reference) => ({ ...reference, words: tokenizeDocument(reference.paragraphs, pack) }));
   const runs = sharedRuns(sources, targets, minWords);
   const passages = runs.map((run) => {
     const source = sources[run.doc];
@@ -25233,6 +25266,7 @@ var init_similarity = __esm(() => {
   init_compare();
   init_exit_codes();
   init_findings();
+  init_locale();
   init_markdown();
   SIMILARITY_DEFAULTS = { minWords: 8 };
 });
@@ -38695,7 +38729,7 @@ function similarityReport(root, options = {}) {
       }
       return referenceDocuments(canonicalPath(snapshot.directory), (file) => projectPath(self, file), self);
     });
-    const report = compareSimilarity(chapters, references, { minWords, label });
+    const report = compareSimilarity(chapters, references, { minWords, label, pack: project.pack });
     const warnings = report.reference.words === 0 ? [warn("similarity-no-reference-text", `${label} has no chapter text to compare with`)] : [];
     return { ...report, warnings: [...warnings, ...report.warnings] };
   }
@@ -38703,7 +38737,7 @@ function similarityReport(root, options = {}) {
   const target = path41.resolve(options.againstFromProject ? project.root : cwd, against);
   const warnings = [];
   const { references, label } = withFlags("against", () => againstReferences(project, against, target, cwd));
-  const report = compareSimilarity(chapters, references, { minWords, label });
+  const report = compareSimilarity(chapters, references, { minWords, label, pack: project.pack });
   if (report.reference.words === 0) {
     warnings.push(warn("similarity-no-reference-text", `${label} has no text to compare with: check --against names the files you meant`));
   }
@@ -39081,7 +39115,7 @@ function proseReport(root, options = {}) {
     chapters.push(lintProse(label, chapter.title, prose, rules, thresholds, profile, warnings, sampled.has(samplePath(chapter.file))));
   }
   const phrases = repeatedPhrases(chapters.map((chapter) => chapter.analysis), PROSE_THRESHOLDS, project.pack);
-  const similar = similarNames(project.characters, project.pack);
+  const similar = similarNames(project.characters.filter((character) => character.status !== "cut"), project.pack);
   for (const [left, right] of similar) {
     warnings.push(warn("prose-similar-names", `characters ${left.id} and ${right.id} have similar first names (${left.name} / ${right.name})`));
   }

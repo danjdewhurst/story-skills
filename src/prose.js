@@ -4,12 +4,12 @@ import { usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
 import { checkList, checkSet, hasLists, languagePack, skippedCheck, skippedChecks, skippedLines } from "./languages/index.js";
 import { compareText, lowerCase, matchingCase, matchingText } from "./languages/locale.js";
-import { breaksParagraph, escapeRegExp, fencedLineIndexes, isSceneBreakLine, quotedFenceLines, scanComments, splitWords, withoutFenceMarkers, withoutFootnotes } from "./markdown.js";
+import { breaksParagraph, escapeRegExp, fencedLineIndexes, isSceneBreakLine, quotedFenceLines, scanComments, splitWords, withoutFenceMarkers, withoutFootnotes, withoutLinkReferences } from "./markdown.js";
 import { givenName } from "./names.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
 import { narrationOnly, quoteMatches, replaceQuotes } from "./voices.js";
-import { wholeWords, wordMatcher } from "./words.js";
+import { UNSPACED_LETTER, isNumberWord, wholeWords, wordMatcher } from "./words.js";
 
 // Deterministic prose checks for `story prose`. Everything here is counting:
 // no scoring, no rewriting. Thresholds only decide which counts are raised as
@@ -119,6 +119,16 @@ export function proseRules(styleData, names, pack = languagePack()) {
     const list = checkList(pack, name);
     return list === null ? null : new Set(list.filter((word) => !allow.has(word)));
   };
+  // Word counts split Chinese and Japanese into characters. Match longer
+  // entries against narration as phrases, keeping single tokens in the set.
+  const filterWords = allowed("filterWords");
+  const filterPhrases = [];
+  for (const word of filterWords ?? []) {
+    if (UNSPACED_LETTER.test(word) && splitWords(word).length > 1) {
+      filterPhrases.push({ word, pattern: phrasePattern(word, pack) });
+      filterWords.delete(word);
+    }
+  }
   const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
   return {
     pack,
@@ -126,7 +136,8 @@ export function proseRules(styleData, names, pack = languagePack()) {
     allow,
     variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern(variant.avoid, pack) })),
     watch: stringList(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern(word, pack) })),
-    filterWords: allowed("filterWords"),
+    filterWords,
+    filterPhrases,
     // Dialogue tags need all three lists, so they are all null without one.
     bookisms: tags ? allowed("saidBookisms") : null,
     plainTags: tags ? checkSet(pack, "plainTags") : null,
@@ -156,7 +167,7 @@ export function analyzeChapter(prose, rules) {
   const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
 
   // A skipped check counts nothing.
-  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack);
+  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPhrases);
   const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
   const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
   // Watch words and avoided spellings match in the story's casing, as whole
@@ -273,7 +284,7 @@ export function contentWords(prose, rules) {
   }
   return splitWords(proseParagraphs(prose).join("\n\n"))
     .map((word) => normalizeWord(word, rules.pack))
-    .filter((word) => word.length >= 4 && !rules.echoStopwords.has(word) && !rules.phraseStopwords.has(word) && !isName(word, rules) && !/^\p{N}+$/u.test(word));
+    .filter((word) => word.length >= 4 && !rules.echoStopwords.has(word) && !rules.phraseStopwords.has(word) && !isName(word, rules) && !isNumberWord(word));
 }
 
 // The sentence lengths analyzeChapter summarises, for pooling samples.
@@ -473,7 +484,7 @@ export function formatProseReport(report) {
 // scene-break line ends a paragraph even with no blank line around it, and so
 // does a quote that opens below one, as in builds.
 function proseParagraphs(prose) {
-  const text = withoutFootnotes(scanComments(String(prose), " ").text);
+  const text = withoutLinkReferences(withoutFootnotes(scanComments(String(prose), " ").text));
   const lines = text.split(/\r?\n/);
   const code = fencedLineIndexes(lines);
   const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)));
@@ -628,7 +639,7 @@ function echoes(words, rules) {
   const counts = new Map();
   words.forEach((raw, index) => {
     const word = normalizeWord(raw, rules.pack);
-    if (word.length < PROSE_THRESHOLDS.echoMinLength || rules.echoStopwords.has(word) || isName(word, rules) || rules.allow.has(word) || /^\p{N}+$/u.test(word)) {
+    if (word.length < PROSE_THRESHOLDS.echoMinLength || rules.echoStopwords.has(word) || isName(word, rules) || rules.allow.has(word) || isNumberWord(word)) {
       return;
     }
     if (lastSeen.has(word) && index - lastSeen.get(word) <= PROSE_THRESHOLDS.echoWindow) {
@@ -651,12 +662,19 @@ function sentenceStats(lengths) {
   return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
 }
 
-function countMatching(words, predicate, pack) {
+function countMatching(words, predicate, pack, text, phrases = []) {
   const counts = new Map();
   for (const raw of words) {
     const word = normalizeWord(raw, pack);
     if (predicate(word)) {
       increment(counts, word);
+    }
+  }
+  if (phrases.length > 0) {
+    const find = wordMatcher(text, matchingText(text, pack));
+    for (const { word, pattern } of phrases) {
+      const count = find(pattern).length;
+      if (count > 0) counts.set(word, count);
     }
   }
   return sortCounts(counts, pack);

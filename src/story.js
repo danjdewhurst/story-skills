@@ -508,7 +508,7 @@ export function similarityReport(root, options = {}) {
       }
       return referenceDocuments(canonicalPath(snapshot.directory), (file) => projectPath(self, file), self);
     });
-    const report = compareSimilarity(chapters, references, { minWords, label });
+    const report = compareSimilarity(chapters, references, { minWords, label, pack: project.pack });
     const warnings = report.reference.words === 0 ? [warn("similarity-no-reference-text", `${label} has no chapter text to compare with`)] : [];
     return { ...report, warnings: [...warnings, ...report.warnings] };
   }
@@ -517,7 +517,7 @@ export function similarityReport(root, options = {}) {
   const warnings = [];
   // Errors reading the reference text are about --against.
   const { references, label } = withFlags("against", () => againstReferences(project, against, target, cwd));
-  const report = compareSimilarity(chapters, references, { minWords, label });
+  const report = compareSimilarity(chapters, references, { minWords, label, pack: project.pack });
   if (report.reference.words === 0) {
     warnings.push(warn("similarity-no-reference-text", `${label} has no text to compare with: check --against names the files you meant`));
   }
@@ -1007,7 +1007,7 @@ export function proseReport(root, options = {}) {
     chapters.push(lintProse(label, chapter.title, prose, rules, thresholds, profile, warnings, sampled.has(samplePath(chapter.file))));
   }
   const phrases = repeatedPhrases(chapters.map((chapter) => chapter.analysis), PROSE_THRESHOLDS, project.pack);
-  const similar = similarNames(project.characters, project.pack);
+  const similar = similarNames(project.characters.filter((character) => character.status !== "cut"), project.pack);
   for (const [left, right] of similar) {
     warnings.push(warn("prose-similar-names", `characters ${left.id} and ${right.id} have similar first names (${left.name} / ${right.name})`));
   }

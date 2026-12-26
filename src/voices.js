@@ -7,7 +7,7 @@ import { plural } from "./plural.js";
 import { EXCLAMATION_MARKS, QUESTION_MARKS, anyOf, charClass, punctuation } from "./punctuation.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
-import { SPACED_LETTER, UNSPACED_LETTER, wholeWords, wordMatcher } from "./words.js";
+import { SPACED_LETTER, UNSPACED_LETTER, isNumberWord, wholeWords, wordMatcher } from "./words.js";
 
 // Dialogue voice fingerprints for `story voices`. Speech is attributed only
 // when the paragraph says who spoke: a tag naming the speaker next to a
@@ -612,7 +612,7 @@ function wordCounts(words, stopwords, pack) {
   }
   for (const raw of words) {
     const word = lowerCase(raw, pack).replace(/’/g, "'");
-    if (word.length >= 4 && !stopwords.has(word) && !/^\d+$/.test(word)) {
+    if (word.length >= 4 && !stopwords.has(word) && !isNumberWord(word)) {
       counts.set(word, (counts.get(word) ?? 0) + 1);
     }
   }

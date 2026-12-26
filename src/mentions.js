@@ -3,7 +3,7 @@ import { projectPath } from "./files.js";
 import { checkList, checkSet, languagePack } from "./languages/index.js";
 import { lowerCase, upperCase } from "./languages/locale.js";
 import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
-import { existingNames, givenName } from "./names.js";
+import { existingNames, givenName, isInitial } from "./names.js";
 import { readMarkdown } from "./scan.js";
 import { nfc } from "./unicode.js";
 import { wordMatcher } from "./words.js";
@@ -64,14 +64,6 @@ export function mentionNames(project) {
 function proseGivenName(name, pack) {
   const given = givenName(name, pack);
   return given === "" || isInitial(given) ? "" : given;
-}
-
-// Whether a given name is an initial: one letter of a script with capital
-// letters, as the J of "J. R. Dunn" is, so "the letter J" does not name
-// the character. One Hangul syllable or Chinese character is a name (김 of
-// 김 민준).
-function isInitial(word) {
-  return /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(word);
 }
 
 // `name` without the titles and articles it opens with (`titles`, the
