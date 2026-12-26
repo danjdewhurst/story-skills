@@ -787,7 +787,7 @@ function markdownHtml(lines, titled = false) {
     }
     // A lazy continuation needs no indent. After a blank line, only a
     // paragraph indented to the item's content column stays in that item.
-    if (blank && lists.length) {
+    if ((blank || paragraphs.length === 0) && lists.length) {
       const indent = sourceIndent(line);
       while (lists.at(-1)?.content > indent) {
         closeList();
