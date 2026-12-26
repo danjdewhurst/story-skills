@@ -2051,7 +2051,7 @@ var init_clues = __esm(() => {
 function parseFrontmatter(markdown, filePath = "markdown") {
   const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
   if (!match) {
-    if (OPENING_PATTERN.test(markdown)) {
+    if (FRONTMATTER_OPENING_PATTERN.test(markdown)) {
       throw projectError(`${filePath} has unclosed YAML frontmatter: add a line holding only --- after the last field`);
     }
     throw projectError(`${filePath} is missing YAML frontmatter`);
@@ -2835,11 +2835,11 @@ function withoutLeadingFrontmatter(text) {
   }
   return text.slice(match[0].length);
 }
-var FRONTMATTER_PATTERN, OPENING_PATTERN, FIELD_LINES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
+var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
 var init_frontmatter = __esm(() => {
   init_exit_codes();
   FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-  OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n/;
+  FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
   FIELD_LINES = Symbol("fieldLines");
   SCALAR_TEXT = Symbol("scalarText");
   FRONTMATTER_PARTS_PATTERN = /^((?:\uFEFF)?---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))?(---[ \t]*(?:\r?\n|$))/;
@@ -25091,7 +25091,7 @@ function rowLabel(row) {
   return `${SUBMISSION_TRACKER} line ${row.line}${name === "" ? "" : ` (${name})`}`;
 }
 function trackerLines(text) {
-  if (!/^---[ \t]*\r?\n/.test(text)) {
+  if (!FRONTMATTER_OPENING_PATTERN.test(text)) {
     return { start: 0, lines: text.split(/\r?\n/) };
   }
   let body;
@@ -39954,7 +39954,8 @@ function chapterText2({ story, number, content, previous }, unit) {
   }
   const body = `
 ${importedChapterBody(data, content.prose)}`;
-  const crlf = /^---\r\n/.test(previous.markdown.rawMarkdown);
+  const crlf = FRONTMATTER_OPENING_PATTERN.exec(previous.markdown.rawMarkdown)?.[1] === `\r
+`;
   return replaceFrontmatter(previous.markdown.rawMarkdown, data, crlf ? body.replace(/\r?\n/g, `\r
 `) : body);
 }

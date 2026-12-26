@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { err, outputText, warn } from "./findings.js";
 import { UNDO_LOG, contentHash, currentText, isPathInside, lstatIfExists, projectPath, readTextFile, removeFile, writeFile } from "./files.js";
-import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
+import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { importedChapterBody, importedChapterData, importedChapterText } from "./import.js";
 import { languagePack, projectLanguage } from "./languages/index.js";
 import { characterCount, hidingComment, proseStart, scanComments, wordCount } from "./markdown.js";
@@ -413,7 +413,7 @@ function chapterText({ story, number, content, previous }, unit) {
   // A file checked out with CRLF line ends keeps them in its body too, so
   // a run with nothing changed leaves it as it is.
   const body = `\n${importedChapterBody(data, content.prose)}`;
-  const crlf = /^---\r\n/.test(previous.markdown.rawMarkdown);
+  const crlf = FRONTMATTER_OPENING_PATTERN.exec(previous.markdown.rawMarkdown)?.[1] === "\r\n";
   return replaceFrontmatter(previous.markdown.rawMarkdown, data, crlf ? body.replace(/\r?\n/g, "\r\n") : body);
 }
 

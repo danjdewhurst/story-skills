@@ -212,9 +212,9 @@ describe("story submissions", () => {
     expect(next.out).not.toContain("Follow up on submissions");
   });
 
-  test("a tracker whose frontmatter does not parse exits 3", () => {
+  test.each(["", "\uFEFF"])("a tracker with prefix %j and malformed frontmatter exits 3", (prefix) => {
     const { cwd, root } = project();
-    writeTracker(root, "---\ntype: [submission-tracker\n---\n\n" + BOOK_HEADER + ROWS[0] + "\n");
+    writeTracker(root, prefix + "---\ntype: [submission-tracker\n---\n\n" + BOOK_HEADER + ROWS[0] + "\n");
     const result = invoke(cwd, ["submissions", root, "--date", TODAY]);
     expect(result.code).toBe(3);
     expect(result.err).toContain("submission/tracker.md cannot be parsed");
