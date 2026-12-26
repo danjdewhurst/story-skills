@@ -168,9 +168,7 @@ Body`);
       .toEqual({ relationships: [{ character: "sera-voss", type: "sibling" }] });
   });
 
-  // #728: a double-quoted value must close on its own line, or it is not read
-  // as text with the quote marks kept.
-  test("rejects a double-quoted value with no closing quote (#728)", () => {
+  test("rejects a value with no closing quote (#728, #958)", () => {
     const failure = (yaml) => {
       try {
         parseFrontmatter(`---\n${yaml}\n---\nBody`, "story.md");
@@ -183,6 +181,12 @@ Body`);
     expect(failure('title: "The Last Ember')).toBe('Unclosed quoted value (line 2). Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines');
     expect(failure('relationships:\n  - "Sera Voss')).toContain("Unclosed quoted value (line 3)");
     expect(failure('title: "a\\"')).toContain("Unclosed quoted value (line 2)");
+    expect(failure("title: 'The Last Ember")).toContain("Unclosed quoted value (line 2). Add a closing '");
+    expect(failure("aliases:\n  - 'em")).toContain("Unclosed quoted value (line 3)");
+    expect(failure("title: 'Tis the Season")).toContain(`title: "'Tis the Season"`);
+    expect(failure("title: 'Ember''")).toContain("Unclosed quoted value (line 2)");
+    expect(parseFrontmatter(`---\ntitle: "'Tis the Season"\n---\nBody`).data).toEqual({ title: "'Tis the Season" });
+    expect(parseFrontmatter("---\ntitle: 'Ember''s #1' # draft\n---\nBody").data).toEqual({ title: "Ember's #1" });
     // A lone quote mark is an unclosed value too.
     expect(failure('title: "')).toContain("Unclosed quoted value (line 2)");
     // A comment after the closing quote is still a comment.
