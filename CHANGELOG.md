@@ -56,6 +56,16 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story synopsis` keeps wrapped years and list items intact, respects punctuation inside emphasis and skips subheadings and scene breaks. ([#1046](https://github.com/danjdewhurst/story-skills/issues/1046))
 - Codex pages keep nested lists, scene breaks and wrapped years, and join wrapped Chinese and Japanese text without extra spaces. ([#1054](https://github.com/danjdewhurst/story-skills/issues/1054))
 - The docs build rejects page frontmatter and filters long runs of incomplete HTML tags in linear time. ([#916](https://github.com/danjdewhurst/story-skills/issues/916))
+- `story import` ignores names in HTML comments when suggesting entities. ([#1025](https://github.com/danjdewhurst/story-skills/issues/1025))
+- `story import` removes YAML frontmatter with accented keys or a closing `...` line. ([#1022](https://github.com/danjdewhurst/story-skills/issues/1022))
+- `story import` keeps notes before the book title and skips lone scene breaks before chapter one without adding an `Opening` chapter. ([#1021](https://github.com/danjdewhurst/story-skills/issues/1021))
+- `story import` preserves typed spaces such as Japanese full-width indents at the start of each chapter. ([#1020](https://github.com/danjdewhurst/story-skills/issues/1020))
+- `story import` recognises chapter headings after an unclosed HTML comment. ([#1019](https://github.com/danjdewhurst/story-skills/issues/1019))
+- `story import` skips the generated `_index.md` registry when reading a folder of chapters. ([#1018](https://github.com/danjdewhurst/story-skills/issues/1018))
+- `story import` splits chapters at emphasised headings and headings indented by up to three spaces. ([#1017](https://github.com/danjdewhurst/story-skills/issues/1017))
+- `story import` removes comments and emphasis from Markdown chapter titles and reads escaped punctuation literally. ([#1016](https://github.com/danjdewhurst/story-skills/issues/1016))
+- `story import` leaves outlines out of copied chapters with a `---` divider and recognises `## Chapter Text` in any letter case. ([#1011](https://github.com/danjdewhurst/story-skills/issues/1011))
+- `story import` keeps literal punctuation such as `[Redacted]` in Word, OpenDocument and EPUB chapter titles without adding backslashes. ([#997](https://github.com/danjdewhurst/story-skills/issues/997))
 - `story import` of files named `chapter-01.txt`, with no heading inside, no longer makes builds print `Chapter 1: Chapter 01`. ([#1015](https://github.com/danjdewhurst/story-skills/issues/1015))
   - Such a chapter is titled `Chapter N` with its number in the book, as one with a bare `# Chapter 1` heading is.
   - This also covers a file whose number is not its place in the book: `chapter-10.txt` imported third is `Chapter 3`, not `Chapter 3: Chapter 10`.

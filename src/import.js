@@ -4,11 +4,12 @@ import path from "node:path";
 import { composedText } from "./unicode.js";
 import { UNSPACED_LETTERS } from "./words.js";
 import { warn } from "./findings.js";
-import { parseFrontmatter, stringifyFrontmatter, withoutLeadingFrontmatter } from "./frontmatter.js";
+import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter, stringifyFrontmatter, withoutLeadingFrontmatter } from "./frontmatter.js";
 import { checkList, checkSet, isLanguageTag, languagePack, projectLanguage } from "./languages/index.js";
 import { compareText, lowerCase } from "./languages/locale.js";
 import { withStyleLists } from "./languages/style.js";
-import { chapterHeading, characterCount, escapeRegExp, fencedLineIndexes, scanComments, splitFences, titleCaseSlug, wordCount } from "./markdown.js";
+import { chapterHeading, characterCount, commentRanges, escapeRegExp, fencedLineIndexes, isSceneBreakLine, maskMarkup, proseStart, scanComments, sectionHeadingPattern, splitFences, titleCaseSlug, trimSourceSpace, wordCount } from "./markdown.js";
+import { inlineText } from "./packaging.js";
 import { countUnit } from "./forms.js";
 import { ArchiveError } from "./archive.js";
 import { docxMarkdown } from "./docx.js";
@@ -256,7 +257,7 @@ export function importManuscript(options) {
       if (bytes > MAX_READ_BYTES) {
         throw usageError(`Cannot import: ${name} would be ${bytes} bytes, over the ${MAX_READ_BYTES} byte limit story reads. Split the manuscript with chapter headings first`);
       }
-      return { name, text };
+      return { name, text, prose };
     });
 
     const projectOptions = {
@@ -341,7 +342,7 @@ export function importManuscript(options) {
       warnings,
       gitignore: created.gitignore,
       snapshot,
-      candidates: extractNameCandidates(chapters.map((chapter) => chapter.prose).join("\n\n"), pack)
+      candidates: extractNameCandidates(chapterFiles.map((chapter) => chapter.prose).join("\n\n"), pack)
     };
   };
   const locked = options.force && target !== null && lstatIfExists(target)?.isSymbolicLink() !== true;
@@ -606,6 +607,10 @@ function readSourceDocuments(source, rules) {
 
   const names = [];
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    // A copied chapters folder includes its generated registry.
+    if (entry.name === "_index.md") {
+      continue;
+    }
     const fullPath = path.join(source, entry.name);
     if (fs.lstatSync(fullPath).isSymbolicLink()) {
       // Never follow symlinks during import. A symlink that resolves to an
@@ -757,14 +762,13 @@ const CHAPTER_KEYS = ["number", "numbered", "pov", "locations", "characters", "a
 
 // A chapter file in Story Skills' own layout, copied from another project,
 // keeps its title, `numbered: false`, and `author`, and its prose is the
-// text under `## Chapter Text` (the outline above it is not book text). Only
+// text under `## Chapter Text` or after the outline, as in builds. Only
 // a file with a chapter key such as `number` is one: a manuscript with
 // frontmatter of its own and a `## Chapter Text` heading is split as
 // markdown. `skipped` lists the lines above the heading that are not used,
 // as { text, line }.
 function storySkillsChapter(text) {
-  const heading = /^## Chapter Text[ \t]*$/m.exec(text);
-  if (!heading) {
+  if (!FRONTMATTER_OPENING_PATTERN.test(text)) {
     return null;
   }
   let parsed;
@@ -777,11 +781,17 @@ function storySkillsChapter(text) {
   if (!CHAPTER_KEYS.some((key) => Object.hasOwn(data, key))) {
     return null;
   }
+  const masked = maskMarkup(parsed.body);
+  const heading = sectionHeadingPattern("Chapter Text").exec(masked);
+  if (!heading && !sectionHeadingPattern("Outline").test(masked)) {
+    return null;
+  }
+  const prose = trimSourceSpace(parsed.body.slice(proseStart(parsed.body, masked)));
   const title = typeof data.title === "string" || typeof data.title === "number" ? String(data.title).replace(/\s+/g, " ").trim() : "";
   // The body is the end of the text, so it starts where the frontmatter ends.
   const bodyStart = text.length - parsed.body.length;
   const firstLine = text.slice(0, bodyStart).split("\n").length;
-  const lines = text.slice(bodyStart, heading.index).split("\n")
+  const lines = parsed.body.slice(0, heading?.index ?? 0).split("\n")
     .map((line, index) => ({ text: line.trim(), line: firstLine + index }))
     .filter((line) => line.text !== "");
   const outline = outlineLines(lines);
@@ -789,7 +799,7 @@ function storySkillsChapter(text) {
   // Any other top-level heading above the text is reported.
   const own = lines.find((line) => isOwnHeading(line.text, title));
   const skipped = lines.filter((line) => line !== own && !outline.has(line));
-  return { title, prose: text.slice(heading.index + heading[0].length).trim(), unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
+  return { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
 }
 
 // Whether a line is a `# ` heading that names the chapter's title, as Story
@@ -808,7 +818,8 @@ function isOwnHeading(text, title) {
 // when there is no divider. It is planning, not book text, so it is not
 // reported as unused. Takes the non-blank lines, as { text, line }.
 function outlineLines(lines) {
-  const start = lines.findIndex((line) => /^##[ \t]+Outline$/i.test(line.text));
+  const heading = sectionHeadingPattern("Outline");
+  const start = lines.findIndex((line) => heading.test(line.text));
   if (start === -1) {
     return new Set();
   }
@@ -872,7 +883,7 @@ function leadingByline(text, titleLine, bylines) {
     const authors = bylineAuthors(parts[index * 2].trim(), bylines);
     if (authors.length > 0) {
       parts.splice(index * 2, 2);
-      return { text: parts.join("").trim(), authors };
+      return { text: trimSourceSpace(parts.join("")), authors };
     }
   }
   return null;
@@ -993,8 +1004,7 @@ function protectComments(text, change) {
 // as in a manuscript saved as text. Lines inside code fences and HTML
 // comments never split.
 function splitByChapterHeadings(text, rules, bylines) {
-  const lines = text.split("\n");
-  const hidden = hiddenLineIndexes(lines);
+  const { lines, hidden } = manuscriptLines(text);
   const underlines = new Set();
   const markdownTitles = lines.map((line, index) => {
     if (hidden.has(index) || underlines.has(index)) {
@@ -1041,7 +1051,7 @@ function splitByChapterHeadings(text, rules, bylines) {
   }
 
   sections.push(finishChapter(current));
-  let opening = stripTitleHeading(preamble.join("\n"), rules).trim();
+  let opening = trimSourceSpace(stripTitleHeading(preamble.join("\n"), rules));
   // --bylines: a by-line under the title, before the first chapter, credits
   // the file's chapters.
   const credit = bylines === null ? null : leadingByline(opening, !markdown, bylines);
@@ -1051,12 +1061,12 @@ function splitByChapterHeadings(text, rules, bylines) {
   // In a plain-text manuscript a lone short line before the first chapter is
   // the book title, the counterpart of a markdown `# Title`.
   const plainTitleOnly = markdown ? false : !opening.includes("\n") && opening.length <= PLAIN_LINE_MAX_LENGTH && !/^[#\s]+$/.test(opening);
-  if (opening !== "" && scanComments(opening).text.trim() === "") {
-    // Comments alone are notes, not an Opening chapter: they stay at the top
+  if (opening !== "" && scanComments(opening).text.split("\n").every((line) => line.trim() === "" || isSceneBreakLine(line))) {
+    // Drop scene breaks before chapter one. Comments stay at the top
     // of the first chapter, except the marker story export writes.
-    const notes = opening.replace(GENERATED_MARKER, "").trim();
+    const notes = commentRanges(opening).map(({ start, end }) => opening.slice(start, end)).join("\n").replace(GENERATED_MARKER, "").trim();
     if (notes !== "") {
-      sections[0].prose = `${notes}\n\n${sections[0].prose}`.trim();
+      sections[0].prose = trimSourceSpace(`${notes}\n\n${sections[0].prose}`);
     }
   } else if (opening !== "" && !plainTitleOnly) {
     sections.unshift({ title: "Opening", prose: opening });
@@ -1096,37 +1106,40 @@ function takePartHeading(lines, rules) {
   return lines.splice(end - 1).slice(0, 1);
 }
 
-// Line indexes inside closed code fences or HTML comments.
-function hiddenLineIndexes(lines) {
+// Keep a multiline comment attached to a heading intact when the heading
+// becomes a title. Its opening moves into the prose, beside the rest of the
+// comment. Line numbers for warnings still refer to the source.
+function manuscriptLines(text) {
+  const lines = text.split("\n");
   const hidden = fencedLineIndexes(lines);
-  let inComment = false;
-  for (const [index, line] of lines.entries()) {
-    if (hidden.has(index)) {
-      continue;
-    }
-    if (inComment) {
-      hidden.add(index);
-    }
-    // A `<!--` inside a code span is literal text.
-    const text = line.replace(/`[^`]*`/g, "");
-    let position = 0;
-    for (;;) {
-      const next = text.indexOf(inComment ? "-->" : "<!--", position);
-      if (next === -1) {
-        break;
+  if (text.includes("<!--")) {
+    const original = lines.slice();
+    let index = 0;
+    let offset = 0;
+    for (const { start, end } of commentRanges(text)) {
+      while (offset + original[index].length < start) {
+        offset += original[index++].length + 1;
       }
-      position = next + (inComment ? 3 : 4);
-      inComment = !inComment;
+      const first = index;
+      const column = start - offset;
+      while (offset + original[index].length < end) {
+        offset += original[index++].length + 1;
+        hidden.add(index);
+      }
+      if (first !== index && /^ {0,3}#{1,6}[ \t]/.test(lines[first])) {
+        lines[first + 1] = lines[first].slice(column) + "\n" + lines[first + 1];
+        lines[first] = lines[first].slice(0, column);
+      }
     }
   }
-  return hidden;
+  return { lines, hidden };
 }
 
 // The text of an ATX heading (`## Chapter 2: Title ##`), without its closing
 // hashes or a trailing Pandoc attribute block, or null. A line of hashes
 // alone (`#`, `# # #`) stays in the prose.
 function atxHeadingText(line) {
-  const heading = /^(?![#\s]*$)#{1,6}[ \t]+(\S.*)$/.exec(line);
+  const heading = /^ {0,3}(?![#\s]*$)#{1,6}[ \t]+(\S.*)$/.exec(line);
   return heading ? cleanHeadingText(heading[1]) : null;
 }
 
@@ -1152,11 +1165,12 @@ function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ 
 // Drops a trailing Pandoc attribute block (`{#arrival .unnumbered}`) and
 // closing hashes (`## Title ##`).
 function cleanHeadingText(text) {
-  return text
+  const heading = scanComments(text).text
     .replace(/\s*\{[#.-][^{}]*\}\s*$/, "")
     .replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
     .replace(/\s*\{[#.-][^{}]*\}\s*$/, "")
     .trim();
+  return inlineText(heading).trim();
 }
 
 function plainChapterTitle(lines, index, rules) {
@@ -1186,7 +1200,7 @@ function chapterTitle(text, pattern, sectionPattern) {
 }
 
 function finishChapter(section) {
-  return { title: section.title, prose: section.lines.join("\n").trim(), unnumbered: Boolean(section.unnumbered) };
+  return { title: section.title, prose: trimSourceSpace(section.lines.join("\n")), unnumbered: Boolean(section.unnumbered) };
 }
 
 // A Prologue, Epilogue, Interlude, or Afterword heading, or one Pandoc marks
@@ -1205,12 +1219,11 @@ function unnumberedHeading(lines, index, hidden, markdown, rules) {
 // name, and a name such as `chapter-01.txt` is a number alone, so those
 // chapters take their number in the book instead.
 function singleChapter(text, document, rules) {
-  const lines = text.split("\n");
-  const hidden = hiddenLineIndexes(lines);
-  const index = lines.findIndex((line, lineIndex) => !hidden.has(lineIndex) && /^#[ \t]/.test(line) && atxHeadingText(line) !== null);
+  const { lines, hidden } = manuscriptLines(text);
+  const index = lines.findIndex((line, lineIndex) => !hidden.has(lineIndex) && /^ {0,3}#[ \t]/.test(line) && atxHeadingText(line) !== null);
   if (index !== -1) {
-    const before = lines.slice(0, index).join("\n").trim();
-    const after = lines.slice(index + 1).join("\n").trim();
+    const before = trimSourceSpace(lines.slice(0, index).join("\n"));
+    const after = trimSourceSpace(lines.slice(index + 1).join("\n"));
     return {
       title: atxHeadingText(lines[index]),
       prose: [before, after].filter((part) => part !== "").join("\n\n")
@@ -1227,7 +1240,7 @@ function singleChapter(text, document, rules) {
   return {
     title: numberOnly ? "" : name,
     unnumbered: rules.sectionHeading.test(name.normalize()),
-    prose: text.trim(),
+    prose: trimSourceSpace(text),
     titleLine: true
   };
 }
@@ -1236,16 +1249,20 @@ function singleChapter(text, document, rules) {
 // setext title underlined with `===`. A part heading is prose and stays.
 function stripTitleHeading(text, rules) {
   const lines = text.split("\n");
-  const first = lines.findIndex((line) => line.trim() !== "");
+  const first = maskMarkup(text).split("\n").findIndex((line) => line.trim() !== "");
   if (first === -1) {
     return text;
   }
-  const atx = atxHeadingText(lines[first].trimStart());
+  const atx = atxHeadingText(lines[first]);
   if (atx !== null && /^\s*#[ \t]/.test(lines[first])) {
-    return rules.partHeading.test(atx.normalize()) ? text : lines.slice(first + 1).join("\n");
+    if (!rules.partHeading.test(atx.normalize())) {
+      lines.splice(first, 1);
+    }
+    return lines.join("\n");
   }
-  if (setextHeadingText(lines, first, new Set(), /^ {0,3}=+[ \t]*$/) !== null) {
-    return lines.slice(first + 2).join("\n");
+  if (setextHeadingText(lines.slice(first), 0, new Set(), /^ {0,3}=+[ \t]*$/) !== null) {
+    lines.splice(first, 2);
+    return lines.join("\n");
   }
   return text;
 }

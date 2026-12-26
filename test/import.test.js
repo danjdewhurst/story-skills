@@ -1324,3 +1324,90 @@ test("orders Unicode decimal digits numerically within filenames", () => {
     expect([...names].reverse().sort(compareImportNames)).toEqual(names);
   }
 });
+
+describe("import manuscript boundaries", () => {
+  function draft(text) {
+    const cwd = makeTempDir();
+    fs.writeFileSync(path.join(cwd, "draft.md"), text);
+    return importManuscript({ cwd, source: "draft.md", title: "Draft" });
+  }
+
+  test("comments do not suggest names", () => {
+    expect(draft("# Chapter 1\n\nThe door opened.\n\n<!-- so Mara goes here, then Mara again, and Mara once more -->").candidates).toEqual([]);
+  });
+
+  for (const metadata of ["título: La sal\n---", "title: Salt\n..."]) {
+    test(`removes frontmatter with ${metadata}`, () => {
+      expect(draft(`---\n${metadata}\n\n# Chapter 1\n\nHola.`).chapters).toBe(1);
+    });
+  }
+
+  for (const opening of ["<!-- draft -->\n# Salt", "# Salt\n\n---", "<!-- draft -->\n# Salt\n\n***"]) {
+    test(`keeps only notes before chapter one in ${opening}`, () => {
+      const result = draft(`${opening}\n\n## Chapter 1: The Well\n\nA.`);
+      expect(result.chapters).toBe(1);
+      expect(chapterText(result.root, 1).trim()).toBe(opening.startsWith("<") ? "<!-- draft -->\n\nA." : "A.");
+    });
+  }
+
+  test("keeps typed indents in split, single and copied chapters", () => {
+    for (const prefix of ["# Chapter 1", "# Night", "", "---\nnumber: 1\n---\n## Chapter Text"]) {
+      expect(chapterText(draft(`${prefix}\n\n　彼は走った。`).root, 1)).toContain("\n　彼は走った。");
+    }
+  });
+
+  test("an unclosed comment leaves later chapters visible", () => {
+    expect(draft("# Chapter 1\n\nA. <!-- fix this\n\n# Chapter 2\n\nB.").chapters).toBe(2);
+  });
+
+  test("a chapters folder omits its registry", () => {
+    const { root } = draft("# Chapter 1: The Bell\n\nA.");
+    const copy = importManuscript({ cwd: path.dirname(root), source: path.join(root, "chapters"), title: "Copy" });
+    expect(titles(scanProject(copy.root))).toEqual(["The Bell"]);
+  });
+
+  test("recognises emphasised and indented headings", () => {
+    const { root } = draft("# *Prologue*\n\nA.\n\n# **Chapter 1: The Well**\n\nB.\n\n   ## Chapter 2: Salt\n\nC.\n\n    # Chapter 3");
+    expect(titles(scanProject(root))).toEqual(["Prologue", "The Well", "Salt"]);
+    expect(chapterText(root, 3)).toContain("# Chapter 3");
+  });
+
+  test("stores plain titles without comments", () => {
+    const { root } = draft("# Chapter 1: Don\\'t Look <!-- retitle? -->\n\nA.\n\n# Chapter 2: The *Mary Rose*\n\nB.");
+    expect(titles(scanProject(root))).toEqual(["Don't Look", "The Mary Rose"]);
+  });
+
+  test("a multiline note on a heading stays private when the heading becomes a title", () => {
+    const note = "<!-- retitle?\n# Chapter 3: Spoiler -->";
+    const result = draft(`# Chapter 1: Bell ${note}\n\nA.\n\n# Chapter 2: Salt\n\nB.`);
+    expect(titles(scanProject(result.root))).toEqual(["Bell", "Salt"]);
+    expect(result.words).toBe(2);
+    expect(chapterText(result.root, 1)).toContain(note);
+  });
+
+  test("a chapter key alone does not turn a manuscript into a copied chapter", () => {
+    const { root } = draft("---\nstatus: draft\n---\n<!-- ## Outline -->\n# Chapter 1: Bell\n\nA.\n\n# Chapter 2: Salt\n\nB.");
+    expect(titles(scanProject(root))).toEqual(["Bell", "Salt"]);
+  });
+
+  for (const boundary of ["## Outline\n\n1. Spoiler\n\n---", "  ## chapter text ##"]) {
+    test(`reads copied chapter prose after ${boundary}`, () => {
+      const result = draft(`---\nnumber: 1\ntitle: Bell\n---\n# Chapter 1: Bell\n\n${boundary}\n\nThe bell was ringing.`);
+      expect(result.chapters).toBe(1);
+      expect(result.words).toBe(4);
+      expect(chapterText(result.root, 1).trim()).toBe("The bell was ringing.");
+      expect(result.warnings).toEqual([]);
+    });
+  }
+
+  for (const format of ["docx", "epub"]) {
+    test(`round-trips literal punctuation through ${format}`, () => {
+      const { root } = draft("# Chapter 1: [Redacted]\n\nA.");
+      const cwd = path.dirname(root);
+      const source = path.join(cwd, `book.${format}`);
+      expect(invoke(cwd, ["build", root, "--format", format, "--out", source]).code).toBe(0);
+      const copy = importManuscript({ cwd, source, title: "Copy" });
+      expect(titles(scanProject(copy.root))).toEqual(["[Redacted]"]);
+    });
+  }
+});

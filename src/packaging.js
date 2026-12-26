@@ -1405,6 +1405,11 @@ function canPairEmphasis(opener, closer) {
   return opener.delimiter === closer.delimiter && !ruleOfThree;
 }
 
+// The same inline formatting as a build, reduced to a plain chapter title.
+export function inlineText(text) {
+  return inlineRuns(text.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("");
+}
+
 // Inline markdown (emphasis, code spans, character references, autolinks,
 // hard breaks) as HTML, as the review copy sets a paragraph.
 export function inlineHtml(text) {
