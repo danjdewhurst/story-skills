@@ -115,6 +115,18 @@ describe("misspelled frontmatter keys (#373)", () => {
     ]);
   });
 
+  test.each(["ID", "Id", "_id"])("story validate recommends removing %s instead of renaming it (#962)", (key) => {
+    const root = exampleCopy();
+    const file = "characters/nessa-thorn.md";
+    edit(root, file, /^name:/m, `${key}: nessa-thorn\nname:`);
+
+    const warnings = validateProject(root).warnings.filter((warning) => warning.file === file);
+    expect(warnings).toMatchObject([{
+      code: "near-miss-key",
+      message: `${file} has ${key}, which is ignored: the file name sets the id, so remove the ${key} line`
+    }]);
+  });
+
   test("a near miss is quiet when the intended key is also set", () => {
     const root = exampleCopy();
     edit(root, "chapters/chapter-01.md", /^status:/m, "Status: draft\nstatus:");

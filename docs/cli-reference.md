@@ -3757,7 +3757,7 @@ An error means the project is broken or a check failed, so it cannot be turned d
 | `unsupported-value` | error | A field holds a value outside its allowed set. |
 | `id-not-kebab` | error | A file name, id, or id reference is not kebab-case. |
 | `shared-id` | warning | A character shares its id with a faction (both can be an `owner` or `controlled-by`) or an artifact (both can be in `mentions`), so those references could mean either, and `rename` and `remove` leave them alone. `story add` refuses such an id, so only a file made by hand has one. Give one of them another id with `story rename`. |
-| `near-miss-key` | warning | A frontmatter key is a near miss for one its file's kind defines, such as `died_in` for `died-in`, `arcs_advanced` for `arcs-advanced`, or `stauts` for `status`, so its value would be ignored. |
+| `near-miss-key` | warning | A frontmatter key is a near miss for one its file's kind defines, such as `died_in` for `died-in`, `arcs_advanced` for `arcs-advanced`, or `stauts` for `status`, so its value would be ignored. For variants of `id` such as `ID` or `_id`, remove the line because the file name sets the id. |
 | `frontmatter-id` | warning | An entity file sets `id` in its frontmatter. The id comes from the file name, so the value is ignored: remove the `id` line. |
 | `wrong-type` | error | A registry or project file has the wrong `type`. |
 | `story-id-mismatch` | error | A registry's `story` does not match the project's story id. |
