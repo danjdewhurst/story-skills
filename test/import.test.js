@@ -1128,6 +1128,11 @@ describe("dash conversion (#183)", () => {
     expect(escaped().chapters[0].text.trim()).toBe("He waited – then ran — fast. 3–4\n\n\\-\\--\n\nShe stayed.");
   });
 
+  const quotedBreak = manuscript("# Chapter 1\n\n> One\n> ---\n> Two\n");
+  test("quoted scene breaks remain dashes", () => {
+    expect(quotedBreak().chapters[0].text.trim()).toBe("> One\n> ---\n> Two");
+  });
+
   const dashes = manuscript("# Chapter 1\n\nVisit www.example.com/a--b and a--b@mail.com and <span class=\"x--y\">t</span>. It was--oh.\n");
   test("www. URLs, email addresses, and HTML attributes keep their hyphens", () => {
     expect(dashes().chapters[0].text.trim()).toBe("Visit www.example.com/a--b and a--b@mail.com and <span class=\"x--y\">t</span>. It was–oh.");

@@ -379,7 +379,9 @@ describe("docxMarkdown on hand-made zips", () => {
 describe("story import of a .docx", () => {
   test("builds imported emphasis and literal references, with no backslash before a final scene break (#965)", () => {
     const dir = makeTempDir();
-    const lines = ["* * *", "~~~", "---"].map((marker) => paragraph(run("Yours, Ann") + "<w:r><w:br/></w:r>" + run(marker)));
+    const br = "<w:r><w:br/></w:r>";
+    const lines = [run("* * *"), run("~~~"), run("---"), br + run("* * *"), run("---") + br + run("* * *")]
+      .map((tail) => paragraph(run("Yours, Ann") + br + tail));
     docxFile(path.join(dir, "draft.docx"), paragraph(run("Chapter 1: One"))
       + paragraph(run("No—", "<w:i/>") + run("but &amp;mdash;"))
       + paragraph(run("Row, row</w:t><w:br/><w:t>\u00a0\u00a0gently down", "<w:i/>"))
@@ -389,8 +391,8 @@ describe("story import of a .docx", () => {
     const html = fs.readFileSync(path.join(dir, "book/dist/a.html"), "utf8");
     expect(html).toContain("<em>No</em>—but &amp;mdash;");
     expect(html).toContain("<em>Row, row</em><br>\u00a0\u00a0<em>gently down</em>");
-    expect(html.match(/Yours, Ann<\/p>/g)).toHaveLength(3);
-    expect(html.match(/<hr class="scene-break"/g)).toHaveLength(3);
+    expect(html.match(/Yours, Ann<\/p>/g)).toHaveLength(5);
+    expect(html.match(/<hr class="scene-break"/g)).toHaveLength(6);
   });
 
   test("built DOCX files, Shunn's too, import back to the same chapters", () => {

@@ -1016,7 +1016,7 @@ function normalizeSource(text, name) {
       if (!indented && line.trim() !== "") {
         inList = /^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(line);
       }
-      const keep = /^\s*(?:\\?-\s*){3,}$/.test(line) || isTableSeparator(line) || (indented && !inList);
+      const keep = /^\s*(?:>\s*)*(?:\\?-\s*){3,}$/.test(line) || isTableSeparator(line) || (indented && !inList);
       return keep ? line : convertDashes(line);
     }).join("\n");
   }))).join("");

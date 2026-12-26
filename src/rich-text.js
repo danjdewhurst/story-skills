@@ -133,10 +133,14 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
   // A final scene break has no following hard break to keep it in the
   // paragraph. Separate it so the previous line needs no backslash.
-  const scene = importing && kept.length > 1 && isSceneBreakLine(kept.at(-1)) ? kept.pop() : "";
+  const scenes = [];
+  while (importing && kept.length > 1 && isSceneBreakLine(kept.at(-1))) {
+    scenes.push(kept.pop().replace(/^~~~/, "\\~~~"));
+    while (kept.at(-1) === "") kept.pop();
+  }
   const plainBreaks = verse && !kept.some((line) => line === "" || isSceneBreakLine(line));
   const text = kept.join(plainBreaks ? "\n" : "\\\n");
-  const block = escapeBlockStart(text) + (scene ? "\n\n" + scene.replace(/^~~~/, "\\~~~") : "");
+  const block = [escapeBlockStart(text), ...scenes.reverse()].join("\n\n");
   return quote ? block.split("\n").map((line) => `> ${line}`).join("\n") : block;
 }
 
