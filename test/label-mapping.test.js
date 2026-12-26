@@ -167,6 +167,12 @@ describe("mapLabels", () => {
     expect(mapLabels(previous, current, ["ch02-p2", "ch01-p1"]).map((mapped) => mapped.to)).toEqual(["ch02-p3", "ch01-p1"]);
   });
 
+  test("equally similar edits use positions within the chapter", () => {
+    const previous = [entry("ch01-p1", "Gone."), entry("ch02-p1", "The tide came in.")];
+    const current = [entry("ch02-p1", "The tide came in fast."), entry("ch02-p2", "The tide came in slowly.")];
+    expect(mapLabels(previous, current, ["ch02-p1"])[0]).toMatchObject({ status: "edited", to: "ch02-p1" });
+  });
+
   test("two copies of a paragraph never both claim the one that survived", () => {
     const previous = ["Yes.", "One.", "Two.", "Three.", "Yes."].map((text, index) => entry(`ch01-p${index + 1}`, text));
     const current = ["One.", "Two.", "Three.", "Yes."].map((text, index) => entry(`ch01-p${index + 1}`, text));

@@ -229,7 +229,18 @@ const SIMILAR_SHARE = 0.5;
 export function mapLabels(previous, current, labels) {
   const oldByLabel = new Map(previous.map((entry, index) => [entry.label, { ...entry, index }]));
   const words = current.map((entry) => wordBag(entry.text));
-  const exact = exactPairs(previous, current);
+  // Project the old position into the same part of the new book. Edits
+  // in earlier chapters must not shift the nearest copy in this one.
+  const starts = new Map();
+  current.forEach(({ key }, index) => {
+    if (!starts.has(key)) starts.set(key, index);
+  });
+  const offsets = new Map();
+  const positions = previous.map(({ key }, index) => {
+    if (!offsets.has(key)) offsets.set(key, (starts.get(key) ?? index) - index);
+    return index + offsets.get(key);
+  });
+  const exact = exactPairs(previous, current, positions);
   const reserved = new Set(exact.values());
   return labels.map((label) => {
     const old = oldByLabel.get(label);
@@ -239,7 +250,8 @@ export function mapLabels(previous, current, labels) {
     if (exact.has(old.index)) {
       return { label, status: "unchanged", to: current[exact.get(old.index)].label, similarity: 1 };
     }
-    const closer = (left, right) => (right.key === old.key) - (left.key === old.key) || Math.abs(left.index - old.index) - Math.abs(right.index - old.index);
+    const distance = (entry) => Math.abs(entry.index - (entry.key === old.key ? positions[old.index] : old.index));
+    const closer = (left, right) => (right.key === old.key) - (left.key === old.key) || distance(left) - distance(right);
     const bag = wordBag(old.text);
     const best = current
       .map((entry, index) => ({ ...entry, index, similarity: dice(bag, words[index]) }))
@@ -262,7 +274,7 @@ const MAX_EXACT_CANDIDATES = 16;
 // paragraph never both claim the one that survived. Each old paragraph is
 // paired against the MAX_EXACT_CANDIDATES current copies nearest its
 // position. Returns a Map from old index to current index.
-function exactPairs(previous, current) {
+function exactPairs(previous, current, positions) {
   const byText = new Map();
   current.forEach((entry, index) => {
     const text = normalise(entry.text);
@@ -274,8 +286,9 @@ function exactPairs(previous, current) {
   });
   const pairs = [];
   previous.forEach((entry, oldIndex) => {
-    for (const newIndex of nearest(byText.get(normalise(entry.text)) ?? [], oldIndex)) {
-      pairs.push({ oldIndex, newIndex, sameKey: current[newIndex].key === entry.key, distance: Math.abs(newIndex - oldIndex) });
+    for (const newIndex of nearest(byText.get(normalise(entry.text)) ?? [], positions[oldIndex])) {
+      const sameKey = current[newIndex].key === entry.key;
+      pairs.push({ oldIndex, newIndex, sameKey, distance: Math.abs(newIndex - (sameKey ? positions[oldIndex] : oldIndex)) });
     }
   });
   pairs.sort((left, right) => right.sameKey - left.sameKey || left.distance - right.distance || left.oldIndex - right.oldIndex);
