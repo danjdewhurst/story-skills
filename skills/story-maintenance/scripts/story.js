@@ -16779,7 +16779,8 @@ function traceEntry(kind, part, index = null) {
 function docxScript(meta) {
   const language = meta?.language ?? "en";
   const type = typesetting(language, meta?.writingMode);
-  const { eastAsia, cs, eastAsian, complex } = type.docx;
+  const { eastAsia, cs, eastAsian } = type.docx;
+  const complex = type.docx.complex || type.rtl;
   const written = writtenTag(language);
   const tag = xmlEscape(written);
   const font = (name) => `"${name ?? "Times New Roman"}"`;
@@ -16787,8 +16788,8 @@ function docxScript(meta) {
     lang: written === "en" || written === "und" ? "" : `<w:lang w:val="${tag}"${eastAsian ? ` w:eastAsia="${tag}"` : ""}${complex ? ` w:bidi="${tag}"` : ""}/>`,
     bidi: type.rtl ? "<w:bidi/>" : "",
     rtl: type.rtl ? "<w:rtl/>" : "",
-    bold: complex || type.rtl ? "<w:b/><w:bCs/>" : "<w:b/>",
-    italic: complex || type.rtl ? "<w:i/><w:iCs/>" : "<w:i/>",
+    bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
+    italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
     sizeCs: complex,
     fonts: `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia=${font(eastAsia)} w:cs=${font(cs)}${eastAsian ? ` w:hint="eastAsia"` : ""}/>`,
     direction: type.vertical ? `<w:textDirection w:val="tbRl"/>` : type.rtl ? "<w:bidi/>" : ""
