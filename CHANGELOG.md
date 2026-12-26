@@ -23,7 +23,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - `story lsp` now finds, completes and renames entities before their first save.
   - Completion waits for a space after a list dash. Comments, block scalar text and the narrative `pov` in `story.md` no longer count as id fields.
-  - Closing the last file of a project outside the workspace clears its diagnostics.
+  - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
 
 - `story context` now directs you to filtered text when the budget leaves items out. Drafting guides clarify when to mark scenes as drafted, and copied skills link to examples online.
 - Word import warns about omitted equations and handles long runs of no-break spaces faster. Import and apply drop repeated line breaks at paragraph edges.

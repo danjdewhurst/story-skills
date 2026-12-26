@@ -670,6 +670,29 @@ describe("language server diagnostics", () => {
     expect(client.diagnostics(root, file)).toEqual([]);
   });
 
+  test("keeps a book created around an existing workspace folder until that folder is removed", () => {
+    const root = storyProject();
+    const story = read(root, "story.md");
+    fs.unlinkSync(path.join(root, "story.md"));
+    const chapters = path.join(root, "chapters");
+    const client = startServer({ folders: [chapters] });
+    const file = "chapters/chapter-03.md";
+    expect(client.diagnostics(root, file)).toBeUndefined();
+
+    fs.writeFileSync(path.join(root, "story.md"), story);
+    client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: uri(root, file), type: 2 }] });
+    expect(client.diagnostics(root, file)).toHaveLength(1);
+    client.open(root, file);
+    client.notify("textDocument/didClose", { textDocument: { uri: uri(root, file) } });
+    expect(client.cancelled).not.toContain(client.timers.length);
+    client.timers.at(-1).run();
+    expect(client.diagnostics(root, file)).toHaveLength(1);
+
+    const folder = { uri: pathToFileURL(chapters).href, name: "chapters" };
+    client.notify("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [folder] } });
+    expect(client.diagnostics(root, file)).toEqual([]);
+  });
+
   test("checks a new file before it is saved", () => {
     const root = readOnlyProject();
     const client = startServer({ folders: [root] });

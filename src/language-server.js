@@ -204,8 +204,14 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     }).result;
   }
 
+  // A book can be created around an open folder after its initial scan.
+  function folderHoldsProject(folder, root) {
+    return folders.get(folder)?.includes(root) || isInside(folder, root)
+      || (isInside(root, folder) && projectRootOf(path.join(folder, "story.md")) === root);
+  }
+
   function holdsProject(root) {
-    return [...folders].some(([folder, roots]) => roots.includes(root) || isInside(folder, root))
+    return [...folders.keys()].some((folder) => folderHoldsProject(folder, root))
       || [...documents.keys()].some((file) => projectRootOf(file) === root);
   }
 
@@ -577,10 +583,10 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
         if (folder === null) {
           continue;
         }
-        const roots = new Set([...(folders.get(folder) ?? []), ...[...published.keys()].filter((root) => isInside(folder, root))]);
+        const roots = [...published.keys()].filter((root) => folderHoldsProject(folder, root));
         folders.delete(folder);
         for (const root of roots) {
-          if (published.has(root) && !holdsProject(root)) {
+          if (!holdsProject(root)) {
             clearProject(root);
           }
         }

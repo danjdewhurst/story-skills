@@ -40392,8 +40392,11 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }
+  function folderHoldsProject(folder, root) {
+    return folders.get(folder)?.includes(root) || isInside2(folder, root) || isInside2(root, folder) && projectRootOf(path44.join(folder, "story.md")) === root;
+  }
   function holdsProject(root) {
-    return [...folders].some(([folder, roots]) => roots.includes(root) || isInside2(folder, root)) || [...documents.keys()].some((file) => projectRootOf(file) === root);
+    return [...folders.keys()].some((folder) => folderHoldsProject(folder, root)) || [...documents.keys()].some((file) => projectRootOf(file) === root);
   }
   function clearProject(root) {
     cancelPending(root);
@@ -40707,10 +40710,10 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
         if (folder === null) {
           continue;
         }
-        const roots = new Set([...folders.get(folder) ?? [], ...[...published.keys()].filter((root) => isInside2(folder, root))]);
+        const roots = [...published.keys()].filter((root) => folderHoldsProject(folder, root));
         folders.delete(folder);
         for (const root of roots) {
-          if (published.has(root) && !holdsProject(root)) {
+          if (!holdsProject(root)) {
             clearProject(root);
           }
         }

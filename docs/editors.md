@@ -25,6 +25,8 @@ This page is for writers who draft in a code editor and want the checks there as
 | Rename | From its id in a frontmatter field or a link, renames a character, place, or other entity everywhere, as [`story rename`](cli-reference.md#rename) does. Type a new id (`ilse-varrow`) to change only the id, or a new name (`Ilse Varrow`) to change the name and the id with it. |
 | Quick fixes | Rebuild stale registries and update stale word counts from the warning itself. |
 
+You can navigate to a new entity such as `characters/sera-voss.md` and complete its id before its first save. Save a new `continuity/state.md` once before you use hover to see what a character knows. Later edits appear in hover as you type.
+
 The server reads the project and never writes to it. Rename and the quick fixes come back as edits that your editor applies, so you can review them and undo them like any other change. The [CLI reference](cli-reference.md#lsp) has the details.
 
 ## Before you start
