@@ -548,6 +548,7 @@ describe("language server diagnostics", () => {
     fs.writeFileSync(path.join(root, earlier), start);
     client.sent.length = 0;
     client.notify("textDocument/didSave", { textDocument: { uri: uri(root, earlier) } });
+    client.timers.at(-1).run();
     expect(travel().relatedInformation).toEqual(expected);
   });
 
@@ -574,6 +575,39 @@ describe("language server diagnostics", () => {
     expect(custom.map((diagnostic) => [diagnostic.severity, diagnostic.message])).toEqual([[SEVERITY_WARNING, "is told by Nessa"]]);
   });
 
+  test("groups bursts of opens, saves and closes independently per project", () => {
+    const root = readOnlyProject();
+    const client = startServer();
+    const file = "chapters/chapter-03.md";
+    const files = [file, "chapters/chapter-01.md", "chapters/chapter-02.md"];
+    const publications = () => client.sent.filter((message) => message.method === "textDocument/publishDiagnostics" && message.params.uri === uri(root, file));
+    client.open(root, file);
+    expect(publications()).toHaveLength(1);
+    for (const chapter of files.slice(1)) {
+      client.open(root, chapter);
+    }
+    for (const event of ["didSave", "didClose"]) {
+      for (const chapter of files) {
+        client.notify(`textDocument/${event}`, { textDocument: { uri: uri(root, chapter) } });
+        if (event === "didSave") {
+          client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: uri(root, chapter), type: 2 }] });
+        }
+      }
+    }
+    const other = storyProject();
+    client.open(other, file);
+    expect(client.diagnostics(other, file)).toHaveLength(1);
+    expect(publications()).toHaveLength(1);
+    client.timers.forEach(({ run }, index) => {
+      if (!client.cancelled.includes(index + 1)) {
+        run();
+      }
+    });
+    expect(publications()).toHaveLength(2);
+    client.open(root, file);
+    expect(publications()).toHaveLength(3);
+  });
+
   test("checks unsaved text, at once on open and after a pause while typing", () => {
     const root = readOnlyProject();
     const client = startServer({ folders: [root] });
@@ -584,14 +618,14 @@ describe("language server diagnostics", () => {
     const change = (newText, version) => client.notify("textDocument/didChange", { textDocument: { uri: uri(root, file), version }, contentChanges: [{ text: newText }] });
     change(fixed, 2);
     change(fixed, 3);
-    expect(client.timers.map((timer) => timer.delay)).toEqual([CHECK_DELAY_MS, CHECK_DELAY_MS]);
-    expect(client.cancelled).toContain(1);
+    expect(client.timers.map((timer) => timer.delay)).toEqual([CHECK_DELAY_MS, CHECK_DELAY_MS, CHECK_DELAY_MS]);
+    expect(client.cancelled).toEqual([1, 2]);
     expect(client.diagnostics(root, file)).toHaveLength(1);
     client.timers.at(-1).run();
     expect(client.diagnostics(root, file)).toEqual([]);
     client.notify("textDocument/didChange", { textDocument: { uri: uri(root, file), version: 4 }, contentChanges: [] });
     client.notify("textDocument/didChange", { textDocument: { uri: uri(root, "chapters/unopened.md"), version: 1 }, contentChanges: [{ text: "" }] });
-    expect(client.timers).toHaveLength(2);
+    expect(client.timers).toHaveLength(3);
     client.notify("textDocument/didClose", { textDocument: { uri: uri(root, file) } });
     expect(client.diagnostics(root, file)).toHaveLength(1);
   });
@@ -605,10 +639,14 @@ describe("language server diagnostics", () => {
     expect(client.diagnostics(root, file)).toEqual([]);
     edit(root, file, (text) => text.replace("  - nessa-thorn\n", ""));
     client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: uri(root, file), type: 2 }, { uri: "untitled:x", type: 1 }, { uri: pathToFileURL("/outside-any-story/a.md").href, type: 1 }] });
+    client.timers.at(-1).run();
     expect(client.diagnostics(root, file)).toHaveLength(1);
+    client.open(root, file);
+    client.notify("textDocument/didClose", { textDocument: { uri: uri(root, file) } });
     fs.rmSync(path.join(root, "story.md"));
     client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: uri(root, "story.md"), type: 3 }] });
     expect(client.diagnostics(root, file)).toEqual([]);
+    expect(client.cancelled).toContain(client.timers.length);
     expect(client.diagnostics(root, "chapters/chapter-04.md")).toEqual([]);
   });
 

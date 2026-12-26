@@ -40065,22 +40065,36 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     }).result;
   }
   function clearProject(root) {
+    cancelPending(root);
     for (const uri of published.get(root)) {
       notify("textDocument/publishDiagnostics", { uri, diagnostics: [] });
     }
     published.delete(root);
   }
+  function cancelPending(root) {
+    if (pending.has(root)) {
+      cancel(pending.get(root));
+      pending.delete(root);
+    }
+  }
   function checkNow(root) {
-    cancel(pending.get(root));
-    pending.delete(root);
+    cancelPending(root);
     checkProject(root);
   }
   function checkLater(root) {
-    cancel(pending.get(root));
+    cancelPending(root);
     pending.set(root, schedule(() => {
       pending.delete(root);
       checkProject(root);
     }, delay));
+  }
+  function checkOnDocumentEvent(root) {
+    if (pending.has(root)) {
+      checkLater(root);
+      return;
+    }
+    checkProject(root);
+    pending.set(root, schedule(() => pending.delete(root), delay));
   }
   function checkFolder(folder) {
     const roots = projectsIn(folder);
@@ -40319,7 +40333,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       const file = uriPath(textDocument.uri);
       if (file !== null) {
         documents.set(file, { uri: textDocument.uri, text: textDocument.text, version: textDocument.version ?? null });
-        checkDocumentProject(file, checkNow);
+        checkDocumentProject(file, checkOnDocumentEvent);
       }
     },
     "textDocument/didChange"({ textDocument, contentChanges }) {
@@ -40332,12 +40346,12 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       }
     },
     "textDocument/didSave"({ textDocument }) {
-      checkDocumentProject(uriPath(textDocument.uri), checkNow);
+      checkDocumentProject(uriPath(textDocument.uri), checkOnDocumentEvent);
     },
     "textDocument/didClose"({ textDocument }) {
       const file = uriPath(textDocument.uri);
       documents.delete(file);
-      checkDocumentProject(file, checkNow);
+      checkDocumentProject(file, checkOnDocumentEvent);
     },
     "workspace/didChangeWatchedFiles"({ changes }) {
       for (const root of [...published.keys()].filter((root) => !fs30.existsSync(path44.join(root, "story.md")))) {
@@ -40346,7 +40360,7 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       const roots = new Set(changes.map((change) => uriPath(change.uri)).filter((file) => file !== null).map(projectRootOf));
       for (const root of roots) {
         if (root !== null) {
-          checkNow(root);
+          checkOnDocumentEvent(root);
         }
       }
     },

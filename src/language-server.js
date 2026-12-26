@@ -24,7 +24,7 @@ import { VERSION } from "./version.js";
 // the project (see preview.js) and returned for the editor to apply, so the
 // server itself never writes a project file.
 
-// How long after the last keystroke a project is checked again.
+// How long after the last document notification a project is checked again.
 export const CHECK_DELAY_MS = 300;
 
 // How deep below a workspace folder to look for story projects, and the
@@ -205,24 +205,42 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
   }
 
   function clearProject(root) {
+    cancelPending(root);
     for (const uri of published.get(root)) {
       notify("textDocument/publishDiagnostics", { uri, diagnostics: [] });
     }
     published.delete(root);
   }
 
+  function cancelPending(root) {
+    if (pending.has(root)) {
+      cancel(pending.get(root));
+      pending.delete(root);
+    }
+  }
+
   function checkNow(root) {
-    cancel(pending.get(root));
-    pending.delete(root);
+    cancelPending(root);
     checkProject(root);
   }
 
   function checkLater(root) {
-    cancel(pending.get(root));
+    cancelPending(root);
     pending.set(root, schedule(() => {
       pending.delete(root);
       checkProject(root);
     }, delay));
+  }
+
+  // Check the first open, save, close or watched file change immediately.
+  // Check again only if more notifications arrive during the delay.
+  function checkOnDocumentEvent(root) {
+    if (pending.has(root)) {
+      checkLater(root);
+      return;
+    }
+    checkProject(root);
+    pending.set(root, schedule(() => pending.delete(root), delay));
   }
 
   function checkFolder(folder) {
@@ -509,7 +527,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       const file = uriPath(textDocument.uri);
       if (file !== null) {
         documents.set(file, { uri: textDocument.uri, text: textDocument.text, version: textDocument.version ?? null });
-        checkDocumentProject(file, checkNow);
+        checkDocumentProject(file, checkOnDocumentEvent);
       }
     },
     "textDocument/didChange"({ textDocument, contentChanges }) {
@@ -522,12 +540,12 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       }
     },
     "textDocument/didSave"({ textDocument }) {
-      checkDocumentProject(uriPath(textDocument.uri), checkNow);
+      checkDocumentProject(uriPath(textDocument.uri), checkOnDocumentEvent);
     },
     "textDocument/didClose"({ textDocument }) {
       const file = uriPath(textDocument.uri);
       documents.delete(file);
-      checkDocumentProject(file, checkNow);
+      checkDocumentProject(file, checkOnDocumentEvent);
     },
     "workspace/didChangeWatchedFiles"({ changes }) {
       for (const root of [...published.keys()].filter((root) => !fs.existsSync(path.join(root, "story.md")))) {
@@ -536,7 +554,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       const roots = new Set(changes.map((change) => uriPath(change.uri)).filter((file) => file !== null).map(projectRootOf));
       for (const root of roots) {
         if (root !== null) {
-          checkNow(root);
+          checkOnDocumentEvent(root);
         }
       }
     },
