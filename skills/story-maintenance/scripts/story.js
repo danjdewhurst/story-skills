@@ -12501,6 +12501,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
   }
   let nextComment = 0;
   let offset = 0;
+  const noteText = (line) => expandTabs(line.replace(/(?<![ \t])[ \t]*\t( *)$/, "$1"));
   let note = null;
   for (const [index, line] of maskedLines.entries()) {
     const at = line.indexOf("[^");
@@ -12510,7 +12511,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     const visible = leading == null ? line : leading + line.slice(at);
     const marker = /^(?: {0,3}>[ \t]?)*/.exec(visible)[0];
     const content = expandTabs(visible.slice(marker.length));
-    const text = () => expandTabs(lines[index].slice(Math.min(marker.length, lines[index].length))).trimStart();
+    const text = () => noteText(lines[index].slice(marker.length)).trimStart();
     if (html !== null) {
       while (nextComment < comments.length && comments[nextComment].end < offset)
         nextComment++;
@@ -12548,7 +12549,7 @@ function footnoteBlocks(prose, masked = maskMarkup(prose), comments = prose.incl
     const definition = followsText ? null : FOOTNOTE_DEFINITION.exec(content);
     if (definition !== null) {
       const raw = leading == null ? lines[index] : leading + lines[index].slice(at);
-      const original = expandTabs(raw.slice(marker.length));
+      const original = noteText(raw.slice(marker.length));
       note = { label: definition[1], start: index, end: index + 1, paragraphs: [[original.slice(definition[0].length).trimStart()]], blank: false, quoted: marker !== "" };
       blocks.push(note);
       paragraph = false;
@@ -37091,7 +37092,10 @@ function spokenHeadings(text, verse) {
     if (code.has(index))
       return line;
     const prose = flattenHeadings(line);
-    return (verse || index < lines.length - 1) && escaped(prose, prose.length) ? prose.slice(0, -1) : prose;
+    if (!escaped(prose, prose.length))
+      return prose;
+    const next = lines[index + 1]?.trim();
+    return verse || next && !isSceneBreakLine(next) ? prose.slice(0, -1) : prose;
   }).join(`
 `);
 }

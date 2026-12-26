@@ -147,7 +147,9 @@ function spokenHeadings(text, verse) {
   return lines.map((line, index) => {
     if (code.has(index)) return line;
     const prose = flattenHeadings(line);
-    return (verse || index < lines.length - 1) && escaped(prose, prose.length) ? prose.slice(0, -1) : prose;
+    if (!escaped(prose, prose.length)) return prose;
+    const next = lines[index + 1]?.trim();
+    return verse || (next && !isSceneBreakLine(next)) ? prose.slice(0, -1) : prose;
   }).join("\n");
 }
 
