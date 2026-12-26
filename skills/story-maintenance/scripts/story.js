@@ -2168,29 +2168,16 @@ function stringifyEntry(key, value, original = {}, lineEnd = "") {
       lines.push(...matches[index].before, ...matches[index].lines);
       return;
     }
-    const partial = isPlainObject(item) ? originalItems.find((candidate) => !reused.has(candidate) && isPlainObject(candidate.value) && sameKeys(candidate.value, item) && candidate.childIndent === indent.length + 2) : undefined;
-    if (partial) {
-      reused.add(partial);
-      lines.push(...partial.before);
-      partial.keyLines.forEach((source, index) => {
-        const childValue = item[source.key];
-        lines.push(...source.before);
-        if (isDeepEqual(partial.value[source.key], childValue)) {
-          lines.push(...source.lines);
-        } else {
-          lines.push(stringifyMappingLine(indent, index, source.key, childValue, source) + lineEnd);
-        }
-      });
-      return;
-    }
     const positional = originalItems[index];
-    let replaced;
-    if (positional && !reused.has(positional)) {
-      reused.add(positional);
-      lines.push(...positional.before);
-      replaced = positional;
+    let replaced = reused.has(positional) ? undefined : positional;
+    if (isPlainObject(item) && !replaced?.keyLines?.some(({ key }) => Object.hasOwn(item, key))) {
+      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && sameKeys(candidate.value, item)) ?? replaced;
     }
-    lines.push(...stringifyItem(key, item, indent, replaced).map((line) => `${line}${lineEnd}`));
+    if (replaced) {
+      reused.add(replaced);
+      lines.push(...replaced.before);
+    }
+    lines.push(...stringifyItem(key, item, indent, replaced, lineEnd));
   });
   return lines;
 }
@@ -2236,19 +2223,33 @@ function sameKeys(left, right) {
   const rightKeys = Object.keys(right);
   return leftKeys.length === rightKeys.length && leftKeys.every((childKey, index) => childKey === rightKeys[index]);
 }
-function stringifyItem(key, item, indent = "  ", original = {}) {
+function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   if (!isPlainObject(item)) {
-    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}`];
+    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
   }
-  const entries = Object.entries(item);
+  const entries = original.keyLines && sameKeys(original.value, item) ? original.keyLines.map(({ key }) => [key, item[key]]) : Object.entries(item);
   if (entries.length === 0) {
     throw new Error("Cannot stringify empty mapping in " + key);
   }
   const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
-  return entries.map(([childKey, childValue], index) => stringifyMappingLine(indent, index, childKey, childValue, keyed.get(childKey)));
-}
-function stringifyMappingLine(indent, index, key, value, source) {
-  return `${indent}${index === 0 ? "- " : "  "}${key}: ${inlineText(value, source)}`;
+  const width = original.keyLines ? original.childIndent : indent.length + 2;
+  const first = indent + "-" + " ".repeat(width - indent.length - 1);
+  const rest = " ".repeat(width);
+  const lines = [];
+  entries.forEach(([childKey, childValue], index) => {
+    const source = keyed.get(childKey);
+    const prefix = index === 0 ? first : rest;
+    if (source) {
+      lines.push(...source.before);
+      const safeBlock = !source.block || source.nextKey === entries[index + 1]?.[0];
+      if (safeBlock && isDeepEqual(original.value[childKey], childValue)) {
+        lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
+        return;
+      }
+    }
+    lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
+  });
+  return lines;
 }
 function valueKey(value) {
   return JSON.stringify(value) ?? String(value);
@@ -2467,6 +2468,7 @@ function parseYamlBlocks(source, record) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
       record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
+      source.block = true;
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
@@ -2528,9 +2530,9 @@ function parseYamlBlocks(source, record) {
         continue;
       }
       const item = Object.create(null);
-      const { end, comment, flow } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent);
+      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent);
       index = end;
-      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow }];
+      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
       const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
       while (index < lines.length) {
         const next = nextContent(index);
@@ -2544,7 +2546,8 @@ function parseYamlBlocks(source, record) {
         const keyGap = index;
         const source = readValue(item, child[1], child[2], next, childIndent);
         index = source.end;
-        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow });
+        keyLines.at(-1).nextKey = child[1];
+        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
       }
       items.push(item);
       sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, keyLines });

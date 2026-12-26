@@ -650,11 +650,36 @@ Body`);
     expect(dropped).toContain("characters:\n  # the leads\n\n  # the brother\n  - kael-voss\nrelationships:");
   });
 
-  test("does not mix original and new key lines in a list item indented its own way", () => {
+  test("adding and removing a reviewed hash preserves block scalar values (#959)", () => {
+    for (const [style, following] of [
+      ["|+", "\n  - pass: line"],
+      [">+", "\n    reviewed-hash: abc"],
+      ["|", "    reviewed-hash: abc\n      # keep this comment\n    status: done"]
+    ]) {
+      const markdown = `---\npasses:\n  - pass: structure\n    note: ${style}\n      hi\n${following}\n---\nBody`;
+      const { data } = parseFrontmatter(markdown);
+      const pass = data.passes[0];
+      if (pass["reviewed-hash"]) delete pass["reviewed-hash"];
+      else pass["reviewed-hash"] = "abc";
+      const next = replaceFrontmatter(markdown, data);
+      expect(parseFrontmatter(next).data).toEqual(data);
+      if (style === "|") expect(next).toContain("      # keep this comment\n    status: done");
+    }
+  });
+
+  test("moves the dash when the first key changes and keeps multiline values (#959)", () => {
+    const markdown = "---\nrel:\n  -   id: old\n      # note\n      text: |\n        Hello\n      code: 0451\n---\nBody";
+    const rel = [{ text: "Hello\n", code: 451, added: true }];
+    const next = replaceFrontmatter(markdown, { rel });
+    expect(next).toBe("---\nrel:\n      # note\n  -   text: |\n        Hello\n      code: 0451\n      added: true\n---\nBody");
+    expect(parseFrontmatter(next).data.rel).toEqual(rel);
+  });
+
+  test("aligns new key lines with the original indentation of a list item", () => {
     const markdown = "---\nrel:\n-   character: a\n    type: b\n---\nBody";
     const next = replaceFrontmatter(markdown, { rel: [{ character: "a", type: "c" }] });
 
-    expect(next).toBe("---\nrel:\n- character: a\n  type: c\n---\nBody");
+    expect(next).toBe("---\nrel:\n-   character: a\n    type: c\n---\nBody");
     expect(parseFrontmatter(next).data.rel).toEqual([{ character: "a", type: "c" }]);
   });
   test("writes line separators, DEL, C1 controls, and a byte order mark as escapes that read back", () => {

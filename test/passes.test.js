@@ -35,6 +35,22 @@ function reviewProject(fields = "") {
 }
 
 describe("story passes", () => {
+  test("finishing and restarting a chapter pass keeps notes between keys (#959)", () => {
+    const { root } = reviewProject();
+    const file = path.join(root, "chapters", "chapter-01.md");
+    const passes = (...args) => invoke(root, ["passes", "--chapter", "1", ...args]);
+    expect(passes("--init").code).toBe(0);
+    const note = "  - pass: structure\n\n    # move the storm before the trial\n";
+    const before = fs.readFileSync(file, "utf8").replace("  - pass: structure\n", note);
+    fs.writeFileSync(file, before);
+
+    expect(passes("--done", "structure").code).toBe(0);
+    const done = fs.readFileSync(file, "utf8");
+    expect(done).toContain(note + "    status: done\n    reviewed-hash:");
+    expect(passes("--start", "structure").code).toBe(0);
+    expect(fs.readFileSync(file, "utf8")).toBe(before.replace("status: pending", "status: in-progress"));
+  });
+
   test("keeps story.md when it is saved after it was read (#547)", () => {
     const { root } = project();
     const storyPath = path.join(root, "story.md");

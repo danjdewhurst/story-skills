@@ -170,40 +170,20 @@ function stringifyEntry(key, value, original = {}, lineEnd = "") {
       lines.push(...matches[index].before, ...matches[index].lines);
       return;
     }
-    // A changed mapping item (a rename touched one of its keys) keeps the
-    // original text of every key whose value did not change, so `code: 0451`
-    // is not rewritten as 451, and the trailing comment of every key that
-    // did. Only an item whose keys sit where new lines put them can mix old
-    // and new lines.
-    const partial = isPlainObject(item) ? originalItems.find((candidate) => !reused.has(candidate)
-      && isPlainObject(candidate.value) && sameKeys(candidate.value, item)
-      && candidate.childIndent === indent.length + 2) : undefined;
-    if (partial) {
-      reused.add(partial);
-      lines.push(...partial.before);
-      // Integer keys come first in Object.keys, but the list dash belongs
-      // to the first key in the file.
-      partial.keyLines.forEach((source, index) => {
-        const childValue = item[source.key];
-        lines.push(...source.before);
-        if (isDeepEqual(partial.value[source.key], childValue)) {
-          lines.push(...source.lines);
-        } else {
-          lines.push(stringifyMappingLine(indent, index, source.key, childValue, source) + lineEnd);
-        }
-      });
-      return;
-    }
-    // A replaced item keeps the comment lines above the item it replaces,
-    // and its trailing comments.
+    // Prefer the item in place even when its keys changed (for example,
+    // completing a pass adds reviewed-hash). If it moved, look for an
+    // unused mapping with the same keys.
     const positional = originalItems[index];
-    let replaced;
-    if (positional && !reused.has(positional)) {
-      reused.add(positional);
-      lines.push(...positional.before);
-      replaced = positional;
+    let replaced = reused.has(positional) ? undefined : positional;
+    if (isPlainObject(item) && !replaced?.keyLines?.some(({ key }) => Object.hasOwn(item, key))) {
+      replaced = originalItems.find((candidate) => !reused.has(candidate)
+        && candidate.keyLines && sameKeys(candidate.value, item)) ?? replaced;
     }
-    lines.push(...stringifyItem(key, item, indent, replaced).map((line) => `${line}${lineEnd}`));
+    if (replaced) {
+      reused.add(replaced);
+      lines.push(...replaced.before);
+    }
+    lines.push(...stringifyItem(key, item, indent, replaced, lineEnd));
   });
   return lines;
 }
@@ -267,20 +247,40 @@ function sameKeys(left, right) {
 // original is the parsed item this one replaces, if any: a scalar item keeps
 // a scalar item's trailing comment, and each key of a mapping item keeps the
 // comment of the same key. A comment whose key is gone is dropped.
-function stringifyItem(key, item, indent = "  ", original = {}) {
+function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
   if (!isPlainObject(item)) {
-    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}`];
+    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
   }
-  const entries = Object.entries(item);
+  // Integer keys sort first in JavaScript. Keep file order for in-place edits.
+  const entries = original.keyLines && sameKeys(original.value, item)
+    ? original.keyLines.map(({ key }) => [key, item[key]])
+    : Object.entries(item);
   if (entries.length === 0) {
     throw new Error('Cannot stringify empty mapping in ' + key);
   }
   const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
-  return entries.map(([childKey, childValue], index) => stringifyMappingLine(indent, index, childKey, childValue, keyed.get(childKey)));
-}
-
-function stringifyMappingLine(indent, index, key, value, source) {
-  return `${indent}${index === 0 ? "- " : "  "}${key}: ${inlineText(value, source)}`;
+  const width = original.keyLines ? original.childIndent : indent.length + 2;
+  const first = indent + "-" + " ".repeat(width - indent.length - 1);
+  const rest = " ".repeat(width);
+  const lines = [];
+  entries.forEach(([childKey, childValue], index) => {
+    const source = keyed.get(childKey);
+    const prefix = index === 0 ? first : rest;
+    if (source) {
+      lines.push(...source.before);
+      // Following blanks and indented comments can become part of a block
+      // scalar. Quote its value if the next key changes.
+      const safeBlock = !source.block || source.nextKey === entries[index + 1]?.[0];
+      if (safeBlock && isDeepEqual(original.value[childKey], childValue)) {
+        // A retained key can gain or lose the list dash. Its value may
+        // span several lines, all at the original indentation.
+        lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
+        return;
+      }
+    }
+    lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
+  });
+  return lines;
 }
 
 // A lookup key for a parsed value; isDeepEqual confirms each match.
@@ -558,6 +558,7 @@ function parseYamlBlocks(source, record) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
       record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
+      source.block = true;
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
@@ -631,9 +632,9 @@ function parseYamlBlocks(source, record) {
       }
 
       const item = Object.create(null);
-      const { end, comment, flow } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent);
+      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent);
       index = end;
-      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow }];
+      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
       const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
       while (index < lines.length) {
         const next = nextContent(index);
@@ -647,7 +648,8 @@ function parseYamlBlocks(source, record) {
         const keyGap = index;
         const source = readValue(item, child[1], child[2], next, childIndent);
         index = source.end;
-        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow });
+        keyLines.at(-1).nextKey = child[1];
+        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
       }
       items.push(item);
       sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, keyLines });
