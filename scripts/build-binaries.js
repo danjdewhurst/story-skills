@@ -27,7 +27,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 import { Worker, parentPort, workerData } from "node:worker_threads";
 import { deflateRawSync, gzipSync, inflateRawSync } from "node:zlib";
 import { crc32, writeZip } from "../src/packaging.js";
@@ -366,7 +366,7 @@ export async function main(argv, { spawn = spawnSync, log = console.log } = {}) 
 if (parentPort && workerData?.storyBinary) {
   const { name, version, out, smoke } = workerData;
   parentPort.postMessage(buildTarget(TARGETS.find((target) => target.name === name), version, out, { smoke }));
-} else if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+} else if (isMain(import.meta.url)) {
   try {
     await main(process.argv.slice(2));
   } catch (error) {

@@ -4,7 +4,7 @@
 // scripts/bun-pin.js for why the pin matters.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 import { repoRoot, requirePinnedBun } from "./bun-pin.js";
 
 export const FALLBACK_PATH = path.join(repoRoot, "skills", "story-maintenance", "scripts", "story.js");
@@ -29,7 +29,7 @@ export function buildFallback({ build = buildBundle, log = console.log, writeErr
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   requirePinnedBun();
   process.exitCode = buildFallback();
 }

@@ -48,6 +48,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../scripts/is-main.js";
 import { MAX_REFERENCE_CHARS, skillPrompt, taskReferences } from "../scripts/skill-prompt.js";
 import { FIXTURES_DIR, fillTemplate, loadFixture, checkDraft } from "./run-evals.js";
 
@@ -479,9 +480,7 @@ export function main(argv, { spawn = spawnSync, taskMap = path.join(here, "focus
   return passed === report.length ? 0 : 1;
 }
 
-const invoked =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invoked) {
+if (isMain(import.meta.url)) {
   try {
     process.exit(main(programArgs()));
   } catch (err) {

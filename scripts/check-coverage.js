@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 
 // Line and function counts per source file. Bun's lcov reporter writes no
 // branch records (BRDA, BRF, BRH), so branches are not read or gated: an
@@ -154,7 +154,7 @@ export function main(argv, { log = console.log, error = console.error } = {}) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2));
 }
 

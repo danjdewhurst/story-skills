@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 import { parseClockDate } from "../src/continuity.js";
 import { CHINESE_SCRIPTS, GRANDFATHERED, LANGUAGE_ALIASES, PACKS, REGION_SCRIPTS } from "../src/languages/index.js";
 import { EXTENDED_ARABIC, NUMERAL_SCRIPTS, SCRIPT_DIGITS, nativeNumerals } from "../src/numerals.js";
@@ -280,6 +280,6 @@ export function main(schemaPath = SCHEMA_PATH, log = console.log) {
   log(`Wrote the generated patterns into ${schemaPath}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   main();
 }

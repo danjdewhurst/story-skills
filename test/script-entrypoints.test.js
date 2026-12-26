@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fakeWindowsNpm, makeTempDir } from "./helpers.js";
+import { fakeWindowsNpm, makeTempDir, NODE_ON_PATH, SYMLINKS_SUPPORTED } from "./helpers.js";
 import { buildBundle, buildFallback } from "../scripts/build-fallback.js";
 import { TARGETS, archiveName, checksumsName, hostTarget, main as buildBinaries } from "../scripts/build-binaries.js";
 import { checkFallback } from "../scripts/check-fallback.js";
@@ -16,6 +17,27 @@ import { VERSION } from "../src/version.js";
 // stubbed: nothing here runs npm, bun build, tar, or a model.
 
 const repoRoot = path.resolve(import.meta.dir, "..");
+
+test.skipIf(!NODE_ON_PATH || !SYMLINKS_SUPPORTED)("Node runs checks and evals through a symlinked directory", () => {
+  const link = path.join(makeTempDir("story-entry-"), "linked");
+  fs.symlinkSync(repoRoot, link, "dir");
+  const check = spawnSync("node", [path.join(link, "scripts/check-coverage.js")], { encoding: "utf8" });
+  expect(check.status).toBe(1);
+  expect(check.stderr).toContain("Usage: check-coverage");
+  const evaluation = spawnSync("node", [path.join(link, "evals/run-evals.js"), "--bogus"], { encoding: "utf8" });
+  expect(evaluation.status).toBe(2);
+  expect(evaluation.stdout).toContain("Usage:");
+});
+
+test("only the shared entry point check reads process.argv[1]", () => {
+  for (const dir of ["scripts", "evals"]) {
+    for (const name of fs.readdirSync(path.join(repoRoot, dir))) {
+      if (!name.endsWith(".js") || name === "is-main.js") continue;
+      const source = fs.readFileSync(path.join(repoRoot, dir, name), "utf8");
+      expect(source.includes("process.argv[1]"), `${dir}/${name}`).toBe(false);
+    }
+  }
+});
 
 function capture() {
   const out = [];

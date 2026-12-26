@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.js";
 import { readMarkdown } from "./check-links.js";
 import { extractSection } from "../src/markdown.js";
 
@@ -187,7 +188,7 @@ export function main(args) {
   return skillPrompt(skill, taskReferences(task, skill)).text;
 }
 
-if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     process.stdout.write(main(process.argv.slice(2)));
   } catch (err) {

@@ -47,6 +47,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The VS Code extension starts the server after you correct a `story.server` setting that stopped it from starting, without a window reload.
   - This includes a command that starts but never answers. A `story.server.args` that is not a list of strings now gives an error that names the setting.
 - Split and merge check write access for saved filters before any move.
+- Repository checks, build scripts and evals now run when their path goes through a symlink instead of silently succeeding.
 - Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
 - A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))

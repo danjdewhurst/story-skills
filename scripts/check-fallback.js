@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 import { repoRoot, requirePinnedBun } from "./bun-pin.js";
 import { buildBundle, FALLBACK_PATH } from "./build-fallback.js";
 import { missingBunMessage } from "./bun-missing.js";
@@ -55,7 +55,7 @@ export function checkFallback({
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   // A different Bun rebuilds the bundle with renamed generated identifiers, so
   // the byte comparison only means anything on the pinned version.
   requirePinnedBun();

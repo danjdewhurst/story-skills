@@ -24,7 +24,7 @@
 // Zips land in dist/skills/ unless --out says otherwise.
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./is-main.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { deflateRaw } from "../src/deflate.js";
 import { writeZip } from "../src/packaging.js";
@@ -167,7 +167,7 @@ export function parseArgs(argv) {
   return options;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   try {
     const options = parseArgs(process.argv.slice(2));
     for (const file of buildSkillZips(path.join(repoRoot, "skills"), options.out)) {

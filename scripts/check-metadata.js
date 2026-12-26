@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { parsePinnedBunVersion } from "./bun-pin.js";
 import { docVersionFiles, staleDocVersions, STORY_VERSION_FILES, STORY_VERSION_LINE } from "./doc-versions.js";
@@ -526,6 +527,6 @@ function main() {
   console.log(`Metadata is aligned for ${packageJson.name}@${packageJson.version}.`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   main();
 }
