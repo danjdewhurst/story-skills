@@ -259,15 +259,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
   // Entities
 
   function scan(root) {
-    return underOpenDocuments(() => {
-      if (unsavedFiles(root).length === 0) {
-        return scanProject(root);
-      }
-      return previewChanges(root, (copyRoot) => {
-        writeUnsaved(root, copyRoot);
-        return scanProject(copyRoot);
-      }).result;
-    });
+    return underOpenDocuments(() => scanProject(root, { unsavedFiles: new Set(unsavedFiles(root)) }));
   }
 
   // The entity the id under `position` names, as { token, project, matches,
@@ -572,7 +564,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       }
       const roots = new Set(changes.map((change) => uriPath(change.uri)).filter((file) => file !== null).map(projectRootOf));
       for (const root of roots) {
-        if (root !== null) {
+        if (root !== null && holdsProject(root)) {
           checkOnDocumentEvent(root);
         }
       }

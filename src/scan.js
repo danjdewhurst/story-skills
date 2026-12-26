@@ -7,7 +7,7 @@ import path from "node:path";
 import { parseCalendar } from "./calendar.js";
 import { parseGeography } from "./geography.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { assertSafeProjectDirectory, lstatIfExists, readTextFile } from "./files.js";
+import { assertSafeProjectDirectory, lstatIfExists, readTextFile, readUnsavedDocument } from "./files.js";
 import {
   chapterProse,
   countTodoMarkers,
@@ -237,9 +237,10 @@ function fileFootnotes(markdown) {
   return { definitions: definitions.map(withLine), markers: markers.map(withLine) };
 }
 
-export function scanProject(root, { chapterHash } = {}) {
+export function scanProject(root, { chapterHash, unsavedFiles = new Set() } = {}) {
   const projectRoot = path.resolve(root);
   const scanErrors = [];
+  const entities = (dir, map) => readEntityFiles(projectRoot, dir, map, scanErrors, unsavedFiles);
   const storyPath = requireStoryFile(projectRoot);
   let story;
   try {
@@ -287,7 +288,7 @@ export function scanProject(root, { chapterHash } = {}) {
     // geography.js); with no travel modes the distance check is off.
     geography: parseGeography(story.data).geography,
     fileErrors: scanErrors,
-    characters: readEntityFiles(projectRoot, "characters", (id, file, data) => ({
+    characters: entities("characters", (id, file, data) => ({
       id,
       file,
       name: data.name ?? titleCaseSlug(id),
@@ -304,8 +305,8 @@ export function scanProject(root, { chapterHash } = {}) {
       voiceWords: asArray(data["voice-words"]),
       voiceAvoid: asArray(data["voice-avoid"]),
       pronunciation: data.pronunciation
-    }), scanErrors),
-    locations: readEntityFiles(projectRoot, "worldbuilding/locations", (id, file, data) => ({
+    })),
+    locations: entities("worldbuilding/locations", (id, file, data) => ({
       id,
       file,
       name: data.name ?? titleCaseSlug(id),
@@ -317,15 +318,15 @@ export function scanProject(root, { chapterHash } = {}) {
       distances: asArray(data.distances),
       setting: typeof data.setting === "string" ? data.setting : "",
       pronunciation: data.pronunciation
-    }), scanErrors),
-    systems: readEntityFiles(projectRoot, "worldbuilding/systems", (id, file, data) => ({
+    })),
+    systems: entities("worldbuilding/systems", (id, file, data) => ({
       id,
       file,
       name: data.name ?? titleCaseSlug(id),
       type: data.type ?? "",
       pronunciation: data.pronunciation
-    }), scanErrors),
-    factions: readEntityFiles(projectRoot, "worldbuilding/factions", (id, file, data) => ({
+    })),
+    factions: entities("worldbuilding/factions", (id, file, data) => ({
       id,
       file,
       name: data.name ?? titleCaseSlug(id),
@@ -334,8 +335,8 @@ export function scanProject(root, { chapterHash } = {}) {
       members: asArray(data.members),
       locations: asArray(data.locations),
       pronunciation: data.pronunciation
-    }), scanErrors),
-    artifacts: readEntityFiles(projectRoot, "worldbuilding/artifacts", (id, file, data) => ({
+    })),
+    artifacts: entities("worldbuilding/artifacts", (id, file, data) => ({
       id,
       file,
       name: data.name ?? titleCaseSlug(id),
@@ -344,8 +345,8 @@ export function scanProject(root, { chapterHash } = {}) {
       owner: data.owner ?? "",
       location: data.location ?? "",
       pronunciation: data.pronunciation
-    }), scanErrors),
-    arcs: readEntityFiles(projectRoot, "plot/arcs", (id, file, data) => ({
+    })),
+    arcs: entities("plot/arcs", (id, file, data) => ({
       id,
       file,
       name: data.name ?? titleCaseSlug(id),
@@ -353,8 +354,8 @@ export function scanProject(root, { chapterHash } = {}) {
       status: data.status ?? "",
       characters: asArray(data.characters),
       themes: asArray(data.themes)
-    }), scanErrors),
-    chapters: readEntityFiles(projectRoot, "chapters", (id, file, data, markdown) => ({
+    })),
+    chapters: entities("chapters", (id, file, data, markdown) => ({
       id,
       file,
       title: String(data.title ?? titleCaseSlug(id)),
@@ -403,8 +404,8 @@ export function scanProject(root, { chapterHash } = {}) {
       // Raw: validate reports a malformed list, and chapterChoices keeps
       // only the usable entries.
       choices: data.choices
-    }), scanErrors).sort((left, right) => left.number - right.number || left.file.localeCompare(right.file, "en")),
-    scenes: readEntityFiles(projectRoot, "scenes", (id, file, data) => ({
+    })).sort((left, right) => left.number - right.number || left.file.localeCompare(right.file, "en")),
+    scenes: entities("scenes", (id, file, data) => ({
       id,
       file,
       title: String(data.title ?? titleCaseSlug(id)),
@@ -429,8 +430,8 @@ export function scanProject(root, { chapterHash } = {}) {
       dilemma: String(data.dilemma ?? ""),
       flashbackTo: String(data["flashback-to"] ?? ""),
       setting: typeof data.setting === "string" ? data.setting : ""
-    }), scanErrors),
-    questions: readEntityFiles(projectRoot, "continuity/questions", (id, file, data) => ({
+    })),
+    questions: entities("continuity/questions", (id, file, data) => ({
       id,
       file,
       title: String(data.title ?? titleCaseSlug(id)),
@@ -438,8 +439,8 @@ export function scanProject(root, { chapterHash } = {}) {
       introduced: String(data.introduced ?? ""),
       resolved: String(data.resolved ?? ""),
       characters: asArray(data.characters)
-    }), scanErrors),
-    promises: readEntityFiles(projectRoot, "continuity/promises", (id, file, data) => ({
+    })),
+    promises: entities("continuity/promises", (id, file, data) => ({
       id,
       file,
       title: String(data.title ?? titleCaseSlug(id)),
@@ -448,8 +449,8 @@ export function scanProject(root, { chapterHash } = {}) {
       payoff: String(data.payoff ?? ""),
       arcs: asArray(data.arcs),
       characters: asArray(data.characters)
-    }), scanErrors),
-    clues: readEntityFiles(projectRoot, "continuity/clues", (id, file, data) => ({
+    })),
+    clues: entities("continuity/clues", (id, file, data) => ({
       id,
       file,
       title: String(data.title ?? titleCaseSlug(id)),
@@ -460,16 +461,16 @@ export function scanProject(root, { chapterHash } = {}) {
       redHerring: data["red-herring"] === true,
       characters: asArray(data.characters),
       arcs: asArray(data.arcs)
-    }), scanErrors),
-    glossaryTerms: readEntityFiles(projectRoot, "glossary/terms", (id, file, data) => ({
+    })),
+    glossaryTerms: entities("glossary/terms", (id, file, data) => ({
       id,
       file,
       term: data.term ?? titleCaseSlug(id),
       category: data.category ?? "",
       aliases: asArray(data.aliases),
       pronunciation: data.pronunciation
-    }), scanErrors),
-    research: readEntityFiles(projectRoot, RESEARCH_DIR, (id, file, data) => ({
+    })),
+    research: entities(RESEARCH_DIR, (id, file, data) => ({
       id,
       file,
       title: String(data.title ?? titleCaseSlug(id)),
@@ -479,8 +480,8 @@ export function scanProject(root, { chapterHash } = {}) {
       accuracy: typeof data.accuracy === "string" ? data.accuracy : "",
       risk: asArray(data.risk),
       reviewedBy: asArray(data["reviewed-by"])
-    }), scanErrors),
-    matter: readEntityFiles(projectRoot, MATTER_DIR, (id, file, data, markdown) => {
+    })),
+    matter: entities(MATTER_DIR, (id, file, data, markdown) => {
       const title = String(data.title ?? titleCaseSlug(id));
       const prose = chapterProse(markdown.body);
       const empty = prose.trim() === "";
@@ -501,7 +502,7 @@ export function scanProject(root, { chapterHash } = {}) {
         images: empty ? [] : fileImages(markdown),
         footnotes: empty ? { definitions: [], markers: [] } : fileFootnotes(markdown)
       };
-    }, scanErrors).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id, "en")),
+    }).sort((left, right) => left.order - right.order || left.id.localeCompare(right.id, "en")),
     exemptions: readExemptions(projectRoot, scanErrors),
     styleSheet: readStyleSheet(projectRoot, scanErrors),
     progressLog: readOptionalRootFile(projectRoot, PROGRESS_FILE, scanErrors),
@@ -547,18 +548,24 @@ export function assertProjectParses(project, action, ignore = () => false) {
   }
 }
 
-function readEntityFiles(root, relativeDir, mapEntity, scanErrors) {
+function readEntityFiles(root, relativeDir, mapEntity, scanErrors, unsavedFiles) {
   const directory = path.join(root, relativeDir);
-  if (!fs.existsSync(directory)) {
-    return [];
+  const names = [];
+  if (fs.existsSync(directory)) {
+    assertSafeProjectDirectory(directory, root);
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isFile()) {
+        names.push(entry.name);
+      }
+    }
   }
-
-  assertSafeProjectDirectory(directory, root);
+  for (const file of unsavedFiles) {
+    if (path.dirname(file) === directory && !lstatIfExists(file)) {
+      names.push(path.basename(file));
+    }
+  }
   const entities = [];
-  const files = fs.readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && !entry.name.startsWith('.') && entry.name !== '_index.md')
-    .map((entry) => entry.name)
-    .sort();
+  const files = names.filter((name) => name.endsWith(".md") && !name.startsWith(".") && name !== "_index.md").sort();
   if (files.length > MAX_SCAN_FILES) {
     throw projectError('Too many files in ' + relativeDir + ': ' + files.length + ' exceeds the ' + MAX_SCAN_FILES + ' file limit');
   }
@@ -566,7 +573,13 @@ function readEntityFiles(root, relativeDir, mapEntity, scanErrors) {
     const fullPath = path.join(directory, file);
     const label = path.posix.join(relativeDir, file);
     try {
-      const markdown = readMarkdown(fullPath, root);
+      let markdown;
+      if (unsavedFiles.has(fullPath)) {
+        const rawMarkdown = readUnsavedDocument(fullPath, root);
+        markdown = { ...parseFrontmatter(rawMarkdown, fullPath), rawMarkdown };
+      } else {
+        markdown = readMarkdown(fullPath, root);
+      }
       const entity = mapEntity(path.basename(file, ".md"), fullPath, markdown.data, markdown);
       // The parsed frontmatter, for checks on fields the entity does not map.
       // Not enumerable, so JSON reports stay as they were.
