@@ -7,7 +7,7 @@ import { plural } from "./plural.js";
 import { EXCLAMATION_MARKS, QUESTION_MARKS, anyOf, charClass, punctuation } from "./punctuation.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
-import { UNSPACED_LETTERS, wholeWords, wordMatcher } from "./words.js";
+import { SPACED_LETTER, UNSPACED_LETTER, wholeWords, wordMatcher } from "./words.js";
 
 // Dialogue voice fingerprints for `story voices`. Speech is attributed only
 // when the paragraph says who spoke: a tag naming the speaker next to a
@@ -272,8 +272,8 @@ function speakerPatterns(characters, pack, rules) {
         id: character.id,
         keys,
         name: new RegExp(`(?<!${SPACED_LETTER})(?:${alternatives})(?!${SPACED_LETTER})`, "gu"),
-        subject: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives})\\s+(?:${verbs})(?![\\p{L}\\p{N}])`, "u"),
-        inverted: verbs === null ? null : new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbs})\\s+(?:${alternatives})(?![\\p{L}\\p{N}])`, "u")
+        subject: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${alternatives})\\s+(?:${verbs})(?!${WORD_CHARACTER})`, "u"),
+        inverted: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${verbs})\\s+(?:${alternatives})(?!${WORD_CHARACTER})`, "u")
       };
     })
     .filter(Boolean);
@@ -281,12 +281,9 @@ function speakerPatterns(characters, pack, rules) {
 
 const NON_WORD = /[^\p{L}\p{N}]+/u;
 
-// A letter or digit of a script written with spaces. Chinese, Japanese, Thai,
-// Lao, Khmer, and Burmese put none between words, so a name in them sits
-// against the next word: wordMatcher checks those edges with wordSpans
-// instead.
-const SPACED_LETTER = `(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}]`;
-const UNSPACED_LETTER = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+// A character inside a word, as a regex source. A combining mark is one: the
+// vowel sign of रामू is part of the name, so राम does not end before it.
+const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}]";
 
 function attribute(paragraph, allSpeakers, pack) {
   // In NFC, as the names are, so either spelling of é or が finds the other.
