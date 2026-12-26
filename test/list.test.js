@@ -573,3 +573,12 @@ describe("story validate checks story.md queries (#532)", () => {
     expect(disagreements).toEqual([]);
   });
 });
+
+test("id filters use the file id for list and saved queries", () => {
+  const root = sampleProject();
+  configure(root, QUERIES.replace("role=protagonist", "id=ilse"));
+  const matches = (...args) => JSON.parse(invoke(root, ["list", ...args, "--json"]).out).data.items.map((item) => item.fields.id);
+  expect(matches("characters", "--where", "id=ilse")).toEqual(["ilse"]);
+  expect(matches("characters", "--where", "id!=ilse")).toEqual(["mara"]);
+  expect(matches("--query", "leads")).toEqual(["ilse"]);
+});

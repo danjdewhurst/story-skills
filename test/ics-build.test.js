@@ -265,7 +265,7 @@ describe("build --format ics", () => {
   test("a book counted in characters names characters", () => {
     const { root } = project("count-unit: characters\ndeadline: 2027-03-01\ntarget-characters: 120000\ndaily-target-characters: 2000");
     const result = buildBook(root, { format: "ics" });
-    expect(result.warnings.map((warning) => warning.message)).toEqual(["story.md daily-target-characters is left out of the calendar: it has no first day. Log a session with story progress --log, or set release-start, and build again"]);
+    expect(result.warnings.map((warning) => warning.message)).toEqual(["story.md daily-target-characters is left out of the calendar: it has no first day. Log a session with story progress --log, or for a serial set release-every and release-start, and build again"]);
     const { events } = parseIcs(readCalendar(root));
     expect(events[0].DESCRIPTION.text).toBe("The deadline for Calendar Book. Target: 120,000 characters.");
     fs.writeFileSync(path.join(root, "progress.md"), "---\ntype: progress-log\nsessions:\n  - date: 2026-11-02\n    words: 0\n    characters: 0\n---\n\n# Progress Log\n", "utf8");
@@ -382,3 +382,16 @@ describe("build --format ics", () => {
     expect(() => buildBook(root, { format: "ics", includePending: true })).toThrow("prints none");
   });
 });
+
+for (const file of ["chapters/chapter-02.md", "story.md", "progress.md"]) {
+  test(`calendar refuses to replace an existing file when ${file} cannot be parsed`, () => {
+    const { root, cwd } = project("release-every: 7\nrelease-start: 2026-09-04", [{}, {}, {}]);
+    const { outFile } = buildBook(root, { format: "ics" });
+    fs.writeFileSync(outFile, "previous calendar");
+    fs.writeFileSync(path.join(root, file), "---\nbroken field\n---\n");
+    const result = invoke(cwd, ["build", root, "--format", "ics"]);
+    expect(result.code).toBe(3);
+    expect(result.err).toContain(file);
+    expect(fs.readFileSync(outFile, "utf8")).toBe("previous calendar");
+  });
+}

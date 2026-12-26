@@ -161,7 +161,7 @@ export function customCheckFindings(project) {
   const warnings = [];
   for (const check of usableChecks(project)) {
     for (const entity of project[check.entry.collection] ?? []) {
-      if (!matchesAll(entity.frontmatter, check.filters)) {
+      if (!matchesAll(entity, check.filters)) {
         continue;
       }
       const file = path.relative(project.root, entity.file).split(path.sep).join("/");

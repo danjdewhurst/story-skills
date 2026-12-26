@@ -403,3 +403,28 @@ describe("tracker cells", () => {
     expect(report.errors).toEqual([]);
   });
 });
+
+test("commented tracker tables do not raise errors or reminders or shift line numbers", () => {
+  const { cwd, root } = project();
+  writeTracker(root, `<!-- archived
+${BOOK_HEADER}${ROWS[0]}
+| Template | YYYY-MM-DD | query | queried | | |
+-->
+${BOOK_HEADER}${ROWS[3]}`);
+  const { code, envelope } = json(cwd, ["submissions", root, "--date", TODAY]);
+  expect(code).toBe(0);
+  expect(envelope.data.rows).toMatchObject([{ name: "Ola Press", line: 9 }]);
+  expect(envelope.data.overdue).toBe(0);
+});
+
+for (const header of ["Agent/Publisher", "Market", "Agency"]) {
+  test(`tracker uses ${header} for names`, () => {
+    const { cwd, root } = project();
+    const extra = header !== "Agency";
+    writeTracker(root, `${extra ? "Round | " : ""}${header} | Date Sent | Status
+${extra ? "--- | " : ""}--- | --- | ---
+${extra ? "1 | " : ""}Ada Byrne | 2026-06-02 | declined`);
+    const { envelope } = json(cwd, ["submissions", root, "--date", TODAY]);
+    expect(envelope.data.rows[0].name).toBe("Ada Byrne");
+  });
+}

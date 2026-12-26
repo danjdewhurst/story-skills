@@ -11352,10 +11352,10 @@ function metadataSheet(input) {
     ["Author named (`author` or `authors`, or an anthology's `editor`)", meta.authors.length > 0 || meta.editors.length > 0],
     ["ISBN for this edition (`isbn`), or a retailer-assigned identifier", meta.isbn !== ""],
     ["Publisher or imprint (`publisher`)", meta.publisher !== ""],
-    ["Publication date (`publication-date`)", meta.publicationDate !== ""],
+    ["Publication date (`publication-date`)", meta.publicationDate !== "" && !storyDateError(data["publication-date"])],
     [`Description under ${DESCRIPTION_LIMIT} characters (\`description\`)`, meta.description !== "" && descriptionLength <= DESCRIPTION_LIMIT],
     [`Keywords, up to ${MAX_KEYWORDS} (\`keywords\`)`, meta.keywords.length > 0 && meta.keywords.length <= MAX_KEYWORDS],
-    ["BISAC subjects (`subjects`)", meta.subjects.length > 0],
+    ["BISAC subjects (`subjects`)", meta.subjects.length > 0 && meta.subjects.length === data.subjects.length && meta.subjects.every((subject) => BISAC_PATTERN.test(subject))],
     [`Copyright line (\`copyright\`) or copyright matter page${(input.pendingCopyright ?? []).length > 0 ? ` (pending permission: ${input.pendingCopyright.join(", ")})` : ""}`, meta.copyright !== "" || input.hasCopyrightPage],
     ["Cover image (`cover`)", Boolean(input.coverReady)],
     ["Cover alt text (`cover-alt`)", meta.coverAlt !== ""],
@@ -13972,11 +13972,11 @@ function buildList(project, kindName, whereValues = [], queryName = undefined) {
     }
   }
   const keys = [...new Set(filters.map((filter) => filter.key))];
-  const items = entities.filter((entity) => filters.every((filter) => matches(entity.frontmatter ?? {}, filter))).map((entity) => ({
+  const items = entities.filter((entity) => matchesAll(entity, filters)).map((entity) => ({
     id: entity.id,
     file: path4.relative(project.root, entity.file).split(path4.sep).join("/"),
     title: String(entity[entry.title]),
-    fields: Object.fromEntries(keys.map((key) => [key, ownField(entity.frontmatter ?? {}, key) ?? null]))
+    fields: Object.fromEntries(keys.map((key) => [key, entityField(entity, key) ?? null]))
   }));
   return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items, warnings };
 }
@@ -14180,14 +14180,17 @@ function shownCheck({ item, index }) {
 function isMapping(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-function ownField(frontmatter, key) {
-  return Object.hasOwn(frontmatter, key) ? frontmatter[key] : undefined;
+function entityField({ id, frontmatter }, key) {
+  if (key === "id") {
+    return id;
+  }
+  return Object.hasOwn(frontmatter ?? {}, key) ? frontmatter[key] : undefined;
 }
-function matchesAll(frontmatter, filters) {
-  return filters.every((filter) => matches(frontmatter ?? {}, filter));
+function matchesAll(entity, filters) {
+  return filters.every((filter) => matches(entity, filter));
 }
-function matches(frontmatter, filter) {
-  const value = ownField(frontmatter, filter.key);
+function matches(entity, filter) {
+  const value = entityField(entity, filter.key);
   switch (filter.op) {
     case "present":
       return isSet(value);
@@ -14358,7 +14361,7 @@ function customCheckFindings(project) {
   const warnings = [];
   for (const check of usableChecks(project)) {
     for (const entity of project[check.entry.collection] ?? []) {
-      if (!matchesAll(entity.frontmatter, check.filters)) {
+      if (!matchesAll(entity, check.filters)) {
         continue;
       }
       const file = path5.relative(project.root, entity.file).split(path5.sep).join("/");
@@ -22721,6 +22724,9 @@ var init_check_formats = __esm(() => {
 
 // src/release-schedule.js
 function projectRelease(project, today) {
+  if (project.fileErrors.some((error) => error.file.startsWith("chapters/"))) {
+    return null;
+  }
   return releaseSchedule({
     data: project.story.data,
     today,
@@ -25268,19 +25274,19 @@ function headerName(cell) {
 function hasCellBreak(line) {
   return /(?<!\\)\|/.test(line);
 }
-function trackerTables(lines, start) {
-  const fenced = fencedLineIndexes(lines);
+function trackerTables(body, start) {
+  const lines = maskMarkup(body).split(/\r?\n/);
   const tables = [];
   let total = 0;
-  for (let index = start;index < lines.length - 1; index += 1) {
-    if (fenced.has(index) || !hasCellBreak(lines[index]) || !DELIMITER_ROW.test(lines[index + 1].trim())) {
+  for (let index = 0;index < lines.length - 1; index += 1) {
+    if (!hasCellBreak(lines[index]) || !DELIMITER_ROW.test(lines[index + 1].trim())) {
       continue;
     }
     const headers = tableCells(lines[index]).map(headerName);
     const tracker = headers.includes("status") && headers.includes("date sent");
     const rows = [];
     let next = index + 2;
-    for (;next < lines.length && !fenced.has(next) && lines[next].trim() !== "" && hasCellBreak(lines[next]); next += 1) {
+    for (;next < lines.length && lines[next].trim() !== "" && hasCellBreak(lines[next]); next += 1) {
       if (!tracker) {
         continue;
       }
@@ -25288,7 +25294,7 @@ function trackerTables(lines, start) {
       if (total > MAX_TRACKER_ROWS) {
         return { tables, tooLarge: true };
       }
-      rows.push({ line: next + 1, cells: tableCells(lines[next]) });
+      rows.push({ line: start + next + 1, cells: tableCells(lines[next]) });
     }
     if (tracker) {
       tables.push({ headers, rows });
@@ -25305,15 +25311,15 @@ function trackerRow(headers, { line, cells }) {
   for (const field of COLUMNS.values()) {
     row[field] = null;
   }
-  let named = false;
+  const named = headers.findIndex((header) => header === "agent/publisher" || header === "market");
+  const nameIndex = named >= 0 ? named : headers.findIndex((header) => !COLUMNS.has(header));
   for (const [index, header] of headers.entries()) {
     const field = COLUMNS.get(header);
     const cell = plainCell(cells[index] ?? "");
     if (field !== undefined) {
       row[field] = cell;
-    } else if (!named) {
+    } else if (index === nameIndex) {
       row.name = cell;
-      named = true;
     }
   }
   return row;
@@ -25322,9 +25328,9 @@ function rowLabel(row) {
   const name = row.name;
   return `${SUBMISSION_TRACKER} line ${row.line}${name === "" ? "" : ` (${name})`}`;
 }
-function trackerLines(text) {
+function trackerBody(text) {
   if (!FRONTMATTER_OPENING_PATTERN.test(text)) {
-    return { start: 0, lines: text.split(/\r?\n/) };
+    return { start: 0, body: text };
   }
   let body;
   try {
@@ -25333,7 +25339,7 @@ function trackerLines(text) {
     throw projectError(`${SUBMISSION_TRACKER} cannot be parsed: ${error.message}`);
   }
   const head = text.slice(0, text.length - body.length);
-  return { start: head.split(/\r?\n/).length - 1, lines: text.split(/\r?\n/) };
+  return { start: head.split(/\r?\n/).length - 1, body };
 }
 function readTracker(root) {
   const folder = path17.join(root, "submission");
@@ -25355,8 +25361,8 @@ function submissionsReport(root, { today, days = DEFAULT_FOLLOW_UP_DAYS }) {
   if (text === null) {
     return result;
   }
-  const { start, lines } = trackerLines(text);
-  const { tables, tooLarge } = trackerTables(lines, start);
+  const { start, body } = trackerBody(text);
+  const { tables, tooLarge } = trackerTables(body, start);
   if (tooLarge) {
     result.errors.push(err("submission-tracker-too-large", `${SUBMISSION_TRACKER} has more than ${MAX_TRACKER_ROWS} tracker rows: split it, or move old rows to another file`, SUBMISSION_TRACKER));
     result.ok = false;
@@ -37408,7 +37414,16 @@ function wordBuild(project, { shunn = false } = {}) {
   const footnotes = entries.find((entry) => entry.name === "word/footnotes.xml")?.content ?? null;
   return { document: part("word/document.xml"), styles: part("word/styles.xml"), footnotes, trace, manuscript: shunn ? { ...manuscript, shunnMeta: meta } : manuscript };
 }
+function assertScheduleInputs(project, format) {
+  assertProjectParses(project, "build");
+  const progressError = project.fileErrors.find((error) => error.file === PROGRESS_FILE);
+  if (progressError) {
+    throw projectError(`Cannot build the ${format}: fix this file first (story validate reports it):
+- ${progressError.message}`);
+  }
+}
 function buildCalendar(project, output) {
+  assertScheduleInputs(project, "calendar");
   const data = project.story.data;
   const unit = project.unit;
   const warnings = [];
@@ -37439,7 +37454,7 @@ function buildCalendar(project, output) {
       ...episodes.map((episode) => episode.days)
     ];
     if (starts.length === 0) {
-      warnings.push(warn("ics-daily-target-left-out", `story.md ${unit.dailyTargetField} is left out of the calendar: it has no first day. Log a session with story progress --log, or set release-start, and build again`, "story.md"));
+      warnings.push(warn("ics-daily-target-left-out", `story.md ${unit.dailyTargetField} is left out of the calendar: it has no first day. Log a session with story progress --log, or for a serial set release-every and release-start, and build again`, "story.md"));
     } else {
       daily = { target: dailyTarget, writingDays: writingDays(data["writing-days"]), startDays: Math.min(...starts) };
     }
@@ -37470,12 +37485,7 @@ function buildPdf(project, format, { trim, paper, parts }, output, options) {
   return { outFile: output.outFile, chapters: manuscript.chapters.length, format, pdf: true, engine: engine.name, warnings };
 }
 function buildCodex(project, out, spoilers) {
-  assertProjectParses(project, "build");
-  const progressError = project.fileErrors.find((error) => error.file === PROGRESS_FILE);
-  if (progressError) {
-    throw projectError(`Cannot build the codex: fix this file first (story validate reports it):
-- ${progressError.message}`);
-  }
+  assertScheduleInputs(project, "codex");
   const output = resolveOutputDirectory(project, out, CODEX_FOLDER);
   const pages = codexPages(project, { spoilers });
   const written = new Set;

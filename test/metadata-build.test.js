@@ -44,6 +44,8 @@ ai-disclosure: No AI was used.`);
     expect(text).toContain("| Cover | (missing) |");
     expect(text).toContain("## Description\n\nA town of lamps.");
     expect(text).toContain("- [x] ISBN for this edition");
+    expect(text).toContain("- [x] Publication date");
+    expect(text).toContain("- [x] BISAC subjects");
     expect(text).toContain("- [ ] Copyright line (`copyright`) or copyright matter page");
     expect(text).toContain("- [ ] Cover image (`cover`)");
     expect(text).toContain("- [ ] Story status is complete");
@@ -80,4 +82,13 @@ ai-disclosure: No AI was used.`);
     const root = project("isbn: 0306406152");
     expect(messages(validateProject(root).errors)).toContain("story.md isbn 306406152 is not a valid ISBN-13 or ISBN-10 (check the digits and checksum; quote it so leading zeros survive)");
   });
+});
+
+test("invalid dates and mixed BISAC subjects remain visible but unchecked", () => {
+  const root = project("publication-date: spring 2027\nsubjects: [FIC022000, Fantasy]");
+  const text = fs.readFileSync(buildBook(root, { format: "metadata" }).outFile, "utf8");
+  expect(text).toContain("FIC022000; Fantasy");
+  expect(text).toContain("spring 2027");
+  expect(text).toContain("- [ ] Publication date");
+  expect(text).toContain("- [ ] BISAC subjects");
 });

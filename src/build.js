@@ -301,6 +301,16 @@ export function wordBuild(project, { shunn = false } = {}) {
   return { document: part("word/document.xml"), styles: part("word/styles.xml"), footnotes, trace, manuscript: shunn ? { ...manuscript, shunnMeta: meta } : manuscript };
 }
 
+// Both the calendar and the codex read the progress log, which
+// assertProjectParses normally skips.
+function assertScheduleInputs(project, format) {
+  assertProjectParses(project, "build");
+  const progressError = project.fileErrors.find((error) => error.file === PROGRESS_FILE);
+  if (progressError) {
+    throw projectError(`Cannot build the ${format}: fix this file first (story validate reports it):\n- ${progressError.message}`);
+  }
+}
+
 // `build --format ics`: the deadline, the serial release dates, and the
 // daily target on the writing days, as an iCalendar file. A field validate
 // reports as invalid is left out, as progress and next leave it out. The
@@ -309,6 +319,7 @@ export function wordBuild(project, { shunn = false } = {}) {
 // release-start, or the first release date, whichever is earliest. A
 // complete story has no daily target left to keep.
 function buildCalendar(project, output) {
+  assertScheduleInputs(project, "calendar");
   const data = project.story.data;
   const unit = project.unit;
   const warnings = [];
@@ -343,7 +354,7 @@ function buildCalendar(project, output) {
       ...episodes.map((episode) => episode.days)
     ];
     if (starts.length === 0) {
-      warnings.push(warn("ics-daily-target-left-out", `story.md ${unit.dailyTargetField} is left out of the calendar: it has no first day. Log a session with story progress --log, or set release-start, and build again`, "story.md"));
+      warnings.push(warn("ics-daily-target-left-out", `story.md ${unit.dailyTargetField} is left out of the calendar: it has no first day. Log a session with story progress --log, or for a serial set release-every and release-start, and build again`, "story.md"));
     } else {
       daily = { target: dailyTarget, writingDays: writingDays(data["writing-days"]), startDays: Math.min(...starts) };
     }
@@ -395,13 +406,7 @@ function buildPdf(project, format, { trim, paper, parts }, output, options) {
 // linger; a folder that holds anything else is refused rather than mixed
 // into.
 function buildCodex(project, out, spoilers) {
-  assertProjectParses(project, "build");
-  // The progress page reads the session log, so an unreadable one stops
-  // the build rather than leaving the log off without a word.
-  const progressError = project.fileErrors.find((error) => error.file === PROGRESS_FILE);
-  if (progressError) {
-    throw projectError(`Cannot build the codex: fix this file first (story validate reports it):\n- ${progressError.message}`);
-  }
+  assertScheduleInputs(project, "codex");
   const output = resolveOutputDirectory(project, out, CODEX_FOLDER);
   const pages = codexPages(project, { spoilers });
   // Each page replaces its old copy in one rename, and stale pages go only

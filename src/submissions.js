@@ -17,7 +17,7 @@ import { projectError, usageError } from "./exit-codes.js";
 import { assertSafeProjectDirectory, lstatIfExists, readTextFile } from "./files.js";
 import { err, outputText, warn } from "./findings.js";
 import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter } from "./frontmatter.js";
-import { fencedLineIndexes } from "./markdown.js";
+import { maskMarkup } from "./markdown.js";
 import { plural } from "./plural.js";
 import { requireStoryFile } from "./scan-files.js";
 
@@ -123,24 +123,23 @@ function hasCellBreak(line) {
   return /(?<!\\)\|/.test(line);
 }
 
-// The tracker tables in `lines` (the file's lines, frontmatter included,
-// with `start` the first line after it), each as { headers, rows }, where a
+// The tracker tables in the body, after `start` frontmatter lines, each as { headers, rows }, where a
 // row is { line, cells } with line counted from 1. `tooLarge` is true, and
 // the reading stops, once the tracker tables hold more than MAX_TRACKER_ROWS
 // rows, so a huge file is refused before its rows are split into cells.
-function trackerTables(lines, start) {
-  const fenced = fencedLineIndexes(lines);
+function trackerTables(body, start) {
+  const lines = maskMarkup(body).split(/\r?\n/);
   const tables = [];
   let total = 0;
-  for (let index = start; index < lines.length - 1; index += 1) {
-    if (fenced.has(index) || !hasCellBreak(lines[index]) || !DELIMITER_ROW.test(lines[index + 1].trim())) {
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    if (!hasCellBreak(lines[index]) || !DELIMITER_ROW.test(lines[index + 1].trim())) {
       continue;
     }
     const headers = tableCells(lines[index]).map(headerName);
     const tracker = headers.includes("status") && headers.includes("date sent");
     const rows = [];
     let next = index + 2;
-    for (; next < lines.length && !fenced.has(next) && lines[next].trim() !== "" && hasCellBreak(lines[next]); next += 1) {
+    for (; next < lines.length && lines[next].trim() !== "" && hasCellBreak(lines[next]); next += 1) {
       if (!tracker) {
         continue;
       }
@@ -148,7 +147,7 @@ function trackerTables(lines, start) {
       if (total > MAX_TRACKER_ROWS) {
         return { tables, tooLarge: true };
       }
-      rows.push({ line: next + 1, cells: tableCells(lines[next]) });
+      rows.push({ line: start + next + 1, cells: tableCells(lines[next]) });
     }
     if (tracker) {
       tables.push({ headers, rows });
@@ -166,22 +165,22 @@ function placeholderRow(cells) {
 
 // A row as { line, name, story, dateSent, ... }, each column's text without
 // the emphasis or code marks around it, or null for a column the table does
-// not have. `name` is the first column that is
-// none of the known ones: Agent/Publisher, or Market.
+// not have. `name` is Agent/Publisher or Market, falling
+// back to the first unrecognised column for custom trackers.
 function trackerRow(headers, { line, cells }) {
   const row = { line, name: "" };
   for (const field of COLUMNS.values()) {
     row[field] = null;
   }
-  let named = false;
+  const named = headers.findIndex((header) => header === "agent/publisher" || header === "market");
+  const nameIndex = named >= 0 ? named : headers.findIndex((header) => !COLUMNS.has(header));
   for (const [index, header] of headers.entries()) {
     const field = COLUMNS.get(header);
     const cell = plainCell(cells[index] ?? "");
     if (field !== undefined) {
       row[field] = cell;
-    } else if (!named) {
+    } else if (index === nameIndex) {
       row.name = cell;
-      named = true;
     }
   }
   return row;
@@ -192,11 +191,10 @@ function rowLabel(row) {
   return `${SUBMISSION_TRACKER} line ${row.line}${name === "" ? "" : ` (${name})`}`;
 }
 
-// The tracker's text as { start, lines }: its lines, and the index of the
-// first one after any frontmatter.
-function trackerLines(text) {
+// Keep the frontmatter line count for diagnostics in the tracker body.
+function trackerBody(text) {
   if (!FRONTMATTER_OPENING_PATTERN.test(text)) {
-    return { start: 0, lines: text.split(/\r?\n/) };
+    return { start: 0, body: text };
   }
   let body;
   try {
@@ -205,7 +203,7 @@ function trackerLines(text) {
     throw projectError(`${SUBMISSION_TRACKER} cannot be parsed: ${error.message}`);
   }
   const head = text.slice(0, text.length - body.length);
-  return { start: head.split(/\r?\n/).length - 1, lines: text.split(/\r?\n/) };
+  return { start: head.split(/\r?\n/).length - 1, body };
 }
 
 // Reads `submission/tracker.md` under `root`, or returns null when there is
@@ -234,8 +232,8 @@ export function submissionsReport(root, { today, days = DEFAULT_FOLLOW_UP_DAYS }
   if (text === null) {
     return result;
   }
-  const { start, lines } = trackerLines(text);
-  const { tables, tooLarge } = trackerTables(lines, start);
+  const { start, body } = trackerBody(text);
+  const { tables, tooLarge } = trackerTables(body, start);
   if (tooLarge) {
     result.errors.push(err("submission-tracker-too-large", `${SUBMISSION_TRACKER} has more than ${MAX_TRACKER_ROWS} tracker rows: split it, or move old rows to another file`, SUBMISSION_TRACKER));
     result.ok = false;
