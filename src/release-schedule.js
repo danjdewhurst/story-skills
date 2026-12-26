@@ -27,6 +27,10 @@ const LAST_DAY = parseClockDate("9999-12-31").days;
 // The project's release schedule on `today`, or null when the book has
 // none. An episode counts as drafted once its chapter has prose.
 export function projectRelease(project, today) {
+  // Missing chapters would shift every later episode to an earlier date.
+  if (project.fileErrors.some((error) => error.file.startsWith("chapters/"))) {
+    return null;
+  }
   return releaseSchedule({
     data: project.story.data,
     today,

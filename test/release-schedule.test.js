@@ -577,3 +577,14 @@ describe("release schedule in the project", () => {
     expect(messages(validateProject(root).errors).join("\n")).toContain("sets date, which names one target and cannot be a default");
   });
 });
+
+for (const command of ["progress", "next"]) {
+  test(`${command} leaves out the schedule when a middle chapter cannot be read`, () => {
+    const { root, cwd } = serialProject();
+    writeChapter(root, 2, 100, "status: draft\n");
+    const result = invoke(cwd, [command, root, "--date", "2026-09-16", "--json"]);
+    expect(result.out).toContain("chapter-02.md");
+    expect(JSON.parse(result.out).data.release).toBeNull();
+    expect(result.out).not.toContain("has no chapter yet");
+  });
+}

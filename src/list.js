@@ -147,12 +147,12 @@ export function buildList(project, kindName, whereValues = [], queryName = undef
 
   const keys = [...new Set(filters.map((filter) => filter.key))];
   const items = entities
-    .filter((entity) => filters.every((filter) => matches(entity.frontmatter ?? {}, filter)))
+    .filter((entity) => matchesAll(entity, filters))
     .map((entity) => ({
       id: entity.id,
       file: path.relative(project.root, entity.file).split(path.sep).join("/"),
       title: String(entity[entry.title]),
-      fields: Object.fromEntries(keys.map((key) => [key, ownField(entity.frontmatter ?? {}, key) ?? null]))
+      fields: Object.fromEntries(keys.map((key) => [key, entityField(entity, key) ?? null]))
     }));
   return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items, warnings };
 }
@@ -434,18 +434,21 @@ export function isMapping(value) {
 
 // The value a file sets for `key`. A name every object inherits, such as
 // constructor, is not a field, so a file that does not set it leaves it unset.
-function ownField(frontmatter, key) {
-  return Object.hasOwn(frontmatter, key) ? frontmatter[key] : undefined;
+function entityField({ id, frontmatter }, key) {
+  if (key === "id") {
+    return id;
+  }
+  return Object.hasOwn(frontmatter ?? {}, key) ? frontmatter[key] : undefined;
 }
 
-// Whether an entity's frontmatter matches every filter, as story list
+// Whether an entity matches every filter, as story list
 // matches it.
-export function matchesAll(frontmatter, filters) {
-  return filters.every((filter) => matches(frontmatter ?? {}, filter));
+export function matchesAll(entity, filters) {
+  return filters.every((filter) => matches(entity, filter));
 }
 
-function matches(frontmatter, filter) {
-  const value = ownField(frontmatter, filter.key);
+function matches(entity, filter) {
+  const value = entityField(entity, filter.key);
   switch (filter.op) {
     case "present":
       return isSet(value);

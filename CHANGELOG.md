@@ -71,6 +71,11 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - `story collect` preserves Windows line endings in chapters with a byte order mark or trailing whitespace on the opening fence. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
+- Submission reminders skip commented tables and use the agent or market name even after an extra column.
+- Lists, saved queries and project checks match `id` filters against the file id.
+- The retailer checklist leaves invalid publication dates and BISAC subjects unticked.
+- A broken chapter no longer shifts the release schedule in `next`, `progress` or calendar exports.
+  - Calendar builds also stop on an unreadable progress log and suggest both fields needed to schedule a serial.
 - `story submissions` now reports malformed tracker frontmatter even when the file starts with a byte order mark. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.

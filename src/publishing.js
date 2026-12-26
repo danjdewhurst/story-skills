@@ -310,10 +310,10 @@ export function metadataSheet(input) {
     ["Author named (`author` or `authors`, or an anthology's `editor`)", meta.authors.length > 0 || meta.editors.length > 0],
     ["ISBN for this edition (`isbn`), or a retailer-assigned identifier", meta.isbn !== ""],
     ["Publisher or imprint (`publisher`)", meta.publisher !== ""],
-    ["Publication date (`publication-date`)", meta.publicationDate !== ""],
+    ["Publication date (`publication-date`)", meta.publicationDate !== "" && !storyDateError(data["publication-date"])],
     [`Description under ${DESCRIPTION_LIMIT} characters (\`description\`)`, meta.description !== "" && descriptionLength <= DESCRIPTION_LIMIT],
     [`Keywords, up to ${MAX_KEYWORDS} (\`keywords\`)`, meta.keywords.length > 0 && meta.keywords.length <= MAX_KEYWORDS],
-    ["BISAC subjects (`subjects`)", meta.subjects.length > 0],
+    ["BISAC subjects (`subjects`)", meta.subjects.length > 0 && meta.subjects.length === data.subjects.length && meta.subjects.every((subject) => BISAC_PATTERN.test(subject))],
     [`Copyright line (\`copyright\`) or copyright matter page${(input.pendingCopyright ?? []).length > 0 ? ` (pending permission: ${input.pendingCopyright.join(", ")})` : ""}`, meta.copyright !== "" || input.hasCopyrightPage],
     // The build checks the file; a path alone is not a cover.
     ["Cover image (`cover`)", Boolean(input.coverReady)],

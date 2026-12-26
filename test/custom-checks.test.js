@@ -361,3 +361,8 @@ describe("story.md checks (#891)", () => {
     ]);
   });
 });
+
+test("an id check matches a chapter by filename", () => {
+  const root = sampleProject(CHECKS.replace("pov=ilse", "id=chapter-04"));
+  expect(custom(checkContinuity(scanProject(root)).errors).map((error) => error.file)).toEqual(["chapters/chapter-04.md"]);
+});
