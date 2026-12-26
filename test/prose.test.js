@@ -137,6 +137,17 @@ describe("prose analysis", () => {
     expect(analysis.adverbs.map((entry) => entry.word)).toEqual(["bodily", "slowly", "unfriendlily"]);
   });
 
+  test("titles and initials do not cut off dialogue tags (#1103)", () => {
+    const analysis = analyze('"Now?" Mr. Hale asked. "Go," Mrs. Dunn hissed. "Up," Dr. Hale said. "Run," J. Hale hissed.');
+    expect(analysis.plainTags).toEqual([{ word: "asked", count: 1 }, { word: "said", count: 1 }]);
+    expect(analysis.bookisms).toEqual([{ word: "hissed", count: 2 }]);
+    expect(analyze('"Go," he paused. She hissed.').bookisms).toEqual([]);
+  });
+
+  test("typed ellipses allow a tag but still distinguish a beat (#1102)", () => {
+    expect(analyze('"I thought..." she sighed. "No..." She sighed.').bookisms).toEqual([{ word: "sighed", count: 1 }]);
+  });
+
   test("classifies dialogue tags after curly and straight closing quotes", () => {
     const analysis = analyze([
       "“Go,” she hissed.",

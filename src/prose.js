@@ -8,7 +8,7 @@ import { breaksParagraph, escapeRegExp, fencedLineIndexes, isSceneBreakLine, quo
 import { givenName } from "./names.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
-import { narrationOnly, quoteMatches, replaceQuotes } from "./voices.js";
+import { narrationOnly, quoteMatches, replaceQuotes, tagTitle } from "./voices.js";
 import { UNSPACED_LETTER, filterMatcher, isNumberWord, wholeWords, wordMatcher } from "./words.js";
 
 // Deterministic prose checks for `story prose`. Everything here is counting:
@@ -139,6 +139,7 @@ export function proseRules(styleData, names, pack = languagePack()) {
     matchFilters,
     // Dialogue tags need all three lists, so they are all null without one.
     bookisms: tags ? allowed("saidBookisms") : null,
+    tagTitle: new RegExp(`(?:^|\\s)${tagTitle(pack)}`, "gu"),
     plainTags: tags ? checkSet(pack, "plainTags") : null,
     beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
     // The joins of an inverted tag's verb and pronoun (dit-il).
@@ -523,7 +524,8 @@ function dialogueTags(paragraphs, rules) {
   for (const paragraph of paragraphs) {
     for (const match of quoteMatches(paragraph, rules.pack)) {
       // A tag sits within a few words of the closing quote.
-      const after = splitWords(paragraph.slice(match.end, match.end + 200).split(/[.!?;:“"]/)[0]).slice(0, 3);
+      const following = paragraph.slice(match.end, match.end + 200).replace(rules.tagTitle, (title) => title.slice(0, -1));
+      const after = splitWords(following.split(/[.!?;:“"]/)[0]).slice(0, 3);
       const tag = tagKind(match.text, after[0] ?? "", rules);
       if (tag === "none") {
         continue;
@@ -564,7 +566,7 @@ function tagWord(word, rules) {
 function tagKind(quoted, nextWord, rules) {
   // The closing marks match only from the start of their run, so a long
   // run inside the quote stays linear.
-  const end = quoted.trim().replace(/(?<!["'”’)\]*_])["'”’)\]*_]+$/, "").slice(-1);
+  const end = quoted.trim().replace(/(?<!["'”’)\]*_])["'”’)\]*_]+$/, "").replace(/\.{3}$/, "…").slice(-1);
   if (end === ".") {
     return "none";
   }

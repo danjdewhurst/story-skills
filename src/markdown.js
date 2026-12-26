@@ -319,6 +319,15 @@ function linkCuts(source) {
   return removed;
 }
 
+// Voices ignores fenced code and footnotes. A block quote starts a new
+// paragraph and its markers are not part of the dialogue.
+export function dialogueParagraphs(prose) {
+  const text = withoutFencedCode(withoutFootnotes(prose));
+  return inlineBlocks(text, false)
+    .map(([start, end]) => text.slice(start, end).replace(/^(?:[ \t]*>[ \t]?)+/gm, "").replace(/\s+/g, " ").trim())
+    .filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
+}
+
 // The [start, end] of each run of lines in `source` (which holds no closed
 // fence) that CommonMark reads as one block of inline text, so a link or
 // code span never pairs across two: the builds' paragraphs (see
