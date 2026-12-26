@@ -76,6 +76,9 @@ function mergeNow(root, options) {
   if (first === second) {
     throw usageError(`merge needs two different chapters, got ${first.id} twice`);
   }
+  // Include the number about to be vacated so a copy of the second
+  // chapter cannot block the first move after the deletion.
+  const run = followingRun(project, second.number).slice(1);
   const position = project.chapters.indexOf(first);
   if (project.chapters[position + 1] !== second) {
     const secondPosition = project.chapters.indexOf(second);
@@ -94,7 +97,6 @@ function mergeNow(root, options) {
   if (taken) {
     throw refusedError(`${relative(project, taken)} already exists; nothing was changed`);
   }
-  const run = followingRun(project, second.number + 1);
   const runIds = new Set(run.map((entry) => entry.id));
   assertRestructurable(project, {
     chapters: [first.id, second.id, ...runIds],
@@ -132,7 +134,7 @@ function mergeNow(root, options) {
     const merged = mergedChapter(kept, gone, current, first.id, second.id);
     warnings.push(...merged.warnings);
     const context = entityReferenceContext(project.root, "chapter", second.id);
-    const plan = planReferenceRewrites(project.root, context, new Map([[first.file, merged.text], [second.file, null]]),
+    const plan = planReferenceRewrites(project.root, { ...context, mergeInto: first.id }, new Map([[first.file, merged.text], [second.file, null]]),
       idRenamer(second.id, first.id),
       (body, file) => renameIdTokens(project.root, file, renameLinkTargets(project.root, file, body, context, first.id), second.id, first.id));
     plan.originals.set(first.file, kept.rawMarkdown);

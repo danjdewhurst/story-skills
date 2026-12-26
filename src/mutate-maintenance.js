@@ -149,7 +149,8 @@ function keepRegistryText(existing, generated, build) {
   const frontmatter = FRONTMATTER_PATTERN.exec(generated)[0];
   const fresh = registryParts(generated.slice(frontmatter.length));
   const freshTitle = fresh.sections.find((section) => section.title);
-  const old = registryParts(existing.replace(FRONTMATTER_PATTERN, ""), freshTitle.text);
+  const body = existing.replace(FRONTMATTER_PATTERN, "");
+  const old = registryParts(frontmatter.includes("type: chapter-registry") ? withoutTotalConflicts(body) : body, freshTitle.text);
   const defaults = new Map(registryParts(build("").replace(FRONTMATTER_PATTERN, "")).sections.map((section) => [section.text.toLowerCase(), section.body]));
   const carried = (section) => section.level === 2 && CARRIED_SECTIONS.has(section.text.toLowerCase());
   const headers = fresh.sections.filter((section) => !carried(section)).map((section) => tableHeader(section.body)).filter((header) => header !== null);
@@ -193,6 +194,46 @@ function keepRegistryText(existing, generated, build) {
     return [section.title && oldTitle ? oldTitle.heading : section.heading, ...before, body, ...after].filter((block) => block !== "").join("\n\n");
   });
   return `${frontmatter}\n${[preamble.before, preamble.after, ...blocks, ...custom].filter((block) => block !== "").join("\n\n")}\n`;
+}
+
+// A conflict over the final rows can include the total on either side.
+// Resolve it before headings split the table from the total. Match only
+// generated lines, so a note or comment keeps the conflict visible.
+function withoutTotalConflicts(body) {
+  if (!body.includes("<<<<<<<")) return body;
+  const lines = body.split("\n");
+  const masked = maskMarkup(body).split("\n");
+  let start = -1;
+  let separator = false;
+  let total = false;
+  for (const [index, line] of masked.entries()) {
+    if (/^<<<<<<<(?:\s|$)/.test(line)) {
+      start = index;
+      separator = total = false;
+    } else if (start !== -1) {
+      if (/^>>>>>>>(?:\s|$)/.test(line)) {
+        if (separator && total) lines.fill("", start, index + 1);
+        start = -1;
+      } else if (line !== lines[index]) {
+        start = -1;
+      } else if (line === "=======") {
+        separator = true;
+      } else if (/^## Total (?:Word|Character) Count: [\d,]+$/.test(line)) {
+        total = true;
+      } else if (line.trim() && !/^\|{7}(?:\s|$)/.test(line) && !chapterTableLine(line)) {
+        start = -1;
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+function chapterTableLine(line) {
+  if (line === "| *No chapters yet* | | | | | |") return true;
+  if (/^\| # \| Title \| POV \| Status \| (?:Word|Character) Count \| File \|$/.test(line)) return true;
+  const cells = tableCells(line.replaceAll("\\|", ""));
+  return cells.length === 6 && (isDelimiterRow(line)
+    || (/^\d+$/.test(cells[0]) && /^\d+$/.test(cells[4]) && /^\[([^\]]+)\]\(\1\.md\)$/.test(cells[5])));
 }
 
 // A registry body split at its `## ` headings and its title: the first

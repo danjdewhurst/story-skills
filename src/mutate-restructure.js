@@ -25,7 +25,7 @@ import {
   REGISTRY_FILES
 } from "./mutate-references.js";
 import { queryFiltersNaming } from "./list.js";
-import { moveChapter } from "./mutate-move.js";
+import { assertSceneNumbers, moveChapter } from "./mutate-move.js";
 
 // story split and story merge restructure chapters with the machinery move
 // uses: the chapters after the change are renumbered with moveChapter, scene
@@ -295,6 +295,8 @@ export function assertRestructurable(project, { chapters, scenes, changed, creat
   if (occupied) {
     throw refusedError(`${relative(project, occupied)} already exists and is not a chapter this command renumbers: fix it first (story validate reports it)`);
   }
+  const involved = new Set(chapters);
+  assertSceneNumbers(root, project.scenes.filter((scene) => involved.has(scene.chapter)));
   const ids = new Set([...chapters, ...chapterTargets.map((file) => path.basename(file, ".md"))]);
   for (const scene of project.scenes) {
     const named = /^(.+)-scene-\d+$/.exec(scene.id)?.[1];

@@ -1170,3 +1170,17 @@ describe("move", () => {
     expect(messages(validateLinks(root).errors)).toEqual([]);
   });
 });
+
+test("remove refuses a revival chapter without changing the character or project", () => {
+  const root = newProject();
+  place(root, { kind: "chapter", name: "One", number: 1 });
+  place(root, { kind: "chapter", name: "Two", number: 2 });
+  place(root, { kind: "character", name: "Ann" });
+  edit(root, "characters/ann.md", "status: alive", "status: alive\ndied-in: chapter-01\nrevived-in: chapter-02");
+  const before = snapshot(root);
+  const result = invoke(root, ["remove", "chapter", "chapter-02"]);
+  expect(result.code).toBe(4);
+  expect(result.err).toContain("revived-in");
+  expect(result.err).toContain("characters/ann.md");
+  expect(snapshot(root)).toEqual(before);
+});

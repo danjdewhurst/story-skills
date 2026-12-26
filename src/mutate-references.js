@@ -632,7 +632,14 @@ function transformReferences(data, transform, context, file, identityKey = null,
           items.push(item);
         }
       }
-      set(key, items);
+      // A merge can turn two different chapter references into one. Keep
+      // the first position and leave unrelated duplicates and objects alone.
+      if (context.mergeInto && isReference(key) && value.includes(context.id) && value.includes(context.mergeInto)) {
+        const first = items.indexOf(context.mergeInto);
+        set(key, items.filter((item, index) => item !== context.mergeInto || index === first));
+      } else {
+        set(key, items);
+      }
       continue;
     }
 
