@@ -11986,7 +11986,7 @@ function chapterHeading(number, title, labels = undefined, numerals = "latn") {
   const chapter = (n) => fillLabel(labels, "chapter", { n }).trim() || fillLabel(undefined, "chapter", { n });
   const label = chapter(formatNumeral(number, numerals));
   const fold = (value) => value.normalize("NFKC").toLowerCase();
-  const repeats = [label, chapter(String(number))].some((form) => fold(text) === fold(form));
+  const repeats = [label, chapter(String(number)), fillLabel(undefined, "chapter", { n: number })].some((form) => fold(text) === fold(form));
   return text === "" || repeats ? label : fillLabel(labels, "chapter-heading", { chapter: label, title: text });
 }
 function plainLinks(text, images = null, keep = () => true) {
@@ -36172,7 +36172,7 @@ function chapterLabel(site, id) {
   }
   const title = String(chapter.title ?? "").trim();
   const printed = site.printedNumbers.get(chapter.id);
-  if (title === "") {
+  if (title === "" || printed !== null && title === `Chapter ${chapter.number}`) {
     return escapeHtml(fillLabel(site.labels, "chapter", { n: printed ?? chapter.number }));
   }
   return escapeHtml(printed === null ? title : `${printed}. ${title}`);
@@ -37609,7 +37609,7 @@ function bookChapters(project, action = "build") {
       byline: chapterByline(authors, meta.labels),
       numbered,
       displayNumber,
-      heading: numbered ? chapterHeading(displayNumber, title, meta.labels, meta.chapterNumerals) : title,
+      heading: numbered ? chapterHeading(displayNumber, title === `Chapter ${chapter.number}` ? "" : title, meta.labels, meta.chapterNumerals) : title,
       verse: chapter.verse === true,
       body: trimBlankLines(chapterProse(markdown.body).replace(/\r\n?/g, `
 `))
@@ -38857,6 +38857,7 @@ function buildImportRules(pack) {
   return {
     chapterHeading: new RegExp(`^(?:${chapter})(?![A-Za-z])\\s*(?:${chapterNumber})?\\s*[:.\\-–—]*\\s*(.*)$${ordinalFirst(chapter, "\\s*[:.\\-–—]*\\s*(.*)$")}`, "i"),
     plainChapter: new RegExp(`^(?:${chapter})\\s+${chapterNumber}\\s*(?:[:.\\-–—]+\\s*(.*))?$${ordinalFirst(chapter, "\\s*(?:[:.\\-–—]+\\s*(.*))?$")}`, "i"),
+    numericFileName: new RegExp(`^(?:${chapter})\\s+\\d+(?:\\.\\d+)?$`, "i"),
     sectionHeading: new RegExp(`^(?:${section})(?![A-Za-z])`, "i"),
     plainSection: new RegExp(`^(?:${section})\\s*(?:[:.\\-–—]+.*)?$`, "i"),
     partHeading: new RegExp(`^${ordinal === null ? "" : `(?:${ordinal})?`}(?:${either("partWords")})(?![A-Za-z])`, "i"),
@@ -39299,7 +39300,7 @@ function splitChapters(documents, warnings, rules, bylines) {
       const why = markdown ? "the file has markdown chapter headings, which take precedence, so make these headings too (## Chapter 1)" : "a chapter line splits only when it stands alone between blank lines, so add a blank line after each";
       warnings.push({ ...warn("unsplit-chapter-lines", `${shownText2(document.name)}: ${count} not used to split chapters (first "${shownText2(unused[0].text)}" at line ${unused[0].index + 1 + offset}): ${why}. See "How chapters are split" in docs/manuscripts.md`), source: document.path });
     }
-    const found = sections.length > 0 ? sections : [singleChapter(text, document)];
+    const found = sections.length > 0 ? sections : [singleChapter(text, document, rules)];
     chapters.push(...bylines === null ? found : withBylines(found, authors.length > 0 ? authors : frontmatterAuthors(source, body), bylines));
   }
   return chapters.filter((chapter) => chapter.prose !== "" || chapter.bylined);
@@ -39503,7 +39504,7 @@ function splitByChapterHeadings(text, rules, bylines) {
     opening = credit.text;
   }
   const plainTitleOnly = markdown ? false : !opening.includes(`
-`) && opening.length <= PLAIN_LINE_MAX_LENGTH;
+`) && opening.length <= PLAIN_LINE_MAX_LENGTH && !/^[#\s]+$/.test(opening);
   if (opening !== "" && scanComments(opening).text.trim() === "") {
     const notes = opening.replace(GENERATED_MARKER, "").trim();
     if (notes !== "") {
@@ -39564,7 +39565,7 @@ function hiddenLineIndexes(lines) {
   return hidden;
 }
 function atxHeadingText(line) {
-  const heading = /^#{1,6}[ \t]+(\S.*)$/.exec(line);
+  const heading = /^(?![#\s]*$)#{1,6}[ \t]+(\S.*)$/.exec(line);
   return heading ? cleanHeadingText(heading[1]) : null;
 }
 function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ \t]*$/) {
@@ -39611,11 +39612,11 @@ function unnumberedHeading(lines, index, hidden, markdown, rules) {
   const text = markdown ? setextHeadingText(lines, index, hidden) ?? atxHeadingText(line) : line.trim();
   return rules.sectionHeading.test(text ?? "");
 }
-function singleChapter(text, document) {
+function singleChapter(text, document, rules) {
   const lines = text.split(`
 `);
   const hidden = hiddenLineIndexes(lines);
-  const index = lines.findIndex((line, lineIndex) => !hidden.has(lineIndex) && /^#[ \t]+\S/.test(line));
+  const index = lines.findIndex((line, lineIndex) => !hidden.has(lineIndex) && /^#[ \t]/.test(line) && atxHeadingText(line) !== null);
   if (index !== -1) {
     const before = lines.slice(0, index).join(`
 `).trim();
@@ -39628,8 +39629,10 @@ function singleChapter(text, document) {
 `)
     };
   }
+  const name = document.untitled ? "" : titleCaseSlug(path42.basename(document.name, path42.extname(document.name)));
+  const numberOnly = name.length > PLAIN_LINE_MAX_LENGTH ? rules.numericFileName.test(name) : chapterTitle(name, rules.plainChapter, rules.plainSection) === "";
   return {
-    title: document.untitled ? "" : titleCaseSlug(path42.basename(document.name, path42.extname(document.name))),
+    title: numberOnly ? "" : name,
     prose: text.trim(),
     titleLine: true
   };
@@ -39680,7 +39683,7 @@ function importedChapterBody(data, prose) {
 ${prose}
 `;
 }
-var ROMAN_NUMERAL = "(?!i\\s+\\S)(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})", PLAIN_LINE_MAX_LENGTH = 80, GENERATED_MARKER, CANDIDATE_THRESHOLD = 3, CANDIDATE_LIMIT = 25, NEVER3 = "(?!)", RULES3, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_ARCHIVE_BYTES, MAX_IMPORT_FILES = 500, IMPORT_FILE, ARCHIVE_READERS, NAME_WORD = "(?:(?:Ma?c|[OD]['’])(?=\\p{Lu}))?\\p{Lu}\\p{Ll}+(?:['’]\\p{Ll}+)?(?:-\\p{Lu}\\p{Ll}+)*", NAME_RUN_PATTERN, NAME_SINGLE_PATTERN, MID_SENTENCE, DISTINCTIVE_NAME, DETERMINED_SHARE, PHRASE_BEFORE, CHAPTER_KEYS, BYLINE_WORD, NAME_PARTICLES, PROTECTED_SPAN;
+var ROMAN_NUMERAL = "(?!i\\s+[^\\s:.\\-–—])(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})", PLAIN_LINE_MAX_LENGTH = 80, GENERATED_MARKER, CANDIDATE_THRESHOLD = 3, CANDIDATE_LIMIT = 25, NEVER3 = "(?!)", RULES3, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_ARCHIVE_BYTES, MAX_IMPORT_FILES = 500, IMPORT_FILE, ARCHIVE_READERS, NAME_WORD = "(?:(?:Ma?c|[OD]['’])(?=\\p{Lu}))?\\p{Lu}\\p{Ll}+(?:['’]\\p{Ll}+)?(?:-\\p{Lu}\\p{Ll}+)*", NAME_RUN_PATTERN, NAME_SINGLE_PATTERN, MID_SENTENCE, DISTINCTIVE_NAME, DETERMINED_SHARE, PHRASE_BEFORE, CHAPTER_KEYS, BYLINE_WORD, NAME_PARTICLES, PROTECTED_SPAN;
 var init_import = __esm(() => {
   init_findings();
   init_frontmatter();

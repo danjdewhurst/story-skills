@@ -106,14 +106,15 @@ export function titleCaseSlug(slug) {
 // ("Kapitel {n}", "第{n}章") and `chapter-heading` joins it to the title
 // ("{chapter}: {title}"). The number is in `numerals`, a system from
 // story.md `chapter-numerals` (第十二章, الفصل ١٢; see ./numerals.js), else
-// 0-9. A title that repeats the number in either form counts as blank.
+// 0-9. A title that repeats the number in either form counts as blank, and so
+// does the "Chapter 3" that import gives an untitled chapter in any language.
 export function chapterHeading(number, title, labels = undefined, numerals = "latn") {
   const text = String(title ?? "").trim();
   const chapter = (n) => fillLabel(labels, "chapter", { n }).trim() || fillLabel(undefined, "chapter", { n });
   const label = chapter(formatNumeral(number, numerals));
   // NFKC reads full-width digits as 0-9, so 第１２章 repeats 第12章.
   const fold = (value) => value.normalize("NFKC").toLowerCase();
-  const repeats = [label, chapter(String(number))].some((form) => fold(text) === fold(form));
+  const repeats = [label, chapter(String(number)), fillLabel(undefined, "chapter", { n: number })].some((form) => fold(text) === fold(form));
   return text === "" || repeats ? label : fillLabel(labels, "chapter-heading", { chapter: label, title: text });
 }
 

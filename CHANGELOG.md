@@ -27,6 +27,15 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Finishing or restarting a chapter pass keeps notes between keys, and renaming preserves comments and number formatting in lists with extra indentation. ([#959](https://github.com/danjdewhurst/story-skills/issues/959))
 - The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.
 - The docs build rejects page frontmatter and filters long runs of incomplete HTML tags in linear time. ([#916](https://github.com/danjdewhurst/story-skills/issues/916))
+- `story import` of files named `chapter-01.txt`, with no heading inside, no longer makes builds print `Chapter 1: Chapter 01`. ([#1015](https://github.com/danjdewhurst/story-skills/issues/1015))
+  - Such a chapter is titled `Chapter N` with its number in the book, as one with a bare `# Chapter 1` heading is.
+  - This also covers a file whose number is not its place in the book: `chapter-10.txt` imported third is `Chapter 3`, not `Chapter 3: Chapter 10`.
+  - Builds in other languages print an untitled imported chapter as `Kapitel 1` too, not `Kapitel 1: Chapter 1`.
+- `story import` keeps a `# # #` line in the prose instead of deleting it and titling the chapter `#`. ([#1013](https://github.com/danjdewhurst/story-skills/issues/1013))
+  - This happened in a source with no chapter heading. A `# # #` line at the very start of a manuscript was dropped as the book title, and is now kept too.
+- `story import` reads `Chapter I - Title` as chapter one, as it already read `Chapter II - Title`. ([#1012](https://github.com/danjdewhurst/story-skills/issues/1012))
+  - In plain text the line did not split, so chapter one became `Opening`. In markdown the `I` stayed in the title. No warning was printed.
+  - `Chapter I Am Legend` is still titled `I Am Legend`.
 - The draft-next-chapter workflow now asks for the correct drafting context for chapters 1 to 9. ([#1205](https://github.com/danjdewhurst/story-skills/issues/1205))
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
