@@ -295,8 +295,10 @@ export function buildContext(project, targetId, readBody, options = {}) {
   const upToTarget = (chapterId) => chronology.readBy(chapterId, target.chapter.id);
   const before = earlierScenes(project, target, upToTarget);
   if (chronology.branching) {
-    const rank = chronology.readingRank;
-    before.sort((a, b) => rank.get(a.chapter) - rank.get(b.chapter) || a.scene - b.scene);
+    // Inside a loop the total reading order can put a predecessor after
+    // the target. Its own earlier scenes always come last.
+    const rank = (id) => id === target.chapter.id ? chronology.readingRank.size : chronology.readingRank.get(id);
+    before.sort((a, b) => rank(a.chapter) - rank(b.chapter) || a.scene - b.scene);
   }
   const characters = new Map(project.characters.map((character) => [character.id, character]));
   const nameOf = (id) => (characters.has(id) ? `${characters.get(id).name} (${id})` : id);
@@ -500,7 +502,7 @@ export function buildContext(project, targetId, readBody, options = {}) {
       `### ${character.name}${id === pov ? " (POV)" : ""}`,
       field("Id", id),
       field("Role", state.state.role ?? character.role),
-      field("Status", state.status),
+      field(target.scene?.flashbackTo ? "Status in the frame chapter" : "Status", state.status),
       field("Age", formatAge(characterAgeOn(character, day, project.calendar))),
       field("Aliases", listOf(state.state.aliases)),
       field("Voice words", listOf(state.state["voice-words"])),
@@ -521,7 +523,7 @@ export function buildContext(project, targetId, readBody, options = {}) {
       field("Id", location.id),
       field("Type", state.type),
       field("Region", state.region),
-      field("Status", state.status),
+      field(target.scene?.flashbackTo ? "Status in the frame chapter" : "Status", state.status),
       field("Controlled by", state["controlled-by"]),
       ...changeLines(changes, target.chapter.id)
     )));

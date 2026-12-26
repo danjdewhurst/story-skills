@@ -21438,8 +21438,8 @@ function buildContext(project, targetId, readBody, options = {}) {
   const upToTarget = (chapterId) => chronology.readBy(chapterId, target.chapter.id);
   const before = earlierScenes(project, target, upToTarget);
   if (chronology.branching) {
-    const rank = chronology.readingRank;
-    before.sort((a, b) => rank.get(a.chapter) - rank.get(b.chapter) || a.scene - b.scene);
+    const rank = (id) => id === target.chapter.id ? chronology.readingRank.size : chronology.readingRank.get(id);
+    before.sort((a, b) => rank(a.chapter) - rank(b.chapter) || a.scene - b.scene);
   }
   const characters = new Map(project.characters.map((character) => [character.id, character]));
   const nameOf = (id) => characters.has(id) ? `${characters.get(id).name} (${id})` : id;
@@ -21578,14 +21578,14 @@ ${body}`)));
     const body = readBody(character.file);
     const state = characterStateAt(character, chronology, target.chapter.id);
     const changes = id === pov ? [] : changeLines(state.changes, target.chapter.id);
-    cards.push(item(`character:${id}`, `Card: ${character.name}`, relative(character.file), lines(`### ${character.name}${id === pov ? " (POV)" : ""}`, field("Id", id), field("Role", state.state.role ?? character.role), field("Status", state.status), field("Age", formatAge(characterAgeOn(character, day, project.calendar))), field("Aliases", listOf(state.state.aliases)), field("Voice words", listOf(state.state["voice-words"])), field("Voice avoid", listOf(state.state["voice-avoid"])), ...changes, ...CARD_SECTIONS.map((heading) => subsection(heading, section(body, heading))))));
+    cards.push(item(`character:${id}`, `Card: ${character.name}`, relative(character.file), lines(`### ${character.name}${id === pov ? " (POV)" : ""}`, field("Id", id), field("Role", state.state.role ?? character.role), field(target.scene?.flashbackTo ? "Status in the frame chapter" : "Status", state.status), field("Age", formatAge(characterAgeOn(character, day, project.calendar))), field("Aliases", listOf(state.state.aliases)), field("Voice words", listOf(state.state["voice-words"])), field("Voice avoid", listOf(state.state["voice-avoid"])), ...changes, ...CARD_SECTIONS.map((heading) => subsection(heading, section(body, heading))))));
   }
   sections.push({ id: "characters", title: "Characters on the page", items: cards });
   const places = [];
   const locationIds = target.scene ? [idText(target.scene.location)] : target.chapter.locations.map(idText);
   for (const location of project.locations.filter((entry) => locationIds.includes(entry.id))) {
     const { state, changes } = entityStateAtTarget(location.frontmatter, chronology, target.chapter.id);
-    places.push(item(`location:${location.id}`, `Location: ${location.name}`, relative(location.file), lines(`### ${state.name ?? location.name}`, field("Id", location.id), field("Type", state.type), field("Region", state.region), field("Status", state.status), field("Controlled by", state["controlled-by"]), ...changeLines(changes, target.chapter.id))));
+    places.push(item(`location:${location.id}`, `Location: ${location.name}`, relative(location.file), lines(`### ${state.name ?? location.name}`, field("Id", location.id), field("Type", state.type), field("Region", state.region), field(target.scene?.flashbackTo ? "Status in the frame chapter" : "Status", state.status), field("Controlled by", state["controlled-by"]), ...changeLines(changes, target.chapter.id))));
   }
   sections.push({ id: "locations", title: "Where it happens", items: places });
   const threads = [];
