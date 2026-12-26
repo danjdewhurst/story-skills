@@ -147,6 +147,12 @@ describe("story check --format gitlab", () => {
     expect(a.location.lines.begin).toBe(line);
     expect(b.location.lines.begin).toBe(line);
     expect(b.fingerprint).not.toBe(a.fingerprint);
+    const plain = report("note: Map: north (line 12)", "unquoted-value");
+    const moved = report("\nnote: Map: north (line 12)", "unquoted-value");
+    expect(plain.location.lines.begin).toBe(line);
+    expect(moved.location.lines.begin).toBe(line + 1);
+    expect(moved.fingerprint).toBe(plain.fingerprint);
+    expect(check(root, ["--format", "github"]).out).toContain(`file=chapters/chapter-01.md,line=${line + 1},endLine=${line + 1},title=unquoted-value`);
     const error = report("status: &draft (line 2). The end", "unreadable-file");
     const shifted = report("\nstatus: &draft (line 2). The end", "unreadable-file");
     expect(error.location.lines.begin).toBe(line);
