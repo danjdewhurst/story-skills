@@ -175,11 +175,16 @@ function stringifyEntry(key, value, original = {}, lineEnd = "") {
     if (partial) {
       reused.add(partial);
       lines.push(...partial.before);
-      const fresh = stringifyItem(key, item, indent, partial);
-      Object.keys(item).forEach((childKey, childIndex) => {
-        const source = partial.keyLines[childIndex];
+      // Integer keys come first in Object.keys, but the list dash belongs
+      // to the first key in the file.
+      partial.keyLines.forEach((source, index) => {
+        const childValue = item[source.key];
         lines.push(...source.before);
-        lines.push(...(isDeepEqual(partial.value[childKey], item[childKey]) ? source.lines : [`${fresh[childIndex]}${lineEnd}`]));
+        if (isDeepEqual(partial.value[source.key], childValue)) {
+          lines.push(...source.lines);
+        } else {
+          lines.push(stringifyMappingLine(indent, index, source.key, childValue, source) + lineEnd);
+        }
       });
       return;
     }
@@ -265,7 +270,11 @@ function stringifyItem(key, item, indent = "  ", original = {}) {
     throw new Error('Cannot stringify empty mapping in ' + key);
   }
   const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
-  return entries.map(([childKey, childValue], index) => `${indent}${index === 0 ? "- " : "  "}${childKey}: ${inlineText(childValue, keyed.get(childKey))}`);
+  return entries.map(([childKey, childValue], index) => stringifyMappingLine(indent, index, childKey, childValue, keyed.get(childKey)));
+}
+
+function stringifyMappingLine(indent, index, key, value, source) {
+  return `${indent}${index === 0 ? "- " : "  "}${key}: ${inlineText(value, source)}`;
 }
 
 // A lookup key for a parsed value; isDeepEqual confirms each match.
