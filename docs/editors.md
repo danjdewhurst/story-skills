@@ -76,7 +76,7 @@ Diagnostics show inline. `gd` goes to a definition, `grr` lists references, `grn
 
 ## Helix
 
-Add the server to `~/.config/helix/languages.toml` and list it for markdown. Keep any servers you already use for markdown in the list:
+Add `story` to `~/.config/helix/languages.toml`. List it before your other Markdown servers so you can rename story ids:
 
 ```toml
 [language-server.story]
@@ -86,10 +86,12 @@ args = ["lsp"]
 [[language]]
 name = "markdown"
 roots = ["story.md"]
-language-servers = ["marksman", "story"]
+language-servers = ["story", "marksman"]
 ```
 
-Run `hx --health markdown` to check that Helix finds it.
+Helix sends rename requests only to the first server that supports rename. With this order, if `story` declines a rename, Helix does not try Marksman.
+
+Run `hx --health markdown` to check that Helix finds `story`.
 
 ## Emacs
 
