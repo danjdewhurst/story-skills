@@ -60,7 +60,7 @@ const ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], ex
 // `story compare --against` must not pick up a default --ref.
 const LINKED_FLAGS = {
   apply: [["ref", "snapshot"]],
-  build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
+  build: [["format", "shunn", "trim", "stamp", "note-url", "pdf", "spoilers"]],
   compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
   similarity: [["against", "snapshot"]]
 };
@@ -326,7 +326,8 @@ export function applyDefaults(config, commandName, options) {
       continue;
     }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
-    if (!group.some(given)) {
+    // A spoiler toggle alone still needs the configured codex format.
+    if (!group.some((flag) => given(flag) && (flag !== "spoilers" || key === "spoilers"))) {
       options[key] = value;
       filled.push(key);
     }

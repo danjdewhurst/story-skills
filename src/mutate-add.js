@@ -253,6 +253,13 @@ export function createEntity(root, options) {
     }
   }
   if (!resumed && fs.existsSync(entity.file)) {
+    // Matter keeps its filename when the next automatic order advances.
+    if (kind === "matter" && options.order === undefined) {
+      const page = project.matter.find((entry) => entry.file === entity.file);
+      if (page && Number.isSafeInteger(page.order) && page.order >= 0) {
+        entity = buildEntity(project, kind, name, { ...options, order: page.order });
+      }
+    }
     if (!interrupted(entity)) {
       throw refusedError(`${relative(project, entity.file)} already exists`);
     }

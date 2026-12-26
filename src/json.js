@@ -47,8 +47,8 @@ export function diagnostic(severity, finding, check) {
 
 // A command that failed before it produced a result (a usage error, a
 // project it cannot read) as a diagnostic, coded by why it failed.
-export function failureDiagnostic(message, exitCode, check) {
-  return diagnostic("error", failure(message, exitCode), check);
+export function failureDiagnostic(message, exitCode, check, file = null) {
+  return diagnostic("error", { ...failure(message, exitCode), file }, check);
 }
 
 function failure(message, exitCode) {

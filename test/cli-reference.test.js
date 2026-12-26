@@ -429,6 +429,10 @@ describe.skipIf(REPEATS_LINUX_CI)("docs/cli-reference.md", () => {
     expect([...nav.matchAll(/\]\(#([^)]+)\)/g)].map((match) => match[1])).toEqual(headings);
   });
 
+  test("the book-number option includes prequels and fractional numbers", () => {
+    expect(optionRow("book-number")[3]).toContain("`0` or a positive number");
+  });
+
   test("the option index lists every option in help order, with its value, and says which are boolean and repeatable", () => {
     const rows = optionIndex();
     expect(rows.map((row) => codeSpans(row[0]).join(", "))).toEqual([...documented.map((option) => `--${option.name}`), "-h, --help", "-v, --version"]);

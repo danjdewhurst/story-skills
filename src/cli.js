@@ -82,7 +82,7 @@ export function runCli(argv, rawIo) {
   // lists the files a failed run had already written (init and import).
   const jsonCommand = COMMANDS_BY_NAME.get(commandWord(argv));
   const failJson = jsonCommand?.options?.includes("json") && jsonRequested(argv)
-    ? (message, exitCode, writes = []) => writeJsonResult(io, { command: jsonCommand.name, ok: false, exitCode, diagnostics: [failureDiagnostic(message, exitCode, jsonCommand.name)], writes })
+    ? (message, exitCode, writes = [], file = null) => writeJsonResult(io, { command: jsonCommand.name, ok: false, exitCode, diagnostics: [failureDiagnostic(message, exitCode, jsonCommand.name, file)], writes })
     : null;
   try {
     const named = COMMANDS_BY_NAME.get(argv[0]);
@@ -149,7 +149,7 @@ export function runCli(argv, rawIo) {
     const message = `${describeError(error, io.cwd ?? process.cwd())}${configuredHint(error, configured)}`;
     const exitCode = exitCodeFor(error);
     if (failJson) {
-      return failJson(message, exitCode, Array.isArray(error?.writes) ? error.writes : []);
+      return failJson(message, exitCode, Array.isArray(error?.writes) ? error.writes : [], error?.diagnosticFile);
     }
     io.stderr.write(`${message}\n`);
     return exitCode;

@@ -19003,9 +19003,12 @@ function assertProjectParses(project, action, ignore = () => false) {
   const ignored = [STYLE_SHEET_FILE, PROGRESS_FILE, "continuity/exemptions.md"];
   const errors = (project.fileErrors ?? []).filter((error) => !ignored.includes(error.file) && !ignore(error));
   if (errors.length > 0) {
-    throw projectError(`Cannot ${action}: fix ${errors.length === 1 ? "this file first (story validate reports it)" : "these files first (story validate reports them)"}:
+    const failure = projectError(`Cannot ${action}: fix ${errors.length === 1 ? "this file first (story validate reports it)" : "these files first (story validate reports them)"}:
 ${errors.map((error) => `- ${error.message}`).join(`
 `)}`);
+    if (errors.length === 1)
+      failure.diagnosticFile = errors[0].file;
+    throw failure;
   }
 }
 function readEntityFiles(root, relativeDir, mapEntity, scanErrors, unsavedFiles) {
@@ -25629,7 +25632,7 @@ function applyDefaults(config, commandName, options) {
       continue;
     }
     const group = (LINKED_FLAGS[commandName] ?? []).find((flags) => flags.includes(key)) ?? [key];
-    if (!group.some(given)) {
+    if (!group.some((flag) => given(flag) && (flag !== "spoilers" || key === "spoilers"))) {
       options[key] = value;
       filled.push(key);
     }
@@ -25687,7 +25690,7 @@ var init_config = __esm(() => {
   ONE_RUN_FLAGS = { snapshot: ["force", "list", "id", "restore", "only"], export: ["include-pending"], build: ["include-pending", "anonymous", "max-words"], list: ["query"], translation: ["record"], check: ["format", "since"] };
   LINKED_FLAGS = {
     apply: [["ref", "snapshot"]],
-    build: [["format", "shunn", "trim", "stamp", "note-url", "pdf"]],
+    build: [["format", "shunn", "trim", "stamp", "note-url", "pdf", "spoilers"]],
     compare: [["ref", "against", "snapshot"], ["anchor", "diff"]],
     similarity: [["against", "snapshot"]]
   };
@@ -32857,6 +32860,12 @@ function createEntity(root, options) {
     }
   }
   if (!resumed && fs18.existsSync(entity.file)) {
+    if (kind === "matter" && options.order === undefined) {
+      const page = project.matter.find((entry) => entry.file === entity.file);
+      if (page && Number.isSafeInteger(page.order) && page.order >= 0) {
+        entity = buildEntity(project, kind, name, { ...options, order: page.order });
+      }
+    }
     if (!interrupted(entity)) {
       throw refusedError(`${relative(project, entity.file)} already exists`);
     }
@@ -34568,6 +34577,17 @@ function snapshotProject(root, options = {}) {
     }
   }
 }
+function readSnapshotText(root, file) {
+  try {
+    return readTextFile(file);
+  } catch (error) {
+    const failure = relativePathError(error, file, root);
+    const finding = fileErrorFinding(projectPath(root, file), failure);
+    failure.message = finding.message;
+    failure.diagnosticFile = finding.file;
+    throw failure;
+  }
+}
 function writeSnapshot(project, target, id, options, previous) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
@@ -34583,7 +34603,7 @@ function writeSnapshot(project, target, id, options, previous) {
   const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path38.join(target, path38.relative(projectRoot, file));
-    const text = readTextFile(file);
+    const text = readSnapshotText(projectRoot, file);
     writeFile(copy, text, { root: projectRoot, mode: fs23.statSync(file).mode & 511 | 384 });
     sha256[projectPath(projectRoot, file)] = contentHash(text);
   }
@@ -34680,7 +34700,14 @@ function existingSnapshot(root, value, { withHash = false } = {}) {
   try {
     derived = snapshotId(text);
   } catch {}
-  const found = snapshots.find((snapshot) => snapshot.name === text) ?? snapshots.find((snapshot) => snapshot.id === text || snapshot.id === derived);
+  let found = snapshots.find((snapshot) => snapshot.id === text);
+  if (!found) {
+    const named = snapshots.filter((snapshot) => snapshot.name === text);
+    if (named.length > 1) {
+      throw usageError(`Several snapshots are named ${text}: choose an id from ${named.map((snapshot) => snapshot.id).join(", ")}`);
+    }
+    found = named[0] ?? snapshots.find((snapshot) => snapshot.id === derived);
+  }
   if (found === undefined) {
     const list = snapshots.length === 0 ? "this project has none yet (story snapshot <name> takes one)" : `story snapshot --list shows them: ${snapshots.map((snapshot) => snapshot.id).join(", ")}`;
     throw usageError(`No snapshot named ${text}: ${list}`);
@@ -34754,7 +34781,7 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     }
     reached.set(spelled, relative);
     const target = path38.join(projectRoot, ...spelled.split("/"));
-    const text = readTextFile(source);
+    const text = readSnapshotText(projectRoot, source);
     if (hashes && hashes.get(relative) !== contentHash(text)) {
       throw restoreRefusal(id, `${relative} differs from its saved SHA-256 hash`);
     }
@@ -34765,7 +34792,7 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     }
     writes.push({ path: spelled, text, created: existing === null, original: current });
   }
-  const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readTextFile(path38.join(projectRoot, ...file.split("/"))) }));
+  const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readSnapshotText(projectRoot, path38.join(projectRoot, ...file.split("/"))) }));
   const folders = emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity);
   return { id, name: savedName, verified: hashes !== null, writes, deletes, folders };
 }
@@ -40979,8 +41006,8 @@ function diagnostic(severity, finding, check) {
     ...finding.locations ? { locations: finding.locations } : {}
   };
 }
-function failureDiagnostic(message, exitCode, check) {
-  return diagnostic("error", failure(message, exitCode), check);
+function failureDiagnostic(message, exitCode, check, file = null) {
+  return diagnostic("error", { ...failure(message, exitCode), file }, check);
 }
 function failure(message, exitCode) {
   switch (exitCode) {
@@ -44888,6 +44915,9 @@ function nameWords2(parsed, from, cwd, command) {
   const words = parsed.positionals.slice(from);
   for (const word of words) {
     if (word === "." || word === ".." || /[\\/]/.test(word) && fs35.existsSync(path49.join(path49.resolve(cwd, word), "story.md"))) {
+      if (command === "init") {
+        throw usageError(`"${word}" looks like a project path: story init takes the target as --dir ${word}. An existing folder requires --force`);
+      }
       throw usageError(`"${word}" looks like a project path: story ${command} takes the project as --path ${word}`);
     }
   }
@@ -45375,7 +45405,7 @@ var init_commands = __esm(() => {
       options: ["dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "form", "synopsis", "series", "book-number", "follows", "precedes", "force", ...WRITE_OPTIONS],
       run({ parsed, io, cwd }) {
         const dryRun = isTruthy(parsed.options["dry-run"]);
-        const title = parsed.positionals.slice(1).join(" ");
+        const title = nameWords2(parsed, 1, cwd, "init").join(" ");
         const base = newProjectRoot({ title, cwd, dir: parsed.options.dir }) ?? cwd;
         const make = () => createStoryProject({
           title,
@@ -46451,7 +46481,7 @@ function runCli(argv, rawIo) {
   const io = commandWord(argv) === "lsp" ? rawIo : { ...rawIo, stdout: safeStream(rawIo.stdout), stderr: safeStream(rawIo.stderr), workflowStdout: rawIo.stdout };
   let configured = [];
   const jsonCommand = COMMANDS_BY_NAME.get(commandWord(argv));
-  const failJson = jsonCommand?.options?.includes("json") && jsonRequested(argv) ? (message, exitCode, writes = []) => writeJsonResult(io, { command: jsonCommand.name, ok: false, exitCode, diagnostics: [failureDiagnostic(message, exitCode, jsonCommand.name)], writes }) : null;
+  const failJson = jsonCommand?.options?.includes("json") && jsonRequested(argv) ? (message, exitCode, writes = [], file = null) => writeJsonResult(io, { command: jsonCommand.name, ok: false, exitCode, diagnostics: [failureDiagnostic(message, exitCode, jsonCommand.name, file)], writes }) : null;
   try {
     const named = COMMANDS_BY_NAME.get(argv[0]);
     const parsed = parseArgs(argv, named ? [...named.options ?? [], ...named.project === "none" ? [] : ["path"]] : undefined);
@@ -46508,7 +46538,7 @@ Run story --help to list commands.
     const message = `${describeError(error, io.cwd ?? process.cwd())}${configuredHint(error, configured)}`;
     const exitCode = exitCodeFor(error);
     if (failJson) {
-      return failJson(message, exitCode, Array.isArray(error?.writes) ? error.writes : []);
+      return failJson(message, exitCode, Array.isArray(error?.writes) ? error.writes : [], error?.diagnosticFile);
     }
     io.stderr.write(`${message}
 `);
