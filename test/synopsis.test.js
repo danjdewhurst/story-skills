@@ -373,6 +373,8 @@ describe("#229 synopsis skips HTML comments", () => {
 describe("synopsis", () => {
   test.each([
     ["Mara has kept the light since\n1822. Nobody knows why.", "Mara has kept the light since 1822."],
+    ["# Short version\nMara must hide.", "Mara must hide."],
+    ["- Mara has kept the light since\n1822. Nobody knows why.", "Mara has kept the light since 1822."],
     ["### Short version\n\nMara must hide.", "Mara must hide."],
     ["- Will Mara *survive?*", "Will Mara *survive?*"],
     ["- Mara **runs!**", "Mara **runs!**"],

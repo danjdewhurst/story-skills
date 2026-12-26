@@ -689,12 +689,19 @@ export function sourceIndent(line) {
 
 // Only a marker at or beyond the current item's content column can
 // interrupt its paragraph. An earlier marker starts a sibling or ancestor.
-export function sourceListItem(line, paragraphOpen, contentColumn) {
+export function sourceListItem(line, paragraphOpen, lists) {
   const indent = sourceIndent(line);
   const text = line.replace(/^[ \t]*/, "");
-  const marker = listMarker(text, paragraphOpen && (contentColumn === undefined || indent >= contentColumn));
+  const marker = listMarker(text, paragraphOpen && !(lists.at(-1)?.content > indent));
   if (!marker) {
     return null;
+  }
+  // A noninitial number can continue an ordered list, but cannot
+  // interrupt a bullet's paragraph (for example, a wrapped year).
+  if (paragraphOpen && marker.number !== null && marker.number !== 1) {
+    let level = lists.length - 1;
+    while (level > 0 && lists[level - 1].content > indent) level -= 1;
+    if (lists[level].tag !== "ol") return null;
   }
   const rest = marker.after.replace(/^[ \t]*/, "");
   const end = indent + text.length - marker.after.length;

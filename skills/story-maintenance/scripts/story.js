@@ -12351,12 +12351,19 @@ function listItem(line, interrupting) {
 function sourceIndent(line) {
   return expandTabs(/^[ \t]*/.exec(line)[0]).length;
 }
-function sourceListItem(line, paragraphOpen, contentColumn) {
+function sourceListItem(line, paragraphOpen, lists) {
   const indent = sourceIndent(line);
   const text = line.replace(/^[ \t]*/, "");
-  const marker = listMarker(text, paragraphOpen && (contentColumn === undefined || indent >= contentColumn));
+  const marker = listMarker(text, paragraphOpen && !(lists.at(-1)?.content > indent));
   if (!marker) {
     return null;
+  }
+  if (paragraphOpen && marker.number !== null && marker.number !== 1) {
+    let level = lists.length - 1;
+    while (level > 0 && lists[level - 1].content > indent)
+      level -= 1;
+    if (lists[level].tag !== "ol")
+      return null;
   }
   const rest = marker.after.replace(/^[ \t]*/, "");
   const end = indent + text.length - marker.after.length;
@@ -36506,7 +36513,7 @@ function markdownHtml(lines, titled = false) {
     const html = quote.length === 0 ? "" : markdownHtml(quote, true);
     quote = [];
     if (html !== "") {
-      out.push(`<blockquote>${html}</blockquote>`);
+      (lists.length ? listHtml : out).push(`<blockquote>${html}</blockquote>`);
     }
   };
   const flushTable = () => {
@@ -36583,11 +36590,19 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       continue;
     }
     if (QUOTE_MARKERS2.test(line)) {
-      flush();
+      const indent = sourceIndent(line);
+      if (lists.at(-1)?.content > indent)
+        flushQuote();
+      while (lists.at(-1)?.content > indent)
+        closeList();
+      if (lists.length)
+        flushItemText();
+      else
+        flush();
       quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS2, ""));
       continue;
     }
-    const item = sourceListItem(line, paragraph.length > 0 || lists.length > 0 && !blank, lists.at(-1)?.content);
+    const item = sourceListItem(line, paragraph.length > 0 || paragraphs.length > 0 && !blank, lists);
     if (item) {
       flushParagraph();
       const tag = item.number === null ? "ul" : "ol";
@@ -36641,8 +36656,8 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
     out.push(`<pre><code>${escapeHtml(fence.lines.join(`
 `))}</code></pre>`);
   }
-  flush();
   flushQuote();
+  flush();
   return out.join(`
 `);
 }
@@ -37744,7 +37759,7 @@ function synopsisPremise(project) {
 function synopsisSentences(section, pack) {
   const sentences = [];
   let lines = [];
-  const columns = [];
+  const lists = [];
   const flush = () => {
     if (lines.length > 0) {
       for (const sentence of splitSentences(lines.join(" "), { capitalStart: false, pack })) {
@@ -37758,23 +37773,23 @@ function synopsisSentences(section, pack) {
       flush();
       continue;
     }
-    if (/^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+    if (/^ {0,3}(?:#|#{3,6})(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
       flush();
-      columns.length = 0;
+      lists.length = 0;
       continue;
     }
-    const item = sourceListItem(line, lines.length > 0, columns.at(-1));
+    const item = sourceListItem(line, lines.length > 0, lists);
     if (item) {
       flush();
     }
-    if (lines.length === 0 && columns.length > 0) {
+    if (lines.length === 0 && lists.length > 0) {
       const indent = item?.indent ?? sourceIndent(line);
-      while (columns.at(-1) > indent) {
-        columns.pop();
+      while (lists.at(-1)?.content > indent) {
+        lists.pop();
       }
     }
     if (item) {
-      columns.push(item.content);
+      lists.push({ content: item.content, tag: item.number === null ? "ul" : "ol" });
       if (!item.rest) {
         continue;
       }
