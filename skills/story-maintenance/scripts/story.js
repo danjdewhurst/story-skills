@@ -14141,7 +14141,7 @@ function knownKeysOnce(project) {
     return keysByKind.get(entry);
   };
 }
-function queryFiltersNaming(queries, isReferenceKey, id) {
+function queryFiltersNaming(queries, { kind, id, isReferenceKey }) {
   if (!Array.isArray(queries)) {
     return [];
   }
@@ -14150,10 +14150,11 @@ function queryFiltersNaming(queries, isReferenceKey, id) {
     if (!isMapping(item) || !Array.isArray(item.where)) {
       return;
     }
+    const sameKind = QUERY_KINDS.has(item.kind) && listKind(item.kind).singular === kind;
     const positions = [];
     item.where.forEach((text, position) => {
       const filter = typeof text === "string" ? readWhere(text) : {};
-      if (filter.value === id && isReferenceKey(filter.key)) {
+      if (filter.value === id && (filter.key === "id" ? sameKind : isReferenceKey(filter.key))) {
         positions.push(position);
       }
     });
@@ -31596,30 +31597,29 @@ function followExemptionPatterns(root, plan, kind, oldId, newId) {
     plan.set(filePath, replaceFrontmatter(text, { ...data, exemptions }));
   }
 }
-function followQueryFilters(root, plan, kind, oldId, newId) {
+function followQueryFilters(root, plan, kind, oldId, newId, sceneMoves = []) {
   const filePath = path29.join(root, "story.md");
   const text = plan.get(filePath) ?? readTextFile(filePath);
   const data = parseFrontmatter(text, filePath).data;
-  const isReferenceKey = entityReferenceContext(root, kind, oldId).isReferenceKey;
-  const changed = {};
-  for (const field of ["queries", "checks"]) {
-    const found = queryFiltersNaming(data[field], isReferenceKey, oldId);
-    if (found.length === 0) {
-      continue;
+  const moves = [{ context: entityReferenceContext(root, kind, oldId), newId }, ...sceneMoves];
+  let changed = false;
+  for (const items of [data.queries, data.checks]) {
+    for (const move of moves) {
+      for (const { item, positions } of queryFiltersNaming(items, move.context)) {
+        for (const position of positions) {
+          item.where[position] = retargetFilter(item.where[position], move.newId);
+        }
+        changed = true;
+      }
     }
-    const entries = [...data[field]];
-    for (const { index, item, positions } of found) {
-      entries[index] = { ...item, where: item.where.map((filter, position) => positions.includes(position) ? retargetFilter(filter, newId) : filter) };
-    }
-    changed[field] = entries;
   }
-  if (Object.keys(changed).length === 0) {
+  if (!changed) {
     return;
   }
   if (!plan.has(filePath)) {
     plan.originals?.set(filePath, text);
   }
-  plan.set(filePath, replaceFrontmatter(text, { ...data, ...changed }));
+  plan.set(filePath, replaceFrontmatter(text, data));
 }
 function samplesChapter(root, samples, id) {
   return Array.isArray(samples) && samples.some((entry) => namesChapterFile(root, entry, id));
@@ -33350,12 +33350,12 @@ function leftoverReferenceWarnings(root, kind, id, queries, checks) {
     const followed = followExemptionEntry(entry, kind, id, probe);
     return { index, keys: EXEMPTION_TEXT_KEYS.filter((key) => followed[key] !== entry[key]).map((key) => `${key} ${JSON.stringify(entry[key])}`) };
   }).filter(({ keys }) => keys.length > 0);
-  const named = queryFiltersNaming(queries, context.isReferenceKey, id);
+  const named = queryFiltersNaming(queries, context);
   if (named.length > 0) {
     const listed = named.map((entry) => `${shownQuery(entry)} (${entry.positions.map((position) => shownFilter(entry.item.where[position])).join(", ")})`).join(", ");
     warnings.push(warn("stale-query", `story.md ${named.length === 1 ? "query" : "queries"} ${listed} still ${named.length === 1 ? "filters" : "filter"} on ${kind} ${id}, which remove does not change: update or delete ${named.length === 1 ? "that filter" : "those filters"}`, "story.md"));
   }
-  const checked = queryFiltersNaming(checks, context.isReferenceKey, id);
+  const checked = queryFiltersNaming(checks, context);
   if (checked.length > 0) {
     const listed = checked.map((entry) => `${shownCheck(entry)} (${entry.positions.map((position) => shownFilter(entry.item.where[position])).join(", ")})`).join(", ");
     warnings.push(warn("stale-query", `story.md ${checked.length === 1 ? "check" : "checks"} ${listed} still ${checked.length === 1 ? "filters" : "filter"} on ${kind} ${id}, which remove does not change: update or delete ${checked.length === 1 ? "that filter" : "those filters"}`, "story.md"));
@@ -33475,7 +33475,7 @@ function moveChapter(project, oldId, options, action = "move") {
     }
   }
   followExemptionPatterns(project.root, plan, "chapter", oldId, newId);
-  followQueryFilters(project.root, plan, "chapter", oldId, newId);
+  followQueryFilters(project.root, plan, "chapter", oldId, newId, sceneContexts);
   followSamples(project.root, plan, oldId, newId);
   reorderProgressions(project, plan, renumberedChronology(chapterChronology(project), oldId, newId, number));
   const moves = [{ oldFile: chapter.file, newFile }, ...sceneMoves];
@@ -33534,6 +33534,7 @@ function moveScene(project, oldId, options, action = "move") {
     const plan = planReferenceRewrites(project.root, context, new Map([[scene.file, moved]]), idRenamer(oldId, newId), (body, file) => renameIdTokens(project.root, file, renameLinkTargets(project.root, file, body, context, newId), oldId, newId));
     plan.originals.set(scene.file, markdown.rawMarkdown);
     followExemptionPatterns(project.root, plan, "scene", oldId, newId);
+    followQueryFilters(project.root, plan, "scene", oldId, newId);
     return { number, newId, plan, moves: [{ oldFile: scene.file, newFile: path34.join(project.root, "scenes", `${newId}.md`) }] };
   };
   let target;
@@ -33744,9 +33745,10 @@ function rewrittenFiles(root, kind, ids) {
   });
   const files = [...plan.keys()];
   const story = path35.join(root, "story.md");
-  if (kind === "chapter" && !plan.has(story)) {
+  if (!plan.has(story)) {
     const data = parseFrontmatter(readTextFile(story), story).data;
-    if (contexts.slice(1).some(({ id, isReferenceKey }) => [data.queries, data.checks].some((items) => queryFiltersNaming(items, isReferenceKey, id).length > 0))) {
+    const moving = kind === "chapter" ? contexts.slice(1) : contexts;
+    if (moving.some((context) => [data.queries, data.checks].some((items) => queryFiltersNaming(items, context).length > 0))) {
       files.push(story);
     }
   }

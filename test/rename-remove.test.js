@@ -1043,6 +1043,18 @@ describe("move", () => {
     append(root, "plot/timeline.md", "\n- chapter-02: the dock (chapter-02-scene-01)\n");
   });
 
+  test("id filters follow a chapter, its scenes and a separate scene renumbering", () => {
+    const root = book();
+    withQueries(root, [
+      "  - name: second", "    kind: chapter", "    where: [id=chapter-02]",
+      "  - name: dock", "    kind: scenes", "    where: [chapter=chapter-02, id!=chapter-02-scene-01]"
+    ]);
+    moveEntity(root, { kind: "chapter", id: "chapter-02", number: 3 });
+    expect(queryFilters(root)).toEqual([["id=chapter-03"], ["chapter=chapter-03", "id!=chapter-03-scene-01"]]);
+    moveEntity(root, { kind: "scene", id: "chapter-03-scene-01", scene: 4 });
+    expect(queryFilters(root)[1]).toEqual(["chapter=chapter-03", "id!=chapter-03-scene-04"]);
+  });
+
   test("move chapter renumbers files and every reference, and only those", () => {
     const root = book();
     const kept = unmanagedFiles(root, "chapter-02");

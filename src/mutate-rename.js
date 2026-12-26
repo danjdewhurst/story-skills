@@ -394,12 +394,12 @@ function leftoverReferenceWarnings(root, kind, id, queries, checks) {
       return { index, keys: EXEMPTION_TEXT_KEYS.filter((key) => followed[key] !== entry[key]).map((key) => `${key} ${JSON.stringify(entry[key])}`) };
     })
     .filter(({ keys }) => keys.length > 0);
-  const named = queryFiltersNaming(queries, context.isReferenceKey, id);
+  const named = queryFiltersNaming(queries, context);
   if (named.length > 0) {
     const listed = named.map((entry) => `${shownQuery(entry)} (${entry.positions.map((position) => shownFilter(entry.item.where[position])).join(", ")})`).join(", ");
     warnings.push(warn("stale-query", `story.md ${named.length === 1 ? "query" : "queries"} ${listed} still ${named.length === 1 ? "filters" : "filter"} on ${kind} ${id}, which remove does not change: update or delete ${named.length === 1 ? "that filter" : "those filters"}`, "story.md"));
   }
-  const checked = queryFiltersNaming(checks, context.isReferenceKey, id);
+  const checked = queryFiltersNaming(checks, context);
   if (checked.length > 0) {
     const listed = checked.map((entry) => `${shownCheck(entry)} (${entry.positions.map((position) => shownFilter(entry.item.where[position])).join(", ")})`).join(", ");
     warnings.push(warn("stale-query", `story.md ${checked.length === 1 ? "check" : "checks"} ${listed} still ${checked.length === 1 ? "filters" : "filter"} on ${kind} ${id}, which remove does not change: update or delete ${checked.length === 1 ? "that filter" : "those filters"}`, "story.md"));

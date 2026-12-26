@@ -142,7 +142,7 @@ export function moveChapter(project, oldId, options, action = "move") {
     }
   }
   followExemptionPatterns(project.root, plan, "chapter", oldId, newId);
-  followQueryFilters(project.root, plan, "chapter", oldId, newId);
+  followQueryFilters(project.root, plan, "chapter", oldId, newId, sceneContexts);
   followSamples(project.root, plan, oldId, newId);
   reorderProgressions(project, plan, renumberedChronology(chapterChronology(project), oldId, newId, number));
   const moves = [{ oldFile: chapter.file, newFile }, ...sceneMoves];
@@ -220,12 +220,13 @@ export function moveScene(project, oldId, options, action = "move") {
   const planMove = (number) => {
     const newId = `${chapterId}-scene-${String(number).padStart(2, "0")}`;
     const moved = replaceFrontmatter(markdown.rawMarkdown, { ...markdown.data, chapter: chapterId, scene: number });
-    // No frontmatter field names a scene, so only links and bare ids change.
+    // No ordinary frontmatter field names a scene.
     const plan = planReferenceRewrites(project.root, context, new Map([[scene.file, moved]]),
       idRenamer(oldId, newId),
       (body, file) => renameIdTokens(project.root, file, renameLinkTargets(project.root, file, body, context, newId), oldId, newId));
     plan.originals.set(scene.file, markdown.rawMarkdown);
     followExemptionPatterns(project.root, plan, "scene", oldId, newId);
+    followQueryFilters(project.root, plan, "scene", oldId, newId);
     return { number, newId, plan, moves: [{ oldFile: scene.file, newFile: path.join(project.root, "scenes", `${newId}.md`) }] };
   };
   let target;
