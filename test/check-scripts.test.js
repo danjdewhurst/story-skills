@@ -2108,6 +2108,14 @@ describe.skipIf(REPEATS_LINUX_CI)("github workflows", () => {
       expect(command).not.toMatch(/["'$]/);
       expect(bashPrefixes.some((prefix) => command === prefix || command.startsWith(`${prefix} `)), command).toBe(true);
     }
+    // Chapter ids are zero-padded, so the context command takes the padded
+    // <NN> placeholder, not the branch's unpadded <number> (#1205).
+    const contextCommands = commands.filter((command) => command.startsWith("story context "));
+    expect(contextCommands.length).toBeGreaterThanOrEqual(1);
+    for (const command of contextCommands) {
+      expect(command).not.toContain("<number>");
+      expect(command).toMatch(/^story context chapter-<NN>(?: |$)/);
+    }
   });
 
   test("dependabot keeps pinned actions updated", () => {
