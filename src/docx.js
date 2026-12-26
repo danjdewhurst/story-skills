@@ -11,7 +11,7 @@
 // expanded. rich-text.js writes the paragraphs as markdown.
 import { ArchiveError, MAX_PART_BYTES, printable, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
 import { LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
-import { isOrnament, symbolCharacter } from "./symbol-fonts.js";
+import { isOrnament, wordSymbol } from "./symbol-fonts.js";
 
 // story notes, story apply, and their tests read Word documents through
 // these names.
@@ -165,6 +165,7 @@ const SKIPPED = new Map([
   ["w:tblPrChange", null],
   ["mc:Fallback", null],
   ["w:rt", "ruby"],
+  ["m:oMath", "equations"],
   ["w:drawing", "images"],
   ["w:pict", "images"],
   ["w:object", "images"],
@@ -175,6 +176,7 @@ const NOTE_MESSAGES = {
   "tracked-changes": "it has tracked changes; the import keeps the text as if every change were accepted",
   comments: "it has comments, which the import leaves out",
   footnotes: "it has footnotes or endnotes, which the import leaves out",
+  equations: "it has equations, which the import leaves out",
   images: "it has images or drawings, which the import leaves out",
   "text-boxes": "it has text boxes, whose text the import leaves out",
   tables: "it has tables, whose cells the import reads as plain paragraphs",
@@ -389,15 +391,15 @@ function documentMarkdown(xml, styles, chapterLine) {
       } else if (name === "w:noBreakHyphen") {
         run.text += "‑";
         run.typed = true;
-      } else if (name === "w:sym") {
-        const font = attributes["w:font"] ?? "";
-        const code = attributes["w:char"] ?? "";
-        const character = symbolCharacter(font, code);
+      } else if (name === "w:sym" || name === "w16se:symEx") {
+        const font = attributes["w:font"] ?? attributes["w16se:font"] ?? "";
+        const code = attributes["w:char"] ?? attributes["w16se:char"] ?? "";
+        const character = wordSymbol(name, attributes);
         if (character === null) {
           unknownSymbols.add(printable(`${font.slice(0, 40) || "no font"} ${code.slice(0, 8) || "no code"}`));
         }
         run.text += character ?? "";
-        const ornament = character === null || isOrnament(character);
+        const ornament = character === null || (name === "w:sym" && isOrnament(character));
         run.ornament ||= ornament;
         run.typed ||= !ornament && character.trim() !== "";
       }

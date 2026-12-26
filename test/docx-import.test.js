@@ -78,6 +78,30 @@ function importCli(cwd, ...argv) {
 }
 
 describe("docxMarkdown", () => {
+  test("keeps internal Word breaks but trims repeated breaks at both ends", () => {
+    const br = "<w:r><w:br/></w:r>";
+    for (const count of [2, 3]) {
+      const edge = br.repeat(count);
+      const body = paragraph(edge + run("First") + br + run("Next") + edge);
+      expect(docxMarkdown(docxBytes(body)).text).toBe("First\\\nNext\n");
+    }
+  });
+
+  test("long no-break space runs take linear time", () => {
+    const make = (size) => docxBytes(paragraph(run("A" + "\u00a0".repeat(size) + "B", "<w:i/>")));
+    expectLinearGrowth((bytes) => docxMarkdown(bytes).text.length, make, 10000);
+  });
+
+  test("Word equations trigger the loss guard before creating a project", () => {
+    const dir = makeTempDir();
+    const body = paragraph(run("He wrote ") + "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>" + run(" today."));
+    docxFile(path.join(dir, "draft.docx"), body);
+    const result = importCli(dir, "draft.docx", "--title", "Math", "--dir", "math", "--fail-on-loss");
+    expect(result.code).toBe(4);
+    expect(result.err).toContain("equations");
+    expect(fs.existsSync(path.join(dir, "math"))).toBe(false);
+  });
+
   test("writes headings, emphasis, quotes, breaks, and scene breaks as markdown", () => {
     const body = [
       paragraph(run("The Salt Road"), '<w:pStyle w:val="Titel"/>'),
@@ -469,6 +493,14 @@ describe("docxMarkdown after review", () => {
     const { text, notes } = markdown(body);
     expect(text).toBe(["First item", "Inserted", "Moved here"].join("\n\n") + "\n");
     expect(notes.map((note) => note.code).sort()).toEqual(["numbering", "tracked-changes"]);
+  });
+
+  test("reads a Word emoji once and reports an invalid extended symbol", () => {
+    const body = paragraph('<w:r><w:t>Hi</w:t><mc:AlternateContent><mc:Choice Requires="w16se"><w16se:symEx w16se:char="1F60A"/></mc:Choice><mc:Fallback><w:t>😊</w:t></mc:Fallback></mc:AlternateContent></w:r>');
+    expect(docxMarkdown(docxBytes(body)).text.trim()).toBe("Hi😊");
+    const sparkle = paragraph('<w:r><w16se:symEx w16se:char="2728"/></w:r>');
+    expect(docxMarkdown(docxBytes(sparkle)).text.trim()).toBe("✨");
+    expect(docxMarkdown(docxBytes(body.replace("1F60A", "110000"))).notes.map((note) => note.code)).toContain("symbols");
   });
 
   test("keeps only the chosen copy of alternate content", () => {

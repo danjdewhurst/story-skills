@@ -542,6 +542,16 @@ describe("readReview and placeNotes", () => {
     parts: [{ key: "ch01", title: "Chapter 1", heading: true }]
   };
 
+  test("reports unknown symbols and keeps known symbols in edits and comments", () => {
+    const symbols = '<w:sym w:font="Symbol" w:char="F0B0"/><w16se:symEx w16se:char="1F60A"/><w:sym w:font="Unknown" w:char="F0FF"/>';
+    const body = `<w:p><w:ins w:id="5" ${EDITOR}><w:r>${symbols}</w:r></w:ins></w:p>`;
+    const comments = commentsXml(`<w:comment w:id="1"><w:p><w:r>${symbols}</w:r></w:p></w:comment>`);
+    const review = readReview(zip([documentXml(body), comments]));
+    expect(review.comments.get("1").text).toBe("°😊");
+    expect(review.paragraphs[0].segments.map((part) => part.text).join("")).toBe("°😊");
+    expect(placeNotes(review, book, "review.docx").warnings.map((warning) => warning.code)).toContain("note-unknown-symbol");
+  });
+
   test("reads breaks, tabs, hyphens, and hidden text, and skips drawings and old formatting", () => {
     const body = [
       '<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:commentRangeStart w:id="2"/><w:r><w:t>Part One</w:t></w:r><w:commentRangeEnd w:id="2"/></w:p>',

@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { wordSymbol } from "./symbol-fonts.js";
 import { manuscriptParts } from "./build.js";
 import { mapLabels } from "./compare.js";
 import { DOCUMENT_PART, DocxError, EMPTY_STYLE, STYLES_PART, isOn, outlineLevel, printable, proseText, readStyles, xmlText, xmlTokens, zipEntries } from "./docx.js";
@@ -298,6 +299,11 @@ function readComments(xml, styles) {
       run.text += " ";
     } else if (name === "w:noBreakHyphen") {
       run.text += "‑";
+    } else if (name === "w:sym" || name === "w16se:symEx") {
+      const character = wordSymbol(name, attributes);
+      if (character === null) {
+        if (!runHidden(run, styles, paragraphStyle)) comment.unknownSymbol = true;
+      } else run.text += character;
     }
   }
   return comments;
@@ -365,6 +371,7 @@ function documentParagraphs(xml, styles, comments) {
   const open = new Map();
   const changes = [];
   const leftOut = new Set();
+  const unknownSymbols = new Set();
   // How many of each kind, for story apply to tell the images and
   // footnotes its own build set from ones an editor added.
   const leftOutCounts = new Map();
@@ -558,11 +565,16 @@ function documentParagraphs(xml, styles, comments) {
         add(" ");
       } else if (name === "w:noBreakHyphen") {
         add("‑");
+      } else if (name === "w:sym" || name === "w16se:symEx") {
+        const character = wordSymbol(name, attributes);
+        if (character === null) {
+          if (!runHidden(run, styles, paragraph.style)) unknownSymbols.add(state());
+        } else add(character);
       }
     }
   }
 
-  return { paragraphs, quoted, styled: paragraphs.some((entry) => entry.level > 0), leftOut, leftOutCounts };
+  return { paragraphs, quoted, styled: paragraphs.some((entry) => entry.level > 0), leftOut, leftOutCounts, unknownSymbols };
 }
 
 // What a skipped element holds that the text leaves out.
@@ -678,7 +690,7 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
 // resolved, hidden, replies }, where `on` is the text its range covers; a
 // change adds { kinds, authors, date, before, after }, the paragraphs
 // before and after the changes.
-export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, shortForm = false }, file) {
+export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
   // The paragraphs the editor was sent, each with its text and whether it
   // is a heading: by its style, or, in a build with no heading styles (a
   // Shunn manuscript), by being a part's title.
@@ -790,6 +802,9 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
 
   const unplaced = notes.filter((note) => note.label === null).length;
   const warnings = [];
+  if (unknownSymbols?.size || [...comments.values()].some((comment) => comment.unknownSymbol)) {
+    warnings.push(warn("note-unknown-symbol", `${file} contains symbols with no known plain character. Check the original Word file for omitted symbols.`));
+  }
   const currentTexts = new Set(labels.map((paragraph) => displayText(paragraph.text)));
   if (unplaced > 0 && unplaced === notes.length && previous.length > 0 && !previous.some((entry) => currentTexts.has(entry.text))) {
     warnings.push(warn("note-unplaced", `None of ${file}'s paragraphs match this book's chapters, so no note has a label; check that it was built from this book (story build . --format docx)`));

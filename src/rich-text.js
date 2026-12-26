@@ -128,7 +128,8 @@ function blockMarkdown(runs, level, quote, chapterLine, verse = false, preformat
   // reader turns every space that opens a line into one), and loses only
   // the white space that ends it, which shows nothing.
   const trim = preformatted ? (line) => line.trimEnd() : (line) => line.trim();
-  const kept = inlineMarkdown(runs).split(LINE_BREAK).map(trim).filter((line, index, all) => line !== "" || (index > 0 && index < all.length - 1));
+  const formatted = inlineMarkdown(runs).split(LINE_BREAK).map(trim);
+  const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
   const plainBreaks = verse && !kept.some((line) => line === "" || isSceneBreakLine(line));
   const text = kept.join(plainBreaks ? "\n" : "\\\n");
   const block = escapeBlockStart(text);
@@ -152,7 +153,7 @@ function inlineMarkdown(runs) {
     const text = run.text.replace(/[\t ]+/g, " ");
     const marker = (run.bold ? "**" : "") + (run.italic ? "*" : "");
     const lead = text.match(/^\s*/)[0];
-    const trail = lead.length === text.length ? "" : text.match(/\s*$/)[0];
+    const trail = lead.length === text.length ? "" : text.slice(text.trimEnd().length);
     const body = text.slice(lead.length, text.length - trail.length).replaceAll(` ${LINE_BREAK}`, LINE_BREAK).replaceAll(`${LINE_BREAK} `, LINE_BREAK);
     if (marker === "" || body.replaceAll(LINE_BREAK, "") === "") {
       return escapeInline(text);
