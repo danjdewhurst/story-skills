@@ -482,6 +482,8 @@ describe("multilingual import", () => {
     ["es", "# Capítulo 1\n\nA.\n\n# Capítulo 2".normalize("NFD"), ["Chapter 1", "Chapter 2"]],
     ["de", "# Dreizehntes Kapitel\n\nA.\n\n# Zweiundvierzigstes Kapitel", ["Chapter 1", "Chapter 2"]],
     ["fr", "Chapitre deuxième\n\nA.\n\nTreizième chapitre\n\nB.\n\nQuatre-vingt-deuxième chapitre", ["Chapter 1", "Chapter 2", "Chapter 3"]],
+    ["es", "Vigésimo primer capítulo\n\nA.\n\nTrigésimo tercer capítulo: Fin", ["Chapter 1", "Fin"]],
+    ["es", "# Capi\u0301tulo 1: 神　社", ["神　社"]],
     ["es", "Capítulo decimotercero\n\nA.\n\nCapítulo vigésimo segundo", ["Chapter 1", "Chapter 2"]],
     ["fr", "Chapitre Ier\n\nA.\n\nChapitre II", ["Chapter 1", "Chapter 2"]],
     ["fr", "# Chapitre Lire\n\nA.\n\n# Chapitre Ire", ["Lire", "Chapter 2"]],
@@ -493,6 +495,31 @@ describe("multilingual import", () => {
     fs.writeFileSync(path.join(cwd, source), book + "\n\nB.\n");
     const { root } = importManuscript({ source, title: "Book", cwd, language });
     expect(scanProject(root).chapters.map((chapter) => chapter.title)).toEqual(expected);
+  });
+
+  test("preserves unspaced headings and original characters in titles", () => {
+    const { root, cwd } = languageProject("zh");
+    writeStyleSheet(root, "add-words:\n  - chapter-words: 第一章, 第二章");
+    fs.mkdirSync(path.join(cwd, "book"));
+    fs.writeFileSync(path.join(cwd, "book", "1.md"), "# 第一章初遇\n\n甲。\n\n# 第二章神　社\n\n乙。");
+    fs.writeFileSync(path.join(cwd, "book", "2 - 神　社.txt"), "丙。");
+    importManuscript({ source: "book", title: "Language Story", cwd, force: true });
+    expect(scanProject(root).chapters.map((chapter) => chapter.title)).toEqual(["初遇", "神　社", "2 神　社"]);
+  });
+
+  test("matches speech verbs in their original spelling", () => {
+    const verb = "tönte".normalize("NFD");
+    const pack = withStyleLists(languagePack("de"), { "replace-words": [{ "speech-verbs": verb }] });
+    expect(extractNameCandidates(`Die Hoffnung blieb. Die Hoffnung kam. Ja, ${verb} Hoffnung.`, pack))
+      .toEqual([{ name: "Hoffnung", count: 3 }]);
+  });
+
+  test("customises ordinal endings and first forms in the style sheet", () => {
+    const { root, cwd } = languageProject("en");
+    writeStyleSheet(root, "add-words:\n  - first-ordinals: 1st\n  - ordinal-suffixes: th");
+    fs.writeFileSync(path.join(cwd, "book.md"), "# Chapter 1st: Start\n\nA.\n\n# Chapter 4th: End\n\nB.");
+    importManuscript({ source: "book.md", title: "Language Story", cwd, force: true });
+    expect(scanProject(root).chapters.map((chapter) => chapter.title)).toEqual(["Start", "End"]);
   });
 
   test("matches whole Cyrillic words from the style sheet", () => {

@@ -1374,6 +1374,8 @@ add-words:
 | `calendar-words` | sentences, `import` | Days and months, as written, which never count as names. |
 | `chapter-words`, `section-words`, `part-words` | `import` | Heading words for a chapter, an unnumbered chapter such as a prologue, and a part. |
 | `front-matter-words` | `import` | Names of source files that sort before the numbered chapters. |
+| `first-ordinals` | `import` | Complete forms of the first chapter number after the heading word (`Ier`, `1er`). |
+| `ordinal-suffixes` | `import` | Endings that can follow any Arabic or Roman chapter number (`.º`, `ª`). |
 | `ordinal-words` | `import` | Ordinals that may come before a chapter or part word (`Erstes Kapitel`, `Première partie`); with this list, a number with a full stop may too (`1. Kapitel`). |
 | `number-words`, `number-joiners` | `import` | Spelled-out chapter numbers. A numeral is a run of number words joined by a space, a hyphen, nothing, or a joiner (`vingt et un`, `einundzwanzig`). Replacing `number-words` drops a pack's built-in numbers, English's included. |
 | `candidate-stopwords` | sentences, `import` | Capitalised words that are never names, as written. A capital alone before one ends a sentence rather than reading as an initial (`plan B. Nobody agreed.`). |

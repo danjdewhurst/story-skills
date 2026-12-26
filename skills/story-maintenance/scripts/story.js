@@ -5483,6 +5483,7 @@ var init_es = __esm(() => {
     "decimotercer",
     "vigesimoprimer",
     "vigesimotercer",
+    ...TENS2.flatMap((ten) => [ten + "o primer", ten + "o tercer"]),
     ...["o", "a"].flatMap((ending) => [
       ...[...UNITS2, ...TENS2, "undécim", "duodécim", "centésim"].map((stem) => stem + ending),
       ...["decimo", "vigesimo"].flatMap((prefix) => UNITS2.map((unit) => prefix + unit + ending)),
@@ -5490,7 +5491,6 @@ var init_es = __esm(() => {
     ])
   ];
   es_default = {
-    ordinalSuffixes: [".º", "º", ".ª", "ª"],
     code: "es",
     name: "Spanish",
     capitalInitials: true,
@@ -6079,6 +6079,7 @@ var init_es = __esm(() => {
         joiners: ["y"]
       },
       ordinalWords: ORDINALS2,
+      ordinalSuffixes: [".º", "º", ".ª", "ª"],
       candidateStopwords: [
         "A",
         "Al",
@@ -6417,7 +6418,6 @@ var init_fr = __esm(() => {
     })
   ];
   fr_default = {
-    firstOrdinals: ["1er", "1re", "Ier", "Ire"],
     code: "fr",
     name: "French",
     capitalInitials: true,
@@ -7455,6 +7455,7 @@ var init_fr = __esm(() => {
         joiners: ["et"]
       },
       ordinalWords: ORDINALS3,
+      firstOrdinals: ["1er", "1re", "ier", "ire"],
       candidateStopwords: [
         "À",
         "Alors",
@@ -14765,6 +14766,8 @@ var init_style = __esm(() => {
     "section-words": { list: "sectionWords" },
     "part-words": { list: "partWords" },
     "front-matter-words": { list: "frontMatterWords" },
+    "first-ordinals": { list: "firstOrdinals" },
+    "ordinal-suffixes": { list: "ordinalSuffixes" },
     "ordinal-words": { list: "ordinalWords" },
     "number-words": { list: "numberWords", part: "words" },
     "number-joiners": { list: "numberWords", part: "joiners" },
@@ -38984,13 +38987,13 @@ function importRules(pack) {
   return RULES3.get(pack);
 }
 function buildImportRules(pack) {
-  const either = (name) => (checkList(pack, name) ?? []).map(listWord2).join("|") || NEVER3;
+  const either = (name) => (checkList(pack, name) ?? []).map(headingWord).join("|") || NEVER3;
   const chapter = either("chapterWords");
   const section = either("sectionWords");
-  const first = pack.firstOrdinals ? `(?:${pack.firstOrdinals.map(listWord2).join("|")})|` : "";
-  const suffix = pack.ordinalSuffixes ? `(?:${pack.ordinalSuffixes.map(listWord2).join("|")})?` : "";
+  const first = `(?:${either("firstOrdinals")})|`;
+  const suffix = `(?:${either("ordinalSuffixes")})?`;
   const chapterNumber = `(?:${first}\\d+(?:\\.\\d+)?${suffix}|${wordNumeral(checkList(pack, "numberWords"))}${ROMAN_NUMERAL}${suffix})(?=[\\s:.\\-–—]|$)`;
-  const wordEnd = "(?![\\p{L}\\p{M}])";
+  const wordEnd = `(?:(?![\\p{L}\\p{M}])|(?<=[${UNSPACED_LETTERS}])(?!\\p{M}))`;
   const ordinal = checkList(pack, "ordinalWords") === null ? null : `(?:\\d+\\.|(?:${either("ordinalWords")})${wordEnd})\\s+`;
   const ordinalFirst = (words, rest) => ordinal === null ? "" : `|^${ordinal}(?:${words})${wordEnd}${rest}`;
   return {
@@ -39015,7 +39018,10 @@ function speechPattern(pack, shape) {
   return verbs === null || verbs.length === 0 ? null : new RegExp(shape(verbs.map(listWord2).join("|")), "iu");
 }
 function listWord2(word) {
-  return escapeRegExp(word.normalize()).replace(/'/g, "['’]");
+  return escapeRegExp(word).replace(/'/g, "['’]");
+}
+function headingWord(word) {
+  return listWord2(word.normalize());
 }
 function wordNumeral(words) {
   if (words === null) {
@@ -39024,7 +39030,7 @@ function wordNumeral(words) {
   return `${words.units === undefined ? "" : unitNumeral(words)}${words.words === undefined ? "" : compoundNumeral(words)}`;
 }
 function compoundNumeral({ words, joiners = [] }) {
-  const longestFirst = (list) => [...list].sort((left, right) => right.length - left.length || (left < right ? -1 : 1)).map(listWord2).join("|");
+  const longestFirst = (list) => [...list].sort((left, right) => right.length - left.length || (left < right ? -1 : 1)).map(headingWord).join("|");
   const word = `(?:${longestFirst(words) || NEVER3})`;
   const joiner = joiners.length === 0 ? "" : `(?:(?:${longestFirst(joiners)})[-\\s]?)?`;
   return `${word}(?:[-\\s]?${joiner}${word})*|`;
@@ -39684,7 +39690,7 @@ function takePartHeading(lines, rules) {
     end -= 1;
   }
   const heading = end > 0 ? atxHeadingText(lines[end - 1]) : null;
-  if (heading === null || !rules.partHeading.test(heading)) {
+  if (heading === null || !rules.partHeading.test(heading.normalize())) {
     return [];
   }
   return lines.splice(end - 1).slice(0, 1);
@@ -39731,7 +39737,7 @@ function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ 
   return cleanHeadingText(text);
 }
 function cleanHeadingText(text) {
-  return text.normalize().replace(/\s*\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").replace(/\s*\{[#.-][^{}]*\}\s*$/, "").trim();
+  return text.replace(/\s*\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t]+)#+[ \t]*$/, "").replace(/\s*\{[#.-][^{}]*\}\s*$/, "").trim();
 }
 function plainChapterTitle(lines, index, rules) {
   const text = lines[index].trim();
@@ -39739,14 +39745,20 @@ function plainChapterTitle(lines, index, rules) {
   if (!alone || text === "" || text.length > PLAIN_LINE_MAX_LENGTH) {
     return null;
   }
-  return chapterTitle(text.normalize(), rules.plainChapter, rules.plainSection);
+  return chapterTitle(text, rules.plainChapter, rules.plainSection);
 }
 function chapterTitle(text, pattern, sectionPattern) {
-  if (sectionPattern.test(text)) {
+  const composed = composedText(text);
+  if (sectionPattern.test(composed.text)) {
     return text.replace(/[\s:.\-–—]+$/, "");
   }
-  const match = pattern.exec(text);
-  return match ? (match[1] ?? match[2] ?? "").trim() : null;
+  const match = pattern.exec(composed.text);
+  if (!match) {
+    return null;
+  }
+  const title = match[1] ?? match[2] ?? "";
+  const [start] = composed.original(composed.text.length - title.length, composed.text.length);
+  return text.slice(start).trim();
 }
 function finishChapter(section) {
   return { title: section.title, prose: section.lines.join(`
@@ -39777,11 +39789,11 @@ function singleChapter(text, document, rules) {
 `)
     };
   }
-  const name = document.untitled ? "" : titleCaseSlug(path42.basename(document.name, path42.extname(document.name))).replace(/\s+/g, " ").trim().normalize();
-  const numberOnly = name.length > PLAIN_LINE_MAX_LENGTH ? rules.numericFileName.test(name) : chapterTitle(name, rules.plainChapter, rules.plainSection) === "";
+  const name = document.untitled ? "" : titleCaseSlug(path42.basename(document.name, path42.extname(document.name))).replace(/ {2,}/g, " ").trim();
+  const numberOnly = name.length > PLAIN_LINE_MAX_LENGTH ? rules.numericFileName.test(name.normalize()) : chapterTitle(name, rules.plainChapter, rules.plainSection) === "";
   return {
     title: numberOnly ? "" : name,
-    unnumbered: rules.sectionHeading.test(name),
+    unnumbered: rules.sectionHeading.test(name.normalize()),
     prose: text.trim(),
     titleLine: true
   };
@@ -39795,7 +39807,7 @@ function stripTitleHeading(text, rules) {
   }
   const atx = atxHeadingText(lines[first].trimStart());
   if (atx !== null && /^\s*#[ \t]/.test(lines[first])) {
-    return rules.partHeading.test(atx) ? text : lines.slice(first + 1).join(`
+    return rules.partHeading.test(atx.normalize()) ? text : lines.slice(first + 1).join(`
 `);
   }
   if (setextHeadingText(lines, first, new Set, /^ {0,3}=+[ \t]*$/) !== null) {
@@ -39834,6 +39846,8 @@ ${prose}
 }
 var ROMAN_NUMERAL = "(?!i\\s+[^\\s:.\\-–—])(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})", PLAIN_LINE_MAX_LENGTH = 80, GENERATED_MARKER, CANDIDATE_THRESHOLD = 3, CANDIDATE_LIMIT = 25, NEVER3 = "(?!)", RULES3, MAX_IMPORT_FILE_BYTES, MAX_IMPORT_ARCHIVE_BYTES, MAX_IMPORT_FILES = 500, IMPORT_FILE, ARCHIVE_READERS, NAME_WORD = "(?:(?:Ma?c|[OD]['’])(?=\\p{Lu}))?\\p{Lu}\\p{Ll}+(?:['’]\\p{Ll}+)?(?:-\\p{Lu}\\p{Ll}+)*", NAME_RUN_PATTERN, NAME_SINGLE_PATTERN, MID_SENTENCE, DISTINCTIVE_NAME, DETERMINED_SHARE, PHRASE_BEFORE, CHAPTER_KEYS, BYLINE_WORD, NAME_PARTICLES, PROTECTED_SPAN;
 var init_import = __esm(() => {
+  init_unicode();
+  init_words();
   init_findings();
   init_frontmatter();
   init_languages();

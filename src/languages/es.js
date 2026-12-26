@@ -25,6 +25,7 @@ const UNITS = ["primer", "segund", "tercer", "cuart", "quint", "sext", "séptim"
 const TENS = ["décim", "vigésim", "trigésim", "cuadragésim", "quincuagésim", "sexagésim", "septuagésim", "octogésim", "nonagésim"];
 const ORDINALS = [
   "primer", "tercer", "decimoprimer", "decimotercer", "vigesimoprimer", "vigesimotercer",
+  ...TENS.flatMap((ten) => [ten + "o primer", ten + "o tercer"]),
   ...["o", "a"].flatMap((ending) => [
     ...[...UNITS, ...TENS, "undécim", "duodécim", "centésim"].map((stem) => stem + ending),
     ...["decimo", "vigesimo"].flatMap((prefix) => UNITS.map((unit) => prefix + unit + ending)),
@@ -33,7 +34,6 @@ const ORDINALS = [
 ];
 
 export default {
-  ordinalSuffixes: [".º", "º", ".ª", "ª"],
   code: "es",
   name: "Spanish",
   // Any capital before a full stop is an initial (É. Zola, Á. Pérez).
@@ -305,6 +305,7 @@ export default {
     },
     // Ordinals that may come before the heading word (Primera parte).
     ordinalWords: ORDINALS,
+    ordinalSuffixes: [".º", "º", ".ª", "ª"],
 
     candidateStopwords: [
       "A", "Al", "Allí", "Ahora", "Aquí", "Así", "Como", "Cómo", "Con", "Cuando", "De", "Del", "Desde",
