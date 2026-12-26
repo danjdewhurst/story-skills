@@ -89,7 +89,7 @@ roots = ["story.md"]
 language-servers = ["story", "marksman"]
 ```
 
-Helix sends rename requests only to the first server that supports rename. With this order, if `story` declines a rename, Helix does not try Marksman.
+Helix prefers the first server that supports `prepareRename`, even if an earlier server supports rename alone. Both `story` and Marksman support `prepareRename`, so Helix sends the rename to `story` in this example. If `story` declines, Helix does not try Marksman.
 
 Run `hx --health markdown` to check that Helix finds `story`.
 
