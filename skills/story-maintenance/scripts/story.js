@@ -11136,14 +11136,7 @@ function isPlaceholder(value) {
   return typeof value === "string" && /^\[TODO\b/i.test(value.trim());
 }
 function textDirection(language) {
-  const { primary, macrolanguage, script, region } = parseTag(String(language ?? "").trim() || DEFAULT_LANGUAGE);
-  if (script !== null) {
-    return RTL_SCRIPTS.has(script.toLowerCase()) ? "rtl" : "ltr";
-  }
-  if (primary === "ku" && ARABIC_SCRIPT_KURDISH_REGIONS.has(region)) {
-    return "rtl";
-  }
-  return RTL_LANGUAGES.has(primary) || RTL_LANGUAGES.has(macrolanguage) ? "rtl" : "ltr";
+  return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";
 }
 function nameList(value) {
   const names = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
@@ -11393,7 +11386,7 @@ function metadataSheet(input) {
 function tableCell(value) {
   return String(value).replace(/(\\*)\|/g, "$1$1\\|").replace(/\n/g, " ");
 }
-var MAX_KEYWORDS = 7, BISAC_PATTERN, SCALAR_FIELDS, RTL_LANGUAGES, RTL_SCRIPTS, ARABIC_SCRIPT_KURDISH_REGIONS, COPYRIGHT_PAGE_FIELDS, DESCRIPTION_LIMIT = 4000;
+var MAX_KEYWORDS = 7, BISAC_PATTERN, SCALAR_FIELDS, RTL_SCRIPTS, COPYRIGHT_PAGE_FIELDS, DESCRIPTION_LIMIT = 4000;
 var init_publishing = __esm(() => {
   init_continuity();
   init_findings();
@@ -11402,11 +11395,10 @@ var init_publishing = __esm(() => {
   init_markdown();
   init_numerals();
   init_series();
+  init_typesetting();
   BISAC_PATTERN = /^[A-Z]{3}\d{6}$/;
   SCALAR_FIELDS = ["author", "surname", "short-title", "language", "isbn", "publisher", "publication-date", "description", "copyright", "cover-alt", "ai-disclosure", "chapter-label", "contents-label"];
-  RTL_LANGUAGES = new Set(["ar", "arc", "ckb", "dv", "fa", "he", "iw", "ji", "ks", "ps", "sd", "syr", "ug", "ur", "yi"]);
-  RTL_SCRIPTS = new Set(["adlm", "arab", "hebr", "mand", "nkoo", "rohg", "samr", "syrc", "thaa"]);
-  ARABIC_SCRIPT_KURDISH_REGIONS = new Set(["ir", "iq", "lb"]);
+  RTL_SCRIPTS = new Set(["Adlm", "Arab", "Armi", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"]);
   COPYRIGHT_PAGE_FIELDS = [["copyright", "copyright"], ["publisher", "publisher"], ["ai-disclosure", "aiDisclosure"]];
 });
 
@@ -11422,13 +11414,17 @@ function writtenTag(language) {
   }).join("-");
 }
 function languageScript(language, parsed = parseTag(language)) {
-  const { primary, script, macrolanguage } = parsed;
+  const { primary, script, region, macrolanguage } = parsed;
   if (script !== null) {
     return script;
   }
   const chinese = chineseScript(language, parsed);
   if (chinese !== null) {
     return chinese;
+  }
+  const regional = LIKELY_REGION_SCRIPTS[`${primary}-${region}`];
+  if (regional !== undefined) {
+    return regional;
   }
   if (!PACK_LANGUAGES.has(primary) && !PACKS.has(macrolanguage)) {
     return SCRIPT_OF.get(primary) ?? "Latn";
@@ -11493,7 +11489,7 @@ function validateWritingMode(data, errors) {
     errors.push(err("unsupported-writing-mode", `story.md writing-mode vertical needs a language set in vertical columns, such as ja, zh, zh-Hant, or ko; ${language} is set horizontally, so builds ignore it`, "story.md"));
   }
 }
-var WRITING_MODES, CASED_SCRIPTS, VERTICAL_SCRIPTS, EAST_ASIAN_SCRIPTS, COMPLEX_SCRIPTS, LIKELY_SCRIPTS, PACK_LANGUAGES, SCRIPT_OF, LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`, FONT_STACKS, DOCX_EAST_ASIA, DOCX_COMPLEX, SETTINGS;
+var WRITING_MODES, CASED_SCRIPTS, VERTICAL_SCRIPTS, EAST_ASIAN_SCRIPTS, COMPLEX_SCRIPTS, LIKELY_SCRIPTS, LIKELY_REGION_SCRIPTS, PACK_LANGUAGES, SCRIPT_OF, LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`, FONT_STACKS, DOCX_EAST_ASIA, DOCX_COMPLEX, SETTINGS;
 var init_typesetting = __esm(() => {
   init_findings();
   init_languages();
@@ -11508,10 +11504,10 @@ var init_typesetting = __esm(() => {
     Grek: ["el"],
     Armn: ["hy"],
     Geor: ["ka"],
-    Arab: ["fa", "ur", "ps", "sd", "ug", "ckb", "ks"],
+    Arab: ["fa", "prs", "ur", "ps", "sd", "ug", "ckb", "ks"],
     Hebr: ["yi"],
     Deva: ["mr", "ne", "sa", "kok", "mai", "bho"],
-    Beng: ["bn", "as"],
+    Beng: ["bn", "as", "mni"],
     Guru: ["pa"],
     Gujr: ["gu"],
     Orya: ["or"],
@@ -11527,8 +11523,11 @@ var init_typesetting = __esm(() => {
     Ethi: ["am", "ti"],
     Thaa: ["dv"],
     Syrc: ["syr"],
+    Armi: ["arc"],
+    Nkoo: ["nqo"],
     Cher: ["chr"]
   };
+  LIKELY_REGION_SCRIPTS = { "az-ir": "Arab", "uz-af": "Arab", "ku-iq": "Arab", "ku-ir": "Arab", "ku-lb": "Arab" };
   PACK_LANGUAGES = new Set([...PACKS.keys()].map((key) => key.split("-")[0]));
   SCRIPT_OF = new Map(Object.entries(LIKELY_SCRIPTS).flatMap(([script, codes]) => codes.map((code) => [code, script])));
   FONT_STACKS = {
@@ -11552,8 +11551,8 @@ var init_typesetting = __esm(() => {
 // src/numerals.js
 function nativeNumerals(language) {
   const parsed = parseTag(language);
-  const { primary, script: subtag, region } = parsed;
-  const script = subtag ?? NUMERAL_SCRIPTS[`${primary}-${region}`] ?? NUMERAL_SCRIPTS[primary] ?? languageScript(language, parsed);
+  const { primary } = parsed;
+  const script = languageScript(language, parsed);
   if (script === "Jpan" || script === "Hira" || script === "Kana" || script === "Hani" && primary === "ja") {
     return "jpan";
   }
@@ -11635,7 +11634,7 @@ function validateChapterNumerals(data, errors) {
     errors.push(err("unsupported-chapter-numerals", `story.md chapter-numerals native needs a language with its own numerals, such as ja, zh, ar, fa, hi, or th; ${language} prints 0-9, so builds ignore it`, "story.md"));
   }
 }
-var CHAPTER_NUMERALS, DIGIT_ZEROS, SCRIPT_DIGITS, NUMERAL_SCRIPTS, EXTENDED_ARABIC, HAN_DIGITS = "〇一二三四五六七八九", HAN_UNITS, HAN_GROUPS;
+var CHAPTER_NUMERALS, DIGIT_ZEROS, SCRIPT_DIGITS, EXTENDED_ARABIC, HAN_DIGITS = "〇一二三四五六七八九", HAN_UNITS, HAN_GROUPS;
 var init_numerals = __esm(() => {
   init_findings();
   init_languages();
@@ -11682,7 +11681,6 @@ var init_numerals = __esm(() => {
     Mong: "mong",
     Mtei: "mtei"
   };
-  NUMERAL_SCRIPTS = { nqo: "Nkoo", mni: "Beng", prs: "Arab", "az-ir": "Arab", "uz-af": "Arab" };
   EXTENDED_ARABIC = new Set(["fa", "prs", "ur", "ps", "ks", "pa", "az", "uz"]);
   HAN_UNITS = ["", "十", "百", "千"];
   HAN_GROUPS = { jpan: ["", "万", "億", "兆"], hans: ["", "万", "亿", "万亿"], hant: ["", "萬", "億", "兆"] };

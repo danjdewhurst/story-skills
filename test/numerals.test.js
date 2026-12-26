@@ -89,8 +89,7 @@ describe("chapter numerals", () => {
       "pa-Arab": "arabext", pa: "guru", hi: "deva", mr: "deva", ne: "deva", bn: "beng",
       th: "thai", lo: "laoo", km: "khmr", my: "mymr", bo: "tibt", "mn-Mong": "mong", en: null, ko: null, he: null, ru: null, mn: null, "ar-Latn": null
     });
-    // Tags whose script the typesetting table does not name: N'Ko and
-    // Manipuri by language, Dari, and Azerbaijani in Iran and Uzbek in
+    // N'Ko and Manipuri, and Dari, Azerbaijani in Iran, and Uzbek in
     // Afghanistan, which use the Persian digit forms in Arabic script.
     const more = Object.fromEntries(["nqo", "nqo-Nkoo", "mni", "mni-Beng", "mni-Mtei", "prs", "prs-AF", "az-IR", "az-Arab", "az", "uz-AF", "uz-Arab", "uz"].map((tag) => [tag, nativeNumerals(tag)]));
     expect(more).toEqual({

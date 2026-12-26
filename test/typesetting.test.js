@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { nativeNumerals } from "../src/numerals.js";
+import { textDirection } from "../src/publishing.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { languageScript, supportsVertical, typesetting, writtenTag } from "../src/typesetting.js";
+import { LIKELY_REGION_SCRIPTS, LIKELY_SCRIPTS, languageScript, supportsVertical, typesetting, writtenTag } from "../src/typesetting.js";
 import { readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // A two-chapter book, and its story.md.
@@ -128,6 +130,24 @@ describe("script-aware typesetting", () => {
     expect(supportsVertical("mn-Mong")).toBe(false);
   });
 
+  // One table gives the script, and the fonts, direction, and numerals all
+  // follow it, so a tag builds as the same tag with its script written out.
+  test("a tag without a script subtag is set as its likely script", () => {
+    const setting = (tag) => ({ script: languageScript(tag), direction: textDirection(tag), numerals: nativeNumerals(tag), typesetting: typesetting(tag) });
+    const written = Object.entries(LIKELY_SCRIPTS).flatMap(([script, codes]) => codes.map((code) => [code, `${code}-${script}`]));
+    const regional = Object.entries(LIKELY_REGION_SCRIPTS).map(([tag, script]) => [tag, tag.replace("-", `-${script}-`)]);
+    for (const [tag, explicit] of [...written, ...regional]) {
+      expect({ tag, ...setting(tag) }).toEqual({ tag, ...setting(explicit) });
+    }
+
+    for (const [tag, script, numerals] of [["prs", "Arab", "arabext"], ["prs-AF", "Arab", "arabext"], ["az-IR", "Arab", "arabext"], ["uz-AF", "Arab", "arabext"], ["ku-IQ", "Arab", "arab"], ["ku-IR", "Arab", "arab"], ["ku-LB", "Arab", "arab"], ["nqo", "Nkoo", "nkoo"]]) {
+      expect({ tag, ...setting(tag) }).toMatchObject({ tag, script, direction: "rtl", numerals, typesetting: { cased: false, rtl: true, docx: { complex: true } } });
+    }
+    for (const tag of ["ku", "ku-TR", "az", "az-AZ", "uz", "uz-UZ", "az-Latn-IR", "ku-Latn-IQ"]) {
+      expect({ tag, ...setting(tag) }).toMatchObject({ tag, script: "Latn", direction: "ltr", numerals: null, typesetting: { cased: true, rtl: false, fonts: { latin: true } } });
+    }
+  });
+
   test("every font stack ends in a generic family", () => {
     for (const language of ["en", "ru", "el", "ja", "zh", "zh-TW", "ko", "ar", "he", "hi", "th", "km", "chr"]) {
       const { fonts } = typesetting(language);
@@ -186,6 +206,15 @@ describe("script-aware typesetting", () => {
     expect(text(book("ku-IQ"), "print")).toContain('dir="rtl"');
     expect(archive(book("ku-IQ"), "epub")["OEBPS/content.opf"]).toContain('<spine page-progression-direction="rtl">');
     expect(text(book("ku"), "print")).not.toContain('dir="rtl"');
+
+    for (const tag of ["prs", "az-IR", "uz-AF", "ku-IQ"]) {
+      const print = text(book(tag), "print");
+      expect(print).toContain(`<html lang="${tag}" dir="rtl">`);
+      expect(print).toContain('"Noto Naskh Arabic"');
+      expect(print).not.toContain("small-caps");
+      expect(archive(book(tag), "epub")["OEBPS/content.opf"]).toContain('<spine page-progression-direction="rtl">');
+      expect(archive(book(tag), "docx")["word/styles.xml"]).toContain(`<w:lang w:val="${tag}" w:bidi="${tag}"/>`);
+    }
   });
 
   test("the review copy names fonts for the book's script", () => {

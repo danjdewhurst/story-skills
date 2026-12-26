@@ -169,6 +169,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Without git the job always stopped with `check --since needs git`.
   - The guide also names an image that already includes git.
 - The concepts guide now shows that skills use the bundled CLI when `story` is unavailable. ([#1209](https://github.com/danjdewhurst/story-skills/issues/1209))
+- Dari, N'Ko, `az-IR`, and `uz-AF` books now build right to left, and `ku-IQ`, `ku-IR`, and `ku-LB` books get Arabic type. ([#1027](https://github.com/danjdewhurst/story-skills/issues/1027))
+  - Each builds as the tag with its script written out does (`prs` as `prs-Arab`), in the EPUB, HTML, print, and DOCX builds.
+  - `chapter-numerals: native` now works for the three Kurdish tags. Tag Latin-script Kurmanji there `ku-Latn`.
+  - Manipuri (`mni`) and Aramaic (`arc`) books no longer get small caps or a raised initial.
 
 ### Changed
 
