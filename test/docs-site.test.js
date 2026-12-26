@@ -175,6 +175,16 @@ describe("docs site raw HTML", () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 
+  test("scans incomplete tags and comments without retrying overlapping suffixes", () => {
+    expect(safeHtml('<a title="x < y">')).toBe('<a title="x < y">');
+    const start = performance.now();
+    for (const part of ["<a x", "<a x=y", "<!--", `<a x='foo' " x="`]) {
+      const html = part.repeat(40_000);
+      expect(safeHtml(html)).toBe(html.replaceAll("<", "&lt;"));
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   test("escapes elements it does not allow and drops handlers, styles, and Vue directives", () => {
     expect(safeHtml("<script>alert(1)</script>")).toBe("&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(safeHtml('<img src="a.png" onerror="alert(1)" style="x" v-html="y" :href="z" @click="w">')).toBe('<img src="a.png">');
