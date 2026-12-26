@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { PREFLIGHT } from "./verify.js";
 import { isMain } from "./is-main.js";
 import { spawnCommand } from "./spawn-command.js";
 import { bumpDocVersions, docVersionFiles, STORY_VERSION_FILES, STORY_VERSION_LINE } from "./doc-versions.js";
@@ -20,9 +21,6 @@ const REPO_ARGS = ["--repo", REPOSITORY];
 // of ending the process with the bumped files in place. SIGHUP is the signal a
 // dropped terminal session sends.
 const INTERRUPT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-// test:coverage gates src line and function coverage (not branches, which
-// Bun's lcov report does not record), then the fallback bundle.
-export const PREFLIGHT = ["check:metadata", "check:evals", "check:links", "eval:selftest", "test:coverage", "test:examples", "check:node-help"];
 
 export function isAbsentGitHubRelease(error) {
   const stderr = `${error.stderr ?? ""}\n${error.message ?? ""}`;

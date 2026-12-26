@@ -36,16 +36,10 @@ See [Adding a command](docs/development.md#adding-a-command) and [Adding a flag]
 
 ## Run the checks
 
-Run what CI runs, in this order, before you open a pull request:
+After `bun install`, run the CI test job locally before you open a pull request.
 
 ```shell
-bun run check:metadata
-bun run check:evals
-bun run check:links
-bun run eval:selftest
-bun run test:coverage
-bun run test:examples
-node skills/story-maintenance/scripts/story.js --help
+bun run verify
 ```
 
 `test:coverage` runs the whole suite, as `bun run test` does, then requires every line and function in `src/` to be covered and at least 85% of the lines in each file in `scripts/` and `evals/`, and also runs `check:fallback`. [CI](docs/development.md#ci) describes the full workflow, including the Node 18, 20, 22, and 24 matrix.

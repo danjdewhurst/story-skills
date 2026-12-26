@@ -11,7 +11,7 @@ import { checkDocBunPin, checkDocVersions, checkMarketplaces, checkPluginManifes
 import { bunPinFailure, localBunVersion, parsePinnedBunVersion, readPinnedBunVersion } from "../scripts/bun-pin.js";
 import { checkFixtureOverlaps, checkFixtureSkill } from "../scripts/check-evals.js";
 import { MISSING_BUN_MESSAGE, missingBunMessage } from "../scripts/bun-missing.js";
-import { PREFLIGHT } from "../scripts/release.js";
+import { PREFLIGHT, verify } from "../scripts/verify.js";
 import { CI_WAIT } from "../scripts/publish-gate.js";
 import { packageFiles, relativeLinks, unshippedLinks } from "../scripts/check-package.js";
 import { spawnSync } from "node:child_process";
@@ -588,12 +588,12 @@ describe("bun pin", () => {
   });
 
   // The fake bun is a shell script, which Windows cannot run from PATH.
-  test.skipIf(process.platform === "win32")("check:fallback refuses to compare bytes under an unpinned bun", () => {
+  test.skipIf(process.platform === "win32").each(["check-fallback.js", "verify.js"])("%s refuses an unpinned bun before running checks", (script) => {
     // A fake `bun` earlier on PATH stands in for a contributor on another release.
     const fakeBin = makeTempDir("story-fake-bun-");
     fs.writeFileSync(path.join(fakeBin, "bun"), '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 9.9.9; exit 0; fi\nexit 1\n', "utf8");
     fs.chmodSync(path.join(fakeBin, "bun"), 0o755);
-    const res = spawnSync("node", [path.join(repoRoot, "scripts", "check-fallback.js")], {
+    const res = spawnSync("node", [path.join(repoRoot, "scripts", script)], {
       cwd: repoRoot,
       encoding: "utf8",
       env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` }
@@ -615,6 +615,16 @@ describe.skipIf(REPEATS_LINUX_CI)("CI steps the docs name", () => {
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("#"))
     .join("\n");
+
+  test("local and release checks match every test job command after install", () => {
+    const { scripts } = JSON.parse(readRepo("package.json"));
+    const commands = [...testJob.matchAll(/^ +run: (.+)$/gm)].map((match) => match[1]);
+    expect(commands).toEqual(["bun install", ...PREFLIGHT.map((name) => {
+      expect(scripts[name]).toBeString();
+      return name === "check:node-help" ? scripts[name] : `bun run ${name}`;
+    })]);
+    expect(scripts.verify).toBe("node scripts/verify.js");
+  });
 
   test("the development guide lists the test job's steps in CI order", () => {
     const development = readRepo("docs/development.md");
@@ -655,6 +665,32 @@ describe.skipIf(REPEATS_LINUX_CI)("CI steps the docs name", () => {
     for (const property of ["validate-schema", "apply"]) {
       expect(line).toContain(`${property} property test for seeds 1 to 5`);
     }
+  });
+});
+
+describe("local verification", () => {
+  test("runs each check once with live output from the repository root", () => {
+    const calls = [];
+    const code = verify((command, args, options) => {
+      calls.push([command, args, options]);
+      return { status: 0 };
+    }, () => {});
+    expect(code).toBe(0);
+    expect(calls).toEqual(PREFLIGHT.map((name) => ["bun", ["run", name], { cwd: repoRoot, stdio: "inherit" }]));
+  });
+
+  test("stops at the first failure and prints the retry command", () => {
+    const messages = [];
+    const code = verify((_, [, name]) => ({ status: name === "check:evals" ? 7 : 0 }), (line) => messages.push(line));
+    expect(code).toBe(7);
+    expect(messages.at(-1)).toContain("bun run check:evals");
+    expect(messages.join("\n")).not.toContain("check:links");
+  });
+
+  test("a check that could not start fails verification", () => {
+    const messages = [];
+    expect(verify(() => ({ status: null, error: new Error("spawn failed") }), (line) => messages.push(line))).toBe(1);
+    expect(messages.at(-1)).toContain("spawn failed");
   });
 });
 

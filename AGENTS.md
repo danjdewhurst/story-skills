@@ -59,11 +59,13 @@ story check .
 
 ## Development Commands
 
-Use exact `packageManager` Bun from `package.json` (currently `1.4.2`). Fallback checks compare bytes and reject other versions. See [setup](docs/development.md#setting-up). Run `bun install`, `bun run story -- --help` and `bun run test` for routine work.
+Use exact `packageManager` Bun from `package.json` (currently `1.4.2`). Fallback checks compare bytes and reject other versions. See [setup](docs/development.md#setting-up). Run `bun install` and `bun run story -- --help` when setting up.
+
+While editing, run focused tests with `bun test --timeout 60000 ./test/<name>.test.js`. For CLI help start with `test/cli-reference.test.js`. For skills start with `test/skill-conventions.test.js` and `test/maintenance-order.test.js`.
+
+Before finishing code or skill work run `bun run verify`. It checks the Bun pin and runs the CI test job after setup. Coverage includes the whole suite, so skip a separate `bun run test`. Confirm help matches skills and registries, backlinks and counts stay deterministic.
 
 CI runs `check:metadata`, `check:evals`, `check:links`, `eval:selftest`, `test:coverage` (suite and `check:fallback`), `test:examples` and fallback help under Node. Separate jobs run the validate-schema property test for seeds 1 to 5 and the apply property test for seeds 1 to 5.
-
-Before finishing code or skill work run those six scripts via `bun run` in CI order, then `node skills/story-maintenance/scripts/story.js --help`. Always use coverage for CLI, parser, scanner, validation, bundle or release work. Confirm help matches skills and registries, backlinks and counts stay deterministic.
 
 CI also checks examples, CLIs and packed installs on Node 18/20/22/24, tests macOS and Windows in four shards each, and runs pinned EPUBCheck. Without `EPUBCHECK_JAR` or `INKLECATE` respective tests skip.
 
