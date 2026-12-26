@@ -1180,12 +1180,12 @@ describe("plain values that need YAML quotes (#961)", () => {
     const root = newProject();
     const file = path.join(root, "story.md");
     const source = fs.readFileSync(file, "utf8");
-    const entries = '[#draft, "#quoted", C#, |pipe, >fold]';
+    const entries = '[#draft, "#quoted", C#, |pipe, >fold, ?what, "?quoted", -, - ]';
     fs.writeFileSync(file, source.replace(/^---/, `---\nnotes: ${entries} # comment`));
     const result = invoke(root, ["validate", "."]);
     expect(result.code).toBe(0);
-    expect(result.err.match(/\[unquoted-value\]/g)).toHaveLength(3);
-    for (const value of ["#draft", "|pipe", ">fold"]) {
+    expect(result.err.match(/\[unquoted-value\]/g)).toHaveLength(5);
+    for (const value of ["#draft", "|pipe", ">fold", "?what", "-"]) {
       expect(result.err).toContain(`Quote the value as "${value}"`);
     }
   });
