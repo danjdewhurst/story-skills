@@ -174,6 +174,42 @@ function nameEdges(text, name, start, end) {
   return (UNSPACED_START.test(name) || NAME_START.test(text)) && after.test(text);
 }
 
+// Index literal filter words once per book. Walk only matching prefixes
+// at each position and emit the longest complete word immediately. Text
+// and entries have already been normalised to the book's case.
+export function filterMatcher(words) {
+  const root = new Map();
+  for (const word of words) {
+    let node = root;
+    for (let i = 0; i < word.length; i++) {
+      if (!node.has(word[i])) node.set(word[i], new Map());
+      node = node.get(word[i]);
+    }
+    node.set(null, word);
+  }
+  return function* matches(text) {
+    let boundaries;
+    const whole = (offset) => {
+      const edge = joinedEdge(text, offset);
+      if (!edge) return true;
+      boundaries ??= unspacedBoundaries(text);
+      return boundaries.has(edge[0]) || boundaries.has(edge[1]);
+    };
+    for (let start = 0; start < text.length;) {
+      let node = root;
+      let best = null;
+      for (let end = start; end < text.length; end++) {
+        node = node.get(text[end]);
+        if (!node) break;
+        const word = node.get(null);
+        if (word && nameEdges(text, word, start, end + 1) && whole(start) && whole(end + 1)) best = word;
+      }
+      if (best) yield best;
+      start = best ? start + best.length : nextCharacter(text, start);
+    }
+  };
+}
+
 // A finder for whole-word matches in `text`, for names and author-supplied
 // phrases (watch words, avoided spellings, voice phrases). Call it with a
 // global pattern bounded by SPACED_LETTER (or a narrower spaced letter),

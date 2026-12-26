@@ -9,7 +9,7 @@ import { givenName } from "./names.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
 import { narrationOnly, quoteMatches, replaceQuotes } from "./voices.js";
-import { UNSPACED_LETTER, isNumberWord, wholeWords, wordMatcher } from "./words.js";
+import { UNSPACED_LETTER, filterMatcher, isNumberWord, wholeWords, wordMatcher } from "./words.js";
 
 // Deterministic prose checks for `story prose`. Everything here is counting:
 // no scoring, no rewriting. Thresholds only decide which counts are raised as
@@ -123,10 +123,10 @@ export function proseRules(styleData, names, pack = languagePack()) {
   // longest match at each position consumes the span before the next search.
   const filterWords = allowed("filterWords");
   const unspaced = [...(filterWords ?? [])].filter((word) => UNSPACED_LETTER.test(word));
-  let filterPatterns = [];
+  let matchFilters = null;
   if (unspaced.some((word) => splitWords(word).length > 1)) {
     for (const word of unspaced) filterWords.delete(word);
-    filterPatterns = unspaced.map((word) => phrasePattern(word, pack));
+    matchFilters = filterMatcher(unspaced.map((word) => normalizeWord(word, pack).replace(/\s+/g, " ")));
   }
   const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
   return {
@@ -136,7 +136,7 @@ export function proseRules(styleData, names, pack = languagePack()) {
     variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern(variant.avoid, pack) })),
     watch: stringList(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern(word, pack) })),
     filterWords,
-    filterPatterns,
+    matchFilters,
     // Dialogue tags need all three lists, so they are all null without one.
     bookisms: tags ? allowed("saidBookisms") : null,
     plainTags: tags ? checkSet(pack, "plainTags") : null,
@@ -167,7 +167,7 @@ export function analyzeChapter(prose, rules) {
 
   // A skipped check counts nothing.
   const filterWords = rules.filterWords === null ? [] : countMatching(
-    rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPatterns
+    rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.matchFilters
   );
   const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
   const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
@@ -663,7 +663,7 @@ function sentenceStats(lengths) {
   return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
 }
 
-function countMatching(words, predicate, pack, text, patterns = []) {
+function countMatching(words, predicate, pack, text, matchFilters) {
   const counts = new Map();
   for (const raw of words) {
     const word = normalizeWord(raw, pack);
@@ -671,17 +671,9 @@ function countMatching(words, predicate, pack, text, patterns = []) {
       increment(counts, word);
     }
   }
-  if (patterns.length) {
-    const find = wordMatcher(text, matchingText(text, pack));
-    // Check word boundaries before choosing the longest span at each start.
-    const spans = patterns.flatMap((pattern) => find(pattern));
-    spans.sort(([a, b], [c, d]) => a - c || d - b);
-    let consumed = 0;
-    for (const [start, end] of spans) {
-      if (start < consumed) continue;
-      consumed = end;
-      increment(counts, normalizeWord(text.slice(start, end), pack));
-    }
+  if (matchFilters) {
+    const narration = normalizeWord(text, pack).replace(/\s+/g, " ");
+    for (const word of matchFilters(narration)) increment(counts, word);
   }
   return sortCounts(counts, pack);
 }

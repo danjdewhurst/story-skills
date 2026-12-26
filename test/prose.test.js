@@ -678,3 +678,14 @@ test("#1161 Thai filter words choose the longest complete word", () => {
   writeChapter(root, 1, "เขารู้สึกว่างเปล่า");
   expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "รู้สึก", count: 1 }]);
 });
+
+test("#1161 large overlapping filter lists resume immediately after each match", () => {
+  const pack = languagePack("zh");
+  const filterWords = Array.from({ length: 800 }, (_, i) => "看" + String.fromCharCode(0x5000 + i));
+  filterWords.push("看", "看见", "见见");
+  const rules = proseRules({}, [], { ...pack, checks: { ...pack.checks, filterWords } });
+  const report = analyzeChapter("看见见见。".repeat(1000), rules);
+  expect(report.filterWords).toHaveLength(2);
+  expect(report.filterWords).toContainEqual({ word: "看见", count: 1000 });
+  expect(report.filterWords).toContainEqual({ word: "见见", count: 1000 });
+});
