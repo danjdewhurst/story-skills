@@ -26229,10 +26229,10 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   if (lines.length === 0) {
     return "";
   }
-  if (level === 0 && /^([*_~-])( ?\1){2,}$/.test(plain)) {
+  if (!preformatted && level === 0 && /^([*_~-])( ?\1){2,}$/.test(plain)) {
     return plain;
   }
-  if (level === 0 && plain === "#") {
+  if (!preformatted && level === 0 && plain === "#") {
     return "***";
   }
   if (level === 0) {
@@ -26247,6 +26247,13 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const trim = (line, index) => preformatted || importing && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK4).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
+  if (preformatted) {
+    for (const [index, line] of kept.entries()) {
+      if (isSceneBreakLine(line)) {
+        kept[index] = line.replace(/\\?([*_~#-])/, (_, mark) => `&#${mark.charCodeAt(0)};`);
+      }
+    }
+  }
   const scenes = [];
   while (importing && kept.length > 1 && isSceneBreakLine(kept.at(-1))) {
     scenes.push(kept.pop().replace(/^~~~/, "\\~~~"));

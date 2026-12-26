@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { runCli } from "../src/cli.js";
 import { archivePath, epubMarkdown, MAX_EPUB_TEXT_BYTES } from "../src/epub.js";
 import { scanComments } from "../src/markdown.js";
-import { writeZip } from "../src/packaging.js";
+import { wordParagraphs, writeZip } from "../src/packaging.js";
 import { declaredZip, makeTempDir, memoryIo, NODE_ON_PATH } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
@@ -111,6 +111,16 @@ describe("epubMarkdown", () => {
   test("keeps the indent outside italics on each line of a poem (#968)", () => {
     const { text } = markdown(["<pre><em>Row, row\n  gently down</em></pre>"]);
     expect(text).toBe("*Row, row*\\\n\u00a0\u00a0*gently down*\n");
+  });
+
+  test("keeps marker lines inside a preformatted poem as literal text (#965)", () => {
+    expect(wordParagraphs(markdown(["<pre>***</pre>"]).text)[0].runs[0].text).toBe("***");
+    for (const line of ["  ***", "***", "~~~", "---", "___", "#"]) {
+      const { text } = markdown([`<pre>Row, row\n${line}</pre>`]);
+      const paragraphs = wordParagraphs(text);
+      expect(paragraphs).toHaveLength(1);
+      expect(paragraphs[0].runs.at(-1).text).toContain(line.replaceAll(" ", "\u00a0"));
+    }
   });
 
   test("reads the spine in order, each document once, and leaves out the navigation document", () => {

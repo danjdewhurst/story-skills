@@ -105,10 +105,10 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   // A scene break keeps its own markers, unless it is a lone `#`, which
   // markdown would read as an empty heading. Text with backslashes, such as
   // `\* \* \*`, is prose, escaped as written.
-  if (level === 0 && /^([*_~-])( ?\1){2,}$/.test(plain)) {
+  if (!preformatted && level === 0 && /^([*_~-])( ?\1){2,}$/.test(plain)) {
     return plain;
   }
-  if (level === 0 && plain === "#") {
+  if (!preformatted && level === 0 && plain === "#") {
     return "***";
   }
   if (level === 0) {
@@ -131,6 +131,15 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const trim = (line, index) => preformatted || (importing && index > 0) ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
+  // In an EPUB pre block these are literal lines of the passage. A
+  // backslash alone would still let the build recognise a scene break.
+  if (preformatted) {
+    for (const [index, line] of kept.entries()) {
+      if (isSceneBreakLine(line)) {
+        kept[index] = line.replace(/\\?([*_~#-])/, (_, mark) => `&#${mark.charCodeAt(0)};`);
+      }
+    }
+  }
   // A final scene break has no following hard break to keep it in the
   // paragraph. Separate it so the previous line needs no backslash.
   const scenes = [];
