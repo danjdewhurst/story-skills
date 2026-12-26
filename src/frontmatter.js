@@ -414,16 +414,21 @@ function parseYamlBlocks(source, record) {
     if (first === "&" || first === "*" || first === "!") {
       fail(index, `Anchors, aliases, and tags are not supported. Quote the value, such as note: ${JSON.stringify(value)}`);
     }
-    // A quoted value must close on this line. The check reads the text
-    // before splitComment, which can cut a closed value at a # inside its
-    // quotes (#728).
-    const unsplit = trimSpaces(text);
-    const quote = unsplit[0];
-    if ((quote === '"' || quote === "'") && quoteEnd(unsplit, 0) < 0) {
-      const hint = quote === "'"
-        ? `Add a closing ' at the end of the value, such as title: 'The Last Ember', or use double quotes for a leading apostrophe, such as title: "'Tis the Season"`
-        : 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines';
-      fail(index, hint, "Unclosed quoted value");
+    // Check the whole single-quoted value. An apostrophe in a word or
+    // trailing comment must not count as the closing quote.
+    if (first === "'") {
+      const close = quoteEnd(value, 0);
+      if (close !== value.length - 1) {
+        const hint = close < 0
+          ? "Add a closing ' at the end of the value. For several lines, use a block scalar, such as summary: | then the text on indented lines"
+          : "Double an apostrophe inside the value, such as title: 'Ember''s End', or move the closing quote to the end";
+        fail(index, `${hint}. For a leading apostrophe, use double quotes, such as title: "'Tis the Season"`, close < 0 ? "Unclosed quoted value" : "Text after closing quote");
+      }
+    }
+    // Check before splitComment can cut a closed double-quoted value at
+    // a # inside its quotes (#728).
+    if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
+      fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
     }
     return { value: parseScalar(value), text: value, comment };
   };
