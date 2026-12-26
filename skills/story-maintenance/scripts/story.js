@@ -12667,24 +12667,33 @@ function footnotePlaces(body, masked, start) {
   }
   const joined = lines.join(`
 `);
-  let unlinked = "";
+  let compact = "";
   let cursor = 0;
   for (const { start, end } of comments) {
-    unlinked += joined.slice(cursor, start) + " ".repeat(end - start);
+    compact += joined.slice(cursor, start);
     cursor = end;
   }
-  unlinked += joined.slice(cursor);
-  const cuts = unlinked.includes("](") ? linkCuts(unlinked) : [];
-  const searched = blankRanges(unlinked, cuts);
+  compact += joined.slice(cursor);
+  const cuts = compact.includes("](") ? linkCuts(compact) : [];
+  const maskedLinks = blankRanges(compact, cuts);
   const markers = [];
   let line = first;
   let position = 0;
-  for (const marker of footnoteMarkers(searched)) {
-    for (;position < marker.start; position += 1) {
+  let removed = 0;
+  let next = 0;
+  for (const marker of footnoteMarkers(maskedLinks)) {
+    while (next < comments.length && comments[next].start <= marker.start + removed) {
+      const comment = comments[next++];
+      removed += comment.end - comment.start;
+    }
+    if (comments[next]?.start < marker.end + removed)
+      continue;
+    const original = marker.start + removed;
+    for (;position < original; position += 1) {
       line += maskedProse[position] === `
 ` ? 1 : 0;
     }
-    markers.push({ label: marker.label, line, labelStart: start + marker.start + 2 });
+    markers.push({ label: marker.label, line, labelStart: start + original + 2 });
   }
   return { definitions, markers };
 }

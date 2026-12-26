@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { divideFootnotes as divide, separateFootnotes } from "../src/footnotes.js";
-import { chapterProse, footnoteUses, withoutFootnotes } from "../src/markdown.js";
+import { chapterProse, footnoteUses, splitFootnotes, withoutFootnotes } from "../src/markdown.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { createStoryProject, mergeChapters, splitChapter } from "../src/story.js";
 import { expectLinearGrowthFresh, makeTempDir, startTimer, writeMarkdown } from "./helpers.js";
@@ -33,6 +33,13 @@ describe("separateFootnotes", () => {
     expect(footnoteUses(text).markers.at(-1)).toEqual({ label: "1", line: 0 });
     expect(separate("A.[^1]\n\n[^1]: first", `${text}\n\n${note}`)[1]).toBe(`${prefix}[^2]\n\n[^2]: second`);
     expect(divide(text, `Elsewhere.\n\n${note}`).halves[0]).toContain(note);
+  });
+
+  test("merging preserves destinations joined by comments and renumbers only prose", () => {
+    const links = "[x](foo<!--x-->[^1]bar) [y]<!--a\nb-->(url[^1]) <https://example.com/<!--x-->[^1]> \\<!--x-->[^1] [^<!--x-->1]";
+    const text = `${links}[^1]\n\n[^1]: Other`;
+    expect(footnoteUses(text).markers).toEqual([{ label: "1", line: 1 }]);
+    expect(separate("A.[^1]\n\n[^1]: First", text)[1]).toBe(`${links}[^2]\n\n[^2]: Other`);
   });
 
   test("unmatched backticks in separate paragraphs cannot hide a footnote", () => {
@@ -100,7 +107,10 @@ describe("separateFootnotes", () => {
 
 describe("divideFootnotes", () => {
   test("a removed comment can precede a quote but cannot end an HTML block", () => {
-    expect(footnoteUses("<!-- check --> > [^1]: First").definitions).toEqual([{ label: "1", line: 0 }]);
+    const quoted = "<!-- check --> > [^1]: First";
+    expect(footnoteUses(quoted).definitions).toEqual([{ label: "1", line: 0 }]);
+    expect(splitFootnotes(chapterProse(quoted)).notes.size).toBe(1);
+    expect(divide("A.[^1]", "B.\n\n" + quoted).halves[0]).toContain(quoted);
     expect(footnoteUses("<div>\n<!-- a\nb --> [^1]: x\n</div>").definitions).toEqual([]);
   });
 
