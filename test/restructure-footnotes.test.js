@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { divideFootnotes as divide, separateFootnotes } from "../src/footnotes.js";
-import { chapterProse, footnoteUses } from "../src/markdown.js";
+import { chapterProse, footnoteUses, withoutFootnotes } from "../src/markdown.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { createStoryProject, mergeChapters, splitChapter } from "../src/story.js";
 import { expectLinearGrowthFresh, makeTempDir, startTimer, writeMarkdown } from "./helpers.js";
@@ -26,6 +26,23 @@ function prose(root, id) {
 
 describe("separateFootnotes", () => {
   const separate = (...texts) => separateFootnotes(texts, 0);
+
+  test.each(["[sic]", "[^other]", "[Homer](https://example.com).", "(https://example.com)."])("a marker after %s keeps its note", (prefix) => {
+    const text = `${prefix}[^1]`;
+    const note = "[^1]: second";
+    expect(footnoteUses(text).markers.at(-1)).toEqual({ label: "1", line: 0 });
+    expect(separate("A.[^1]\n\n[^1]: first", `${text}\n\n${note}`)[1]).toBe(`${prefix}[^2]\n\n[^2]: second`);
+    expect(divide(text, `Elsewhere.\n\n${note}`).halves[0]).toContain(note);
+  });
+
+  test("unmatched backticks in separate paragraphs cannot hide a footnote", () => {
+    const text = "First ` here.\n\nMiddle.[^1]\n\nLast ` here.\n\n[^1]: second";
+    expect(footnoteUses(text).markers).toEqual([{ label: "1", line: 2 }]);
+    expect(withoutFootnotes(text)).not.toContain("[^1]");
+    expect(separate("A.[^1]\n\n[^1]: first", text)[1]).toBe(text.replaceAll("[^1]", "[^2]"));
+    expect(footnoteUses("A ` b\n# H [^1] ` c").markers).toEqual([]);
+    expect(footnoteUses("One `long\ncode [^1]` span.").markers).toEqual([]);
+  });
 
   test("gives a later text's clashing numbers the next free ones, markers and definitions alike", () => {
     expect(separate("A.[^1] B.[^2]\n\n[^1]: a\n[^2]: b", "C.[^1] D.[^2] E.[^1]\n\n[^1]: c\n[^2]: d", "F.[^1]\n\n[^1]: f")).toEqual([
@@ -82,6 +99,25 @@ describe("separateFootnotes", () => {
 });
 
 describe("divideFootnotes", () => {
+  test("comment chains preserve quote markers, indentation and prose", () => {
+    for (const opening of ["> <!-- check\n> this -->", "<!-- a --> <!-- b --> <!-- c\nd -->"]) {
+      const text = opening + " [^1]: First";
+      expect(footnoteUses(text).definitions).toEqual([{ label: "1", line: 1 }]);
+      expect(divide("A.[^1]", "B.\n\n" + text).lost).toBe("1");
+    }
+    expect(footnoteUses("[^1]: One <!-- a\n-->[^2]: two").markers).toEqual([]);
+    expect(footnoteUses("A <!-- first\n--> <!-- next\n-->[^1]: Sing.").definitions).toEqual([]);
+  });
+
+  test("chained comments take linear time", () => {
+    expectLinearGrowthFresh((size) => {
+      const text = "<!-- x\n" + "--> [^1] <!-- x\n".repeat(size) + "-->";
+      const elapsed = startTimer();
+      footnoteUses(text);
+      return elapsed();
+    }, 4000);
+  }, 60000);
+
   const divideFootnotes = (first, second) => divide(first, second).halves;
 
   test("puts each note with its marker, and one both halves use in both", () => {
@@ -90,6 +126,30 @@ describe("divideFootnotes", () => {
       "C.[^2] D.[^3]\n\n[^2]: two\n[^3]: three\nwrapped\n"
     ]);
     expect(divideFootnotes("A.[^1]\n\n[^2]: two\n\n[^1]: one\n", "C.[^2]\n")).toEqual(["A.[^1]\n\n[^1]: one\n", "C.[^2]\n\n[^2]: two\n"]);
+  });
+
+  test("a wrapped comment cannot turn a prose marker into a definition or end a code span", () => {
+    const text = "As Homer says <!-- check\nquote --> [^1]: Sing.";
+    expect(footnoteUses(text)).toEqual({ definitions: [], markers: [{ label: "1", line: 1 }] });
+    expect(divide(text, "B.\n\n[^1]: Iliad").halves[0]).toContain("[^1]: Iliad");
+    expect(footnoteUses("    <!-- check\nquote --> [^1]: Sing.").definitions).toEqual([]);
+    expect(footnoteUses("One `code <!-- a\nb -->\n[^1]` end. [^2]").markers).toEqual([{ label: "2", line: 2 }]);
+  });
+
+  test("a multiline comment before a definition is preserved on merge and blocks an unsafe split", () => {
+    const note = "<!-- check\nthis --> <!-- date --> [^1]: First";
+    expect(footnoteUses(note).definitions).toEqual([{ label: "1", line: 1 }]);
+    expect(separateFootnotes(["A.[^1]\n\n[^1]: Older", "B.[^1]\n\n" + note], 0)[1])
+      .toBe("B.[^2]\n\n" + note.replace("[^1]", "[^2]"));
+    expect(divide("A.[^1]\n", "B.\n\n" + note).lost).toBe("1");
+  });
+
+  test("a leading comment moves with the definition and keeps the label offset", () => {
+    const note = "<!-- check [^old] --> [^1]: Once in 1822.";
+    expect(divideFootnotes("A.[^1]\n", "B.\n\n" + note)[0]).toContain(note);
+    expect(separateFootnotes(["A.[^1]\n\n[^1]: First", "B.[^1]\n\n" + note], 0)[1])
+      .toBe("B.[^2]\n\n<!-- check [^old] --> [^2]: Once in 1822.");
+    expect(footnoteUses("    " + note).definitions).toEqual([]);
   });
 
   test("adds a note below the notes a half ends with", () => {

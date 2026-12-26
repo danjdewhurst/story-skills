@@ -22,6 +22,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - Word import warns about omitted equations and handles long runs of no-break spaces faster. Import and apply drop repeated line breaks at paragraph edges.
 - Word import, notes and edits keep emoji stored as extended symbols. Notes and edits also keep known Insert Symbol characters and warn when they omit an unknown symbol.
+- Footnotes stay with their markers after links, adjacent notes and stray backticks, and when a comment precedes a definition. Validation now finds TODOs immediately after links and brackets.
 - Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
