@@ -153,26 +153,30 @@ function timelineModel(project) {
     toldLateIn: entry.toldLate ? entry.chapterNumber : null
   }));
   const groups = [];
-  for (const node of nodes) {
-    if (groups.length === 0 || groups[groups.length - 1].label !== node.date) {
-      groups.push({ label: node.date, kind: "date", nodes: [] });
+  let day;
+  for (const entry of chronology) {
+    if (entry.days !== day) {
+      day = entry.days;
+      groups.push({ label: entry.date, kind: "date", nodes: [] });
     }
-    groups[groups.length - 1].nodes.push(node.id);
+    groups[groups.length - 1].nodes.push(entry.id);
   }
   return { title: plainText(project.title ?? "Timeline"), nodes, edges: [], groups };
 }
 
-function renderTimeline({ title, nodes }) {
+function renderTimeline({ title, nodes, groups }) {
   const lines = ["timeline", `  title ${timelineText(title)}`];
-  let section = null;
-  for (const node of nodes) {
-    if (node.date !== section) {
-      section = node.date;
-      // A calendar's month and era names may hold a colon or a `#`.
-      lines.push(`  section ${timelineText(node.date)}`);
+  // Each group covers consecutive nodes in the same chronological order.
+  let index = 0;
+  for (const group of groups) {
+    // A calendar's month and era names may hold a colon or a `#`.
+    lines.push(`  section ${timelineText(group.label)}`);
+    const end = index + group.nodes.length;
+    for (; index < end; index += 1) {
+      const node = nodes[index];
+      const note = node.toldLateIn === null ? "" : ` (told in chapter ${node.toldLateIn})`;
+      lines.push(`    ${timelineText(node.time ?? "day")} : ${timelineText(`${node.label}${note}`)}`);
     }
-    const note = node.toldLateIn === null ? "" : ` (told in chapter ${node.toldLateIn})`;
-    lines.push(`    ${timelineText(node.time ?? "day")} : ${timelineText(`${node.label}${note}`)}`);
   }
   return mermaid(lines);
 }
