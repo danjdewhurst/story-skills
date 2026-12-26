@@ -1176,6 +1176,20 @@ describe("plain values that need YAML quotes (#961)", () => {
     }
   });
 
+  test("warns about YAML indicators in plain flow entries and preserves hashes in words", () => {
+    const root = newProject();
+    const file = path.join(root, "story.md");
+    const source = fs.readFileSync(file, "utf8");
+    const entries = '[#draft, "#quoted", C#, |pipe, >fold]';
+    fs.writeFileSync(file, source.replace(/^---/, `---\nnotes: ${entries} # comment`));
+    const result = invoke(root, ["validate", "."]);
+    expect(result.code).toBe(0);
+    expect(result.err.match(/\[unquoted-value\]/g)).toHaveLength(3);
+    for (const value of ["#draft", "|pipe", ">fold"]) {
+      expect(result.err).toContain(`Quote the value as "${value}"`);
+    }
+  });
+
   test("checks list entries but skips quoted text, comments, placeholders and block scalars", () => {
     const root = newProject();
     const file = path.join(root, "story.md");
