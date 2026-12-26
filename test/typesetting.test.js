@@ -312,7 +312,10 @@ describe("script-aware typesetting", () => {
   test("DOCX keeps bold and italic in every right-to-left script", () => {
     const book = newBook();
     // Imperial Aramaic is set right to left but is not in Word's complex scripts.
-    const document = archive(book("arc"), "docx")["word/document.xml"];
+    const docx = archive(book("arc"), "docx");
+    const document = docx["word/document.xml"];
+    expect(docx["word/styles.xml"]).toContain('<w:lang w:val="arc" w:bidi="arc"/>');
+    expect(docx["word/styles.xml"]).toContain('<w:sz w:val="32"/><w:szCs w:val="32"/>');
     expect(document).toContain("<w:rPr><w:b/><w:bCs/><w:rtl/></w:rPr>");
     expect(document).toContain("<w:rPr><w:i/><w:iCs/><w:rtl/></w:rPr>");
   });

@@ -585,7 +585,7 @@ chapter-numerals: native
 | Japanese (`ja`) | Han numerals, Japanese style: no `一` before `十`, `百`, or `千`, and no zero | `第一章`, `第十二章`, `第二十一章`, `第百一章` |
 | Simplified Chinese (`zh`, `zh-CN`, `cmn`) | Han numerals, Chinese style: `一` before every `百` and `千`, and before `十` except at the start; `零` for skipped places | `第一章`, `第十二章`, `第二十一章`, `第一百零一章` |
 | Traditional Chinese (`zh-Hant`, `zh-TW`, `yue`) | The same, with `萬` for ten thousand | `第一章`, `第十二章`, `第二十一章`, `第一百零一章` |
-| Arabic (`ar`), Sorani Kurdish (`ckb`), Sindhi (`sd`) | Arabic-Indic digits | `١`, `١٢`, `٢١`, `١٠١` |
+| Arabic (`ar`), Sorani Kurdish (`ckb`), Arabic-script Kurmanji (`ku-Arab`, `ku-IQ`, `ku-IR`, `ku-LB`), Sindhi (`sd`) | Arabic-Indic digits | `١`, `١٢`, `٢١`, `١٠١` |
 | Persian (`fa`) and Dari (`prs`), Urdu (`ur`), Pashto (`ps`), Kashmiri (`ks`), Punjabi in Shahmukhi (`pa-Arab`), Azerbaijani and Uzbek in Arabic script (`az-IR`, `az-Arab`, `uz-AF`, `uz-Arab`) | Extended Arabic-Indic digits | `۱`, `۱۲`, `۲۱`, `۱۰۱` |
 | Hindi (`hi`), Marathi (`mr`), Nepali (`ne`), and other Devanagari languages | Devanagari digits | `१`, `१२`, `२१`, `१०१` |
 | Thai (`th`) | Thai digits | `๑`, `๑๒`, `๒๑`, `๑๐๑` |
