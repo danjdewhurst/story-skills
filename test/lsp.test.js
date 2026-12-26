@@ -154,6 +154,12 @@ describe("lsp text positions", () => {
     expect(keyAt(lines, 3, 5)).toBe("characters");
     expect(keyAt(lines, 4, 18)).toBe("character");
     expect(keyAt(lines, 6, 1)).toBeNull();
+    const quoted = textLines('---\ncharacters: ["#tag", "sera"] # ignored  \n---');
+    expect(keyAt(quoted, 1, 22)).toBe("characters");
+    expect(keyAt(quoted, 1, 30)).toBeNull();
+    const nested = textLines("---\nchanges:\n  - notes: | # example\n      owner: sera\n    owner: kael\n---");
+    expect(keyAt(nested, 3, 14)).toBeNull();
+    expect(keyAt(nested, 4, 12)).toBe("owner");
     expect(keyAt(textLines("---\n  - orphan\n---"), 1, 5)).toBeNull();
   });
 
@@ -597,7 +603,8 @@ describe("language server diagnostics", () => {
     const other = storyProject();
     client.open(other, file);
     expect(client.diagnostics(other, file)).toHaveLength(1);
-    expect(publications()).toHaveLength(1);
+    expect(publications()).toHaveLength(2);
+    expect(client.diagnostics(root, file)).toEqual([]);
     client.timers.forEach(({ run }, index) => {
       if (!client.cancelled.includes(index + 1)) {
         run();
@@ -712,6 +719,10 @@ describe("language server diagnostics", () => {
     client.open(root, "chapters/chapter-01.md");
     changeFolders(client, [], [chapters]);
     expect(client.diagnostics(root, file)).toHaveLength(1);
+
+    client.notify("textDocument/didClose", { textDocument: { uri: uri(root, "chapters/chapter-01.md") } });
+    expect(client.diagnostics(root, file)).toEqual([]);
+    expect(client.cancelled).toContain(client.timers.length);
 
     const inside = startServer({ folders: [chapters] });
     expect(inside.diagnostics(root, file)).toHaveLength(1);
@@ -865,6 +876,61 @@ describe("language server navigation", () => {
     edit(root, chapterTwoFile, (text) => text.replace("status: draft\n", "status: draft\nchoices:\n  - text: Run\n    to: chapter-03\n"));
     const chapterTwo = read(root, chapterTwoFile);
     expect(client.result("textDocument/definition", { textDocument: { uri: uri(root, chapterTwoFile) }, position: at(chapterTwo, "to: chapter-03", 6) })).toEqual([{ uri: uri(root, "chapters/chapter-03.md"), range: range(0, 0) }]);
+  });
+
+  test("resolves and renames an entity before its first save", () => {
+    const root = readOnlyProject();
+    const client = startServer({ capabilities: FULL_EDITS });
+    const character = "characters/ilse-varrow.md";
+    client.open(root, character, "---\nname: Ilse Varrow\nrole: supporting\nstatus: alive\n---\n");
+    const file = "chapters/chapter-02.md";
+    const text = client.open(root, file, read(root, file).replace("edran-vale", "ilse-varrow"));
+    const here = { textDocument: { uri: uri(root, file) }, position: at(text, "ilse-varrow", 2) };
+    expect(client.result("textDocument/definition", here)?.[0].uri).toBe(uri(root, character));
+    expect(client.result("textDocument/hover", here).contents.value).toContain("Ilse Varrow");
+    expect(client.result("textDocument/references", { ...here, context: { includeDeclaration: true } }).map((entry) => entry.uri)).toEqual([uri(root, character), uri(root, file)]);
+    expect(client.result("textDocument/completion", here).map((item) => item.label)).toContain("ilse-varrow");
+    const { documentChanges } = client.result("textDocument/rename", { ...here, newName: "ilse-moor" });
+    expect(documentChanges.find((change) => change.kind === "create").uri).toBe(uri(root, "characters/ilse-moor.md"));
+    expect(applyEdit(text, documentChanges.find((change) => change.textDocument?.uri === here.textDocument.uri).edits[0])).toContain("  - ilse-moor");
+    expect(fs.existsSync(path.join(root, character))).toBe(false);
+  });
+
+  test("story pov is narrative text even when it matches a character id", () => {
+    const root = readOnlyProject();
+    const client = startServer();
+    const text = client.open(root, "story.md", read(root, "story.md").replace("third-person-limited", "jonas-reed"));
+    const here = { textDocument: { uri: uri(root, "story.md") }, position: at(text, "pov: jonas-reed", 5) };
+    expect(client.result("textDocument/completion", here)).toEqual([]);
+    expect(client.result("textDocument/prepareRename", here)).toBeNull();
+    const file = "chapters/chapter-02.md";
+    expect(client.result("textDocument/prepareRename", { textDocument: { uri: uri(root, file) }, position: at(read(root, file), "pov: jonas-reed", 5) }).placeholder).toBe("jonas-reed");
+  });
+
+  test("comments and block scalar text do not supply references or completions", () => {
+    const root = readOnlyProject();
+    const client = startServer();
+    const file = "chapters/chapter-02.md";
+    const text = client.open(root, file, read(root, file).replace("  - edran-vale", "  - nessa-thorn # was edran-vale\nnotes: |\n  owner: edran-vale\nsummary: >-\n  character: edran-vale"));
+    const textDocument = { uri: uri(root, file) };
+    const here = (needle) => ({ textDocument, position: at(text, needle, needle.indexOf("edran")) });
+    const refs = client.result("textDocument/references", { ...here("was edran-vale"), context: { includeDeclaration: false } });
+    expect(refs.filter((entry) => entry.uri === textDocument.uri)).toEqual([]);
+    for (const needle of ["was edran-vale", "owner: edran-vale", "character: edran-vale"]) {
+      expect(client.result("textDocument/prepareRename", here(needle))).toBeNull();
+      expect(client.result("textDocument/completion", here(needle))).toEqual([]);
+    }
+    expect(client.result("textDocument/prepareRename", { textDocument, position: at(text, "nessa-thorn") }).placeholder).toBe("nessa-thorn");
+  });
+
+  test("completion waits for a space after a list dash", () => {
+    const root = readOnlyProject();
+    const client = startServer();
+    const file = "chapters/chapter-02.md";
+    const text = client.open(root, file, read(root, file).replace("  - edran-vale", "  -\n  - "));
+    const complete = (offset) => client.result("textDocument/completion", { textDocument: { uri: uri(root, file) }, position: at(text, "  -\n  - ", offset) });
+    expect(complete(3)).toEqual([]);
+    expect(complete(8)[0].label).toBe("edran-vale");
   });
 
   test("only scene state changes offer artifact ids for target", () => {

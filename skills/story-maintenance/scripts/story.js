@@ -22045,15 +22045,39 @@ function frontmatterEnd(lines) {
   }
   return lines.findIndex((line, index) => index > 0 && /^---[ \t]*$/.test(line));
 }
+function inBlockScalar(lines, line) {
+  let indent = indentOf2(lines[line]);
+  for (let index = line - 1;index > 0 && indent > 0; index -= 1) {
+    const parent = lines[index];
+    if (parent.trim() === "" || indentOf2(parent) >= indent) {
+      continue;
+    }
+    const prefix = KEY_LINE.exec(parent) ?? LIST_ITEM.exec(parent);
+    const keyIndent = indentOf2(parent) + (prefix?.[2]?.length ?? 0);
+    if (keyIndent >= indent) {
+      continue;
+    }
+    indent = keyIndent;
+    if (prefix && BLOCK_HEADER_PATTERN.test(splitComment(parent.slice(prefix[0].length)).value)) {
+      return true;
+    }
+  }
+  return false;
+}
 function keyAt(lines, line, character) {
   const current = lines[line];
   const match = KEY_LINE.exec(current);
-  if (match !== null) {
-    return character > match[0].length - 1 ? match[3] : null;
-  }
   const item = LIST_ITEM.exec(current);
-  if (item === null) {
+  const prefix = match ?? item;
+  if (!prefix || character < prefix[0].length || inBlockScalar(lines, line)) {
     return null;
+  }
+  const { comment } = splitComment(current.slice(prefix[0].length));
+  if (comment && character >= current.lastIndexOf(comment) + comment.indexOf("#")) {
+    return null;
+  }
+  if (match !== null) {
+    return match[3];
   }
   const indent = item[1].length;
   for (let index = line - 1;index > 0; index -= 1) {
@@ -22197,10 +22221,11 @@ function positionAt(text, offset) {
 }
 var KEY_LINE, LIST_ITEM;
 var init_lsp_text = __esm(() => {
+  init_frontmatter();
   init_scan();
   init_scan_links();
   KEY_LINE = /^(\s*)(-\s+)?([A-Za-z0-9_-]+):(?=\s|$)/;
-  LIST_ITEM = /^(\s*)-(?:\s|$)/;
+  LIST_ITEM = /^(\s*)-(?=\s|$)/;
 });
 
 // src/finding-locations.js
@@ -31575,6 +31600,9 @@ function isSceneFile(root, file) {
   return actual !== null && actual === fileIdentity(scenes);
 }
 function referenceFieldKinds(key, listKey, root, file) {
+  if (key === "pov" && root && file === path29.join(root, "story.md")) {
+    return;
+  }
   if (key === "to") {
     return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
   }
@@ -40335,6 +40363,9 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
       return { errors: errors.map(forEditor), warnings: warnings.map(forEditor) };
     }).result;
   }
+  function holdsProject(root) {
+    return [...folders].some(([folder, roots]) => roots.includes(root) || isInside2(folder, root)) || [...documents.keys()].some((file) => projectRootOf(file) === root);
+  }
   function clearProject(root) {
     cancelPending(root);
     for (const uri of published.get(root)) {
@@ -40375,7 +40406,15 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     }
   }
   function scan(root) {
-    return underOpenDocuments(() => scanProject(root));
+    return underOpenDocuments(() => {
+      if (unsavedFiles(root).length === 0) {
+        return scanProject(root);
+      }
+      return previewChanges(root, (copyRoot) => {
+        writeUnsaved(root, copyRoot);
+        return scanProject(copyRoot);
+      }).result;
+    });
   }
   function referenceAt(context, position) {
     const lineText = context.lines[position.line] ?? "";
@@ -40622,7 +40661,13 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
     "textDocument/didClose"({ textDocument }) {
       const file = uriPath(textDocument.uri);
       documents.delete(file);
-      checkDocumentProject(file, checkOnDocumentEvent);
+      checkDocumentProject(file, (root) => {
+        if (holdsProject(root)) {
+          checkOnDocumentEvent(root);
+        } else if (published.has(root)) {
+          clearProject(root);
+        }
+      });
     },
     "workspace/didChangeWatchedFiles"({ changes }) {
       for (const root of [...published.keys()].filter((root) => !fs30.existsSync(path44.join(root, "story.md")))) {
@@ -40643,9 +40688,8 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
         }
         const roots = new Set([...folders.get(folder) ?? [], ...[...published.keys()].filter((root) => isInside2(folder, root))]);
         folders.delete(folder);
-        const kept = new Set([...[...folders.values()].flat(), ...[...documents.keys()].map(projectRootOf)]);
         for (const root of roots) {
-          if (published.has(root) && !kept.has(root)) {
+          if (published.has(root) && !holdsProject(root)) {
             clearProject(root);
           }
         }

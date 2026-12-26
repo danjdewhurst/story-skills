@@ -1,3 +1,4 @@
+import { BLOCK_HEADER_PATTERN, splitComment } from "./frontmatter.js";
 import { isKebabId } from "./scan.js";
 import { inlineLinkTargets, isIdCharacterAt, LINK_DEFINITION_PATTERN } from "./scan-links.js";
 
@@ -39,7 +40,30 @@ export function frontmatterEnd(lines) {
 // A frontmatter line that sets a key, as a top-level entry (`pov: sera`) or
 // a mapping list item (`  - character: sera`): its indent, and the key.
 const KEY_LINE = /^(\s*)(-\s+)?([A-Za-z0-9_-]+):(?=\s|$)/;
-const LIST_ITEM = /^(\s*)-(?:\s|$)/;
+const LIST_ITEM = /^(\s*)-(?=\s|$)/;
+
+// A line inside a literal or folded scalar can itself look like a field.
+// Check its enclosing lines even while the document is incomplete.
+function inBlockScalar(lines, line) {
+  let indent = indentOf(lines[line]);
+  for (let index = line - 1; index > 0 && indent > 0; index -= 1) {
+    const parent = lines[index];
+    if (parent.trim() === "" || indentOf(parent) >= indent) {
+      continue;
+    }
+    const prefix = KEY_LINE.exec(parent) ?? LIST_ITEM.exec(parent);
+    // A mapping item's next key lines up with the first key after the dash.
+    const keyIndent = indentOf(parent) + (prefix?.[2]?.length ?? 0);
+    if (keyIndent >= indent) {
+      continue;
+    }
+    indent = keyIndent;
+    if (prefix && BLOCK_HEADER_PATTERN.test(splitComment(parent.slice(prefix[0].length)).value)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // The key the value at `character` of frontmatter line `line` belongs to:
 // the key on that line when the position is after its colon, else, for a
@@ -48,12 +72,17 @@ const LIST_ITEM = /^(\s*)-(?:\s|$)/;
 export function keyAt(lines, line, character) {
   const current = lines[line];
   const match = KEY_LINE.exec(current);
-  if (match !== null) {
-    return character > match[0].length - 1 ? match[3] : null;
-  }
   const item = LIST_ITEM.exec(current);
-  if (item === null) {
+  const prefix = match ?? item;
+  if (!prefix || character < prefix[0].length || inBlockScalar(lines, line)) {
     return null;
+  }
+  const { comment } = splitComment(current.slice(prefix[0].length));
+  if (comment && character >= current.lastIndexOf(comment) + comment.indexOf("#")) {
+    return null;
+  }
+  if (match !== null) {
+    return match[3];
   }
   const indent = item[1].length;
   for (let index = line - 1; index > 0; index -= 1) {

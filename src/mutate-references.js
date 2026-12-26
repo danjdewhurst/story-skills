@@ -376,6 +376,9 @@ function isSceneFile(root, file) {
 // The editor and project edits must agree about which values are ids.
 // A custom target field is ordinary text outside a scene's state changes.
 export function referenceFieldKinds(key, listKey, root, file) {
+  if (key === "pov" && root && file === path.join(root, "story.md")) {
+    return undefined;
+  }
   if (key === "to") {
     return Object.hasOwn(NESTED_TO_KINDS, listKey) ? [NESTED_TO_KINDS[listKey]] : undefined;
   }
