@@ -108,6 +108,11 @@ describe("epubMarkdown", () => {
     expect(notes).toEqual([]);
   });
 
+  test("keeps the indent outside italics on each line of a poem (#968)", () => {
+    const { text } = markdown(["<pre><em>Row, row\n  gently down</em></pre>"]);
+    expect(text).toBe("*Row, row*\\\n\u00a0\u00a0*gently down*\n");
+  });
+
   test("reads the spine in order, each document once, and leaves out the navigation document", () => {
     const documents = [
       { id: "nav", href: "nav.xhtml", properties: "nav" },

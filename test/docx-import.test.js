@@ -157,6 +157,19 @@ describe("docxMarkdown", () => {
     expect(docxMarkdown(docxBytes(body)).text).toBe("A ***bold*** word.\n\n*one*\\\n*two*\n");
   });
 
+  test("escapes literal character references but leaves ordinary ampersands alone (#969)", () => {
+    const body = paragraph(run("&amp;mdash; &amp;#8212; &amp;#x2014; Q&amp;A"));
+    expect(docxMarkdown(docxBytes(body)).text).toBe("\\&mdash; \\&#8212; \\&#x2014; Q&A\n");
+  });
+
+  test("keeps punctuation beside a word outside emphasis when needed (#964)", () => {
+    const body = paragraph(run("No—", "<w:i/>") + run("but"))
+      + paragraph(run("She waited") + run("—no, she hoped", "<w:i/>") + run("."))
+      + paragraph(run("Stop.", "<w:b/>") + run("Now"))
+      + paragraph(run("Wait!", "<w:i/>") + run(" Next."));
+    expect(docxMarkdown(docxBytes(body)).text).toBe("*No*—but\n\nShe waited—*no, she hoped*.\n\n**Stop**.Now\n\n*Wait!* Next.\n");
+  });
+
   test("reads tracked changes as accepted and names what it leaves out", () => {
     const body = [
       paragraph(`${run("Kept ")}<w:ins w:id="1"><w:r><w:t>added</w:t></w:r></w:ins><w:del w:id="2"><w:r><w:delText>removed</w:delText></w:r></w:del>${run(".")}`),
@@ -364,6 +377,22 @@ describe("docxMarkdown on hand-made zips", () => {
 });
 
 describe("story import of a .docx", () => {
+  test("builds imported emphasis and literal references, with no backslash before a final scene break (#965)", () => {
+    const dir = makeTempDir();
+    const lines = ["* * *", "~~~", "---"].map((marker) => paragraph(run("Yours, Ann") + "<w:r><w:br/></w:r>" + run(marker)));
+    docxFile(path.join(dir, "draft.docx"), paragraph(run("Chapter 1: One"))
+      + paragraph(run("No—", "<w:i/>") + run("but &amp;mdash;"))
+      + paragraph(run("Row, row</w:t><w:br/><w:t>\u00a0\u00a0gently down", "<w:i/>"))
+      + lines.join("") + paragraph(run("Next.")));
+    expect(importCli(dir, "draft.docx", "--title", "Letters", "--dir", "book").code).toBe(0);
+    expect(runCli(["build", "book", "--format", "html", "--out", "dist/a.html"], memoryIo(dir))).toBe(0);
+    const html = fs.readFileSync(path.join(dir, "book/dist/a.html"), "utf8");
+    expect(html).toContain("<em>No</em>—but &amp;mdash;");
+    expect(html).toContain("<em>Row, row</em><br>\u00a0\u00a0<em>gently down</em>");
+    expect(html.match(/Yours, Ann<\/p>/g)).toHaveLength(3);
+    expect(html.match(/<hr class="scene-break"/g)).toHaveLength(3);
+  });
+
   test("built DOCX files, Shunn's too, import back to the same chapters", () => {
     const dir = makeTempDir();
     const drafts = path.join(dir, "drafts");
