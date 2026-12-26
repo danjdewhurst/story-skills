@@ -217,12 +217,18 @@ describe.skipIf(REPEATS_LINUX_CI)("draft-next-chapter guardrails (#294)", () => 
     }
   });
 
-  test("the draft prompt uses the padded chapter id for context and the unpadded number for the branch", () => {
+  test("the draft prompt and guide use the exact chapter id for context and the number for the branch", () => {
     const draft = jobText("draft");
-    expect(draft).toContain("draft/chapter-<number>");
-    expect(draft).toContain("without leading zeros");
-    expect(draft).toContain("story context chapter-<NN> --path ${{ env.STORY_DIR }}");
-    expect(draft).not.toContain("story context chapter-<number>");
+    const guide = fs.readFileSync(path.join(repoRoot, "docs", "automation.md"), "utf8");
+    for (const text of [draft, guide]) {
+      expect(text).toContain("draft/chapter-<number>");
+      expect(text).toContain("without leading zeros");
+      expect(text).toContain("story context <chapter-id>");
+      expect(text).not.toContain("story context chapter-<number>");
+      expect(text).toContain("chapter-1.md");
+      expect(text).toContain("chapter-01");
+    }
+    expect(draft).toContain("story context <chapter-id> --path ${{ env.STORY_DIR }}");
   });
 
   test("the prompt treats project text as data and passes the budgets to the agent", () => {
