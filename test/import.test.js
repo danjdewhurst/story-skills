@@ -795,6 +795,8 @@ describe("import chapter authors", () => {
     ["# Low Tide\n\nBy Ben Other\n\nThe tide went out.\n", "Ben Other", "The tide went out."],
     ["# Salt\n\n*by Ada Writer*\n\nSalt dried on the rail.\n", "Ada Writer", "Salt dried on the rail."],
     ["    BY: Cara Third\n\nSmoke rose.\n", "Cara Third", "Smoke rose.", "txt"],
+    ['---\ntítulo: Sal\nauthor: "bad\n---\n# Salt\n\nA.', undefined, "A."],
+    ["<!-- draft -->\n\nBy Ana Writer\n\nA. <!-- end -->", "Ana Writer", "<!-- draft -->\n\nA. <!-- end -->"],
     ["---\nauthor: Dev Fourth\n---\n# Wake\n\nThe wake spread.\n", "Dev Fourth", "The wake spread."],
     ["---\nauthor: Dev Fourth\n---\n# Gull\n\nby _Eli Fifth_\n\nA gull cried.\n", "Eli Fifth", "A gull cried."],
     ["# Close\n\nBy Ben Other\nThe line runs on.\n", undefined, "By Ben Other\nThe line runs on."],
@@ -1399,6 +1401,56 @@ describe("import manuscript boundaries", () => {
       expect(result.warnings).toEqual([]);
     });
   }
+
+  test("keeps manuscript chapters before a trailing outline", () => {
+    const { root } = draft("---\nstatus: draft\n---\n# Chapter 1\nProse.\n# Chapter 2\nMore.\n## Outline\n- beat");
+    expect(titles(scanProject(root))).toEqual(["Chapter 1", "Chapter 2"]);
+    expect(chapterText(root, 1).trim()).toBe("Prose.");
+    expect(chapterText(root, 2).trim()).toBe("More.");
+  });
+
+  test("keeps chapters on both sides of an outline divider", () => {
+    const { root } = draft("---\nstatus: draft\n---\n# Chapter 1\nA.\n# Chapter 2\nB.\n## Outline\n- beat\n\n---\n\n# Chapter 3\nC.");
+    expect(titles(scanProject(root))).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
+    expect(chapterText(root, 2).trim()).toBe("B.");
+  });
+
+  test("reports notes skipped before a copied outline", () => {
+    const result = draft("---\nnumber: 1\ntitle: Bell\n---\n# Chapter 1: Bell\nNote.\n## Outline\n- beat\n\n---\n\nA.");
+    expect(result.warnings[0].message).toContain('1 line above ## Outline was not imported (first "Note." at line 6)');
+    expect(chapterText(result.root, 1).trim()).toBe("A.");
+  });
+
+  test("round-trips literal Markdown chapter titles through export", () => {
+    const { root } = draft("# Chapter 1: Bell\n\nA.");
+    const title = "The *Real* One __init__ C:\\[x] &amp;";
+    const file = path.join(root, "chapters", "chapter-01.md");
+    fs.writeFileSync(file, chapterFile(root, 1).replace("title: Bell", "title: " + JSON.stringify(title)));
+    const { outFile } = exportManuscript(root);
+    const copy = importManuscript({ cwd: path.dirname(root), source: outFile, title: "Copy" });
+    expect(titles(scanProject(copy.root))).toEqual([title]);
+  });
+
+  test("skips sections with only typed spaces", () => {
+    const { root } = draft("# Chapter 1: Spacer\n\n　\u00a0\n\n# Chapter 2: Bell\n\n　A.");
+    expect(titles(scanProject(root))).toEqual(["Bell"]);
+    expect(chapterText(root, 1)).toContain("　A.");
+  });
+
+  for (const header of ["---\ntítulo: Sal\nauthor: Ana Writer\n---", "---\nauthor: Ana Writer\n...", "<!-- note -->\n# Salt\n\nBy Ana Writer"]) {
+    test(`reads the byline in ${header}`, () => {
+      const cwd = makeTempDir();
+      fs.writeFileSync(path.join(cwd, "book.md"), header + "\n\n# Chapter 1: Bell\n\nA.");
+      const result = importManuscript({ cwd, source: "book.md", title: "Book", bylines: true });
+      expect(scanProject(result.root).chapters.map((chapter) => chapter.frontmatter.author)).toEqual(["Ana Writer"]);
+    });
+  }
+
+  test("reads attributes before trailing comments on emphasised setext headings", () => {
+    const { root } = draft("**Chapter 1: Bell** {.unnumbered} <!-- note -->\n===\n\nA.");
+    expect(scanProject(root).chapters[0].frontmatter.numbered).toBe(false);
+    expect(titles(scanProject(root))).toEqual(["Bell"]);
+  });
 
   for (const format of ["docx", "epub"]) {
     test(`round-trips literal punctuation through ${format}`, () => {
