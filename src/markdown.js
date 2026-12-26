@@ -1071,28 +1071,36 @@ function footnotePlaces(body, masked, start) {
       lines[index] = " ".repeat(lines[index].length);
     }
   }
-  // A marker in an image's alt text is alt text, which builds print as is.
-  // A newline inside a removed comment cannot end a code span.
+  // Builds remove comments before parsing links. Even a single space
+  // could break a destination or separate a link label from its target.
   const joined = lines.join("\n");
-  let unlinked = "";
+  let compact = "";
   let cursor = 0;
   for (const { start, end } of comments) {
-    unlinked += joined.slice(cursor, start) + " ".repeat(end - start);
+    compact += joined.slice(cursor, start);
     cursor = end;
   }
-  unlinked += joined.slice(cursor);
-  const cuts = unlinked.includes("](") ? linkCuts(unlinked) : [];
-  // Blank only the markup the build removes. A following [^1] can be
-  // mistaken for a reference label or part of a bare URL by maskLinkTargets.
-  const searched = blankRanges(unlinked, cuts);
+  compact += joined.slice(cursor);
+  const cuts = compact.includes("](") ? linkCuts(compact) : [];
+  const maskedLinks = blankRanges(compact, cuts);
+  // Map compact offsets back to the chapter in one pass. Renaming a
+  // label requires contiguous source text, so leave split markers alone.
   const markers = [];
   let line = first;
   let position = 0;
-  for (const marker of footnoteMarkers(searched)) {
-    for (; position < marker.start; position += 1) {
+  let removed = 0;
+  let next = 0;
+  for (const marker of footnoteMarkers(maskedLinks)) {
+    while (next < comments.length && comments[next].start <= marker.start + removed) {
+      const comment = comments[next++];
+      removed += comment.end - comment.start;
+    }
+    if (comments[next]?.start < marker.end + removed) continue;
+    const original = marker.start + removed;
+    for (; position < original; position += 1) {
       line += maskedProse[position] === "\n" ? 1 : 0;
     }
-    markers.push({ label: marker.label, line, labelStart: start + marker.start + 2 });
+    markers.push({ label: marker.label, line, labelStart: start + original + 2 });
   }
   return { definitions, markers };
 }
