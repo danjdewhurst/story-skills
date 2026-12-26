@@ -53,6 +53,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The `reader-panel` skill now gives the sensitivity persona the research notes with a `risk` list that its guide tells it to check. ([#1188](https://github.com/danjdewhurst/story-skills/issues/1188))
 - Finishing or restarting a chapter pass keeps notes between keys, and renaming preserves comments and number formatting in lists with extra indentation. ([#959](https://github.com/danjdewhurst/story-skills/issues/959))
 - The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.
+- `story synopsis` keeps wrapped years and list items intact, respects punctuation inside emphasis and skips subheadings and scene breaks.
+- Codex pages keep nested lists, scene breaks and wrapped years, and join wrapped Chinese and Japanese text without extra spaces.
 - The docs build rejects page frontmatter and filters long runs of incomplete HTML tags in linear time. ([#916](https://github.com/danjdewhurst/story-skills/issues/916))
 - `story import` of files named `chapter-01.txt`, with no heading inside, no longer makes builds print `Chapter 1: Chapter 01`. ([#1015](https://github.com/danjdewhurst/story-skills/issues/1015))
   - Such a chapter is titled `Chapter N` with its number in the book, as one with a bare `# Chapter 1` heading is.

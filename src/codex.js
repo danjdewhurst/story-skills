@@ -23,7 +23,7 @@ import { inlineHtml, LINE_BREAK } from "./packaging.js";
 import { typesetting } from "./typesetting.js";
 import { chapterByline, creditLines, nameList, publishingMeta } from "./publishing.js";
 import { fillLabel } from "./languages/index.js";
-import { extractSection, plainLinks, quotedFenceLines, scanComments } from "./markdown.js";
+import { extractSection, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, sourceListItem } from "./markdown.js";
 import { asArray, readMarkdown } from "./scan.js";
 
 // The entity kinds with a page each, in the order the index lists them.
@@ -621,9 +621,11 @@ function markdownHtml(lines, titled = false) {
   const out = [];
   let paragraph = [];
   let quote = [];
-  // { tag, start, items, blank }: each item is its paragraphs, and `blank`
-  // says the line before was blank.
-  let list = null;
+  // Keep the parent item open until all its nested lists have closed.
+  const lists = [];
+  const listHtml = [];
+  let paragraphs = [];
+  let blank = false;
   let table = [];
   let fence = null;
   const flushParagraph = () => {
@@ -637,20 +639,30 @@ function markdownHtml(lines, titled = false) {
         if (/\\$/.test(line)) {
           return `${line.slice(0, -1).trim()}${LINE_BREAK}`;
         }
-        return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK}` : `${line.trim()} `;
+        return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK}` : `${line.trim()}${softBreak(line.trim(), paragraph[index + 1].trim())}`;
       }).join("");
       out.push(`<p>${inlineHtml(plainLinks(text))}</p>`);
       paragraph = [];
     }
   };
+  const flushItemText = () => {
+    for (const paragraph of paragraphs) {
+      const text = inlineHtml(plainLinks(paragraph));
+      listHtml.push(paragraphs.length === 1 ? text : `<p>${text}</p>`);
+    }
+    paragraphs = [];
+  };
+  const closeList = () => {
+    flushItemText();
+    listHtml.push(`</li>\n</${lists.pop().tag}>`);
+  };
   const flushList = () => {
-    if (list !== null) {
-      const item = (paragraphs) => {
-        const texts = paragraphs.map((text) => inlineHtml(plainLinks(text)));
-        return `<li>${texts.length === 1 ? texts[0] : texts.map((text) => `<p>${text}</p>`).join("")}</li>`;
-      };
-      out.push(`<${list.tag}${list.start === 1 ? "" : ` start="${list.start}"`}>\n${list.items.map(item).join("\n")}\n</${list.tag}>`);
-      list = null;
+    while (lists.length > 0) {
+      closeList();
+    }
+    if (listHtml.length > 0) {
+      out.push(listHtml.join(""));
+      listHtml.length = 0;
     }
   };
   // The quote's own lines hold no markers, but in code, so this goes one
@@ -711,9 +723,7 @@ function markdownHtml(lines, titled = false) {
       // A list goes on over blank lines, to its next item.
       flushParagraph();
       flushTable();
-      if (list !== null) {
-        list.blank = true;
-      }
+      blank = true;
       continue;
     }
     const heading = /^(#{1,6})[ \t]+([^]*)$/.exec(line);
@@ -736,27 +746,46 @@ function markdownHtml(lines, titled = false) {
       continue;
     }
     flushTable();
-    const item = /^\s*(?:([-*+])|(\d+)[.)])[ \t]+([^]*)$/.exec(line);
+    if (isSceneBreakLine(line)) {
+      flush();
+      out.push("<hr>");
+      continue;
+    }
+    const item = sourceListItem(line, paragraph.length > 0 || (lists.length > 0 && !blank), lists.at(-1)?.indent);
     if (item) {
       flushParagraph();
-      const tag = item[1] ? "ul" : "ol";
-      if (list !== null && list.tag !== tag) {
-        flushList();
+      const tag = item.number === null ? "ul" : "ol";
+      while (lists.length && lists.at(-1).indent > item.indent) {
+        closeList();
       }
-      list ??= { tag, start: tag === "ol" ? Number(item[2]) : 1, items: [] };
-      list.items.push([item[3]]);
-      list.blank = false;
+      if (lists.at(-1)?.indent === item.indent && lists.at(-1).tag !== tag) {
+        closeList();
+      }
+      flushItemText();
+      if (lists.at(-1)?.indent === item.indent) {
+        listHtml.push("</li>");
+      } else {
+        const start = item.number ?? 1;
+        if (listHtml.length) {
+          listHtml.push("\n");
+        }
+        listHtml.push(`<${tag}${start === 1 ? "" : ` start="${start}"`}>`);
+        lists.push({ indent: item.indent, tag });
+      }
+      listHtml.push("\n<li>");
+      paragraphs.push(item.rest);
+      blank = false;
       continue;
     }
     // An indented line goes on with the item, as a paragraph of its own
     // after a blank line.
-    if (list !== null && (list.blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
-      const paragraphs = list.items[list.items.length - 1];
-      if (list.blank) {
-        paragraphs.push(line.trim());
-        list.blank = false;
+    if (lists.length && (blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
+      const text = line.trim();
+      if (blank) {
+        paragraphs.push(text);
+        blank = false;
       } else {
-        paragraphs[paragraphs.length - 1] += ` ${line.trim()}`;
+        paragraphs[paragraphs.length - 1] += softBreak(paragraphs.at(-1), text) + text;
       }
       continue;
     }

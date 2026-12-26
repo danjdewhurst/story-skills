@@ -658,23 +658,42 @@ function indentOf(line) {
   return /^ */.exec(line)[0].length;
 }
 
-// The list item a line opens, as { indent, rest } with the column its
-// content starts at, or null. An empty item, or a numbered one that does
-// not start at 1, cannot interrupt a paragraph, so `1999. The year it
-// ended.` inside one is text.
-function listItem(line, interrupting) {
-  const marker = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?= |$)/.exec(line);
+// An empty item, or a numbered one that does not start at 1, cannot
+// interrupt a paragraph, so `1999. The year it ended.` inside one is text.
+function listMarker(line, interrupting) {
+  const marker = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?=[ \t]|$)/.exec(line);
   if (!marker || isThematicBreak(line)) {
     return null;
   }
   const after = line.slice(marker[0].length);
   const empty = after.trim() === "";
-  if (interrupting && (empty || (marker[1] !== undefined && Number(marker[1]) !== 1))) {
+  const number = marker[1] === undefined ? null : Number(marker[1]);
+  return interrupting && (empty || (number !== null && number !== 1)) ? null : { after, empty, number };
+}
+
+// The list item a line opens, with the column its content starts at.
+function listItem(line, interrupting) {
+  const marker = listMarker(line, interrupting);
+  if (!marker) {
     return null;
   }
+  const { after, empty } = marker;
   const spaces = indentOf(after);
-  const indent = marker[0].length + (empty || spaces > 4 ? 1 : spaces);
+  const indent = line.length - after.length + (empty || spaces > 4 ? 1 : spaces);
   return { indent, rest: empty ? "" : line.slice(indent) };
+}
+
+// Synopsis and codex read whole lines, including the indentation of parent
+// lists. Count tabs in the margin without expanding tabs in the prose.
+export function sourceListItem(line, paragraphOpen, listIndent) {
+  const margin = /^[ \t]*/.exec(line)[0];
+  const indent = expandTabs(margin).length;
+  // At its own level a marker starts a sibling, even after item 1.
+  const marker = listMarker(line.slice(margin.length), paragraphOpen && (listIndent === undefined || indent > listIndent));
+  if (!marker || marker.empty) {
+    return null;
+  }
+  return { indent, number: marker.number, rest: marker.after.trimStart() };
 }
 
 function htmlBlock(line, interrupting) {
