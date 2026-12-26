@@ -188,3 +188,23 @@ describe("review fixes", () => {
     expect(messages(report.warnings)).toEqual(["\"Mila\" shares an initial with protagonist mara (Mara)"]);
   });
 });
+
+test("#1099 name comparisons keep vowel signs and composed Hangul syllables", () => {
+  const { root } = namesProject();
+  for (const [id, name] of [["reema", "रीमा"], ["kii", "กี้"], ["kim", "김민준"]]) {
+    createEntity(root, { kind: "character", id, name });
+  }
+  expect(invoke(root, ["names", "रोमा", "กุ้"]).code).toBe(0);
+  expect(invoke(root, ["names", "김마루"]).out).toContain("김마루: clear");
+});
+
+test("#1112 initials can warn but only whole names and real given names clash", () => {
+  const { root } = namesProject();
+  createEntity(root, { kind: "character", name: "J. R. Dunn", role: "protagonist" });
+  createEntity(root, { kind: "character", id: "kim", name: "김 민준" });
+  const result = invoke(root, ["names", "J. Smith", "Dr. J. Hale", "J"]);
+  expect(result.code).toBe(0);
+  expect(result.out).toContain("J. Smith: check");
+  expect(invoke(root, ["names", "J. R. Dunn"]).code).toBe(1);
+  expect(invoke(root, ["names", "김"]).code).toBe(1);
+});

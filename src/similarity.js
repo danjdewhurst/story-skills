@@ -1,6 +1,7 @@
 import { formatNumber } from "./compare.js";
 import { usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
+import { lowerCase } from "./languages/locale.js";
 import { proseWordSpans } from "./markdown.js";
 
 // story similarity: passages of chapter prose that share a run of words with
@@ -50,11 +51,11 @@ export function similarityOptions(options = {}) {
 // one word each. They are compared with soft hyphens dropped and
 // apostrophes, hyphens, and the Hebrew marks typed in their place folded
 // to ASCII: geresh to `'`, maqaf to `-`, and gershayim to `"`.
-export function tokenizeDocument(paragraphs) {
+export function tokenizeDocument(paragraphs, pack) {
   const words = [];
   paragraphs.forEach((paragraph, index) => {
     for (const { word, start, end } of proseWordSpans(paragraph.text.normalize("NFC"))) {
-      const folded = word.toLowerCase().replace(/[’ʼ\u05f3]/g, "'").replace(/[\u2010\u2011\u05be]/g, "-").replace(/\u05f4/g, "\"").replace(/\u00ad/g, "");
+      const folded = lowerCase(word, pack).replace(/[’ʼ\u05f3]/g, "'").replace(/[\u2010\u2011\u05be]/g, "-").replace(/\u05f4/g, "\"").replace(/\u00ad/g, "");
       words.push({ word: folded, paragraph: index, start, end });
     }
   });
@@ -200,9 +201,9 @@ function quote(text) {
 // Compares chapter documents with reference documents. Each document is
 // { file, title?, paragraphs: [{ label, text }] }; `label` names the
 // reference as a whole (a folder, a file, or a git ref).
-export function compareSimilarity(chapters, references, { minWords, label }) {
-  const sources = chapters.map((chapter) => ({ ...chapter, words: tokenizeDocument(chapter.paragraphs) }));
-  const targets = references.map((reference) => ({ ...reference, words: tokenizeDocument(reference.paragraphs) }));
+export function compareSimilarity(chapters, references, { minWords, label, pack }) {
+  const sources = chapters.map((chapter) => ({ ...chapter, words: tokenizeDocument(chapter.paragraphs, pack) }));
+  const targets = references.map((reference) => ({ ...reference, words: tokenizeDocument(reference.paragraphs, pack) }));
   const runs = sharedRuns(sources, targets, minWords);
   const passages = runs.map((run) => {
     const source = sources[run.doc];

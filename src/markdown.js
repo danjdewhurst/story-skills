@@ -1578,6 +1578,16 @@ const NO_LABELS = new Set();
 // a backslash, is printed as written, so it counts. Run it after
 // plainLinks, so an entity in a link (`&#41;`) cannot end it early.
 export function countedText(markdown) {
+  return stripCountedMarkup(markdown, false);
+}
+
+// Resolve references while line breaks still separate definitions. Keep
+// fences and other markup for paragraph parsing and later word splitting.
+export function withoutLinkReferences(markdown) {
+  return markdown.includes("]:") ? stripCountedMarkup(markdown, true) : markdown;
+}
+
+function stripCountedMarkup(markdown, referencesOnly) {
   const source = String(markdown);
   if (!/[<&\[`~]/.test(source)) return source;
   const parts = splitFences(source);
@@ -1602,10 +1612,10 @@ export function countedText(markdown) {
   let next = 0;
   return parts.map((part) => {
     if (part.fenced) {
-      return withoutFenceMarkers(part.text);
+      return referencesOnly ? part.text : withoutFenceMarkers(part.text);
     }
     const { text, code } = prose[next];
-    const edits = markupEdits(text, code, definitions[next], defined);
+    const edits = markupEdits(text, code, definitions[next], defined, referencesOnly);
     next += 1;
     return applyEdits(text, edits);
   }).join("");
@@ -1715,13 +1725,14 @@ function urlEdits(text) {
 // fence, as [start, end, replacement] in order, none overlapping another
 // or a code span. `definitions` are the reference definitions to drop and
 // `defined` the labels a full reference may name.
-function markupEdits(text, code = literalSpans(text), definitions = [], defined = NO_LABELS) {
+function markupEdits(text, code = literalSpans(text), definitions = [], defined = NO_LABELS, referencesOnly = false) {
   const edits = definitions.map(([start, end]) => [start, end, text.slice(start, end).replace(/[^\r\n]/g, "")]);
   for (const match of defined.size === 0 ? [] : text.matchAll(FULL_REFERENCE_LABELS)) {
     if (defined.has(referenceLabel(match[0].slice(1, -1)))) {
       edits.push([match.index, match.index + match[0].length, ""]);
     }
   }
+  if (referencesOnly) return outsideLiteralSpans(edits, code);
   for (const match of text.matchAll(TASK_BOX)) {
     const start = match.index + match[1].length;
     edits.push([start, start + 3, ""]);
@@ -1731,21 +1742,25 @@ function markupEdits(text, code = literalSpans(text), definitions = [], defined 
       edits.push([match.index, match.index + match[0].length, markupText(match[0])]);
     }
   }
+  const kept = outsideLiteralSpans(edits, code);
+  // An autolink is its address, as builds print it, and nothing in it is
+  // read as markup. Its brackets are dropped one by one, not replaced by
+  // the address, so each word in it keeps its own place in the source.
+  const autolinks = code.filter((span) => span[2] === "autolink").flatMap(([start, end]) => [[start, start + 1, ""], [end - 1, end, ""]]);
+  return [...kept, ...autolinks].sort((left, right) => left[0] - right[0]);
+}
+
+function outsideLiteralSpans(edits, code) {
   edits.sort((left, right) => left[0] - right[0]);
   const outsideCode = missesAll(code);
   let position = 0;
-  const kept = edits.filter(([start, end]) => {
+  return edits.filter(([start, end]) => {
     if (start < position || !outsideCode(start, end)) {
       return false;
     }
     position = end;
     return true;
   });
-  // An autolink is its address, as builds print it, and nothing in it is
-  // read as markup. Its brackets are dropped one by one, not replaced by
-  // the address, so each word in it keeps its own place in the source.
-  const autolinks = code.filter((span) => span[2] === "autolink").flatMap(([start, end]) => [[start, start + 1, ""], [end - 1, end, ""]]);
-  return [...kept, ...autolinks].sort((left, right) => left[0] - right[0]);
 }
 
 function applyEdits(text, edits) {

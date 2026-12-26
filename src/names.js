@@ -51,6 +51,14 @@ export function givenName(name, pack = languagePack()) {
   return index === -1 ? "" : words[index];
 }
 
+// Whether a given name is an initial: one letter of a script with capital
+// letters, as the J of "J. R. Dunn" is, so "the letter J" does not name
+// the character. One Hangul syllable or Chinese character is a name (김 of
+// 김 민준).
+export function isInitial(word) {
+  return /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(word);
+}
+
 // Every name and alias in the bible, as { kind, id, name, full, role,
 // given, file }. Cut characters are left out unless `cut` is true.
 export function existingNames(project, { cut = false } = {}) {
@@ -111,7 +119,9 @@ export function checkNames(candidates, names, pack = languagePack()) {
     for (const entry of names) {
       const tag = `${entry.kind} ${entry.id}`;
       const existing = normalize(entry.name);
-      if (existing === key || (entry.given && existing === first)) {
+      const initial = entry.given && isInitial(entry.name);
+      const wholeMatch = existing === key && (!initial || entry.name === entry.full);
+      if (wholeMatch || (entry.given && !initial && existing === first)) {
         if (!seen.has(`clash ${tag}`)) {
           clashes.push(entry);
           seen.add(`clash ${tag}`);
@@ -168,7 +178,7 @@ function looksAlike(left, right) {
 }
 
 function normalize(value) {
-  return foldLatin(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return nfc(foldLatin(value).toLowerCase()).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 export function formatNames(report) {

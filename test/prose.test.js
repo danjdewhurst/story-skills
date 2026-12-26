@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
 import { languagePack } from "../src/languages/index.js";
-import { analyzeChapter, chapterFindings, proseRules, repeatedPhrases, similarNames } from "../src/prose.js";
+import { analyzeChapter, chapterFindings, contentWords, proseRules, repeatedPhrases, similarNames } from "../src/prose.js";
 import { splitSentences } from "../src/sentences.js";
 import { computeWordCounts, createEntity, createStoryProject, proseReport, validateProject } from "../src/story.js";
 import { expectLinearGrowth, expectLinearGrowthFresh, startTimer, expectLinearTime, memoryIo, NODE_ON_PATH, reusableFixture, writeMarkdown, messages } from "./helpers.js";
@@ -612,4 +612,45 @@ describe("#708 long chapters", () => {
     expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toEqual({ count: 40000, mean: 1, longest: 1, spread: 0 });
   });
+});
+
+test("#1113 cut characters do not trigger similar-name warnings", () => {
+  const root = chapterProject();
+  createEntity(root, { kind: "character", name: "Seren Vale" });
+  createEntity(root, { kind: "character", name: "Sera Voss", status: "cut" });
+  const report = proseReport(root);
+  expect(report.similarNames).toEqual([]);
+  expect(report.warnings.some(({ code }) => code === "prose-similar-names")).toBe(false);
+});
+
+test("#1114 adjacent reference definitions and their labels are not prose", () => {
+  const root = chapterProject();
+  writeChapter(root, 1, "See [the mill][a].\n\n[a]: https://a.example/mill\n[b]: https://b.example/inn\n\nThen [the inn][b].");
+  expect(computeWordCounts(root).total).toBe(6);
+  const analysis = proseReport(root).chapters[0].analysis;
+  expect(analysis.words).toBe(6);
+  expect(analysis.sentences.count).toBe(2);
+  expect(analyze("[Mira]: Hello?").words).toBe(2);
+});
+
+test("#1111 formatted numbers are not echoes or baseline content words", () => {
+  const line = "10,000 3.14159 10:30 １２３４ B1234";
+  expect(analyze(line + " " + line).echoes).toEqual([{ word: "b1234", count: 1 }]);
+  expect(contentWords(line, proseRules({}, []))).toEqual(["b1234"]);
+});
+
+test("#1161 Japanese filter words match several characters in narration", () => {
+  const { cwd } = proseProject();
+  const { root } = createStoryProject({ cwd, title: "Mist", language: "ja" });
+  writeStyleSheet(root, "add-words:\n  - filter-words: 見えた, 感じた");
+  writeChapter(root, 1, "窓の外に光が見えた。遠くに山が見えた。彼女は寒さを感じた。");
+  expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "見えた", count: 2 }, { word: "感じた", count: 1 }]);
+});
+
+test("#1161 Chinese filter words exclude speech and allowed words", () => {
+  const { cwd } = proseProject();
+  const { root } = createStoryProject({ cwd, title: "Light", language: "zh" });
+  writeStyleSheet(root, "replace-words:\n  - filter-words: 看见, 感觉, 光\nallow-words:\n  - 感觉");
+  writeChapter(root, 1, '我看见光，感觉很冷。"看见光。"');
+  expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "光", count: 1 }, { word: "看见", count: 1 }]);
 });

@@ -481,3 +481,11 @@ describe("story similarity", () => {
     expect(report.passages.map((passage) => [passage.file, passage.words, passage.reference.file])).toEqual([["chapters/chapter-4.md", 30, "book-2.txt"]]);
   });
 });
+
+test("#1164 similarity folds both texts in the book's language", () => {
+  const cwd = makeTempDir();
+  const { root } = createStoryProject({ cwd, title: "Lights", language: "tr" });
+  writeChapter(root, 1, "Işıklar söndü ve içeride kimse kalmadı çünkü herkes gitmişti.");
+  fs.writeFileSync(path.join(cwd, "other.txt"), "O gece ışıklar söndü ve İçeride kimse kalmadı çünkü herkes gitmişti.");
+  expect(similarityReport(root, { against: "other.txt", cwd }).sharedWords).toBe(9);
+});
