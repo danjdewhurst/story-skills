@@ -120,6 +120,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The draft-next-chapter workflow now keeps the whole commit message inside its quoted block, even when the message contains a carriage return. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, text after one could become live markdown, such as an `@mention` or `Closes #12`.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
+- The automation guide now explains that an unknown command points to `story --help` on stderr. ([#1210](https://github.com/danjdewhurst/story-skills/issues/1210))
 - The guide to `story check --since` on GitLab now gives a complete job that installs git, which the template's image does not include. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Without git the job always stopped with `check --since needs git`.
   - The guide also names an image that already includes git.
