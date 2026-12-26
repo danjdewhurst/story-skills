@@ -14,7 +14,7 @@ import {
 import { buildContext, DEFAULT_CONTEXT_BUDGET, DEFAULT_CONTEXT_SCENES } from "./context.js";
 import { isPathInside, lstatIfExists, makeDirectories, projectPath, readTextFile, writeFile } from "./files.js";
 import { isTruthy } from "./options.js";
-import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, withoutFootnotes, wordCount } from "./markdown.js";
+import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, dialogueParagraphs, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
 import { buildGrid, chapterIndex } from "./grid.js";
@@ -953,9 +953,9 @@ export function voicesReport(root, options = {}) {
   const chapters = options.passage === undefined
     ? project.chapters.map((chapter) => ({
       id: chapter.id,
-      paragraphs: proseParagraphs(withoutFootnotes(chapterProse(readMarkdown(chapter.file, project.root).body, " ")))
+      paragraphs: dialogueParagraphs(chapterProse(readMarkdown(chapter.file, project.root).body, " "))
     }))
-    : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(withoutFootnotes(passageProse(options.passage))) }];
+    : [{ id: PASSAGE_LABEL, paragraphs: dialogueParagraphs(passageProse(options.passage)) }];
   const errors = options.passage === undefined ? [...project.fileErrors] : passageErrors(project);
   return { ok: errors.length === 0, errors, ...buildVoices(project, chapters) };
 }

@@ -34,6 +34,12 @@ function voiceRules(pack) {
   return RULES.get(pack);
 }
 
+// An abbreviated title or initial before the next part of a name.
+export function tagTitle(pack) {
+  const titles = (checkList(pack, "titleAbbreviations") ?? []).map(escape);
+  return `(?:${titles.join("|") || NEVER}|\\p{Lu})\\.(?=\\s+\\p{Lu})`;
+}
+
 function buildVoiceRules(pack) {
   const verbs = checkList(pack, "speechVerbs");
   const pronouns = checkList(pack, "speechPronouns");
@@ -42,7 +48,7 @@ function buildVoiceRules(pack) {
   const elisions = checkList(pack, "elisions") ?? [];
   const apostrophe = (word) => escape(word).replace(/'/g, "['’]");
   const marks = punctuation(pack);
-  const closers = `[${charClass(marks.closers)})]*$`;
+  const closers = `[${charClass(marks.closers)})*_]*$`;
   const rules = {
     marks,
     // A paragraph that opens with a quote can continue speech left open at
@@ -58,21 +64,20 @@ function buildVoiceRules(pack) {
     stopEnd: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}[${charClass(marks.closers)})]*$`),
     // A speech verb anywhere in a dash dialogue's tag, or null without verbs.
     tagVerb: null,
-    // An opening single quote (‘) after a non-letter, for open speech.
-    singleOpen: new Map(marks.pairs.filter((pair) => pair.kind === "single" && pair.open !== pair.close)
-      .map((pair) => [pair, new RegExp(`(?<![\\p{L}\\p{N}])${anyOf(pair.open)}`, "u")])),
+    endsWithVerb: null,
     question: new RegExp(`${anyOf(QUESTION_MARKS)}${closers}`),
     exclamation: new RegExp(`${anyOf(EXCLAMATION_MARKS)}${closers}`),
     verbs: null,
     tagAfterQuote: null,
     tagBeforeQuote: null,
+    listener: null,
     dashTag: null,
     dashIncise: null,
     // A tag inside a quote (« Viens, dit-il, nous partons. »), in a pack
     // with `inciseTags`, or null.
     incise: null,
     // Words that open with an apostrophe rather than a single quote.
-    elision: new RegExp(`^(?:${elisions.map(listWord).join("|") || NEVER})(?![\\p{L}\\p{N}])`, "iu"),
+    elision: new RegExp(`^(?:${elisions.map(listWord).join("|") || NEVER}|[0-9]{2}s?)(?![\\p{L}\\p{N}])`, "iu"),
     // 's is counted only after words where it cannot be a possessive (it's,
     // that's, let's), so "Tom's" is never a contraction.
     contraction: suffixes === null || contractedIs === null
@@ -89,33 +94,53 @@ function buildVoiceRules(pack) {
   // with `inversionLinks`.
   const links = (checkList(pack, "inversionLinks") ?? []).map(listWord).join("|");
   // French sets a tag inside the speech: after a comma, and closed by
-  // another or by the end of the quote (« Viens, dit-il, nous partons. »),
+  // another, a stop or the end of the quote (« Viens, dit-il, nous partons. »),
   // or after ? or ! (— Viens ! s'exclama-t-il.). The prose check's tags
   // count as well as the speech verbs.
   // An incise may invert any pronoun (dit-on, demandez-vous).
   const inciseVerbs = [...new Set([...verbs, ...(checkList(pack, "plainTags") ?? []), ...(checkList(pack, "saidBookisms") ?? [])])].map(listWord).join("|");
   const incisePronouns = [...new Set([...pronouns, ...(checkList(pack, "beatPronouns") ?? [])])].map(listWord).join("|");
-  const inciseCore = `(?:(?:${inciseVerbs})(?:${links || NEVER})(?:${incisePronouns})|(?:${inciseVerbs})\\s+\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}|(?:${incisePronouns})\\s+(?:${inciseVerbs}))(?![\\p{L}\\p{N}])`;
+  const namePart = `(?:${tagTitle(pack)}|\\p{Lu}[\\p{L}'’-]*)`;
+  const tagName = `${namePart}(?:\\s+${namePart}){0,2}`;
+  const linked = `(?:${inciseVerbs})(?:${links || NEVER})(?:${incisePronouns})`;
+  const named = `(?:${inciseVerbs})\\s+${tagName}`;
+  const direct = `(?:${incisePronouns})\\s+(?:${inciseVerbs})`;
+  const inciseCore = `(?:${linked}|${named}|${direct})(?!${WORD_CHARACTER})`;
+  // Inside quotes, prefer speech for a direct clause, a question using
+  // inversion or a possible command ("demande Marie au bal"). A plain
+  // tag ending at punctuation still counts in these forms.
+  const directTag = `(?:${incisePronouns})\\s+(?:${verbAlternation})`;
+  const shortTag = `(?:${linked}|${named}|${directTag})(?!${WORD_CHARACTER})\\s*(?:,|[.!?…]\\s*$|$)`;
+  const modified = `(?:(?!demande\\s)${named}|${linked})(?!${WORD_CHARACTER})[^,.!?;:…—–«»"“”]*(?:[,.!…]|$)`;
+  const quotedTag = `(?:${shortTag}|${modified})`;
   const inciseDash = pack.inciseTags === true ? `|,\\s+(?=${inciseCore})|(?<=[?!…])\\s+(?=${inciseCore})` : "";
   const inverted = links === "" ? "" : `|(?:${verbAlternation})(?:${links})(?:${pronounAlternation})`;
-  const pronounTag = `(?:(?:${pronounAlternation})\\s+(?:${verbAlternation})|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
+  const pronounSubject = `(?:${pronounAlternation})\\s+(?:${verbAlternation})`;
+  const pronounTag = `(?:${pronounSubject}|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
+  // A possessive must start the adjacent clause. A possessive object in
+  // "Mara took her sister's hand and said" does not change the speaker.
+  const owner = `[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
+  const possessive = `${owner}\\s+[^.!?;:"“”]+?\\s+(?:${verbAlternation})(?!${WORD_CHARACTER})`;
+  const possessiveSubject = `(?:^|[.!?;:])\\s*${possessive}`;
   return {
     ...rules,
     verbs,
+    listener: new RegExp(`(?:(?<!${WORD_CHARACTER})${pronounSubject}|${possessiveSubject})\\s+$`, "iu"),
+    endsWithVerb: new RegExp(`(?<!${WORD_CHARACTER})(?:${verbAlternation})$`, "iu"),
     tagVerb: new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbAlternation})(?![\\p{L}\\p{N}])`, "iu"),
     // A tag right after a closing quote (`"...," she said`) or right before
     // an opening one (`She said, "..."`); a pronoun and verb elsewhere in the
     // paragraph ("She said nothing more") is narration.
-    tagAfterQuote: new RegExp(`^[\\s,.;:!?…()—–-]*${pronounTag}`, "iu"),
-    tagBeforeQuote: new RegExp(`(?<![\\p{L}\\p{N}])${pronounTag}[\\s,:…()—–-]*$`, "iu"),
+    tagAfterQuote: new RegExp(`^[\\s,.;:!?…()—–-]*(?:${pronounTag}|${possessive})`, "iu"),
+    tagBeforeQuote: new RegExp(`(?<!${WORD_CHARACTER})${pronounTag}[\\s,:…()—–-]*$|${possessiveSubject}[^.!?;:"“”]*$`, "iu"),
     // Dialogue set with a leading dash (— Line, said Cy.) runs to a closing
     // dash or to a tag after a comma.
-    incise: pack.inciseTags === true ? new RegExp(`(?:,|(?<=[?!…]))\\s+${inciseCore}\\s*(?:,|[.!?…]?\\s*$)`, "u") : null,
+    incise: pack.inciseTags === true ? new RegExp(`(?:,|(?<=[?!…]))\\s+${quotedTag}`, "u") : null,
     // In dash dialogue, a tag after a comma that closes with another comma,
     // perhaps after more words (— Viens, dit Paul en souriant, nous
     // partons.): speech resumes after it.
     dashIncise: pack.inciseTags === true ? new RegExp(`^,\\s+${inciseCore}[^,.!?;:…—–«»"“”]*,`, "u") : null,
-    dashTag: new RegExp(`(?:,\\s+(?:(?:${verbAlternation})\\s+\\p{Lu}|(?:${pronounAlternation})\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}])${inverted === "" ? "" : `${inverted}(?![\\p{L}\\p{N}])`}|\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}]))${inciseDash})`, "u")
+    dashTag: new RegExp(`(?:,\\s+(?:(?:${verbAlternation})\\s+\\p{Lu}|(?:${pronounAlternation})\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}])${inverted === "" ? "" : `${inverted}(?![\\p{L}\\p{N}])`}|${tagName}\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}]))${inciseDash})`, "u")
   };
 }
 
@@ -232,10 +257,18 @@ export function buildVoices(project, chapters) {
 
 const TAG_WINDOW = 40;
 
-function hasPronounTag(paragraph, pack) {
+// A window cut mid-clause must not make an object look like a subject.
+function beforeTag(text, offset) {
+  const start = Math.max(0, offset - TAG_WINDOW);
+  return (start === 0 ? "" : "…") + text.slice(start, offset);
+}
+
+function hasUnnamedTag(paragraph, pack) {
   const rules = voiceRules(pack);
-  return rules.tagAfterQuote !== null && quoteMatches(paragraph, pack).some((match) => rules.tagAfterQuote.test(paragraph.slice(match.end, match.end + TAG_WINDOW))
-    || rules.tagBeforeQuote.test(paragraph.slice(Math.max(0, match.start - TAG_WINDOW), match.start)));
+  return rules.tagAfterQuote !== null && quoteMatches(paragraph, pack).some((match) => {
+    return rules.tagAfterQuote.test(paragraph.slice(match.end, match.end + TAG_WINDOW))
+      || rules.tagBeforeQuote.test(beforeTag(paragraph, match.start));
+  });
 }
 
 // Names are proper nouns, so they match case-sensitively ("the lord's hall"
@@ -246,7 +279,7 @@ function speakerPatterns(characters, pack, rules) {
     .flatMap((verb) => [verb, `${verb[0].toUpperCase()}${verb.slice(1)}`])
     .map(listWord)
     .join("|") || NEVER;
-  return characters
+  const speakers = characters
     .filter((character) => character.status !== "cut")
     .map((character) => {
       const names = new Set();
@@ -261,7 +294,7 @@ function speakerPatterns(characters, pack, rules) {
       for (const alias of stringList(character.aliases)) {
         names.add(nfc(alias));
       }
-      const alternatives = [...names].sort((left, right) => right.length - left.length).map(escape).join("|");
+      const alternatives = [...names].sort((left, right) => right.length - left.length).map((name) => escape(name).replace(/['’]/g, "['’]")).join("|");
       if (alternatives === "") {
         return null;
       }
@@ -271,12 +304,15 @@ function speakerPatterns(characters, pack, rules) {
       return {
         id: character.id,
         keys,
-        name: new RegExp(`(?<!${SPACED_LETTER})(?:${alternatives})(?!${SPACED_LETTER})`, "gu"),
-        subject: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${alternatives})\\s+(?:${verbs})(?!${WORD_CHARACTER})`, "u"),
-        inverted: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${verbs})\\s+(?:${alternatives})(?!${WORD_CHARACTER})`, "u")
+        name: new RegExp(`(?<!${SPACED_LETTER})(?:${alternatives})(?!${SPACED_LETTER})`, "gu")
       };
     })
     .filter(Boolean);
+  return {
+    speakers,
+    subject: verbs === null ? null : new RegExp(`\\s+(?:${verbs})(?!${WORD_CHARACTER})`, "uy"),
+    inverted: verbs === null ? null : new RegExp(`(?<=(?<!${WORD_CHARACTER})(?:${verbs})\\s+)`, "uy")
+  };
 }
 
 const NON_WORD = /[^\p{L}\p{N}]+/u;
@@ -285,35 +321,68 @@ const NON_WORD = /[^\p{L}\p{N}]+/u;
 // vowel sign of रामू is part of the name, so राम does not end before it.
 const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}]";
 
-function attribute(paragraph, allSpeakers, pack) {
+function matchesAt(pattern, text, offset) {
+  if (pattern === null) {
+    return false;
+  }
+  pattern.lastIndex = offset;
+  return pattern.test(text);
+}
+
+function attribute(paragraph, patterns, pack) {
   // In NFC, as the names are, so either spelling of é or が finds the other.
-  const narration = nfc(`${splitOpenSpeech(paragraph, pack).narration} `);
+  // Preserve a clause boundary so a subject after speech stays local.
+  const narration = nfc(`${splitOpenSpeech(paragraph, pack, "; ").narration} `);
   // Test only speakers whose name could appear, so the per-speaker patterns
   // run for a handful of speakers rather than the whole cast. A name in an
   // unspaced script is not split from the words around it, so it is looked
   // for as it stands.
   const words = new Set(narration.split(NON_WORD));
-  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key)
+  const speakers = patterns.speakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key)
     || (UNSPACED_LETTER.test(key) && narration.includes(key))));
-  // "Sera told Kael": the name before the verb is the speaker, so subject
-  // tags win over inverted ones ("said Sera").
-  for (const form of ["subject", "inverted"]) {
-    const tagged = speakers.filter((speaker) => speaker[form] !== null && speaker[form].test(narration));
-    if (tagged.length === 1) {
-      return tagged[0].id;
+  // A full name hides a shorter name inside it. Equal spans still belong
+  // to every matching character, so a shared given name stays ambiguous.
+  const findWords = wordMatcher(narration);
+  const names = speakers.flatMap((speaker) => findWords(speaker.name).map(([start, end]) => ({ start, end, id: speaker.id })))
+    .sort((a, b) => a.start - b.start || b.end - a.end);
+  const named = new Set();
+  const subjects = new Set();
+  const inverted = new Set();
+  let listener = false;
+  let previous;
+  for (const name of names) {
+    const { start, end, id } = name;
+    if (previous && end <= previous.end && (start !== previous.start || end !== previous.end)) {
+      continue;
     }
-    if (tagged.length > 1) {
-      return null;
+    previous = name;
+    named.add(id);
+    if (matchesAt(patterns.subject, narration, end)) {
+      subjects.add(id);
+    }
+    if (matchesAt(patterns.inverted, narration, start)) {
+      // "She told Tom" and "Mara’s mother told Tom" name a listener.
+      // Exclude only this match so a separate "said Mara" still counts.
+      if (voiceRules(pack).listener.test(beforeTag(narration, start))) {
+        listener = true;
+        continue;
+      }
+      const owner = /^['’]s\s/u.test(narration.slice(end, end + 3))
+        || (/[sS]/.test(narration[end - 1]) && /^['’]\s/u.test(narration.slice(end, end + 2)));
+      inverted.add(owner ? null : id);
     }
   }
-  // A pronoun tag ("she said") names nobody, so a character merely named
-  // nearby in the narration is not taken to be the speaker.
-  if (hasPronounTag(paragraph, pack)) {
+  // In "Sera told Kael", the subject wins over the inverted tag.
+  if (subjects.size > 0) {
+    return subjects.size === 1 ? [...subjects][0] : null;
+  }
+  if (inverted.size > 0) {
+    return inverted.size === 1 ? [...inverted][0] : null;
+  }
+  if (listener || hasUnnamedTag(paragraph, pack)) {
     return null;
   }
-  const findWords = wordMatcher(narration);
-  const named = speakers.filter((speaker) => findWords(speaker.name, { first: true }).length > 0);
-  return named.length === 1 ? named[0].id : null;
+  return named.size === 1 ? [...named][0] : null;
 }
 
 const LETTER = /[\p{L}\p{N}]/u;
@@ -456,27 +525,25 @@ function tagCloses(paragraph, from, dash, rules) {
 // Opening and closing positions of each quote pair that closes with a mark
 // that can be an apostrophe, in order, by pair. When both marks are the
 // same ('…', Swedish ’…’), a mark opens after a non-letter and before a
-// letter that does not start an elision ('tis), and closes before a
-// non-letter after a non-space.
+// letter (possibly after emphasis or a dash) outside an elision ('tis),
+// and closes before a non-letter after a non-space.
 function singleQuoteMarks(paragraph, rules) {
   const marks = new Map();
   for (const pair of rules.marks.pairs) {
     if (pair.kind !== "single") {
       continue;
     }
-    const open = [];
+    const candidates = [];
     const close = [];
     for (let index = paragraph.indexOf(pair.open); index !== -1; index = paragraph.indexOf(pair.open, index + 1)) {
       const before = paragraph[index - 1] ?? "";
       const after = paragraph[index + 1] ?? "";
-      if (pair.open === pair.close) {
-        if (!LETTER.test(before) && LETTER.test(after) && !rules.elision.test(paragraph.slice(index + 1))) {
-          open.push(index);
-        } else if (!LETTER.test(after) && before !== "" && !/\s/.test(before)) {
-          close.push(index);
-        }
-      } else if (!LETTER.test(before)) {
-        open.push(index);
+      if (!LETTER.test(before)
+        && (pair.open !== pair.close || LETTER.test(after)
+          || ((before === "" || /[\s([{]/.test(before)) && /^(?:\.{3}|[…—–*_-])+\s*[\p{L}\p{N}]/u.test(paragraph.slice(index + 1))))) {
+        candidates.push(index);
+      } else if (pair.open === pair.close && !LETTER.test(after) && before !== "" && !/\s/.test(before)) {
+        close.push(index);
       }
     }
     if (pair.open !== pair.close) {
@@ -485,6 +552,25 @@ function singleQuoteMarks(paragraph, rules) {
           close.push(index);
         }
       }
+    }
+    // "‘Till tomorrow,’" and "'20 miles,'" have a closer. An elision
+    // in narration or inside speech ("since '98") must not open a line.
+    const open = [];
+    const definiteClosers = close.filter((index) => !looksPossessive(paragraph, index));
+    for (const index of candidates) {
+      if (rules.elision.test(paragraph.slice(index + 1))) {
+        const before = paragraph.slice(Math.max(0, index - TAG_WINDOW), index).trimEnd();
+        if (index !== 0 && !/[,:;.!?…—–]$/.test(before) && !rules.endsWithVerb?.test(before)) {
+          continue;
+        }
+        // Keep the first opener in "‘Till dawn, ‘til dusk,’". An
+        // apostrophe in "dogs' barking" cannot confirm a doubtful opener.
+        const insideSpeech = open.length > 0 && firstAfter(definiteClosers, open.at(-1)) > index;
+        if (insideSpeech || firstAfter(definiteClosers, index) === Infinity) {
+          continue;
+        }
+      }
+      open.push(index);
     }
     marks.set(pair, { open, close, opens: new Set(open), paragraph });
   }
@@ -533,12 +619,12 @@ function firstAfter(sorted, value) {
   return position === -1 ? Infinity : sorted[position];
 }
 
-// The paragraph with each quote replaced by a space.
-export function replaceQuotes(paragraph, pack = languagePack()) {
+// The paragraph with each quote replaced by a space or clause boundary.
+export function replaceQuotes(paragraph, pack = languagePack(), boundary = " ") {
   let result = "";
   let position = 0;
   for (const match of quoteMatches(paragraph, pack)) {
-    result += `${paragraph.slice(position, match.start)} `;
+    result += paragraph.slice(position, match.start) + boundary;
     position = match.end;
   }
   return result + paragraph.slice(position);
@@ -553,9 +639,10 @@ export function quotedSpans(paragraph, pack = languagePack()) {
 // found with index searches so a run of unclosed quotes stays linear; a
 // quote whose marks are the same and can be apostrophes ('…') counts only
 // when it opens the paragraph.
-export function splitOpenSpeech(paragraph, pack = languagePack()) {
-  const text = replaceQuotes(paragraph, pack);
+export function splitOpenSpeech(paragraph, pack = languagePack(), boundary = " ") {
+  const text = replaceQuotes(paragraph, pack, boundary);
   const rules = voiceRules(pack);
+  const singles = singleQuoteMarks(text, rules);
   const cuts = rules.marks.pairs.map((pair) => {
     const { open, close, kind } = pair;
     if (kind === "straight") {
@@ -565,11 +652,10 @@ export function splitOpenSpeech(paragraph, pack = languagePack()) {
       return text.indexOf(open, text.lastIndexOf(close) + 1);
     }
     if (open !== close) {
-      const lastClose = text.lastIndexOf(close);
-      const single = rules.singleOpen.get(pair).exec(text.slice(lastClose + 1));
-      return single ? lastClose + 1 + single.index : -1;
+      const first = firstAfter(singles.get(pair).open, text.lastIndexOf(close));
+      return first === Infinity ? -1 : first;
     }
-    return text.startsWith(open) && /^[\s\S][\p{L}\p{N}]/u.test(text) && !rules.elision.test(text.slice(1)) ? 0 : -1;
+    return singles.get(pair).opens.has(0) ? 0 : -1;
   }).filter((cut) => cut !== -1);
   if (cuts.length === 0) {
     return { narration: text, open: null };

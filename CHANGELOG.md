@@ -74,6 +74,20 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story prose` counts Chinese and Japanese filter words in narration and uses the longest match when entries overlap. ([#1161](https://github.com/danjdewhurst/story-skills/issues/1161))
 - Formatted numbers such as `10,000` and `10:30` no longer appear as prose echoes or signature words in prose baselines and dialogue. ([#1111](https://github.com/danjdewhurst/story-skills/issues/1111))
 - `story similarity` uses the book’s language for both texts, so Turkish `Işıklar` matches `ışıklar`. ([#1164](https://github.com/danjdewhurst/story-skills/issues/1164))
+- `story voices` now credits a full name even when two characters share a given name. ([#1098](https://github.com/danjdewhurst/story-skills/issues/1098))
+- `story voices` matches straight and curly apostrophes in names and aliases. ([#1100](https://github.com/danjdewhurst/story-skills/issues/1100))
+- `story voices` leaves tags such as `said Mara’s mother` unattributed instead of crediting Mara. ([#1101](https://github.com/danjdewhurst/story-skills/issues/1101))
+  - A tag such as `Mara’s mother told Tom` or `she told Tom` gives no credit to the listener.
+  - In `"Go," said Mara. "Now," she added.`, Mara gets both lines.
+- `story prose` counts dialogue tags after a typed ellipsis (`...`) just as it does after `…`. ([#1102](https://github.com/danjdewhurst/story-skills/issues/1102))
+- `story prose` and `story voices` recognise dialogue tags with titles or initials such as `Mr. Hale asked` and `J. Dunn said`. ([#1103](https://github.com/danjdewhurst/story-skills/issues/1103))
+- `story prose` and `story voices` no longer read `‘til` or `'98` as the start of speech. ([#1104](https://github.com/danjdewhurst/story-skills/issues/1104))
+  - A matching closing quote still marks dialogue such as `‘50 men,’ said Mara.` A possessive apostrophe in `dogs’ barking` does not close it.
+- `story voices` counts questions and exclamations that end in Markdown emphasis. ([#1105](https://github.com/danjdewhurst/story-skills/issues/1105))
+- `story voices` and `story prose` recognise straight single quotes that open with an ellipsis, dash or emphasis. ([#1107](https://github.com/danjdewhurst/story-skills/issues/1107))
+- `story voices` now reads paragraph breaks and dash dialogue inside Markdown block quotes. ([#1108](https://github.com/danjdewhurst/story-skills/issues/1108))
+- `story voices` recognises French tags inside guillemets when more words follow the name or speech resumes after a full stop. ([#1159](https://github.com/danjdewhurst/story-skills/issues/1159))
+  - A clause such as `il dit toujours la vérité` inside a quote remains speech.
 - `story voices` no longer finds a character's name inside a longer name that only adds a vowel sign, such as राम in रामू. ([#1160](https://github.com/danjdewhurst/story-skills/issues/1160))
   - The longer name's lines were credited to the wrong character, or left unattributed when both were in the cast.
   - As in `story mentions`, include any vowel marks at the end of the name in both the character record and the prose.

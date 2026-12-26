@@ -369,6 +369,41 @@ describe("language edge cases", () => {
     expect(before.adverbs).toEqual([{ word: "realmente", count: 2 }, { word: "finalmente", count: 1 }, { word: "rápidamente", count: 1 }]);
   });
 
+  test("a French inverted pronoun tag preserves a named speaker", () => {
+    const { root } = languageProject("fr");
+    writeCharacter(root, "paul", "Paul");
+    writeChapter(root, 1, ["« Viens », dit Paul. « Vite », ajouta-t-il."]);
+    expect(voicesReport(root).profiles[0]).toMatchObject({ id: "paul", lines: 2, words: 2 });
+  });
+
+  test("ordinary French clauses inside guillemets stay speech (#1159)", () => {
+    const french = languagePack("fr");
+    const { root } = languageProject("fr");
+    writeCharacter(root, "paul", "Paul");
+    writeChapter(root, 1, ["Paul sourit. « Tu sais, il dit toujours la vérité. »"]);
+    expect(voicesReport(root).profiles[0]).toMatchObject({ id: "paul", lines: 1, words: 7 });
+    for (const speech of ["Tu sais, il dit toujours la vérité.", "Allez, demande Marie en mariage.",
+      "Quand je tombe, il rit.", "Alors, dit-il la vérité ?", "Allez, demande Marie au bal.", "Allez, demande Marie Curie en mariage."]) {
+      expect(quoteMatches(`Paul sourit. « ${speech} »`, french).map((match) => match.text)).toEqual([speech]);
+    }
+  });
+
+  test("French tags accept phrases starting with en (#1159)", () => {
+    const french = languagePack("fr");
+    for (const phrase of ["se levant", "lui tendant la main", "silence", "colère", "s'approchant", "s’approchant"]) {
+      const line = `« Viens, dit Paul en ${phrase}, nous partons. »`;
+      expect(quoteMatches(line, french).map((match) => match.text)).toEqual(["Viens", "nous partons."]);
+    }
+  });
+
+  test("French tags can have modifiers or end a sentence inside guillemets (#1159)", () => {
+    const { root } = languageProject("fr");
+    writeCharacter(root, "emile-roux", "Émile Roux");
+    writeChapter(root, 1, ["« Viens, dit Émile. Nous partons. »", "« Tu viens ? demanda Émile en souriant. »",
+      "« Viens, dit Émile en souriant, nous partons. »", "« Tu viens ? demanda Émile. Il est tard. »"]);
+    expect(voicesReport(root).profiles[0]).toMatchObject({ id: "emile-roux", lines: 7, words: 13 });
+  });
+
   test("French tags inside the speech, and after ? or ! in dash dialogue, are tags", () => {
     const french = languagePack("fr");
     const paragraphs = ["« Viens, dit-il, nous partons. »", "— Viens ! s’exclama-t-il.", "— Pourquoi ? demanda Marie.", "« Pourquoi ? demanda-t-elle. »"];

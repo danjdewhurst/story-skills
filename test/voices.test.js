@@ -196,6 +196,138 @@ describe("voices (#83, #210, #214, #215, #216, #217)", () => {
     expect(report.profiles[0].signature).toEqual(["b123"]);
   });
 
+  test("block quotes separate speakers and allow dash dialogue (#1108)", () => {
+    const { root } = voiceProject();
+    const passage = 'Tom looked up.\n> "Go home," Mara said.\n>\n> "No," Tom said.\n>\n> — Wait, Mara said.';
+    writeChapter(root, 1, [passage]);
+    for (const report of [voicesReport(root), voicesReport(root, { passage })]) {
+      expect(report.unattributed).toBe(0);
+      expect(report.profiles.map(({ id, lines }) => [id, lines])).toEqual([["mara-quill", 2], ["tom-reed", 1]]);
+    }
+  });
+
+  test("straight single quotes can open with punctuation or emphasis (#1107)", () => {
+    const paragraphs = ["'...and then he left,' said Mara.", "'*Run!*' said Mara."];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ lines: 2, words: 5 });
+    expect(analyzeChapter(paragraphs.join("\n\n"), rules()).plainTags).toEqual([{ word: "said", count: 2 }]);
+    expect(quotedSpans("'Go!'—Mara shouted.")).toEqual(["Go!"]);
+    expect(splitOpenSpeech("'—Wait").open).toBe("—Wait");
+    expect(splitOpenSpeech("The dogs'—both of them—bowls.").open).toBeNull();
+  });
+
+  test("emphasis can close questions and exclamations (#1105)", () => {
+    const paragraphs = ['"You did *what?*" Mara said.', '"**Run!**" Mara said.', '"_Why?_" Mara said.'];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ questions: 2 / 3, exclamations: 1 / 3 });
+  });
+
+  test("a closing quote distinguishes speech from an elision (#1104)", () => {
+    const paragraphs = ["‘50 men,’ said Mara.", "'20 miles,' said Mara.", "‘Till tomorrow,’ said Mara.",
+      "‘Round the back,’ said Mara.", "Mara said, 'Till tomorrow.'", "'Round the back,' said Mara."];
+    for (const line of paragraphs) {
+      expect(quotedSpans(line)).toHaveLength(1);
+    }
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ lines: 6 });
+    expect(quotedSpans("'Till '98,' said Mara.")).toEqual(["Till '98,"]);
+    expect(splitOpenSpeech("‘Til dawn she waited.").open).toBeNull();
+    expect(quotedSpans("‘Til dawn she waited. ‘Go,’ Mara said.")).toEqual(["Go,"]);
+  });
+
+  test("an elision needs a real closer and can follow a speech verb (#1104)", () => {
+    const text = "'Til dawn the dogs' barking kept Mara awake.";
+    expect(splitOpenSpeech(text)).toEqual({ narration: text, open: null });
+    expect(quotedSpans("Mara whispered '20 miles.'")).toEqual(["20 miles."]);
+    expect(quotedSpans("‘Till dawn, ‘til dusk,’ said Mara.")).toEqual(["Till dawn, ‘til dusk,"]);
+  });
+
+  test("a later pronoun tag preserves a named speaker in either order", () => {
+    for (const tag of ["said Mara", "Mara said"]) {
+      const paragraphs = [`"Go," ${tag}. "Now," she added.`, `"Go," ${tag}. "Now," she told Tom.`,
+        `"Go," ${tag}. "Now," Mara’s mother told Tom.`];
+      const report = buildVoices(project(["Mara", "Tom"]), [{ paragraphs }]);
+      expect(report.profiles).toMatchObject([{ id: "mara", lines: 6 }]);
+      expect(report.unattributed).toBe(0);
+    }
+  });
+
+  test("a pronoun subject does not credit the listener on either side of speech", () => {
+    const paragraphs = ['"Go," she told Tom.', 'She asked Tom, "Ready?"'];
+    expect(buildVoices(project(["Tom"]), [{ paragraphs }]).unattributed).toBe(2);
+  });
+
+  test("a possessive subject takes priority over the listener (#1101)", () => {
+    const paragraphs = ['"Go," Mara’s mother told Tom.', 'Mara’s mother asked Tom, "Ready?"',
+      'With a smile, "Go," Mara’s mother told Tom.'];
+    expect(buildVoices(project(["Mara", "Tom"]), [{ paragraphs }]).unattributed).toBe(3);
+  });
+
+  test("a possessive subject can have words before or after the verb (#1101)", () => {
+    const paragraphs = ['Mara’s mother said softly, "Darling."', 'Mara’s mother said to her, "Go."',
+      'Mara’s mother looked up and said, "Go."'];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).unattributed).toBe(3);
+  });
+
+  test("a possessive object does not block attribution (#1101)", () => {
+    const paragraphs = ['Mara took her sister’s hand and said, "Go."', 'Mara wiped her mother’s face and whispered, "Sleep."'];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ id: "mara", lines: 2 });
+  });
+
+  test("possessive action beats and background clauses preserve the speaker (#1101)", () => {
+    const paragraphs = ['Mara’s hands began to shake. "Go."', '"Go," said Tom as Mara’s brother called.'];
+    const report = buildVoices(project(["Mara", "Tom"]), [{ paragraphs }]);
+    expect(report.profiles.map(({ id }) => id)).toEqual(["mara", "tom"]);
+  });
+
+  test("possessive tags allow modifiers and a bare apostrophe after s (#1101)", () => {
+    const paragraphs = ['"Darling," Mara’s older sister said.', '"Darling," said James’ mother.',
+      'James’ older brother said, "Go."', '"Go," James\' father said.'];
+    expect(buildVoices(project(["Mara", "James"]), [{ paragraphs }]).unattributed).toBe(4);
+  });
+
+  test("elisions and short years are not quote openers (#1104)", () => {
+    const text = "Mara waited ‘til dawn and felt the cold.";
+    expect(splitOpenSpeech(text).open).toBeNull();
+    expect(analyzeChapter(text, rules()).filterWords).toEqual([{ word: "felt", count: 1 }]);
+    expect(quotedSpans("Tell ‘em to wait. ‘Go,’ said Mara.")).toEqual(["Go,"]);
+    for (const year of ["'98", "'90s"]) {
+      expect(quotedSpans(`'I remember ${year},' said Mara.`)).toEqual([`I remember ${year},`]);
+    }
+  });
+
+  test("dash tags allow titles and initials before the verb (#1103)", () => {
+    const paragraphs = ["— Go home, Mr. Hale said.", "— No, J. Dunn asked."];
+    expect(buildVoices(project(["Mr. Hale", "J. Dunn"]), [{ paragraphs }]).unattributed).toBe(0);
+    expect(quotedSpans(paragraphs[0])).toEqual(["Go home"]);
+  });
+
+  test("possessives in tags name someone else, unlike action beats (#1101)", () => {
+    const cast = project(["Mara"]);
+    cast.characters[0].voiceAvoid = ["darling"];
+    const paragraphs = ["’", "'"].flatMap((mark) => [
+      `"Darling," said Mara${mark}s mother.`, `"Darling," Mara${mark}s mother said.`
+    ]);
+    paragraphs.push('Mara’s hands shook. "Go."');
+    const report = buildVoices(cast, [{ paragraphs }]);
+    expect(report.unattributed).toBe(4);
+    expect(report.warnings).toEqual([]);
+    expect(report.profiles[0]).toMatchObject({ lines: 1, words: 1 });
+  });
+
+  test("apostrophe style can vary in names and aliases (#1100)", () => {
+    const cast = project(["D'Arcy"]);
+    cast.characters[0].aliases = ["O’Brien"];
+    const paragraphs = ['"Go," said D’Arcy.', '"Wait," O\'Brien said.', 'D’Arcy nodded. "Yes."'];
+    expect(buildVoices(cast, [{ paragraphs }]).profiles[0]).toMatchObject({ lines: 3 });
+  });
+
+  test("full names disambiguate shared short names in tags and beats (#1098)", () => {
+    const cast = project(["Mr. Bennet", "Mrs. Bennet", "John Smith", "John Dunn"]);
+    const paragraphs = ['"Go," Mr. Bennet said.', 'Mrs. Bennet nodded. "No."', '"Wait," said John Smith.',
+      '"Why?" Bennet asked.', 'John nodded. "Yes."', 'John Smith looked at John Dunn. "Well?"'];
+    const report = buildVoices(cast, [{ paragraphs }]);
+    expect(report.unattributed).toBe(3);
+    expect(report.profiles.map(({ id }) => id)).toEqual(["john smith", "mr. bennet", "mrs. bennet"]);
+  });
+
   test("#83 single quotes, dash dialogue, and possessives inside British quotes", () => {
     const report = buildVoices(project(["Bo", "Cy"]), [{
       id: "chapter-01",

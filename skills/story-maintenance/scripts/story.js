@@ -12144,6 +12144,10 @@ function linkCuts(source) {
   }
   return removed;
 }
+function dialogueParagraphs(prose) {
+  const text = withoutFencedCode(withoutFootnotes(prose));
+  return inlineBlocks(text, false).map(([start, end]) => text.slice(start, end).replace(/^(?:[ \t]*>[ \t]?)+/gm, "").replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
+}
 function inlineBlocks(source, separateHeadings = true) {
   const blocks = [];
   let open = null;
@@ -24062,6 +24066,10 @@ function voiceRules(pack) {
   }
   return RULES2.get(pack);
 }
+function tagTitle(pack) {
+  const titles = (checkList(pack, "titleAbbreviations") ?? []).map(escape);
+  return `(?:${titles.join("|") || NEVER2}|\\p{Lu})\\.(?=\\s+\\p{Lu})`;
+}
 function buildVoiceRules(pack) {
   const verbs = checkList(pack, "speechVerbs");
   const pronouns = checkList(pack, "speechPronouns");
@@ -24070,7 +24078,7 @@ function buildVoiceRules(pack) {
   const elisions = checkList(pack, "elisions") ?? [];
   const apostrophe = (word) => escape(word).replace(/'/g, "['’]");
   const marks = punctuation(pack);
-  const closers = `[${charClass(marks.closers)})]*$`;
+  const closers = `[${charClass(marks.closers)})*_]*$`;
   const rules = {
     marks,
     opensWithQuote: new RegExp(`^${anyOf(marks.openers)}`),
@@ -24081,16 +24089,17 @@ function buildVoiceRules(pack) {
     stop: new RegExp(anyOf(marks.spacedEnds + marks.fullWidthEnds)),
     stopEnd: new RegExp(`${anyOf(marks.spacedEnds + marks.fullWidthEnds)}[${charClass(marks.closers)})]*$`),
     tagVerb: null,
-    singleOpen: new Map(marks.pairs.filter((pair) => pair.kind === "single" && pair.open !== pair.close).map((pair) => [pair, new RegExp(`(?<![\\p{L}\\p{N}])${anyOf(pair.open)}`, "u")])),
+    endsWithVerb: null,
     question: new RegExp(`${anyOf(QUESTION_MARKS)}${closers}`),
     exclamation: new RegExp(`${anyOf(EXCLAMATION_MARKS)}${closers}`),
     verbs: null,
     tagAfterQuote: null,
     tagBeforeQuote: null,
+    listener: null,
     dashTag: null,
     dashIncise: null,
     incise: null,
-    elision: new RegExp(`^(?:${elisions.map(listWord).join("|") || NEVER2})(?![\\p{L}\\p{N}])`, "iu"),
+    elision: new RegExp(`^(?:${elisions.map(listWord).join("|") || NEVER2}|[0-9]{2}s?)(?![\\p{L}\\p{N}])`, "iu"),
     contraction: suffixes === null || contractedIs === null ? null : new RegExp(`[\\p{L}](?:${suffixes.map(apostrophe).join("|") || NEVER2})\\b|(?<![\\p{L}\\p{N}])(?:${contractedIs.map(listWord).join("|") || NEVER2})['’]s(?![\\p{L}\\p{N}])`, "giu"),
     stopwords: checkSet(pack, "voiceStopwords")
   };
@@ -24102,19 +24111,34 @@ function buildVoiceRules(pack) {
   const links = (checkList(pack, "inversionLinks") ?? []).map(listWord).join("|");
   const inciseVerbs = [...new Set([...verbs, ...checkList(pack, "plainTags") ?? [], ...checkList(pack, "saidBookisms") ?? []])].map(listWord).join("|");
   const incisePronouns = [...new Set([...pronouns, ...checkList(pack, "beatPronouns") ?? []])].map(listWord).join("|");
-  const inciseCore = `(?:(?:${inciseVerbs})(?:${links || NEVER2})(?:${incisePronouns})|(?:${inciseVerbs})\\s+\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}|(?:${incisePronouns})\\s+(?:${inciseVerbs}))(?![\\p{L}\\p{N}])`;
+  const namePart = `(?:${tagTitle(pack)}|\\p{Lu}[\\p{L}'’-]*)`;
+  const tagName = `${namePart}(?:\\s+${namePart}){0,2}`;
+  const linked = `(?:${inciseVerbs})(?:${links || NEVER2})(?:${incisePronouns})`;
+  const named = `(?:${inciseVerbs})\\s+${tagName}`;
+  const direct = `(?:${incisePronouns})\\s+(?:${inciseVerbs})`;
+  const inciseCore = `(?:${linked}|${named}|${direct})(?!${WORD_CHARACTER})`;
+  const directTag = `(?:${incisePronouns})\\s+(?:${verbAlternation})`;
+  const shortTag = `(?:${linked}|${named}|${directTag})(?!${WORD_CHARACTER})\\s*(?:,|[.!?…]\\s*$|$)`;
+  const modified = `(?:(?!demande\\s)${named}|${linked})(?!${WORD_CHARACTER})[^,.!?;:…—–«»"“”]*(?:[,.!…]|$)`;
+  const quotedTag = `(?:${shortTag}|${modified})`;
   const inciseDash = pack.inciseTags === true ? `|,\\s+(?=${inciseCore})|(?<=[?!…])\\s+(?=${inciseCore})` : "";
   const inverted = links === "" ? "" : `|(?:${verbAlternation})(?:${links})(?:${pronounAlternation})`;
-  const pronounTag = `(?:(?:${pronounAlternation})\\s+(?:${verbAlternation})|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
+  const pronounSubject = `(?:${pronounAlternation})\\s+(?:${verbAlternation})`;
+  const pronounTag = `(?:${pronounSubject}|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
+  const owner = `[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
+  const possessive = `${owner}\\s+[^.!?;:"“”]+?\\s+(?:${verbAlternation})(?!${WORD_CHARACTER})`;
+  const possessiveSubject = `(?:^|[.!?;:])\\s*${possessive}`;
   return {
     ...rules,
     verbs,
+    listener: new RegExp(`(?:(?<!${WORD_CHARACTER})${pronounSubject}|${possessiveSubject})\\s+$`, "iu"),
+    endsWithVerb: new RegExp(`(?<!${WORD_CHARACTER})(?:${verbAlternation})$`, "iu"),
     tagVerb: new RegExp(`(?<![\\p{L}\\p{N}])(?:${verbAlternation})(?![\\p{L}\\p{N}])`, "iu"),
-    tagAfterQuote: new RegExp(`^[\\s,.;:!?…()—–-]*${pronounTag}`, "iu"),
-    tagBeforeQuote: new RegExp(`(?<![\\p{L}\\p{N}])${pronounTag}[\\s,:…()—–-]*$`, "iu"),
-    incise: pack.inciseTags === true ? new RegExp(`(?:,|(?<=[?!…]))\\s+${inciseCore}\\s*(?:,|[.!?…]?\\s*$)`, "u") : null,
+    tagAfterQuote: new RegExp(`^[\\s,.;:!?…()—–-]*(?:${pronounTag}|${possessive})`, "iu"),
+    tagBeforeQuote: new RegExp(`(?<!${WORD_CHARACTER})${pronounTag}[\\s,:…()—–-]*$|${possessiveSubject}[^.!?;:"“”]*$`, "iu"),
+    incise: pack.inciseTags === true ? new RegExp(`(?:,|(?<=[?!…]))\\s+${quotedTag}`, "u") : null,
     dashIncise: pack.inciseTags === true ? new RegExp(`^,\\s+${inciseCore}[^,.!?;:…—–«»"“”]*,`, "u") : null,
-    dashTag: new RegExp(`(?:,\\s+(?:(?:${verbAlternation})\\s+\\p{Lu}|(?:${pronounAlternation})\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}])${inverted === "" ? "" : `${inverted}(?![\\p{L}\\p{N}])`}|\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2}\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}]))${inciseDash})`, "u")
+    dashTag: new RegExp(`(?:,\\s+(?:(?:${verbAlternation})\\s+\\p{Lu}|(?:${pronounAlternation})\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}])${inverted === "" ? "" : `${inverted}(?![\\p{L}\\p{N}])`}|${tagName}\\s+(?:${verbAlternation})(?![\\p{L}\\p{N}]))${inciseDash})`, "u")
   };
 }
 function buildVoices(project, chapters) {
@@ -24204,13 +24228,19 @@ function buildVoices(project, chapters) {
     skipped: skippedChecks(pack, VOICE_CHECKS)
   };
 }
-function hasPronounTag(paragraph, pack) {
+function beforeTag(text, offset) {
+  const start = Math.max(0, offset - TAG_WINDOW);
+  return (start === 0 ? "" : "…") + text.slice(start, offset);
+}
+function hasUnnamedTag(paragraph, pack) {
   const rules = voiceRules(pack);
-  return rules.tagAfterQuote !== null && quoteMatches(paragraph, pack).some((match) => rules.tagAfterQuote.test(paragraph.slice(match.end, match.end + TAG_WINDOW)) || rules.tagBeforeQuote.test(paragraph.slice(Math.max(0, match.start - TAG_WINDOW), match.start)));
+  return rules.tagAfterQuote !== null && quoteMatches(paragraph, pack).some((match) => {
+    return rules.tagAfterQuote.test(paragraph.slice(match.end, match.end + TAG_WINDOW)) || rules.tagBeforeQuote.test(beforeTag(paragraph, match.start));
+  });
 }
 function speakerPatterns(characters, pack, rules) {
   const verbs = rules.verbs === null ? null : rules.verbs.flatMap((verb) => [verb, `${verb[0].toUpperCase()}${verb.slice(1)}`]).map(listWord).join("|") || NEVER2;
-  return characters.filter((character) => character.status !== "cut").map((character) => {
+  const speakers = characters.filter((character) => character.status !== "cut").map((character) => {
     const names = new Set;
     const full = nfc(String(character.name ?? "").trim());
     if (full !== "") {
@@ -24223,7 +24253,7 @@ function speakerPatterns(characters, pack, rules) {
     for (const alias of stringList(character.aliases)) {
       names.add(nfc(alias));
     }
-    const alternatives = [...names].sort((left, right) => right.length - left.length).map(escape).join("|");
+    const alternatives = [...names].sort((left, right) => right.length - left.length).map((name) => escape(name).replace(/['’]/g, "['’]")).join("|");
     if (alternatives === "") {
       return null;
     }
@@ -24231,31 +24261,62 @@ function speakerPatterns(characters, pack, rules) {
     return {
       id: character.id,
       keys,
-      name: new RegExp(`(?<!${SPACED_LETTER})(?:${alternatives})(?!${SPACED_LETTER})`, "gu"),
-      subject: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${alternatives})\\s+(?:${verbs})(?!${WORD_CHARACTER})`, "u"),
-      inverted: verbs === null ? null : new RegExp(`(?<!${WORD_CHARACTER})(?:${verbs})\\s+(?:${alternatives})(?!${WORD_CHARACTER})`, "u")
+      name: new RegExp(`(?<!${SPACED_LETTER})(?:${alternatives})(?!${SPACED_LETTER})`, "gu")
     };
   }).filter(Boolean);
+  return {
+    speakers,
+    subject: verbs === null ? null : new RegExp(`\\s+(?:${verbs})(?!${WORD_CHARACTER})`, "uy"),
+    inverted: verbs === null ? null : new RegExp(`(?<=(?<!${WORD_CHARACTER})(?:${verbs})\\s+)`, "uy")
+  };
 }
-function attribute(paragraph, allSpeakers, pack) {
-  const narration = nfc(`${splitOpenSpeech(paragraph, pack).narration} `);
+function matchesAt(pattern, text, offset) {
+  if (pattern === null) {
+    return false;
+  }
+  pattern.lastIndex = offset;
+  return pattern.test(text);
+}
+function attribute(paragraph, patterns, pack) {
+  const narration = nfc(`${splitOpenSpeech(paragraph, pack, "; ").narration} `);
   const words = new Set(narration.split(NON_WORD));
-  const speakers = allSpeakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER.test(key) && narration.includes(key)));
-  for (const form of ["subject", "inverted"]) {
-    const tagged = speakers.filter((speaker) => speaker[form] !== null && speaker[form].test(narration));
-    if (tagged.length === 1) {
-      return tagged[0].id;
+  const speakers = patterns.speakers.filter((speaker) => [...speaker.keys].some((key) => key === "" || words.has(key) || UNSPACED_LETTER.test(key) && narration.includes(key)));
+  const findWords = wordMatcher(narration);
+  const names = speakers.flatMap((speaker) => findWords(speaker.name).map(([start, end]) => ({ start, end, id: speaker.id }))).sort((a, b) => a.start - b.start || b.end - a.end);
+  const named = new Set;
+  const subjects = new Set;
+  const inverted = new Set;
+  let listener = false;
+  let previous;
+  for (const name of names) {
+    const { start, end, id } = name;
+    if (previous && end <= previous.end && (start !== previous.start || end !== previous.end)) {
+      continue;
     }
-    if (tagged.length > 1) {
-      return null;
+    previous = name;
+    named.add(id);
+    if (matchesAt(patterns.subject, narration, end)) {
+      subjects.add(id);
+    }
+    if (matchesAt(patterns.inverted, narration, start)) {
+      if (voiceRules(pack).listener.test(beforeTag(narration, start))) {
+        listener = true;
+        continue;
+      }
+      const owner = /^['’]s\s/u.test(narration.slice(end, end + 3)) || /[sS]/.test(narration[end - 1]) && /^['’]\s/u.test(narration.slice(end, end + 2));
+      inverted.add(owner ? null : id);
     }
   }
-  if (hasPronounTag(paragraph, pack)) {
+  if (subjects.size > 0) {
+    return subjects.size === 1 ? [...subjects][0] : null;
+  }
+  if (inverted.size > 0) {
+    return inverted.size === 1 ? [...inverted][0] : null;
+  }
+  if (listener || hasUnnamedTag(paragraph, pack)) {
     return null;
   }
-  const findWords = wordMatcher(narration);
-  const named = speakers.filter((speaker) => findWords(speaker.name, { first: true }).length > 0);
-  return named.length === 1 ? named[0].id : null;
+  return named.size === 1 ? [...named][0] : null;
 }
 function quoteMatches(paragraph, pack = languagePack()) {
   const rules = voiceRules(pack);
@@ -24357,19 +24418,15 @@ function singleQuoteMarks(paragraph, rules) {
     if (pair.kind !== "single") {
       continue;
     }
-    const open = [];
+    const candidates = [];
     const close = [];
     for (let index = paragraph.indexOf(pair.open);index !== -1; index = paragraph.indexOf(pair.open, index + 1)) {
       const before = paragraph[index - 1] ?? "";
       const after = paragraph[index + 1] ?? "";
-      if (pair.open === pair.close) {
-        if (!LETTER.test(before) && LETTER.test(after) && !rules.elision.test(paragraph.slice(index + 1))) {
-          open.push(index);
-        } else if (!LETTER.test(after) && before !== "" && !/\s/.test(before)) {
-          close.push(index);
-        }
-      } else if (!LETTER.test(before)) {
-        open.push(index);
+      if (!LETTER.test(before) && (pair.open !== pair.close || LETTER.test(after) || (before === "" || /[\s([{]/.test(before)) && /^(?:\.{3}|[…—–*_-])+\s*[\p{L}\p{N}]/u.test(paragraph.slice(index + 1)))) {
+        candidates.push(index);
+      } else if (pair.open === pair.close && !LETTER.test(after) && before !== "" && !/\s/.test(before)) {
+        close.push(index);
       }
     }
     if (pair.open !== pair.close) {
@@ -24378,6 +24435,21 @@ function singleQuoteMarks(paragraph, rules) {
           close.push(index);
         }
       }
+    }
+    const open = [];
+    const definiteClosers = close.filter((index) => !looksPossessive(paragraph, index));
+    for (const index of candidates) {
+      if (rules.elision.test(paragraph.slice(index + 1))) {
+        const before = paragraph.slice(Math.max(0, index - TAG_WINDOW), index).trimEnd();
+        if (index !== 0 && !/[,:;.!?…—–]$/.test(before) && !rules.endsWithVerb?.test(before)) {
+          continue;
+        }
+        const insideSpeech = open.length > 0 && firstAfter(definiteClosers, open.at(-1)) > index;
+        if (insideSpeech || firstAfter(definiteClosers, index) === Infinity) {
+          continue;
+        }
+      }
+      open.push(index);
     }
     marks.set(pair, { open, close, opens: new Set(open), paragraph });
   }
@@ -24417,11 +24489,11 @@ function firstAfter(sorted, value) {
   const position = firstIndexAfter(sorted, value);
   return position === -1 ? Infinity : sorted[position];
 }
-function replaceQuotes(paragraph, pack = languagePack()) {
+function replaceQuotes(paragraph, pack = languagePack(), boundary = " ") {
   let result = "";
   let position = 0;
   for (const match of quoteMatches(paragraph, pack)) {
-    result += `${paragraph.slice(position, match.start)} `;
+    result += paragraph.slice(position, match.start) + boundary;
     position = match.end;
   }
   return result + paragraph.slice(position);
@@ -24429,9 +24501,10 @@ function replaceQuotes(paragraph, pack = languagePack()) {
 function quotedSpans(paragraph, pack = languagePack()) {
   return quoteMatches(paragraph, pack).map((match) => match.text.trim()).filter((text) => text !== "");
 }
-function splitOpenSpeech(paragraph, pack = languagePack()) {
-  const text = replaceQuotes(paragraph, pack);
+function splitOpenSpeech(paragraph, pack = languagePack(), boundary = " ") {
+  const text = replaceQuotes(paragraph, pack, boundary);
   const rules = voiceRules(pack);
+  const singles = singleQuoteMarks(text, rules);
   const cuts = rules.marks.pairs.map((pair) => {
     const { open, close, kind } = pair;
     if (kind === "straight") {
@@ -24441,11 +24514,10 @@ function splitOpenSpeech(paragraph, pack = languagePack()) {
       return text.indexOf(open, text.lastIndexOf(close) + 1);
     }
     if (open !== close) {
-      const lastClose = text.lastIndexOf(close);
-      const single = rules.singleOpen.get(pair).exec(text.slice(lastClose + 1));
-      return single ? lastClose + 1 + single.index : -1;
+      const first = firstAfter(singles.get(pair).open, text.lastIndexOf(close));
+      return first === Infinity ? -1 : first;
     }
-    return text.startsWith(open) && /^[\s\S][\p{L}\p{N}]/u.test(text) && !rules.elision.test(text.slice(1)) ? 0 : -1;
+    return singles.get(pair).opens.has(0) ? 0 : -1;
   }).filter((cut) => cut !== -1);
   if (cuts.length === 0) {
     return { narration: text, open: null };
@@ -24651,6 +24723,7 @@ function proseRules(styleData, names, pack = languagePack()) {
     filterWords,
     matchFilters,
     bookisms: tags ? allowed("saidBookisms") : null,
+    tagTitle: new RegExp(`(?:^|\\s)${tagTitle(pack)}`, "gu"),
     plainTags: tags ? checkSet(pack, "plainTags") : null,
     beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
     inversionLinks: checkList(pack, "inversionLinks") ?? [],
@@ -24935,7 +25008,8 @@ function dialogueTags(paragraphs, rules) {
   const bookisms = new Map;
   for (const paragraph of paragraphs) {
     for (const match of quoteMatches(paragraph, rules.pack)) {
-      const after = splitWords(paragraph.slice(match.end, match.end + 200).split(/[.!?;:“"]/)[0]).slice(0, 3);
+      const following = paragraph.slice(match.end, match.end + 200).replace(rules.tagTitle, (title) => title.slice(0, -1));
+      const after = splitWords(following.split(/[.!?;:“"]/)[0]).slice(0, 3);
       const tag = tagKind(match.text, after[0] ?? "", rules);
       if (tag === "none") {
         continue;
@@ -24965,7 +25039,7 @@ function tagWord(word, rules) {
   return word;
 }
 function tagKind(quoted, nextWord, rules) {
-  const end = quoted.trim().replace(/(?<!["'”’)\]*_])["'”’)\]*_]+$/, "").slice(-1);
+  const end = quoted.trim().replace(/(?<!["'”’)\]*_])["'”’)\]*_]+$/, "").replace(/\.{3}$/, "…").slice(-1);
   if (end === ".") {
     return "none";
   }
@@ -39226,8 +39300,8 @@ function voicesReport(root, options = {}) {
   const project = scanProject(root);
   const chapters = options.passage === undefined ? project.chapters.map((chapter) => ({
     id: chapter.id,
-    paragraphs: proseParagraphs(withoutFootnotes(chapterProse(readMarkdown(chapter.file, project.root).body, " ")))
-  })) : [{ id: PASSAGE_LABEL, paragraphs: proseParagraphs(withoutFootnotes(passageProse(options.passage))) }];
+    paragraphs: dialogueParagraphs(chapterProse(readMarkdown(chapter.file, project.root).body, " "))
+  })) : [{ id: PASSAGE_LABEL, paragraphs: dialogueParagraphs(passageProse(options.passage)) }];
   const errors = options.passage === undefined ? [...project.fileErrors] : passageErrors(project);
   return { ok: errors.length === 0, errors, ...buildVoices(project, chapters) };
 }
