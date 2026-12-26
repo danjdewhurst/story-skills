@@ -24542,12 +24542,13 @@ function proseRules(styleData, names, pack = languagePack()) {
     return list === null ? null : new Set(list.filter((word) => !allow.has(word)));
   };
   const filterWords = allowed("filterWords");
-  const filterPhrases = [];
-  for (const word of filterWords ?? []) {
-    if (UNSPACED_LETTER.test(word) && splitWords(word).length > 1) {
-      filterPhrases.push({ word, pattern: phrasePattern2(word, pack) });
+  const unspaced = [...filterWords ?? []].filter((word) => UNSPACED_LETTER.test(word));
+  let filterPattern = null;
+  if (unspaced.some((word) => splitWords(word).length > 1)) {
+    for (const word of unspaced)
       filterWords.delete(word);
-    }
+    const alternatives = unspaced.sort((a, b) => b.length - a.length).map((word) => phrasePattern2(word, pack).source);
+    filterPattern = new RegExp(alternatives.join("|"), "giu");
   }
   const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
   return {
@@ -24557,7 +24558,7 @@ function proseRules(styleData, names, pack = languagePack()) {
     variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern2(variant.avoid, pack) })),
     watch: stringList2(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern2(word, pack) })),
     filterWords,
-    filterPhrases,
+    filterPattern,
     bookisms: tags ? allowed("saidBookisms") : null,
     plainTags: tags ? checkSet(pack, "plainTags") : null,
     beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
@@ -24582,7 +24583,7 @@ function analyzeChapter(prose, rules) {
   const narration = narrationText === text ? words : splitWords(narrationText);
   const phraseSentences = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack }).map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack))));
   const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
-  const filterWords = rules.filterWords === null ? [] : countMatching(narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPhrases);
+  const filterWords = rules.filterWords === null ? [] : countMatching(rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPattern);
   const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
   const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
   const find = rules.watch.length + rules.variants.length === 0 ? null : wordMatcher(text, matchingText(text, rules.pack));
@@ -24951,7 +24952,7 @@ function sentenceStats(lengths) {
   const longest = lengths.reduce((most, value) => Math.max(most, value));
   return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
 }
-function countMatching(words, predicate, pack, text, phrases = []) {
+function countMatching(words, predicate, pack, text, pattern) {
   const counts = new Map;
   for (const raw of words) {
     const word = normalizeWord(raw, pack);
@@ -24959,12 +24960,10 @@ function countMatching(words, predicate, pack, text, phrases = []) {
       increment(counts, word);
     }
   }
-  if (phrases.length > 0) {
+  if (pattern) {
     const find = wordMatcher(text, matchingText(text, pack));
-    for (const { word, pattern } of phrases) {
-      const count = find(pattern).length;
-      if (count > 0)
-        counts.set(word, count);
+    for (const [start, end] of find(pattern)) {
+      increment(counts, normalizeWord(text.slice(start, end), pack));
     }
   }
   return sortCounts(counts, pack);

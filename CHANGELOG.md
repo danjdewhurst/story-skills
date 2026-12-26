@@ -46,10 +46,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story rename` now preserves every key in a list item when a custom key is a number such as `1998`. ([#957](https://github.com/danjdewhurst/story-skills/issues/957))
 - The `publishing` skill's copyright page template now prints each ISBN, credit, and website on its own line. ([#1190](https://github.com/danjdewhurst/story-skills/issues/1190))
 - Story now reports a missing closing single quote in frontmatter before the stray quote reaches the registry or book. ([#958](https://github.com/danjdewhurst/story-skills/issues/958))
-- `story names` keeps Hindi and Thai vowel signs, compares Hangul syllables and no longer treats a shared initial as a given-name clash.
-- `story prose` skips cut characters in similar-name warnings, excludes adjacent link definitions from word counts and counts Chinese and Japanese filter words in narration.
-- Formatted numbers such as `10,000` and `10:30` no longer appear as prose echoes or signature words in prose baselines and dialogue.
-- `story similarity` uses the book’s language for both texts, so Turkish `Işıklar` matches `ışıklar`.
+- `story names` keeps Hindi and Thai vowel signs and compares Hangul syllables. ([#1099](https://github.com/danjdewhurst/story-skills/issues/1099))
+- `story names` no longer treats a shared initial as a given-name clash. ([#1112](https://github.com/danjdewhurst/story-skills/issues/1112))
+- `story prose` skips cut characters in similar-name warnings. ([#1113](https://github.com/danjdewhurst/story-skills/issues/1113))
+- `story prose` excludes adjacent link definitions from word counts. ([#1114](https://github.com/danjdewhurst/story-skills/issues/1114))
+- `story prose` counts Chinese and Japanese filter words in narration and uses the longest match when entries overlap. ([#1161](https://github.com/danjdewhurst/story-skills/issues/1161))
+- Formatted numbers such as `10,000` and `10:30` no longer appear as prose echoes or signature words in prose baselines and dialogue. ([#1111](https://github.com/danjdewhurst/story-skills/issues/1111))
+- `story similarity` uses the book’s language for both texts, so Turkish `Işıklar` matches `ışıklar`. ([#1164](https://github.com/danjdewhurst/story-skills/issues/1164))
 - `story voices` no longer finds a character's name inside a longer name that only adds a vowel sign, such as राम in रामू. ([#1160](https://github.com/danjdewhurst/story-skills/issues/1160))
   - The longer name's lines were credited to the wrong character, or left unattributed when both were in the cast.
   - As in `story mentions`, include any vowel marks at the end of the name in both the character record and the prose.

@@ -654,3 +654,19 @@ test("#1161 Chinese filter words exclude speech and allowed words", () => {
   writeChapter(root, 1, '我看见光，感觉很冷。"看见光。"');
   expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "光", count: 1 }, { word: "看见", count: 1 }]);
 });
+
+test("#1161 Japanese filter words prefer the longest match and skip overlapping suffixes", () => {
+  const { cwd } = proseProject();
+  const { root } = createStoryProject({ cwd, title: "Mountain", language: "ja" });
+  writeStyleSheet(root, "add-words:\n  - filter-words: 見え, えた, 見えた, た");
+  writeChapter(root, 1, "山が見えた。見えた。見え。");
+  expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "見えた", count: 2 }, { word: "見え", count: 1 }]);
+});
+
+test("#1161 Chinese single characters only count outside longer filter words", () => {
+  const { cwd } = proseProject();
+  const { root } = createStoryProject({ cwd, title: "Sight", language: "zh" });
+  writeStyleSheet(root, "replace-words:\n  - filter-words: 看, 看见, 见, 见光, 感觉\nallow-words:\n  - 感觉");
+  writeChapter(root, 1, "看见光，看看见。感觉。");
+  expect(proseReport(root).chapters[0].analysis.filterWords).toEqual([{ word: "看见", count: 2 }, { word: "看", count: 1 }]);
+});
