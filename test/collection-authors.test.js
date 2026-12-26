@@ -176,7 +176,7 @@ describe("collection and anthology authors (#473)", () => {
     expect(print).toContain(`<p class="author">Edited by Cara Editor</p>`);
     expect(print).toContain(`<h1>Low Tide</h1>\n<p class="byline">by Ben Other</p>`);
     expect(print).toContain(`@top-center { content: "Cara Editor";`);
-    expect(print).toContain("section.chapter > p.first:not(.after-break)::first-letter");
+    expect(print).toContain("section.chapter > p.first:where(:not(.after-break))::first-letter");
   });
 
   test("a collection by one writer with an editor credits both on the title page", () => {

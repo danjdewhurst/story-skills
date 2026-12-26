@@ -59,7 +59,7 @@ describe("html and print builds", () => {
     expect(html).toContain('@top-center { content: "Ada \\"Q\\" Writer"; font: italic 9pt Georgia, serif; }');
     expect(html).toContain("string(chapter-title, first-except)");
     expect(html).toContain("section.front p, section.back p { text-indent: 0; margin-bottom: 0.6em;");
-    expect(html).toContain("section p.scene-break { text-align: center; text-indent: 0; margin: 0.8em 0;");
+    expect(html).toContain("section.front p.scene-break, section.back p.scene-break, p.scene-break { text-align: center; text-indent: 0; margin: 0.8em 0;");
     expect(html).toContain(".title-page .author { text-align: center; text-indent: 0;");
     expect(html).toContain('<section class="title-page"><h1>Lamp &amp; Tide</h1><p class="author">Ada &quot;Q&quot; Writer</p></section>');
     const order = ['class="title-page"', 'id="front-copyright"', 'class="toc"', 'id="front-dedication"', 'id="ch01"', 'id="ch02"', 'id="back-afterword"'].map((marker) => html.indexOf(marker));
