@@ -37417,7 +37417,7 @@ function wordBuild(project, { shunn = false } = {}) {
   return { document: part("word/document.xml"), styles: part("word/styles.xml"), footnotes, trace, manuscript: shunn ? { ...manuscript, shunnMeta: meta } : manuscript };
 }
 function assertScheduleInputs(project, format) {
-  assertProjectParses(project, "build");
+  assertProjectParses(project, "build", ({ file }) => format === "calendar" && file !== "story.md" && !file.startsWith("chapters/"));
   const progressError = project.fileErrors.find((error) => error.file === PROGRESS_FILE);
   if (progressError) {
     throw projectError(`Cannot build the ${format}: fix this file first (story validate reports it):

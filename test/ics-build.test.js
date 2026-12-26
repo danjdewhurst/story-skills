@@ -395,3 +395,13 @@ for (const file of ["chapters/chapter-02.md", "story.md", "progress.md"]) {
     expect(fs.readFileSync(outFile, "utf8")).toBe("previous calendar");
   });
 }
+
+test("a broken matter page or character does not block a readable calendar", () => {
+  const { root, cwd } = project("deadline: 2026-10-01");
+  for (const folder of ["matter", "characters"]) {
+    fs.mkdirSync(path.join(root, folder), { recursive: true });
+    fs.writeFileSync(path.join(root, folder, "broken.md"), "---\nbroken field\n---\n");
+  }
+  expect(invoke(cwd, ["build", root, "--format", "ics"]).code).toBe(0);
+  expect(invoke(cwd, ["build", root, "--format", "codex"]).code).toBe(3);
+});
