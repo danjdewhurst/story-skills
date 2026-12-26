@@ -1422,6 +1422,15 @@ describe("import manuscript boundaries", () => {
     expect(chapterText(root, 2).trim()).toBe("B.");
   });
 
+  test("a copied outline keeps explicit fields and warns about notes before the divider", () => {
+    const result = draft("---\ntitle: The Bell\nnumbered: true\n---\n# Prologue\n\nMemo.\n\n## Outline\n- beat\n\n---\n\nA.");
+    const [chapter] = scanProject(result.root).chapters;
+    expect(chapter.frontmatter.title).toBe("The Bell");
+    expect(chapter.frontmatter.numbered).not.toBe(false);
+    expect(result.warnings[0].message).toContain("2 lines above ## Outline were not imported");
+    expect(chapterText(result.root, 1).trim()).toBe("A.");
+  });
+
   test("reports notes skipped before a copied outline", () => {
     const result = draft("---\nnumber: 1\ntitle: Bell\n---\n# Chapter 1: Bell\nNote.\n## Outline\n- beat\n\n---\n\nA.");
     expect(result.warnings[0].message).toContain('1 line above ## Outline was not imported (first "Note." at line 6)');
@@ -1429,6 +1438,17 @@ describe("import manuscript boundaries", () => {
   });
 
   for (const body of ["## Outline\n- beat\n\n---\n\nA.", "A.\n\n## Outline\n- beat"]) {
+    for (const title of ["Arrival", "Prologue"]) {
+      test(`uses the ${title} heading for missing chapter fields with ${body}`, () => {
+        const result = draft(`---\nstatus: draft\n---\n# ${title}\n\n${body}`);
+        const [chapter] = scanProject(result.root).chapters;
+        expect(chapter.frontmatter.title).toBe(title);
+        expect(chapter.frontmatter.numbered === false).toBe(title === "Prologue");
+        expect(chapterText(result.root, 1).trim()).toBe("A.");
+        expect(result.warnings).toEqual([]);
+      });
+    }
+
     test(`frontmatter wins over a stale heading with ${body}`, () => {
       const result = draft(`---\ntitle: The Bell\nnumber: 1\nnumbered: false\nauthor: Ana Writer\n---\n# Chapter 1: Old Name\n\n${body}`);
       const [chapter] = scanProject(result.root).chapters;

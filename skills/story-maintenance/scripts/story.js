@@ -39777,16 +39777,23 @@ function storySkillsChapter(text, rules) {
   const own = lines.find((line) => isOwnHeading(line.text, title));
   const skipped = lines.filter((line) => line !== own && !outline.has(line));
   const chapter = { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
-  if (!heading && skipped.length > 0) {
+  if (!heading) {
     const before = parsed.body.slice(0, boundary.index);
     const { sections } = splitByChapterHeadings(before, rules, null);
     if (sections.length > 1 || sections.length === 1 && splitByChapterHeadings(prose, rules, null).sections.length > 0) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
+    const inferred = sections[0] ?? singleChapter(before, { untitled: true }, rules);
+    if (!title && inferred.title) {
+      chapter.title = inferred.title;
+      const used = skipped.find((line) => isOwnHeading(line.text, inferred.title));
+      chapter.skipped = skipped.filter((line) => line !== used);
+    }
+    if (!Object.hasOwn(data, "numbered"))
+      chapter.unnumbered = Boolean(inferred.unnumbered);
     if (prose.trim() === "") {
-      const earlier = sections[0]?.prose ?? trimSourceSpace(stripTitleHeading(before, rules));
-      return { ...chapter, title: title || sections[0]?.title || "", prose: earlier, skipped: [] };
+      return { ...chapter, prose: inferred.prose, skipped: [] };
     }
   }
   const section = heading ? "## Chapter Text" : "## Outline";
