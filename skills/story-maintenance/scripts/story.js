@@ -36388,7 +36388,7 @@ function markdownHtml(lines, titled = false) {
   };
   const flushItemText = () => {
     for (const paragraph of paragraphs) {
-      const text = inlineHtml(plainLinks(paragraph));
+      const text = inlineHtml(plainLinks(paragraph.join("")));
       listHtml.push(paragraphs.length === 1 ? text : `<p>${text}</p>`);
     }
     paragraphs = [];
@@ -36526,7 +36526,7 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       listHtml.push(`
 <li>`);
       if (item.rest) {
-        paragraphs.push(item.rest);
+        paragraphs.push([item.rest]);
       }
       blank = false;
       continue;
@@ -36540,10 +36540,11 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
     if (lists.length) {
       const text = line.trim();
       if (blank || paragraphs.length === 0) {
-        paragraphs.push(text);
+        paragraphs.push([text]);
         blank = false;
       } else {
-        paragraphs[paragraphs.length - 1] += softBreak(paragraphs.at(-1), text) + text;
+        const chunks = paragraphs.at(-1);
+        chunks.push(softBreak(chunks.at(-1), text), text);
       }
       continue;
     }
