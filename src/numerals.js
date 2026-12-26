@@ -43,13 +43,6 @@ export const SCRIPT_DIGITS = {
   Mymr: "mymr", Khmr: "khmr", Mong: "mong", Mtei: "mtei"
 };
 
-// The script a tag without a script subtag is written in, where the
-// typesetting table (languageScript) has none of its own: N'Ko, Manipuri
-// in Bengali script, Dari, and Azerbaijani in Iran and Uzbek in
-// Afghanistan, which are written in Arabic script there. Keyed by language
-// and region, then language.
-export const NUMERAL_SCRIPTS = { nqo: "Nkoo", mni: "Beng", prs: "Arab", "az-ir": "Arab", "uz-af": "Arab" };
-
 // Languages in Arabic script that write the Persian forms of 4, 5, and 6
 // (۴ ۵ ۶), as CLDR has them: Persian and Dari, Urdu, Pashto, Kashmiri,
 // Punjabi in Shahmukhi, and Azerbaijani and Uzbek in Arabic script.
@@ -71,8 +64,8 @@ const HAN_GROUPS = { jpan: ["", "万", "億", "兆"], hans: ["", "万", "亿", "
 // this and the tables it reads, and test/schema.test.js keeps them in step.
 export function nativeNumerals(language) {
   const parsed = parseTag(language);
-  const { primary, script: subtag, region } = parsed;
-  const script = subtag ?? NUMERAL_SCRIPTS[`${primary}-${region}`] ?? NUMERAL_SCRIPTS[primary] ?? languageScript(language, parsed);
+  const { primary } = parsed;
+  const script = languageScript(language, parsed);
   if (script === "Jpan" || script === "Hira" || script === "Kana" || (script === "Hani" && primary === "ja")) {
     return "jpan";
   }

@@ -3,8 +3,8 @@ import fs from "node:fs";
 import { isMain } from "./is-main.js";
 import { parseClockDate } from "../src/continuity.js";
 import { CHINESE_SCRIPTS, GRANDFATHERED, LANGUAGE_ALIASES, PACKS, REGION_SCRIPTS } from "../src/languages/index.js";
-import { EXTENDED_ARABIC, NUMERAL_SCRIPTS, SCRIPT_DIGITS, nativeNumerals } from "../src/numerals.js";
-import { LIKELY_SCRIPTS, VERTICAL_SCRIPTS, supportsVertical } from "../src/typesetting.js";
+import { EXTENDED_ARABIC, SCRIPT_DIGITS, nativeNumerals } from "../src/numerals.js";
+import { LIKELY_REGION_SCRIPTS, LIKELY_SCRIPTS, VERTICAL_SCRIPTS, supportsVertical } from "../src/typesetting.js";
 import { SCHEMA_PATH } from "./check-schema.js";
 
 // Some patterns in schemas/story.schema.json are generated from the code
@@ -100,7 +100,7 @@ export function tableCodes() {
   Object.keys(CHINESE_SCRIPTS).forEach(add);
   Object.values(LIKELY_SCRIPTS).flat().forEach(add);
   Object.values(GRANDFATHERED).flat().forEach(add);
-  Object.keys(NUMERAL_SCRIPTS).forEach(add);
+  Object.keys(LIKELY_REGION_SCRIPTS).forEach(add);
   [...EXTENDED_ARABIC].forEach(add);
   return [...codes].sort();
 }
@@ -108,7 +108,7 @@ export function tableCodes() {
 // Every region subtag the tables name, in lower case.
 function tableRegions() {
   const regions = new Set(Object.keys(REGION_SCRIPTS));
-  for (const tag of [...PACKS.keys(), ...Object.keys(NUMERAL_SCRIPTS), ...Object.keys(GRANDFATHERED)]) {
+  for (const tag of [...PACKS.keys(), ...Object.keys(LIKELY_REGION_SCRIPTS), ...Object.keys(GRANDFATHERED)]) {
     tag.split("-").slice(1).filter((subtag) => /^(?:[a-z]{2}|\d{3})$/.test(subtag)).forEach((region) => regions.add(region));
   }
   return [...regions].sort();
@@ -116,7 +116,7 @@ function tableRegions() {
 
 // Every script the tables name, in lower case.
 function tableScripts() {
-  const scripts = [...VERTICAL_SCRIPTS, ...Object.keys(SCRIPT_DIGITS), ...Object.keys(LIKELY_SCRIPTS), ...Object.values(NUMERAL_SCRIPTS), ...[...PACKS.values()].map((pack) => pack.script)];
+  const scripts = [...VERTICAL_SCRIPTS, ...Object.keys(SCRIPT_DIGITS), ...Object.keys(LIKELY_SCRIPTS), ...Object.values(LIKELY_REGION_SCRIPTS), ...[...PACKS.values()].map((pack) => pack.script)];
   return [...new Set(scripts.filter(Boolean).map((script) => script.toLowerCase()))].sort();
 }
 

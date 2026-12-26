@@ -32,10 +32,10 @@ export const LIKELY_SCRIPTS = {
   Grek: ["el"],
   Armn: ["hy"],
   Geor: ["ka"],
-  Arab: ["fa", "ur", "ps", "sd", "ug", "ckb", "ks"],
+  Arab: ["fa", "prs", "ur", "ps", "sd", "ug", "ckb", "ks"],
   Hebr: ["yi"],
   Deva: ["mr", "ne", "sa", "kok", "mai", "bho"],
-  Beng: ["bn", "as"],
+  Beng: ["bn", "as", "mni"],
   Guru: ["pa"],
   Gujr: ["gu"],
   Orya: ["or"],
@@ -51,8 +51,16 @@ export const LIKELY_SCRIPTS = {
   Ethi: ["am", "ti"],
   Thaa: ["dv"],
   Syrc: ["syr"],
+  Armi: ["arc"],
+  Nkoo: ["nqo"],
   Cher: ["chr"]
 };
+
+// The script where a region changes the language's usual one: Azerbaijani in
+// Iran, Uzbek in Afghanistan, and Kurdish in Iraq, Iran, and Lebanon are
+// written in Arabic script there, as CLDR's likely subtags give.
+export const LIKELY_REGION_SCRIPTS = { "az-ir": "Arab", "uz-af": "Arab", "ku-iq": "Arab", "ku-ir": "Arab", "ku-lb": "Arab" };
+
 // A regional pack can exist even if its primary language lacks a pack.
 const PACK_LANGUAGES = new Set([...PACKS.keys()].map((key) => key.split("-")[0]));
 const SCRIPT_OF = new Map(Object.entries(LIKELY_SCRIPTS).flatMap(([script, codes]) => codes.map((code) => [code, script])));
@@ -98,17 +106,23 @@ export function writtenTag(language) {
 
 // The ISO 15924 script a book in `language` is written in: the tag's script
 // subtag (sr-Latn, zh-Hant), else for Chinese the one its pack is chosen
-// by (chineseScript: zh-TW and yue are Traditional), else the language's
-// own pack's, else the table above, else a macrolanguage pack's, else
-// Latin. Tags resolve as the packs resolve them, the same on every runtime.
+// by (chineseScript: zh-TW and yue are Traditional), else the region's
+// (LIKELY_REGION_SCRIPTS), else the language's own pack's, else
+// LIKELY_SCRIPTS, else a macrolanguage pack's, else Latin. Fonts, text
+// direction, and numerals all read it. Tags resolve as the packs resolve
+// them, the same on every runtime.
 export function languageScript(language, parsed = parseTag(language)) {
-  const { primary, script, macrolanguage } = parsed;
+  const { primary, script, region, macrolanguage } = parsed;
   if (script !== null) {
     return script;
   }
   const chinese = chineseScript(language, parsed);
   if (chinese !== null) {
     return chinese;
+  }
+  const regional = LIKELY_REGION_SCRIPTS[`${primary}-${region}`];
+  if (regional !== undefined) {
+    return regional;
   }
   // Without a matching layer the base pack has no script. Avoid building
   // and retaining a complete pack just to read that null field.
