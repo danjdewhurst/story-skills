@@ -1080,7 +1080,9 @@ export function bookChapters(project, action = "build") {
       byline: chapterByline(authors, meta.labels),
       numbered,
       displayNumber,
-      heading: numbered ? chapterHeading(displayNumber, title, meta.labels, meta.chapterNumerals) : title,
+      // Import uses the file number for an untitled chapter. An earlier
+      // prologue can make the number printed in the book different.
+      heading: numbered ? chapterHeading(displayNumber, title === `Chapter ${chapter.number}` ? "" : title, meta.labels, meta.chapterNumerals) : title,
       // A verse chapter keeps every line break (see isVerseChapter).
       verse: chapter.verse === true,
       // LF only, so a CRLF checkout builds the same bytes as an LF one. The

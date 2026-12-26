@@ -179,10 +179,37 @@ describe("manuscript import", () => {
     const chapters = scanProject(result.root).chapters.map((chapter) => [chapter.title, chapterText(result.root, chapter.number).trim()]);
     return { folder: path.relative(cwd, result.root), count: result.chapters, chapters };
   };
-  const FOLDER_CHAPTERS = [["The Door", "The door would not open."], ["Two", "Two."], ["Chapter 10", "Ten."], ["11 Smoke", "Smoke rolled in without a heading."]];
+  const FOLDER_CHAPTERS = [["The Door", "The door would not open."], ["Two", "Two."], ["Chapter 3", "Ten."], ["11 Smoke", "Smoke rolled in without a heading."]];
   test("imports a directory of chapter files in numeric order, without hidden, AppleDouble, and Word lock files (#177)", () => {
     imported ??= importFiles();
     expect(imported).toEqual({ folder: "imported", count: 4, chapters: FOLDER_CHAPTERS });
+  });
+
+  test.each([
+    ["en", ["chapter-01.txt", "chapter-02.txt", "Chapter Three.txt", "chapter-04-smoke.txt"], ["# Chapter 1", "# Chapter 2", "# Chapter 3: Chapter 04 Smoke", "# Chapter 4"]],
+    ["en", [`chapter-${"0".repeat(81)}1.txt`], ["# Chapter 1"]],
+    ["de", ["kapitel-01.txt", "kapitel-02.txt"], ["# Kapitel 1", "# Kapitel 2"]]
+  ])("a file named only by its chapter number has no title of its own, so builds print the number once (#1015, %s)", (language, names, headings) => {
+    const cwd = makeTempDir();
+    fs.mkdirSync(path.join(cwd, "pad"));
+    for (const name of names) {
+      fs.writeFileSync(path.join(cwd, "pad", name), "Text.\n");
+    }
+    const { root } = importManuscript({ source: "pad", title: "Padded", cwd, language });
+    expect(invoke(cwd, ["build", root, "--format", "md"]).code).toBe(0);
+    const [built] = fs.readdirSync(path.join(root, "dist"));
+    const lines = fs.readFileSync(path.join(root, "dist", built), "utf8").split("\n");
+    expect(lines.filter((line) => line.startsWith("# ")).slice(-names.length)).toEqual(headings);
+  });
+
+  test("a chapter file with only a number after a prologue prints just its book number", () => {
+    const cwd = makeTempDir();
+    fs.mkdirSync(path.join(cwd, "book"));
+    fs.writeFileSync(path.join(cwd, "book", "prologue.md"), "# Prologue\n\nBefore.\n");
+    fs.writeFileSync(path.join(cwd, "book", "chapter-01.txt"), "Text.\n");
+    const { root } = importManuscript({ source: "book", title: "Padded", cwd });
+    const { outFile } = exportManuscript(root);
+    expect(fs.readFileSync(outFile, "utf8").match(/^# .+$/gm)).toEqual(["# Padded", "# Prologue", "# Chapter 1"]);
   });
 
   test.skipIf(!SYMLINKS_SUPPORTED)("skips directory symlinks and dangling symlinks instead of aborting the import", () => {
@@ -276,6 +303,20 @@ describe("manuscript import", () => {
   const romans = manuscript("## Chapter IV\n\nThe first.\n\n## Chapter V The Storm\n\nThe second.\n\n## Chapter Civil War\n\nThe third.", { chapters: 3 });
   test("uses standalone roman numerals as chapter numbers, not titles", () => {
     expect(titles(romans())).toEqual(["Chapter 1", "The Storm", "Civil War"]);
+  });
+
+  const spacedNumerals = manuscript("# Chapter I — The Well\n\nA.\n\n# Chapter II — The Dunes\n\nB.\n\n# Chapter I  : The Wall\n\nC.\n", { chapters: 3 });
+  const spacedLines = manuscript("The Salt Road\n\nCHAPTER I - THE WELL\n\nThe caravan left.\n\nCHAPTER II - THE DUNES\n\nThe dunes moved.\n", { chapters: 2, extension: "txt" });
+  const frenchNumeral = manuscripts({ language: "fr" })("# Chapitre I : Le puits\n\nA.\n");
+  test("reads I before a spaced separator as chapter one (#1012)", () => {
+    expect(titles(spacedNumerals())).toEqual(["The Well", "The Dunes", "The Wall"]);
+    expect(titles(spacedLines())).toEqual(["THE WELL", "THE DUNES"]);
+    expect(titles(frenchNumeral())).toEqual(["Le puits"]);
+  });
+
+  const unsplitNumeral = manuscript("CHAPTER I - THE WELL\nThe caravan left.\n", { extension: "txt" });
+  test("warns about a chapter I line that did not split (#1012)", () => {
+    expect(messages(unsplitNumeral().warnings)[0]).toContain('(first "CHAPTER I - THE WELL" at line 1)');
   });
 
   const pandoc = manuscript("---\ntitle: Pandoc Export\nauthor:\n  name: Someone\n  - odd: shape\n---\n# Pandoc\n\nProse after metadata.");
@@ -847,6 +888,16 @@ describe("import performance (#92)", () => {
     const result = expectLinearGrowth((cwd) => importManuscript({ source: "m.md", title: "Imported", cwd, dir: `book-${runs += 1}` }), source, 32000);
     expect(scanProject(result.root).chapters).toHaveLength(1);
   });
+
+  test("a line of hashes with a long run of spaces imports in linear time (#1013)", () => {
+    let runs = 0;
+    const source = (n) => {
+      const cwd = makeTempDir();
+      fs.writeFileSync(path.join(cwd, "m.md"), `Hello.\n\n#${" ".repeat(n)}#\n\nBye.\n`);
+      return cwd;
+    };
+    expectLinearGrowth((cwd) => importManuscript({ source: "m.md", title: "Imported", cwd, dir: `book-${runs += 1}` }), source, 32000);
+  });
 });
 
 describe("import word counts (#124)", () => {
@@ -870,6 +921,26 @@ describe("lone # scene breaks (#143)", () => {
   const loneHash = manuscript("#\n\nA dedication paragraph that should survive.\n\n## Chapter 1\n\nBody text.\n", { chapters: 2 });
   test("a lone # before the first chapter heading keeps the paragraph after it", () => {
     expect(loneHash().chapters[0].text).toContain("A dedication paragraph that should survive.");
+  });
+
+  const spacedHashes = manuscript("He left.\n\n# # #\n\nShe came back.\n");
+  const hashesThenTitle = manuscript("He left.\n\n# # #\n\n# Smoke #\n\nShe came back.\n");
+  test("a # # # line stays a scene break and is never the title (#1013)", () => {
+    const { name, chapters: [chapter] } = spacedHashes();
+    expect(chapter.title).toBe(path.basename(name, ".md"));
+    expect(chapter.text.trim()).toBe("He left.\n\n# # #\n\nShe came back.");
+    expect(titles(hashesThenTitle())).toEqual(["Smoke"]);
+    expect(hashesThenTitle().chapters[0].text.trim()).toBe("He left.\n\n# # #\n\nShe came back.");
+  });
+
+  const plainHashes = manuscript("# # #\n\nChapter 1\n\nBody text.\n", { chapters: 2, extension: "txt" });
+  test("a plain-text hash line is not dropped as the book title", () => {
+    expect(plainHashes().chapters[0].text.trim()).toBe("# # #");
+  });
+
+  const leadingHashes = manuscript("# # #\n\nA dedication.\n\n## Chapter 1\n\nBody text.\n", { chapters: 2 });
+  test("a # # # line before the first chapter heading is not dropped as the book title (#1013)", () => {
+    expect(leadingHashes().chapters[0].text.trim()).toBe("# # #\n\nA dedication.");
   });
 });
 

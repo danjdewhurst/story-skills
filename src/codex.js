@@ -571,7 +571,7 @@ function chapterLabel(site, id) {
   }
   const title = String(chapter.title ?? "").trim();
   const printed = site.printedNumbers.get(chapter.id);
-  if (title === "") {
+  if (title === "" || (printed !== null && title === `Chapter ${chapter.number}`)) {
     return escapeHtml(fillLabel(site.labels, "chapter", { n: printed ?? chapter.number }));
   }
   return escapeHtml(printed === null ? title : `${printed}. ${title}`);
