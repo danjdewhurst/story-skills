@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { runCli } from "../src/cli.js";
-import { readFileBytes, withOpenDocuments } from "../src/files.js";
+import { readFileBytes, readUnsavedDocument, withOpenDocuments } from "../src/files.js";
 import { findingLocator, findingMessage, withoutLineNumbers } from "../src/finding-locations.js";
 import { CHECK_DELAY_MS, ERROR_CODES, createLanguageServer, projectRootOf, projectsIn, uriPath } from "../src/language-server.js";
 import { frontmatterEnd, idAt, itemField, keyAt, lineKey, lineRange, linkTargetAt, listItemAt, minimalEdit, range, textLines, tokenColumns } from "../src/lsp-text.js";
@@ -475,6 +475,7 @@ describe("open documents", () => {
     fs.writeFileSync(file, "disk");
     expect(withOpenDocuments(new Map([[file, "open"]]), () => readFileBytes(file).toString())).toBe("open");
     expect(readFileBytes(file).toString()).toBe("disk");
+    expect(() => withOpenDocuments(new Map([[file, "open"]]), () => readUnsavedDocument(file, path.dirname(file)))).toThrow("Expected a new editor document");
     expect(() => withOpenDocuments(new Map([[file, "longer than four"]]), () => readFileBytes(file, SMALL_READ_LIMIT))).toThrow("Refusing to read oversized file: 16 bytes exceeds the 4 byte limit");
   });
 });
@@ -724,6 +725,9 @@ describe("language server diagnostics", () => {
     expect(client.diagnostics(root, file)).toEqual([]);
     expect(client.cancelled).toContain(client.timers.length);
 
+    client.notify("workspace/didChangeWatchedFiles", { changes: [{ uri: uri(root, file), type: 2 }] });
+    expect(client.diagnostics(root, file)).toEqual([]);
+
     const inside = startServer({ folders: [chapters] });
     expect(inside.diagnostics(root, file)).toHaveLength(1);
     changeFolders(inside, [], [chapters, path.join(root, "never-added")]);
@@ -894,6 +898,39 @@ describe("language server navigation", () => {
     expect(documentChanges.find((change) => change.kind === "create").uri).toBe(uri(root, "characters/ilse-moor.md"));
     expect(applyEdit(text, documentChanges.find((change) => change.textDocument?.uri === here.textDocument.uri).edits[0])).toContain("  - ilse-moor");
     expect(fs.existsSync(path.join(root, character))).toBe(false);
+  });
+
+  test("a new file leaves hover status and progressions intact", () => {
+    const root = readOnlyProject();
+    const client = startServer();
+    const file = "chapters/chapter-02.md";
+    const here = { textDocument: { uri: uri(root, file) }, position: at(read(root, file), "jonas-reed") };
+    const before = client.result("textDocument/hover", here);
+    client.open(root, "characters/new.md", "---\nname: New\n---\n");
+    const scratch = spyOn(fs, "mkdtempSync");
+    try {
+      expect(client.result("textDocument/hover", here)).toEqual(before);
+      expect(scratch).not.toHaveBeenCalled();
+    } finally {
+      scratch.mockRestore();
+    }
+  });
+
+  test("discovers new entities in a missing folder but skips broken symlinks", () => {
+    const root = storyProject();
+    const client = startServer();
+    const term = "glossary/terms/old-mill.md";
+    const source = "chapters/chapter-02.md";
+    const text = client.open(root, source, read(root, source) + "\nold-mill\n");
+    const here = { textDocument: { uri: uri(root, source) }, position: at(text, "old-mill") };
+    client.open(root, term, "---\nterm: Old Mill\n---\n");
+    expect(client.result("textDocument/definition", here)[0].uri).toBe(uri(root, term));
+    expect(fs.existsSync(path.join(root, "glossary"))).toBe(false);
+    if (SYMLINKS_SUPPORTED) {
+      fs.mkdirSync(path.dirname(path.join(root, term)), { recursive: true });
+      fs.symlinkSync("missing.md", path.join(root, term));
+      expect(client.result("textDocument/definition", here)).toBeNull();
+    }
   });
 
   test("story pov is narrative text even when it matches a character id", () => {

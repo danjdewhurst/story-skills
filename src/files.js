@@ -45,11 +45,7 @@ export function readFileAndStats(filePath, maxBytes = MAX_READ_BYTES) {
     if (open === undefined) {
       return { bytes: readAtMost(descriptor, filePath, stats.size, maxBytes), stats };
     }
-    const bytes = Buffer.from(open, "utf8");
-    if (bytes.length > maxBytes) {
-      throw projectError(`${filePath}: Refusing to read oversized file: ${bytes.length} bytes exceeds the ${maxBytes} byte limit`);
-    }
-    return { bytes, stats };
+    return { bytes: documentBytes(filePath, open, maxBytes), stats };
   } finally {
     fs.closeSync(descriptor);
   }
@@ -69,6 +65,26 @@ export function withOpenDocuments(documents, run) {
   } finally {
     openDocuments = previous;
   }
+}
+
+function documentBytes(filePath, text, maxBytes) {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length > maxBytes) {
+    throw projectError(`${filePath}: Refusing to read oversized file: ${bytes.length} bytes exceeds the ${maxBytes} byte limit`);
+  }
+  return bytes;
+}
+
+// Only entity discovery can add a document that has no file to open.
+// Never substitute editor text for an existing path, even a broken symlink.
+export function readUnsavedDocument(file, root) {
+  assertLexicallyInsideRoot(file, root);
+  assertExistingAncestorInsideRoot(file, root);
+  const text = openDocuments?.get(file);
+  if (text === undefined || lstatIfExists(file)) {
+    throw projectError(`Expected a new editor document: ${file}`);
+  }
+  return decodeUtf8(documentBytes(file, text, MAX_READ_BYTES), file);
 }
 
 // The first `length` bytes of a regular file (fewer if it is shorter),
