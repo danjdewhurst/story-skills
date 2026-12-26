@@ -123,6 +123,13 @@ describe("build-style presets", () => {
     ].join("\n"));
   });
 
+  test("a leading footnote keeps its link before the print drop cap", () => {
+    const root = project("build-style:\n  - drop-caps: true\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft", "## Chapter Text\n\n[^one]Hello there.\n\n[^one]: The note.\n");
+    const print = build(root, "print").toString();
+    expect(print).toContain('</a></sup><span class="drop-cap">H</span>ello there.');
+  });
+
   test("print floats the opening initial inside emphasis and keeps quotes and accents with it", () => {
     const root = project("build-style:\n  - drop-caps: true\n");
     for (const [opening, markup] of [
