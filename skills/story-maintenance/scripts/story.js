@@ -11763,6 +11763,43 @@ function nameEdges(text, name, start, end) {
   after.lastIndex = end;
   return (UNSPACED_START.test(name) || NAME_START.test(text)) && after.test(text);
 }
+function filterMatcher(words) {
+  const root = new Map;
+  for (const word of words) {
+    let node = root;
+    for (let i = 0;i < word.length; i++) {
+      if (!node.has(word[i]))
+        node.set(word[i], new Map);
+      node = node.get(word[i]);
+    }
+    node.set(null, word);
+  }
+  return function* matches(text) {
+    let boundaries;
+    const whole = (offset) => {
+      const edge = joinedEdge(text, offset);
+      if (!edge)
+        return true;
+      boundaries ??= unspacedBoundaries(text);
+      return boundaries.has(edge[0]) || boundaries.has(edge[1]);
+    };
+    for (let start = 0;start < text.length; ) {
+      let node = root;
+      let best = null;
+      for (let end = start;end < text.length; end++) {
+        node = node.get(text[end]);
+        if (!node)
+          break;
+        const word = node.get(null);
+        if (word && nameEdges(text, word, start, end + 1) && whole(start) && whole(end + 1))
+          best = word;
+      }
+      if (best)
+        yield best;
+      start = best ? start + best.length : nextCharacter(text, start);
+    }
+  };
+}
 function wordMatcher(text, cased = null) {
   const source = String(text);
   const view = cased ?? composedText(source);
@@ -24473,11 +24510,11 @@ function proseRules(styleData, names, pack = languagePack()) {
   };
   const filterWords = allowed("filterWords");
   const unspaced = [...filterWords ?? []].filter((word) => UNSPACED_LETTER.test(word));
-  let filterPatterns = [];
+  let matchFilters = null;
   if (unspaced.some((word) => splitWords(word).length > 1)) {
     for (const word of unspaced)
       filterWords.delete(word);
-    filterPatterns = unspaced.map((word) => phrasePattern2(word, pack));
+    matchFilters = filterMatcher(unspaced.map((word) => normalizeWord(word, pack).replace(/\s+/g, " ")));
   }
   const tags = !skipped.some((entry) => entry.check === "dialogue-tags");
   return {
@@ -24487,7 +24524,7 @@ function proseRules(styleData, names, pack = languagePack()) {
     variants: variants.map((variant) => ({ ...variant, pattern: phrasePattern2(variant.avoid, pack) })),
     watch: stringList2(data["watch-words"]).map((word) => ({ word, pattern: phrasePattern2(word, pack) })),
     filterWords,
-    filterPatterns,
+    matchFilters,
     bookisms: tags ? allowed("saidBookisms") : null,
     plainTags: tags ? checkSet(pack, "plainTags") : null,
     beatPronouns: tags ? checkSet(pack, "beatPronouns") : null,
@@ -24512,7 +24549,7 @@ function analyzeChapter(prose, rules) {
   const narration = narrationText === text ? words : splitWords(narrationText);
   const phraseSentences = paragraphs.flatMap((paragraph) => splitSentences(paragraph, { pack: rules.pack }).map((sentence) => splitWords(sentence).map((word) => normalizeWord(word, rules.pack))));
   const sentences = phraseSentences.map((words) => words.length).filter((count) => count > 0);
-  const filterWords = rules.filterWords === null ? [] : countMatching(rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.filterPatterns);
+  const filterWords = rules.filterWords === null ? [] : countMatching(rules.filterWords.size === 0 ? [] : narration, (word) => rules.filterWords.has(word), rules.pack, narrationText, rules.matchFilters);
   const adverbs = rules.adverbSuffixes === null ? [] : countAdverbs(narration, rules);
   const tags = rules.plainTags === null ? { plain: [], bookisms: [] } : dialogueTags(paragraphs, rules);
   const find = rules.watch.length + rules.variants.length === 0 ? null : wordMatcher(text, matchingText(text, rules.pack));
@@ -24881,7 +24918,7 @@ function sentenceStats(lengths) {
   const longest = lengths.reduce((most, value) => Math.max(most, value));
   return { count: lengths.length, mean, longest, spread: Math.sqrt(variance) };
 }
-function countMatching(words, predicate, pack, text, patterns = []) {
+function countMatching(words, predicate, pack, text, matchFilters) {
   const counts = new Map;
   for (const raw of words) {
     const word = normalizeWord(raw, pack);
@@ -24889,17 +24926,10 @@ function countMatching(words, predicate, pack, text, patterns = []) {
       increment(counts, word);
     }
   }
-  if (patterns.length) {
-    const find = wordMatcher(text, matchingText(text, pack));
-    const spans = patterns.flatMap((pattern) => find(pattern));
-    spans.sort(([a, b], [c, d]) => a - c || d - b);
-    let consumed = 0;
-    for (const [start, end] of spans) {
-      if (start < consumed)
-        continue;
-      consumed = end;
-      increment(counts, normalizeWord(text.slice(start, end), pack));
-    }
+  if (matchFilters) {
+    const narration = normalizeWord(text, pack).replace(/\s+/g, " ");
+    for (const word of matchFilters(narration))
+      increment(counts, word);
   }
   return sortCounts(counts, pack);
 }
