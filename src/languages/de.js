@@ -33,8 +33,13 @@
 //   word in lower case.
 
 // Ordinals in every ending an ordinal before a heading word takes.
+const TENS = ["zwanzig", "dreißig", "dreissig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig"];
+const UNITS = ["ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun"];
 const ORDINALS = [
-  "erst", "zweit", "dritt", "viert", "fünft", "sechst", "siebt", "siebent", "acht", "neunt", "zehnt", "elft", "zwölft"
+  "erst", "zweit", "dritt", "viert", "fünft", "sechst", "siebt", "siebent", "acht", "neunt", "zehnt", "elft", "zwölft",
+  "dreizehnt", "vierzehnt", "fünfzehnt", "sechzehnt", "siebzehnt", "achtzehnt", "neunzehnt",
+  ...TENS.flatMap((ten) => [ten + "st", ...UNITS.map((unit) => unit + "und" + ten + "st")]),
+  "hundertst", "einhundertst"
 ].flatMap((stem) => ["e", "er", "es", "en"].map((ending) => `${stem}${ending}`));
 
 export default {
@@ -287,9 +292,9 @@ export default {
     // ../import.js.
     numberWords: {
       words: [
-        "eins", "ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf",
+        "eins", ...UNITS, "zehn", "elf",
         "zwölf", "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn",
-        "zwanzig", "dreißig", "dreissig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig",
+        ...TENS,
         "hundert"
       ],
       joiners: ["und"]

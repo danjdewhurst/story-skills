@@ -21,13 +21,19 @@
 
 // Ordinals, masculine and feminine: a chapter number after the heading
 // word (Capítulo primero), or before it (Primera parte).
+const UNITS = ["primer", "segund", "tercer", "cuart", "quint", "sext", "séptim", "octav", "noven"];
+const TENS = ["décim", "vigésim", "trigésim", "cuadragésim", "quincuagésim", "sexagésim", "septuagésim", "octogésim", "nonagésim"];
 const ORDINALS = [
-  "primero", "primera", "primer", "segundo", "segunda", "tercero", "tercera", "tercer", "cuarto", "cuarta",
-  "quinto", "quinta", "sexto", "sexta", "séptimo", "séptima", "octavo", "octava", "noveno", "novena",
-  "décimo", "décima", "undécimo", "undécima", "duodécimo", "duodécima"
+  "primer", "tercer", "decimoprimer", "decimotercer", "vigesimoprimer", "vigesimotercer",
+  ...["o", "a"].flatMap((ending) => [
+    ...[...UNITS, ...TENS, "undécim", "duodécim", "centésim"].map((stem) => stem + ending),
+    ...["decimo", "vigesimo"].flatMap((prefix) => UNITS.map((unit) => prefix + unit + ending)),
+    ...TENS.flatMap((ten) => UNITS.map((unit) => ten + ending + " " + unit + ending))
+  ])
 ];
 
 export default {
+  ordinalSuffixes: [".º", "º", ".ª", "ª"],
   code: "es",
   name: "Spanish",
   // Any capital before a full stop is an initial (É. Zola, Á. Pérez).
@@ -293,7 +299,7 @@ export default {
         "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa",
         "cien", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos",
         "setecientos", "ochocientos", "novecientos",
-        ...ORDINALS
+        ...ORDINALS.filter((word) => !word.includes(" "))
       ],
       joiners: ["y"]
     },
