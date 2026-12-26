@@ -22,6 +22,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
+- `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))
 - `story timeline` now reads a list `pov` or `location` as empty instead of crashing. ([#1193](https://github.com/danjdewhurst/story-skills/issues/1193))
 - `story rename` now preserves every key in a list item when a custom key is a number such as `1998`. ([#957](https://github.com/danjdewhurst/story-skills/issues/957))
 - Story now reports a missing closing single quote in frontmatter before the stray quote reaches the registry or book. ([#958](https://github.com/danjdewhurst/story-skills/issues/958))

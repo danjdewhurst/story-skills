@@ -45707,16 +45707,17 @@ var init_commands = __esm(() => {
       args: 1,
       options: ["where", "query", "json"],
       run({ parsed, io, root, overrides }) {
-        const report = applySeverity(listReport(root(), parsed.positionals[1], parsed.options.where, parsed.options.query), overrides);
+        const list = listReport(root(), parsed.positionals[1], parsed.options.where, parsed.options.query);
+        const report = applySeverity(list, overrides);
         if (wantsJson(parsed)) {
           return reportJson(io, "list", report);
         }
-        if (report.ok) {
+        if (list.ok) {
           io.stdout.write(formatList(report));
           io.stderr.write(`${report.items.length} of ${report.total} ${report.kind} matched
 `);
           printFindings(io, report);
-          return 0;
+          return report.ok ? EXIT_CODES.ok : EXIT_CODES.findings;
         }
         return reportResult(io, report, "Listed", "List failed");
       }
