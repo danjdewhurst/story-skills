@@ -657,6 +657,13 @@ Body`);
       "---\nchanges:\n  - from: two # second\n    value: new\n  - from: one # first\n    field: name\n---\n");
   });
 
+  test("removing a hash between keys keeps both notes in order with CRLF (#959)", () => {
+    const markdown = "---\r\nrevision-passes:\r\n  - pass: structure\r\n    # before hash\r\n    reviewed-hash: abc\r\n\r\n    # before status\r\n    status: done\r\n---\r\n";
+    const { data } = parseFrontmatter(markdown);
+    delete data["revision-passes"][0]["reviewed-hash"];
+    expect(replaceFrontmatter(markdown, data)).toBe(markdown.replace("    reviewed-hash: abc\r\n", ""));
+  });
+
   test("adding and removing a reviewed hash preserves block scalar values (#959)", () => {
     for (const [style, following] of [
       ["|+", "\n  - pass: line"],
