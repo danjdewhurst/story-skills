@@ -26247,13 +26247,18 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const trim = (line, index) => preformatted || importing && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK4).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
-  const scene = importing && kept.length > 1 && isSceneBreakLine(kept.at(-1)) ? kept.pop() : "";
+  const scenes = [];
+  while (importing && kept.length > 1 && isSceneBreakLine(kept.at(-1))) {
+    scenes.push(kept.pop().replace(/^~~~/, "\\~~~"));
+    while (kept.at(-1) === "")
+      kept.pop();
+  }
   const plainBreaks = verse && !kept.some((line) => line === "" || isSceneBreakLine(line));
   const text = kept.join(plainBreaks ? `
 ` : "\\\n");
-  const block = escapeBlockStart(text) + (scene ? `
+  const block = [escapeBlockStart(text), ...scenes.reverse()].join(`
 
-` + scene.replace(/^~~~/, "\\~~~") : "");
+`);
   return quote ? block.split(`
 `).map((line) => `> ${line}`).join(`
 `) : block;
@@ -40025,7 +40030,7 @@ function normalizeSource(text, name) {
       if (!indented && line.trim() !== "") {
         inList = /^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(line);
       }
-      const keep = /^\s*(?:\\?-\s*){3,}$/.test(line) || isTableSeparator(line) || indented && !inList;
+      const keep = /^\s*(?:>\s*)*(?:\\?-\s*){3,}$/.test(line) || isTableSeparator(line) || indented && !inList;
       return keep ? line : convertDashes(line);
     }).join(`
 `);
