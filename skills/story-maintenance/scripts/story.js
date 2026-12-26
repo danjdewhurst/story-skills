@@ -35027,8 +35027,8 @@ function timelineEntry(project, { unit, chapter, isChapter, orphan }, reading) {
     title: unit.title,
     chapterNumber: Number.isFinite(chapter.number) ? chapter.number : chapter.id,
     orphanOf: orphan ? chapter.id : "",
-    pov: unit.pov || chapter.pov || "",
-    location: isChapter ? chapter.locations[0] ?? "" : unit.location,
+    pov: scalarText2(unit.pov) || scalarText2(chapter.pov),
+    location: isChapter ? scalarText2(chapter.locations[0]) : scalarText2(unit.location),
     date: parsedDate?.text ?? "",
     time: minutes === undefined ? "" : time.trim(),
     days: parsedDate?.days,
@@ -35042,7 +35042,7 @@ function povBalance(chapters, unit) {
   const length = povLength(unit);
   const totals = new Map;
   for (const chapter of chapters) {
-    const key = chapter.pov || "unspecified";
+    const key = scalarText2(chapter.pov) || "unspecified";
     const entry = totals.get(key) ?? { pov: key, chapters: 0, words: 0, ...characterBook ? { characterCount: 0 } : {} };
     entry.chapters += 1;
     entry.words += chapter.wordCount;
@@ -35053,6 +35053,9 @@ function povBalance(chapters, unit) {
   }
   const total = [...totals.values()].reduce((sum, entry) => sum + length(entry), 0);
   return [...totals.values()].map((entry) => ({ ...entry, share: total === 0 ? 0 : length(entry) * 100 / total })).sort((left, right) => length(right) - length(left) || right.chapters - left.chapters || right.words - left.words || left.pov.localeCompare(right.pov, "en"));
+}
+function scalarText2(value) {
+  return typeof value === "string" ? value : "";
 }
 function povLength(unit) {
   return unit === "characters" ? (entry) => entry.characterCount : (entry) => entry.words;

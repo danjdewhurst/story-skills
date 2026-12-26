@@ -126,8 +126,10 @@ function timelineEntry(project, { unit, chapter, isChapter, orphan }, reading) {
     chapterNumber: Number.isFinite(chapter.number) ? chapter.number : chapter.id,
     // Set when the scene's chapter has no chapter file.
     orphanOf: orphan ? chapter.id : "",
-    pov: unit.pov || chapter.pov || "",
-    location: isChapter ? chapter.locations[0] ?? "" : unit.location,
+    // A list or other non-scalar is a validate error; the view leaves it out
+    // instead of passing it on as if it were text.
+    pov: scalarText(unit.pov) || scalarText(chapter.pov),
+    location: isChapter ? scalarText(chapter.locations[0]) : scalarText(unit.location),
     date: parsedDate?.text ?? "",
     time: minutes === undefined ? "" : time.trim(),
     days: parsedDate?.days,
@@ -145,7 +147,7 @@ function povBalance(chapters, unit) {
   const length = povLength(unit);
   const totals = new Map();
   for (const chapter of chapters) {
-    const key = chapter.pov || "unspecified";
+    const key = scalarText(chapter.pov) || "unspecified";
     const entry = totals.get(key) ?? { pov: key, chapters: 0, words: 0, ...(characterBook ? { characterCount: 0 } : {}) };
     entry.chapters += 1;
     entry.words += chapter.wordCount;
@@ -158,6 +160,13 @@ function povBalance(chapters, unit) {
   return [...totals.values()]
     .map((entry) => ({ ...entry, share: total === 0 ? 0 : (length(entry) * 100) / total }))
     .sort((left, right) => length(right) - length(left) || right.chapters - left.chapters || right.words - left.words || left.pov.localeCompare(right.pov, "en"));
+}
+
+// Text for a frontmatter value a view shows as one label; anything that is
+// not a string (such as a list) is left for validate to report and reads as
+// empty here.
+function scalarText(value) {
+  return typeof value === "string" ? value : "";
 }
 
 // A POV row's length in the count unit.

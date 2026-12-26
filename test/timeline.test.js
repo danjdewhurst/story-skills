@@ -4,7 +4,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { checkContinuity } from "../src/continuity.js";
 import { formatTimeline } from "../src/timeline.js";
-import { createEntity, createStoryProject, diagramProject, scanProject, storyTimeline } from "../src/story.js";
+import { createEntity, createStoryProject, diagramProject, scanProject, storyTimeline, validateProject } from "../src/story.js";
 import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 
@@ -304,6 +304,33 @@ describe("story timeline", () => {
     expect(timeline.chronology).toEqual([]);
     expect(timeline.undated.map((entry) => entry.id)).toEqual(["chapter-01-scene-01"]);
     expect(invoke(cwd, ["timeline", root]).out).toContain("Timeline: 0 dated, 1 undated");
+  });
+
+  test("a list pov or location reads as empty in the views instead of crashing (#1193)", () => {
+    const cwd = makeTempDir();
+    const { root } = createStoryProject({ cwd, title: "List Pov", force: false });
+    writeChapter(root, 1, "pov: [jonas, nessa]", "");
+    writeChapter(root, 2, "pov: [jonas, nessa]", "");
+    writeScene(root, "chapter-01", 1, "pov: [jonas, nessa]\nlocation: [the-dock, the-reef]");
+    const timeline = storyTimeline(root);
+    const text = formatTimeline(timeline, timeline.totalChapters);
+
+    expect(timeline.pov.map((entry) => [entry.pov, entry.chapters])).toEqual([["unspecified", 2]]);
+    expect(text).toContain("- unspecified: 2 chapters, 0 words (0%)");
+    expect(timeline.undated.map((entry) => [entry.id, entry.pov, entry.location])).toEqual([
+      ["chapter-01-scene-01", "", ""],
+      ["chapter-02", "", ""]
+    ]);
+
+    const result = invoke(cwd, ["timeline", root, "--json"]);
+    expect(result.code).toBe(0);
+    const envelope = JSON.parse(result.out);
+    expect(validateAgainstSchema(envelope, schema)).toEqual([]);
+    expect(envelope.data.pov[0].pov).toBe("unspecified");
+    expect(envelope.data.undated[0]).toMatchObject({ pov: "", location: "" });
+
+    const validation = validateProject(root);
+    expect(messages(validation.errors)).toContain("chapters/chapter-01.md frontmatter field pov must be a scalar");
   });
 
   test("parse errors fail the command", () => {
