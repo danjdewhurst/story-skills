@@ -1558,7 +1558,9 @@ export function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX
   end.writeUInt32LE(centralSize, 12);
   end.writeUInt32LE(offset, 16);
   end.writeUInt16LE(0, 20);
-  writeFile(outFile, Buffer.concat(localParts.concat(centralParts, end)), writeOptions);
+  const archive = Buffer.concat(localParts.concat(centralParts, end));
+  writeFile(outFile, archive, writeOptions);
+  return archive;
 }
 
 export function crc32(buffer) {
