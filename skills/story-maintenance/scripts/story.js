@@ -27928,7 +27928,11 @@ function resolvedSample(file) {
 }
 function warnUnquotedValues(data, label, warnings) {
   for (const { line, value } of unquotedValues(data)) {
-    warnings.push(warn("unquoted-value", `${label} (line ${line}) has text that other YAML readers may reject or misread. Quote the value as ${formatScalar(value)}`, label));
+    const marker = `(line ${line})`;
+    const finding = warn("unquoted-value", `${label} ${marker} has text that other YAML readers may reject or misread. Quote the value as ${formatScalar(value)}`, label);
+    const start = label.length + 1;
+    Object.defineProperty(finding, "sourceLine", { value: { number: line, start, end: start + marker.length } });
+    warnings.push(finding);
   }
 }
 function readValidationData(file, root, label, errors, warnings) {

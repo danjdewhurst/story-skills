@@ -23,14 +23,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story rename` now preserves every key in a list item when a custom key is a number such as `1998`. ([#957](https://github.com/danjdewhurst/story-skills/issues/957))
 - Story now reports a missing closing single quote in frontmatter before the stray quote reaches the registry or book. ([#958](https://github.com/danjdewhurst/story-skills/issues/958))
 - `story validate` now tells you to remove fields such as `ID` in entity files because the file name sets the id. ([#962](https://github.com/danjdewhurst/story-skills/issues/962))
-- `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread.
-
 - The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.
 - The docs build rejects page frontmatter and filters long runs of incomplete HTML tags in linear time. ([#916](https://github.com/danjdewhurst/story-skills/issues/916))
 - The draft-next-chapter workflow now asks for the correct drafting context for chapters 1 to 9. ([#1205](https://github.com/danjdewhurst/story-skills/issues/1205))
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
 - `story notes` no longer marks a uniquely matched Shunn paragraph as edited when only its raised footnote numbers differ from the prose. ([#953](https://github.com/danjdewhurst/story-skills/issues/953))
+- `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread. ([#961](https://github.com/danjdewhurst/story-skills/issues/961))
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
 - The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.
