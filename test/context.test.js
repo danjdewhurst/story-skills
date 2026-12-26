@@ -894,3 +894,17 @@ test("a loop cannot move the target chapter's own preceding scene behind another
     expect(textOf(contextOf(root, "chapter-04-scene-02", { scenes: "1" }))).toContain("chapter-04 scene 1");
   });
 });
+
+test("an unreachable branch does not displace the preceding scene", () => {
+  const leads = (next) => (text) => text.replace("status: draft", `status: draft\nchoices:\n  - text: Go\n    to: chapter-0${next}`);
+  withFiles({
+    "chapters/chapter-01.md": leads(4),
+    "chapters/chapter-04.md": leads(3),
+    "chapters/chapter-05.md": "---\nnumber: 5\ntitle: Five\nstatus: draft\nchoices:\n  - text: Go\n    to: chapter-02\n---\n",
+    "scenes/chapter-04-scene-01.md": "---\nchapter: chapter-04\nscene: 1\ntitle: Crossing\n---\n"
+  }, ({ root }) => {
+    const text = textOf(contextOf(root, "chapter-03", { scenes: "1" }));
+    expect(text).toContain("chapter-04 scene 1");
+    expect(text).not.toContain("SPOILER-LATER-SCENE");
+  });
+});
