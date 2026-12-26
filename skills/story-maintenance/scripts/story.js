@@ -26179,7 +26179,7 @@ function proseText(text) {
   return text.replace(/[\r\n]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f\uE010\uE011]/g, "");
 }
 function paragraphMarkdown(runs, { quote = false, verse = false } = {}) {
-  return blockMarkdown(runs.map((run) => ({ text: run.text.replace(/\u00ad/g, ""), italic: run.italic === true, bold: run.bold === true })), 0, quote, () => null, verse);
+  return blockMarkdown(runs.map((run) => ({ text: run.text.replace(/\u00ad/g, ""), italic: run.italic === true, bold: run.bold === true })), 0, quote, () => null, { verse });
 }
 function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false } = {}) {
   const pieces = [[]];
@@ -26192,7 +26192,7 @@ function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false
       pieces.at(-1).push({ ...run, text: part });
     });
   }
-  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, false, preformatted)).filter((block) => block !== "");
+  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, { importing: true, preformatted })).filter((block) => block !== "");
 }
 function blockBytes(block) {
   return Buffer.byteLength(block, "utf8") + 2;
@@ -26223,7 +26223,7 @@ function markdownBlocks(maxBytes = Infinity) {
     }
   };
 }
-function blockMarkdown(runs, level, quote, chapterLine, verse = false, preformatted = false) {
+function blockMarkdown(runs, level, quote, chapterLine, { importing = false, verse = false, preformatted = false }) {
   const plain = runs.map((run) => run.text).join("").replace(/[\t ]+/g, " ").trim();
   const lines = plain.split(LINE_BREAK4).map((line) => line.trim()).filter((line) => line !== "");
   if (lines.length === 0) {
@@ -26244,20 +26244,25 @@ function blockMarkdown(runs, level, quote, chapterLine, verse = false, preformat
   if (level > 0) {
     return `${"#".repeat(level)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
   }
-  const trim = preformatted ? (line) => line.trimEnd() : (line) => line.trim();
-  const formatted = inlineMarkdown(runs).split(LINE_BREAK4).map(trim);
+  const trim = (line, index) => preformatted || importing && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
+  const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK4).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
+  const scene = importing && kept.length > 1 && isSceneBreakLine(kept.at(-1)) ? kept.pop() : "";
   const plainBreaks = verse && !kept.some((line) => line === "" || isSceneBreakLine(line));
   const text = kept.join(plainBreaks ? `
 ` : "\\\n");
-  const block = escapeBlockStart(text);
+  const block = escapeBlockStart(text) + (scene ? `
+
+` + scene.replace(/^~~~/, "\\~~~") : "");
   return quote ? block.split(`
 `).map((line) => `> ${line}`).join(`
 `) : block;
 }
-function inlineMarkdown(runs) {
+function inlineMarkdown(runs, importing) {
   const merged = [];
   for (const run of runs) {
+    if (!run.text)
+      continue;
     const last = merged.at(-1);
     if (last !== undefined && last.italic === run.italic && last.bold === run.bold) {
       last.text += run.text;
@@ -26265,21 +26270,27 @@ function inlineMarkdown(runs) {
       merged.push({ ...run });
     }
   }
-  return merged.map((run) => {
+  return merged.map((run, index) => {
     const text = run.text.replace(/[\t ]+/g, " ");
     const marker = (run.bold ? "**" : "") + (run.italic ? "*" : "");
-    const lead = text.match(/^\s*/)[0];
-    const trail = lead.length === text.length ? "" : text.slice(text.trimEnd().length);
-    const body = text.slice(lead.length, text.length - trail.length).replaceAll(` ${LINE_BREAK4}`, LINE_BREAK4).replaceAll(`${LINE_BREAK4} `, LINE_BREAK4);
-    if (marker === "" || body.replaceAll(LINE_BREAK4, "") === "") {
+    if (!marker)
       return escapeInline(text);
-    }
-    const marked = escapeInline(body).split(LINE_BREAK4).map((line) => line === "" ? line : `${marker}${line}${[...marker].reverse().join("")}`).join(LINE_BREAK4);
-    return `${lead}${marked}${trail}`;
+    const lines = text.split(LINE_BREAK4);
+    return lines.map((line, part) => {
+      const left = importing && part === 0 && /[\p{L}\p{M}\p{N}]$/u.test(merged[index - 1]?.text ?? "");
+      const right = importing && part === lines.length - 1 && /^[\p{L}\p{M}\p{N}]/u.test(merged[index + 1]?.text ?? "");
+      const start = left ? line.match(/^[\p{P}\p{S}]?/u)[0].length : 0;
+      const end = right ? line.length - line.match(/[\p{P}\p{S}]?$/u)[0].length : line.length;
+      const body = line.slice(start, end).trim();
+      if (!body)
+        return escapeInline(line);
+      const at = line.indexOf(body, start);
+      return escapeInline(line.slice(0, at)) + marker + escapeInline(body) + marker + escapeInline(line.slice(at + body.length));
+    }).join(LINE_BREAK4);
   }).join("");
 }
 function escapeInline(text) {
-  return text.replace(/[\\`*_[\]<]/g, "\\$&").replace(/\\<!/g, "\\<\\!");
+  return text.replace(/[\\`*_[\]<]/g, "\\$&").replace(/\\<!/g, "\\<\\!").replace(/&/g, (mark, index, source) => characterReference(source, index) ? "\\&" : mark);
 }
 function escapeBlockStart(text) {
   return text.split(`
@@ -26288,6 +26299,7 @@ function escapeBlockStart(text) {
 }
 var LINE_BREAK4 = "", PARAGRAPH_BREAK = "", HARD_BREAK;
 var init_rich_text = __esm(() => {
+  init_entities();
   init_markdown();
   init_archive();
   HARD_BREAK = LINE_BREAK4;
@@ -40013,7 +40025,7 @@ function normalizeSource(text, name) {
       if (!indented && line.trim() !== "") {
         inList = /^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(line);
       }
-      const keep = /^\s*(?:-\s*){3,}$/.test(line) || isTableSeparator(line) || indented && !inList;
+      const keep = /^\s*(?:\\?-\s*){3,}$/.test(line) || isTableSeparator(line) || indented && !inList;
       return keep ? line : convertDashes(line);
     }).join(`
 `);
@@ -40023,7 +40035,10 @@ function isTableSeparator(line) {
   return line.includes("|") && line.includes("-") && /^[\s:|-]*$/.test(line);
 }
 function convertDashes(line) {
-  return line.split(PROTECTED_SPAN).map((piece, index) => index % 2 === 1 ? piece : piece.replace(/(^|[^-])---(?!-)/g, "$1—").replace(/(^|[^-])--(?!-)/g, "$1–")).join("");
+  return line.split(PROTECTED_SPAN).map((piece, index) => index % 2 === 1 ? piece : piece.replace(/\\\\|(?:\\?-){2,}/g, (run) => {
+    const marks = run.replaceAll("\\", "");
+    return marks === "---" ? "—" : marks === "--" ? "–" : run;
+  })).join("");
 }
 function protectComments(text, change) {
   let result = "";
@@ -45014,7 +45029,7 @@ function paragraphText(source, doc, indent, quote) {
   return quote ? text : `${indent}${text}`;
 }
 function escapeLineStart(line) {
-  return line.replace(/^(\s*(?:>\s*)*)(~{3,})/, (whole, lead, tildes) => `${lead}\\${tildes}`).replace(/&(?=#[0-9]+;|#[xX][0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)/g, "\\&");
+  return line.replace(/^(\s*(?:>\s*)*)(~{3,})/, (whole, lead, tildes) => `${lead}\\${tildes}`);
 }
 function readsBack(text, source, planned, manuscript) {
   const { raw, proseOffset } = source;

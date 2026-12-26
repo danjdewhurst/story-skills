@@ -1123,6 +1123,11 @@ describe("import --force parse check (#178)", () => {
 });
 
 describe("dash conversion (#183)", () => {
+  const escaped = manuscript("# Chapter 1\n\nHe waited \\-- then ran \\-\\-- fast. 3\\--4\n\n\\-\\--\n\nShe stayed.\n");
+  test("converts Pandoc escapes in prose and keeps escaped scene breaks (#963)", () => {
+    expect(escaped().chapters[0].text.trim()).toBe("He waited – then ran — fast. 3–4\n\n\\-\\--\n\nShe stayed.");
+  });
+
   const dashes = manuscript("# Chapter 1\n\nVisit www.example.com/a--b and a--b@mail.com and <span class=\"x--y\">t</span>. It was--oh.\n");
   test("www. URLs, email addresses, and HTML attributes keep their hyphens", () => {
     expect(dashes().chapters[0].text.trim()).toBe("Visit www.example.com/a--b and a--b@mail.com and <span class=\"x--y\">t</span>. It was–oh.");

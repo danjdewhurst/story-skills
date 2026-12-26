@@ -180,6 +180,11 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - It is the `## Synopsis` section of `story.md`, without HTML comments or the starter text that `init` and `import` write.
   - A codex built without `--spoilers` still leaves the synopsis out.
 - `story synopsis` leaves out an HTML comment that opens on a section's heading line, instead of printing the rest of it. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story import` prints literal character references such as `&mdash;` as written in Word, OpenDocument and EPUB manuscripts. ([#969](https://github.com/danjdewhurst/story-skills/issues/969))
+- `story import` keeps indented lines in italics or bold when the emphasis spans a line break. ([#968](https://github.com/danjdewhurst/story-skills/issues/968))
+- `story import` no longer prints a stray backslash before a scene break at the end of a paragraph. ([#965](https://github.com/danjdewhurst/story-skills/issues/965))
+- `story import` keeps words in italics or bold when punctuation touches the next or previous word. ([#964](https://github.com/danjdewhurst/story-skills/issues/964))
+- `story import` converts Pandoc’s escaped double and triple hyphens to dashes in prose and keeps escaped scene breaks. ([#963](https://github.com/danjdewhurst/story-skills/issues/963))
 - `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
   - Outside a table, a paragraph of nothing but ornaments, such as stars or florets, becomes a scene break, so two scenes no longer run together.

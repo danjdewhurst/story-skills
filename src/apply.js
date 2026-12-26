@@ -2448,10 +2448,9 @@ function paragraphText(source, doc, indent, quote) {
   return quote ? text : `${indent}${text}`;
 }
 
-// A line of the editor's text that markdown would read as a fence or a
-// character reference is escaped further than the import escapes it.
+// Escape a fence at the start of a line of the editor's text.
 function escapeLineStart(line) {
-  return line.replace(/^(\s*(?:>\s*)*)(~{3,})/, (whole, lead, tildes) => `${lead}\\${tildes}`).replace(/&(?=#[0-9]+;|#[xX][0-9a-fA-F]+;|[A-Za-z][A-Za-z0-9]*;)/g, "\\&");
+  return line.replace(/^(\s*(?:>\s*)*)(~{3,})/, (whole, lead, tildes) => `${lead}\\${tildes}`);
 }
 
 // Whether the edited chapter still reads as planned: its frontmatter and

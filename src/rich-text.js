@@ -4,7 +4,8 @@
 // character that markdown would read as markup escaped. Each reader turns
 // its own markup into runs of { text, italic, bold } and hands them here,
 // so the three formats import alike.
-import { isSceneBreakLine } from "./markdown.js";
+import { characterReference } from "./entities.js";
+import { isSceneBreakLine, trimSourceSpace } from "./markdown.js";
 import { ArchiveError } from "./archive.js";
 
 // Prose text from a document: control characters other than a tab are
@@ -27,7 +28,7 @@ export const PARAGRAPH_BREAK = "\uE011";
 // into a chapter with this. A run of scene-break markers comes back as
 // written, so the caller decides what a scene break is.
 export function paragraphMarkdown(runs, { quote = false, verse = false } = {}) {
-  return blockMarkdown(runs.map((run) => ({ text: run.text.replace(/\u00ad/g, ""), italic: run.italic === true, bold: run.bold === true })), 0, quote, () => null, verse);
+  return blockMarkdown(runs.map((run) => ({ text: run.text.replace(/\u00ad/g, ""), italic: run.italic === true, bold: run.bold === true })), 0, quote, () => null, { verse });
 }
 
 // The mark paragraphMarkdown reads as a line break inside a paragraph.
@@ -52,7 +53,7 @@ export function paragraphBlocks(runs, level, quote, chapterLine, { preformatted 
       pieces.at(-1).push({ ...run, text: part });
     });
   }
-  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, false, preformatted)).filter((block) => block !== "");
+  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, { importing: true, preformatted })).filter((block) => block !== "");
 }
 
 // The bytes a block adds to the markdown: its own, and the blank line
@@ -95,7 +96,7 @@ export function markdownBlocks(maxBytes = Infinity) {
 // hard break needs no backslash, unless a blank line inside the paragraph
 // would end it, or a line shaped like a scene break (`***`), which only a
 // backslash at a line end keeps in the paragraph.
-function blockMarkdown(runs, level, quote, chapterLine, verse = false, preformatted = false) {
+function blockMarkdown(runs, level, quote, chapterLine, { importing = false, verse = false, preformatted = false }) {
   const plain = runs.map((run) => run.text).join("").replace(/[\t ]+/g, " ").trim();
   const lines = plain.split(LINE_BREAK).map((line) => line.trim()).filter((line) => line !== "");
   if (lines.length === 0) {
@@ -127,21 +128,25 @@ function blockMarkdown(runs, level, quote, chapterLine, verse = false, preformat
   // A preformatted line keeps the no-break spaces that indent it (the
   // reader turns every space that opens a line into one), and loses only
   // the white space that ends it, which shows nothing.
-  const trim = preformatted ? (line) => line.trimEnd() : (line) => line.trim();
-  const formatted = inlineMarkdown(runs).split(LINE_BREAK).map(trim);
+  const trim = (line, index) => preformatted || (importing && index > 0) ? trimSourceSpace(line).trimEnd() : line.trim();
+  const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
+  // A final scene break has no following hard break to keep it in the
+  // paragraph. Separate it so the previous line needs no backslash.
+  const scene = importing && kept.length > 1 && isSceneBreakLine(kept.at(-1)) ? kept.pop() : "";
   const plainBreaks = verse && !kept.some((line) => line === "" || isSceneBreakLine(line));
   const text = kept.join(plainBreaks ? "\n" : "\\\n");
-  const block = escapeBlockStart(text);
+  const block = escapeBlockStart(text) + (scene ? "\n\n" + scene.replace(/^~~~/, "\\~~~") : "");
   return quote ? block.split("\n").map((line) => `> ${line}`).join("\n") : block;
 }
 
 // The runs as markdown inline text: runs with the same emphasis merge, and
 // white space at the edges of an emphasised run (a no-break space too)
 // moves outside its markers, so `*word *` never appears.
-function inlineMarkdown(runs) {
+function inlineMarkdown(runs, importing) {
   const merged = [];
   for (const run of runs) {
+    if (!run.text) continue;
     const last = merged.at(-1);
     if (last !== undefined && last.italic === run.italic && last.bold === run.bold) {
       last.text += run.text;
@@ -149,18 +154,25 @@ function inlineMarkdown(runs) {
       merged.push({ ...run });
     }
   }
-  return merged.map((run) => {
+  return merged.map((run, index) => {
     const text = run.text.replace(/[\t ]+/g, " ");
     const marker = (run.bold ? "**" : "") + (run.italic ? "*" : "");
-    const lead = text.match(/^\s*/)[0];
-    const trail = lead.length === text.length ? "" : text.slice(text.trimEnd().length);
-    const body = text.slice(lead.length, text.length - trail.length).replaceAll(` ${LINE_BREAK}`, LINE_BREAK).replaceAll(`${LINE_BREAK} `, LINE_BREAK);
-    if (marker === "" || body.replaceAll(LINE_BREAK, "") === "") {
-      return escapeInline(text);
-    }
-    // Emphasis cannot span a hard line break, so each line gets its own.
-    const marked = escapeInline(body).split(LINE_BREAK).map((line) => (line === "" ? line : `${marker}${line}${[...marker].reverse().join("")}`)).join(LINE_BREAK);
-    return `${lead}${marked}${trail}`;
+    if (!marker) return escapeInline(text);
+    const lines = text.split(LINE_BREAK);
+    return lines.map((line, part) => {
+      // A marker with punctuation inside and a word outside cannot open
+      // or close emphasis. Move that punctuation, then any space, outside.
+      // Only import may shift punctuation. Apply must preserve the exact
+      // emphasis or refuse the edit when it checks the result.
+      const left = importing && part === 0 && /[\p{L}\p{M}\p{N}]$/u.test(merged[index - 1]?.text ?? "");
+      const right = importing && part === lines.length - 1 && /^[\p{L}\p{M}\p{N}]/u.test(merged[index + 1]?.text ?? "");
+      const start = left ? line.match(/^[\p{P}\p{S}]?/u)[0].length : 0;
+      const end = right ? line.length - line.match(/[\p{P}\p{S}]?$/u)[0].length : line.length;
+      const body = line.slice(start, end).trim();
+      if (!body) return escapeInline(line);
+      const at = line.indexOf(body, start);
+      return escapeInline(line.slice(0, at)) + marker + escapeInline(body) + marker + escapeInline(line.slice(at + body.length));
+    }).join(LINE_BREAK);
   }).join("");
 }
 
@@ -168,7 +180,8 @@ function inlineMarkdown(runs) {
 // escaped `<!` also escapes its `!`, so `<!--` in the prose is never read
 // as the start of an HTML comment.
 function escapeInline(text) {
-  return text.replace(/[\\`*_[\]<]/g, "\\$&").replace(/\\<!/g, "\\<\\!");
+  return text.replace(/[\\`*_[\]<]/g, "\\$&").replace(/\\<!/g, "\\<\\!")
+    .replace(/&/g, (mark, index, source) => characterReference(source, index) ? "\\&" : mark);
 }
 
 // A line that would start a heading, list, block quote, or code block is

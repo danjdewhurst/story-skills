@@ -1016,7 +1016,7 @@ function normalizeSource(text, name) {
       if (!indented && line.trim() !== "") {
         inList = /^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(line);
       }
-      const keep = /^\s*(?:-\s*){3,}$/.test(line) || isTableSeparator(line) || (indented && !inList);
+      const keep = /^\s*(?:\\?-\s*){3,}$/.test(line) || isTableSeparator(line) || (indented && !inList);
       return keep ? line : convertDashes(line);
     }).join("\n");
   }))).join("");
@@ -1046,7 +1046,12 @@ const PROTECTED_SPAN = new RegExp(`(${[
 function convertDashes(line) {
   return line.split(PROTECTED_SPAN).map((piece, index) => (index % 2 === 1
     ? piece
-    : piece.replace(/(^|[^-])---(?!-)/g, "$1—").replace(/(^|[^-])--(?!-)/g, "$1–"))).join("");
+    : piece.replace(/\\\\|(?:\\?-){2,}/g, (run) => {
+      // Skip literal backslashes in pairs. Pandoc can escape individual
+      // hyphens in a dash (\-- or \-\--), but longer runs stay as written.
+      const marks = run.replaceAll("\\", "");
+      return marks === "---" ? "—" : marks === "--" ? "–" : run;
+    }))).join("");
 }
 
 // Applies `change` to the text outside HTML comments, scanning once.
