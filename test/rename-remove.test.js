@@ -159,6 +159,18 @@ function stoppedAtRemove(root, pattern, run) {
 }
 
 describe("rename and remove reference rewriting", () => {
+  test("rename keeps relationship keys in file order when a key is numeric", () => {
+    const root = newProject();
+    place(root, { kind: "character", name: "Kael" });
+    place(root, { kind: "character", name: "Sera" });
+    const relationship = "relationships:\n  - character: kael # brother\n    type: sibling\n    1998: 'parted at the harbour'";
+    edit(root, "characters/sera.md", "relationships: []", relationship);
+
+    renameEntity(root, { kind: "character", id: "kael", name: "Zed" });
+
+    expect(read(root, "characters", "sera.md")).toContain(relationship.replace("kael", "zed"));
+  });
+
   // Several findings about what one character rename rewrites and leaves.
   test("rename follows fields, links and saved queries, and leaves everything else as written", () => {
     const root = newProject();
