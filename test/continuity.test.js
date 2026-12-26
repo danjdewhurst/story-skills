@@ -1138,6 +1138,40 @@ object-state:
     expect(warnings.filter((warning) => warning.includes("last set it"))).toEqual([]);
   });
 
+  test("object-state drift follows story time when an earlier-dated chapter is read last", () => {
+    const root = baseProject(3);
+    writeBaseChapter(root, 1, "date: 2020-01-01");
+    writeBaseChapter(root, 2, "date: 2020-01-02");
+    writeBaseChapter(root, 3, "date: 2005-01-05");
+    writeBaseScene(root, 2, 1, "date: 2020-01-02\nstate-changes:\n  - target: ring\n    owner: bob");
+    writeBaseScene(root, 3, 1, "date: 2005-01-05\nstate-changes:\n  - target: ring\n    owner: ann");
+    writeState(root, `
+object-state:
+  - artifact: ring
+    owner: ann
+    since: chapter-01
+`, 3);
+    const warnings = messages(continuity(root).warnings);
+    expect(warnings).toContain("continuity/state.md object-state[0] gives ring owner ann, but scenes/chapter-02-scene-01.md state-changes last set it to bob");
+  });
+
+  test("flashback-to scene in a present-day chapter does not cause false object-state drift", () => {
+    const root = baseProject(3);
+    writeBaseChapter(root, 1, "date: 2020-01-01");
+    writeBaseChapter(root, 2, "date: 2020-01-02");
+    writeBaseChapter(root, 3, "date: 2020-01-03");
+    writeBaseScene(root, 2, 1, "date: 2020-01-02\nstate-changes:\n  - target: ring\n    owner: bob");
+    writeBaseScene(root, 3, 1, "date: 2005-01-05\nflashback-to: the summer of 2005\nstate-changes:\n  - target: ring\n    owner: ann");
+    writeState(root, `
+object-state:
+  - artifact: ring
+    owner: bob
+    since: chapter-02
+`, 3);
+    const warnings = messages(continuity(root).warnings);
+    expect(warnings.filter((warning) => warning.includes("last set it"))).toEqual([]);
+  });
+
   test("timeline presence treats outline deaths and revivals as planned", () => {
     const root = baseProject(4);
     writeBaseChapter(root, 1, "characters:\n  - bob");

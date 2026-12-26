@@ -926,14 +926,16 @@ function checkStateAgainstStory(project, context, warnings) {
     }
   }
 
-  // The latest scene state change that sets an artifact's owner or location,
-  // up to current-chapter, should match the artifact's latest entry.
+  // The latest scene state change in story time that sets an artifact's owner
+  // or location, up to current-chapter, should match the artifact's latest
+  // entry. Flashback scenes (`flashback-to`) are skipped so an earlier moment
+  // told inside a present-day chapter does not override current custody.
   // In a branching book each chapter keeps its own last change, and a change
   // still holds at current-chapter when some path from it gets there
   // without passing another chapter that changes the same field.
   const lastSet = new Map();
   for (const { unit: scene, isChapter } of readingUnits(project)) {
-    if (isChapter || !tracked(scene.chapter)) {
+    if (isChapter || scene.flashbackTo !== "" || !tracked(scene.chapter)) {
       continue;
     }
     for (const change of scene.stateChanges) {
@@ -944,6 +946,10 @@ function checkStateAgainstStory(project, context, warnings) {
       for (const field of ["owner", "location"]) {
         if (artifact && context.artifacts.has(artifact) && idText(change[field]) !== "") {
           const key = byPath ? `${artifact}\u0000${field}\u0000${scene.chapter}` : `${artifact}\u0000${field}`;
+          const prev = lastSet.get(key);
+          if (!byPath && prev && prev.scene.chapter !== scene.chapter && chronology.after(prev.scene.chapter, scene.chapter)) {
+            continue;
+          }
           lastSet.set(key, { artifact, field, value: idText(change[field]), scene });
         }
       }

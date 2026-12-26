@@ -1131,7 +1131,7 @@ state-changes:
 
 Record what a character learns as `character` + `knowledge`, never under `target`: only those entries are checked against `knowledge-state` (below). Use `target` for artifacts: the prop custody check in `story continuity` looks for `target: <artifact-id>` in scenes after an artifact was destroyed or lost, and also flags the artifact in a later scene's or chapter's `mentions`.
 
-`story continuity` cross-checks these entries with `continuity/state.md` for scenes in chapters up to `current-chapter`. Each `character` + `knowledge` entry needs a `knowledge-state` entry for that character learned by that chapter (matched by an optional `fact` id, then by text, then paired with an entry learned in the same chapter). A `target: <artifact-id>` entry may also set `owner` or `location`; the last one in reading order should match the artifact's latest `object-state` entry.
+`story continuity` cross-checks these entries with `continuity/state.md` for scenes in chapters up to `current-chapter`. Each `character` + `knowledge` entry needs a `knowledge-state` entry for that character learned by that chapter (matched by an optional `fact` id, then by text, then paired with an entry learned in the same chapter). A `target: <artifact-id>` entry may also set `owner` or `location`; the last one in story time (skipping `flashback-to` scenes) should match the artifact's latest `object-state` entry.
 
 ```yaml
 state-changes:

@@ -20080,7 +20080,7 @@ function checkStateAgainstStory(project, context, warnings) {
   }
   const lastSet = new Map;
   for (const { unit: scene, isChapter } of readingUnits(project)) {
-    if (isChapter || !tracked(scene.chapter)) {
+    if (isChapter || scene.flashbackTo !== "" || !tracked(scene.chapter)) {
       continue;
     }
     for (const change of scene.stateChanges) {
@@ -20091,6 +20091,10 @@ function checkStateAgainstStory(project, context, warnings) {
       for (const field of ["owner", "location"]) {
         if (artifact && context.artifacts.has(artifact) && idText(change[field]) !== "") {
           const key = byPath ? `${artifact}\x00${field}\x00${scene.chapter}` : `${artifact}\x00${field}`;
+          const prev = lastSet.get(key);
+          if (!byPath && prev && prev.scene.chapter !== scene.chapter && chronology.after(prev.scene.chapter, scene.chapter)) {
+            continue;
+          }
           lastSet.set(key, { artifact, field, value: idText(change[field]), scene });
         }
       }
