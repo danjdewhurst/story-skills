@@ -25277,6 +25277,7 @@ function hasCellBreak(line) {
 function trackerTables(body, start) {
   const source = body.split(/\r?\n/);
   const lines = maskMarkup(body).split(/\r?\n/);
+  const hiddenRow = (index) => lines[index].trim() === "" && source[index].trimStart().startsWith("<!--") && hasCellBreak(source[index]);
   const tables = [];
   let total = 0;
   for (let index = 0;index < lines.length - 1; index += 1) {
@@ -25287,14 +25288,8 @@ function trackerTables(body, start) {
     const tracker = headers.includes("status") && headers.includes("date sent");
     const rows = [];
     let next = index + 2;
-    for (;next < lines.length; next += 1) {
-      if (lines[next].trim() === "" && source[next].trimStart().startsWith("<!--") && hasCellBreak(source[next])) {
-        continue;
-      }
-      if (!hasCellBreak(lines[next])) {
-        break;
-      }
-      if (!tracker) {
+    for (;next < lines.length && (hasCellBreak(lines[next]) || hiddenRow(next)); next += 1) {
+      if (!tracker || hiddenRow(next)) {
         continue;
       }
       total += 1;
