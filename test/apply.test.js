@@ -606,7 +606,7 @@ describeTextRules("story apply: untrusted text", () => {
       "- not a list",
       "1. not a list",
       "> not a quote",
-      "&amp; &#42; entity",
+      "&amp; &#42; &mdash; &#8212; entity",
       "Control\u0001characters\u0085here"
     ];
     const [first, second] = [paragraphWith(book, "You call for Tobias Wren."), paragraphWith(book, "The tower door stands open.")];
@@ -625,7 +625,7 @@ describeTextRules("story apply: untrusted text", () => {
     expect(prose).toContain("\\# Not a heading");
     expect(prose).toContain("See \\[this link\\](https://example.com) and !\\[an image\\](x.png).");
     expect(prose).toContain("\\<\\!-- an open comment");
-    expect(prose).toContain("\\&amp; \\&#42; entity");
+    expect(prose).toContain("\\&amp; \\&#42; \\&mdash; \\&#8212; entity");
     expect(codes(applied.stderr)).toEqual(["apply-hidden-text", "apply-kept-paragraph"]);
     expect(applied.stderr).toContain("warning: 1 paragraph in returned.docx holds text marked hidden, which Word shows neither the editor nor the author; it was left out of the chapters [apply-hidden-text]");
     // It reads back as the editor's text: a second run changes nothing.

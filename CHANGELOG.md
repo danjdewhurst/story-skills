@@ -183,6 +183,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story import` prints literal character references such as `&mdash;` as written in Word, OpenDocument and EPUB manuscripts. ([#969](https://github.com/danjdewhurst/story-skills/issues/969))
 - `story import` keeps indented lines in italics or bold when the emphasis spans a line break. ([#968](https://github.com/danjdewhurst/story-skills/issues/968))
 - `story import` no longer prints a stray backslash before a scene break at the end of a paragraph. ([#965](https://github.com/danjdewhurst/story-skills/issues/965))
+  Marker lines in preformatted EPUB passages stay in the text, including indented lines.
 - `story import` keeps words in italics or bold when punctuation touches the next or previous word. ([#964](https://github.com/danjdewhurst/story-skills/issues/964))
 - `story import` converts Pandoc’s escaped double and triple hyphens to dashes in prose and keeps escaped scene breaks. ([#963](https://github.com/danjdewhurst/story-skills/issues/963))
 - `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
