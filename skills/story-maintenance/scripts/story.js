@@ -2306,7 +2306,7 @@ function parseYamlBlocks(source, record) {
   const positions = Object.create(null);
   const unquoted = [];
   const checkPlain = (value, index) => {
-    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`#|>]/.test(value)) {
       unquoted.push({ line: index + 2, value });
     }
   };

@@ -368,7 +368,7 @@ function parseYamlBlocks(source, record) {
   // can reject them or interpret them as a mapping or sequence.
   const unquoted = [];
   const checkPlain = (value, index) => {
-    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`#|>]/.test(value)) {
       unquoted.push({ line: index + 2, value });
     }
   };
