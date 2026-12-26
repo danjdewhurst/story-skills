@@ -41,12 +41,19 @@ Open the story project folder in the editor, or a folder that holds several proj
 
 ## VS Code
 
-The [Story Skills extension](https://github.com/danjdewhurst/story-skills/tree/main/editors/vscode) starts `story lsp` for markdown files. It is not on the Marketplace yet, so build it from a clone of this repository with Node 22 or later for `@vscode/vsce`:
+The Story Skills extension starts `story lsp` for Markdown files.
+
+1. Open the [latest GitHub release](https://github.com/danjdewhurst/story-skills/releases/latest) and expand **Assets**.
+2. Download the file ending in `_vscode.vsix`.
+3. To [verify the download](https://github.com/danjdewhurst/story-skills/blob/main/SECURITY.md), run `gh attestation verify <filename>.vsix --repo danjdewhurst/story-skills` with the downloaded file name.
+4. In VS Code, open the Extensions view, select **…** > **Install from VSIX…** and choose the downloaded file.
+
+If the release has no VSIX, you can still [build the extension from source](https://github.com/danjdewhurst/story-skills/tree/main/editors/vscode) with Node 22 or later. From the repository root, run:
 
 ```shell
 cd editors/vscode
-npm install
-npx @vscode/vsce package
+npm ci --ignore-scripts
+npx --no-install vsce package
 code --install-extension story-skills-*.vsix
 ```
 

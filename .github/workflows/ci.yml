@@ -374,6 +374,15 @@ jobs:
       - name: Install and run the packed tarball
         run: node scripts/check-package.js
 
+      - name: Package the VS Code extension
+        if: matrix.node == '24'
+        working-directory: editors/vscode
+        run: |
+          npm ci --ignore-scripts
+          version="$(node -p "require('../../package.json').version")"
+          npx --no-install vsce package "$version" --no-git-tag-version --out "story-skills_${version}_vscode.vsix"
+          unzip -t "story-skills_${version}_vscode.vsix" extension/extension.js extension/node_modules/vscode-languageclient/package.json
+
   # Builds the standalone binary on each release OS and runs it there, as the
   # publish workflow does for a release. test-os builds
   # the macOS ones.

@@ -56,5 +56,13 @@
   },
   "dependencies": {
     "vscode-languageclient": "^12.0.0"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1"
+  },
+  "overrides": {
+    "@vscode/vsce": {
+      "minimatch": "11.0.26"
+    }
   }
 }
