@@ -301,6 +301,7 @@ describe("build --format codex", () => {
 
   test("notes keep wrapped years in prose", () => {
     const notes = noteRenderer();
+    expect(notes("- Born in", "1822. Left in spring.")).toBe("<ul>\n<li>Born in 1822. Left in spring.</li>\n</ul>");
     expect(notes("- Born in", "  1822. Left in spring.")).toBe("<ul>\n<li>Born in 1822. Left in spring.</li>\n</ul>");
     expect(notes("Born in", "1822. Left in", "1840. Never returned.")).toBe("<p>Born in 1822. Left in 1840. Never returned.</p>");
   });
@@ -316,6 +317,12 @@ describe("build --format codex", () => {
     expect(notes("- a", " - b")).toBe("<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
     expect(notes("1. First", "\t- Child", "", "\tMore", "2. Second")).toBe("<ol>\n<li>First\n<ul>\n<li>Child</li>\n</ul>More</li>\n<li>Second</li>\n</ol>");
     expect(notes(" 9. x", "10. y")).toBe('<ol start="9">\n<li>x</li>\n<li>y</li>\n</ol>');
+  });
+
+  test("indented quotes belong to their list item", () => {
+    const notes = noteRenderer();
+    expect(notes("1. First", "   > A quote", "2. Next")).toBe("<ol>\n<li>First<blockquote><p>A quote</p></blockquote></li>\n<li>Next</li>\n</ol>");
+    expect(notes("- First", "  > A quote", "> Outside")).toBe("<ul>\n<li>First<blockquote><p>A quote</p></blockquote></li>\n</ul>\n<blockquote><p>Outside</p></blockquote>");
   });
 
   test("notes keep lazy continuations in the list but quotes end it", () => {

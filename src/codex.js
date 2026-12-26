@@ -671,7 +671,7 @@ function markdownHtml(lines, titled = false) {
     const html = quote.length === 0 ? "" : markdownHtml(quote, true);
     quote = [];
     if (html !== "") {
-      out.push(`<blockquote>${html}</blockquote>`);
+      (lists.length ? listHtml : out).push(`<blockquote>${html}</blockquote>`);
     }
   };
   const flushTable = () => {
@@ -752,11 +752,15 @@ function markdownHtml(lines, titled = false) {
       continue;
     }
     if (QUOTE_MARKERS.test(line)) {
-      flush();
+      const indent = sourceIndent(line);
+      if (lists.at(-1)?.content > indent) flushQuote();
+      while (lists.at(-1)?.content > indent) closeList();
+      if (lists.length) flushItemText();
+      else flush();
       quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS, ""));
       continue;
     }
-    const item = sourceListItem(line, paragraph.length > 0 || (lists.length > 0 && !blank), lists.at(-1)?.content);
+    const item = sourceListItem(line, paragraph.length > 0 || (paragraphs.length > 0 && !blank), lists);
     if (item) {
       flushParagraph();
       const tag = item.number === null ? "ul" : "ol";
@@ -809,8 +813,8 @@ function markdownHtml(lines, titled = false) {
   if (fence !== null) {
     out.push(`<pre><code>${escapeHtml(fence.lines.join("\n"))}</code></pre>`);
   }
-  flush();
   flushQuote();
+  flush();
   return out.join("\n");
 }
 

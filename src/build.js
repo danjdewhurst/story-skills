@@ -868,7 +868,7 @@ function synopsisPremise(project) {
 function synopsisSentences(section, pack) {
   const sentences = [];
   let lines = [];
-  const columns = [];
+  const lists = [];
   // splitSentences supplies any missing final stop at the end of a block.
   const flush = () => {
     if (lines.length > 0) {
@@ -883,23 +883,23 @@ function synopsisSentences(section, pack) {
       flush();
       continue;
     }
-    if (/^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+    if (/^ {0,3}(?:#|#{3,6})(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
       flush();
-      columns.length = 0;
+      lists.length = 0;
       continue;
     }
-    const item = sourceListItem(line, lines.length > 0, columns.at(-1));
+    const item = sourceListItem(line, lines.length > 0, lists);
     if (item) {
       flush();
     }
-    if (lines.length === 0 && columns.length > 0) {
+    if (lines.length === 0 && lists.length > 0) {
       const indent = item?.indent ?? sourceIndent(line);
-      while (columns.at(-1) > indent) {
-        columns.pop();
+      while (lists.at(-1)?.content > indent) {
+        lists.pop();
       }
     }
     if (item) {
-      columns.push(item.content);
+      lists.push({ content: item.content, tag: item.number === null ? "ul" : "ol" });
       if (!item.rest) {
         continue;
       }
