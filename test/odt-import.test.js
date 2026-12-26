@@ -284,3 +284,10 @@ describe("story import of an .odt", () => {
     expect(zip.err).toContain("story import reads a Word document, an OpenDocument text, or an EPUB only from a file whose name ends in .docx, .odt, or .epub");
   });
 });
+
+test("ODT import preserves literal punctuation in a chapter title", () => {
+  const cwd = makeTempDir();
+  odtFile(path.join(cwd, "book.odt"), p("Chapter 1: [Redacted]") + p("A."));
+  expect(importCli(cwd, "book.odt", "--title", "Book").code).toBe(0);
+  expect(fs.readFileSync(path.join(cwd, "book/chapters/chapter-01.md"), "utf8")).toContain('title: "[Redacted]"');
+});

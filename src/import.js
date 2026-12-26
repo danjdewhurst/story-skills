@@ -713,12 +713,16 @@ function splitChapters(documents, warnings, rules, bylines) {
     }
     // A bare CR (classic Mac OS) ends a line too.
     const source = document.text.replace(/\r\n?/g, "\n");
-    const own = storySkillsChapter(source);
-    if (own) {
+    const own = storySkillsChapter(source, rules);
+    if (own && own.manuscript === undefined) {
       if (own.skipped.length > 0) {
         const [first] = own.skipped;
-        const count = own.skipped.length === 1 ? "1 line above ## Chapter Text was" : `${own.skipped.length} lines above ## Chapter Text were`;
-        warnings.push({ ...warn("unused-chapter-text", `${shownText(document.name)}: ${count} not imported (first "${shownText(first.text)}" at line ${first.line}): a chapter file's prose is only the text under ## Chapter Text. Keep any other text below that heading`), source: document.path });
+        const section = own.section;
+        const count = own.skipped.length === 1 ? `1 line above ${section} was` : `${own.skipped.length} lines above ${section} were`;
+        const advice = section === "## Outline"
+          ? "a chapter file's prose starts after the outline. Keep any other text below the outline"
+          : "a chapter file's prose is only the text under ## Chapter Text. Keep any other text below that heading";
+        warnings.push({ ...warn("unused-chapter-text", `${shownText(document.name)}: ${count} not imported (first "${shownText(first.text)}" at line ${first.line}): ${advice}`), source: document.path });
       }
       // Its own `author` comes first: --bylines reads a by-line only when it has none.
       chapters.push(bylines === null || own.authors.length > 0 ? own : withBylines([own], [], bylines)[0]);
@@ -728,7 +732,7 @@ function splitChapters(documents, warnings, rules, bylines) {
     // Line numbers in warnings count from the top of the file, frontmatter
     // included.
     const offset = source.slice(0, source.length - body.length).split("\n").length - 1;
-    const text = normalizeSource(body, document.name);
+    const text = normalizeSource(own?.manuscript ?? body, document.name);
     const { sections, unused, markdown, authors } = splitByChapterHeadings(text, rules, bylines);
     if (unused.length > 0) {
       const count = unused.length === 1 ? "1 plain-text chapter line was" : `${unused.length} plain-text chapter lines were`;
@@ -746,7 +750,7 @@ function splitChapters(documents, warnings, rules, bylines) {
 
   // A chapter whose prose was only its by-line is still a story, such as an
   // exported chapter with no text yet.
-  return chapters.filter((chapter) => chapter.prose !== "" || chapter.bylined);
+  return chapters.filter((chapter) => chapter.prose.trim() !== "" || chapter.bylined);
 }
 
 // Manuscript text in a warning, with control characters and bidirectional
@@ -767,7 +771,7 @@ const CHAPTER_KEYS = ["number", "numbered", "pov", "locations", "characters", "a
 // frontmatter of its own and a `## Chapter Text` heading is split as
 // markdown. `skipped` lists the lines above the heading that are not used,
 // as { text, line }.
-function storySkillsChapter(text) {
+function storySkillsChapter(text, rules) {
   if (!FRONTMATTER_OPENING_PATTERN.test(text)) {
     return null;
   }
@@ -783,15 +787,17 @@ function storySkillsChapter(text) {
   }
   const masked = maskMarkup(parsed.body);
   const heading = sectionHeadingPattern("Chapter Text").exec(masked);
-  if (!heading && !sectionHeadingPattern("Outline").test(masked)) {
+  const boundary = heading ?? sectionHeadingPattern("Outline").exec(masked);
+  if (!boundary) {
     return null;
   }
-  const prose = trimSourceSpace(parsed.body.slice(proseStart(parsed.body, masked)));
+  const start = proseStart(parsed.body, masked);
+  const prose = trimSourceSpace(parsed.body.slice(start));
   const title = typeof data.title === "string" || typeof data.title === "number" ? String(data.title).replace(/\s+/g, " ").trim() : "";
   // The body is the end of the text, so it starts where the frontmatter ends.
   const bodyStart = text.length - parsed.body.length;
   const firstLine = text.slice(0, bodyStart).split("\n").length;
-  const lines = parsed.body.slice(0, heading?.index ?? 0).split("\n")
+  const lines = parsed.body.slice(0, boundary.index).split("\n")
     .map((line, index) => ({ text: line.trim(), line: firstLine + index }))
     .filter((line) => line.text !== "");
   const outline = outlineLines(lines);
@@ -799,7 +805,20 @@ function storySkillsChapter(text) {
   // Any other top-level heading above the text is reported.
   const own = lines.find((line) => isOwnHeading(line.text, title));
   const skipped = lines.filter((line) => line !== own && !outline.has(line));
-  return { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
+  if (!heading && skipped.length > 0) {
+    // A manuscript can have a status and a trailing outline. Keep all of
+    // its chapters when another heading precedes the planning section.
+    const before = masked.slice(0, boundary.index).split("\n");
+    if (own) {
+      before[own.line - firstLine] = "";
+    }
+    if (prose.trim() === "" || splitByChapterHeadings(before.join("\n"), rules, null).sections.length > 0) {
+      const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
+      return { manuscript: parsed.body.slice(0, boundary.index) + blank + parsed.body.slice(start) };
+    }
+  }
+  const section = heading ? "## Chapter Text" : "## Outline";
+  return { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped, section };
 }
 
 // Whether a line is a `# ` heading that names the chapter's title, as Story
@@ -849,10 +868,21 @@ function frontmatterAuthors(source, body) {
   if (body === source) {
     return [];
   }
+  // Read only the stripped block. A later scene break must never close it.
+  const block = source.slice(0, source.length - body.length).replace(/\.\.\.[ \t]*\n?$/, "---");
   try {
-    return importedNames(parseFrontmatter(source).data.author);
+    return importedNames(parseFrontmatter(block).data.author);
   } catch {
-    return [];
+    // A Unicode key elsewhere can make otherwise simple YAML unreadable.
+    const author = /^author:[ \t]+\S.*$/m.exec(block);
+    if (!author) {
+      return [];
+    }
+    try {
+      return importedNames(parseFrontmatter(`---\n${author[0]}\n---`).data.author);
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -877,13 +907,23 @@ function bylineReader(labels, rules) {
 // plain-text title before it) the paragraph after a short first line. It
 // is { text without it, authors }, or null when there is none.
 function leadingByline(text, titleLine, bylines) {
-  const parts = text.split(/(\n[ \t]*\n)/);
+  let first = 0;
+  if (text.startsWith("<!--")) {
+    for (const { start, end } of commentRanges(text)) {
+      if (text.slice(first, start).trim() !== "") {
+        break;
+      }
+      first = end;
+    }
+    first += /^[ \t\n]*/.exec(text.slice(first))[0].length;
+  }
+  const parts = text.slice(first).split(/(\n[ \t]*\n)/);
   const tries = titleLine && parts.length > 2 && isTitleLine(parts[0]) ? [0, 1] : [0];
   for (const index of tries) {
     const authors = bylineAuthors(parts[index * 2].trim(), bylines);
     if (authors.length > 0) {
       parts.splice(index * 2, 2);
-      return { text: trimSourceSpace(parts.join("")), authors };
+      return { text: trimSourceSpace(text.slice(0, first) + parts.join("")), authors };
     }
   }
   return null;
@@ -1207,7 +1247,7 @@ function finishChapter(section) {
 // `{.unnumbered}` or `{-}`, builds with its title alone (`numbered: false`).
 function unnumberedHeading(lines, index, hidden, markdown, rules) {
   const line = lines[index];
-  if (markdown && /\{[^{}]*(?:\.unnumbered|(?:^|[{\s])-(?=[\s}]))[^{}]*\}[\s#]*$/.test(line)) {
+  if (markdown && /\{[^{}]*(?:\.unnumbered|(?:^|[{\s])-(?=[\s}]))[^{}]*\}[\s#]*$/.test(scanComments(line).text)) {
     return true;
   }
   const text = markdown ? setextHeadingText(lines, index, hidden) ?? atxHeadingText(line) : line.trim();

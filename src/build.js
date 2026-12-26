@@ -38,7 +38,7 @@ import { narrationScript, pronunciationGuide } from "./narration.js";
 import { SCENE_SETTINGS, fountainScript } from "./fountain.js";
 import { inkSource } from "./ink.js";
 import { derivedIfid, isIfid, tweeSource } from "./twee.js";
-import { BUILD_FORMAT_ALIASES, DEFAULT_PAPER, buildTimestamp, docxEntries, htmlBook, SHUNN_PAPERS, shunnDocxEntries, shunnHtml, writeDocx, writeEpub, writeShunnDocx, writeShunnMarkdown } from "./packaging.js";
+import { BUILD_FORMAT_ALIASES, DEFAULT_PAPER, buildTimestamp, docxEntries, htmlBook, inlineText, SHUNN_PAPERS, shunnDocxEntries, shunnHtml, writeDocx, writeEpub, writeShunnDocx, writeShunnMarkdown } from "./packaging.js";
 import { renderPdf, resolvePdfEngine } from "./pdf.js";
 import { buildStyle, styleSheetFile, validateBuildStyle } from "./build-style.js";
 import { wordSpans } from "./words.js";
@@ -95,7 +95,12 @@ function exportManuscriptOf(project, options) {
 
   manuscript.front.forEach(pushMatter);
   for (const chapter of manuscript.chapters) {
-    lines.push(`# ${chapter.heading}`, "", ...(chapter.byline === "" ? [] : [`*${chapter.byline}*`, ""]), chapter.body, "");
+    // Titles are plain text. Escape only headings that inline Markdown
+    // would change on import, leaving ordinary exports byte-for-byte intact.
+    const heading = inlineText(chapter.heading) === chapter.heading
+      ? chapter.heading
+      : chapter.heading.replace(/[\\`*_&<]/g, "\\$&");
+    lines.push(`# ${heading}`, "", ...(chapter.byline === "" ? [] : [`*${chapter.byline}*`, ""]), chapter.body, "");
   }
   manuscript.back.forEach(pushMatter);
 
