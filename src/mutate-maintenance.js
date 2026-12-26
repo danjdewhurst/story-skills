@@ -150,10 +150,10 @@ function keepRegistryText(existing, generated, build) {
   const fresh = registryParts(generated.slice(frontmatter.length));
   const freshTitle = fresh.sections.find((section) => section.title);
   const body = existing.replace(FRONTMATTER_PATTERN, "");
-  const old = registryParts(frontmatter.includes("type: chapter-registry") ? withoutTotalConflicts(body) : body, freshTitle.text);
   const defaults = new Map(registryParts(build("").replace(FRONTMATTER_PATTERN, "")).sections.map((section) => [section.text.toLowerCase(), section.body]));
   const carried = (section) => section.level === 2 && CARRIED_SECTIONS.has(section.text.toLowerCase());
   const headers = fresh.sections.filter((section) => !carried(section)).map((section) => tableHeader(section.body)).filter((header) => header !== null);
+  const old = registryParts(frontmatter.includes("type: chapter-registry") ? withoutTotalConflicts(body, headers) : body, freshTitle.text);
   const valueKeys = new Map();
   const unclaimed = new Map();
   const kept = new Map();
@@ -199,7 +199,7 @@ function keepRegistryText(existing, generated, build) {
 // A conflict over the final rows can include the total on either side.
 // Resolve it before headings split the table from the total. Match only
 // generated lines, so a note or comment keeps the conflict visible.
-function withoutTotalConflicts(body) {
+function withoutTotalConflicts(body, headers) {
   if (!body.includes("<<<<<<<")) return body;
   const lines = body.split("\n");
   const masked = maskMarkup(body).split("\n");
@@ -207,11 +207,18 @@ function withoutTotalConflicts(body) {
   let separator = false;
   let total = null;
   let registry = false;
+  let generatedTable = false;
   for (const [index, line] of masked.entries()) {
     if (start === -1 && /^ {0,3}##[ \t]/.test(line)) {
+      generatedTable = false;
       registry = /^## Registry[ \t]*$/.test(line);
     }
     if (!registry) continue;
+    if (start === -1 && index > 0 && isDelimiterRow(line)) {
+      const cells = tableCells(masked[index - 1]);
+      generatedTable = headers.some((header) => sameHeader(cells, header));
+    }
+    if (!generatedTable) continue;
     if (/^<<<<<<<(?:\s|$)/.test(line)) {
       start = index;
       separator = false;
@@ -371,9 +378,10 @@ function registryTableLines(lines, masked, headers) {
       }
     }
     for (let line = first; line < end; line += 1) {
-      if (!marker(line) || (balanced && depth === 0)) {
-        owned.add(line);
-      }
+      // An incomplete conflict may continue across a heading. Its rows
+      // can contain handwritten notes even when they look like table data.
+      if (marker(line) && (!balanced || depth !== 0)) break;
+      owned.add(line);
     }
     done = end;
     index = end - 1;

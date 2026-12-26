@@ -1077,14 +1077,18 @@ describe("chapter edit safeguards", () => {
   });
 });
 
-test("reindex preserves a conflicted note row with a non-chapter link", () => {
+test("reindex preserves conflicts outside generated chapter tables", () => {
   const root = threeChapters();
   const file = "chapters/_index.md";
-  const note = "| 99 | Private note | Editorial | note | 7 | [memo](memo.md) |";
-  const conflict = `<<<<<<< HEAD\n${note}\n=======\n## Total Word Count: 12\n>>>>>>> edits`;
-  edit(root, file, (text) => text + "\n## Editorial notes\n\n" + conflict + "\n");
-  expect(invoke(root, ["reindex"]).code).toBe(0);
-  for (const line of [note, "<<<<<<< HEAD", "=======", ">>>>>>> edits"]) {
-    expect(read(root, file)).toContain(line);
+  const clean = read(root, file);
+  const custom = "| Item | Note | Team | State | Size | Link |\n| --- | --- | --- | --- | --- | --- |\n";
+  for (const [prefix, id] of [["## Editorial notes\n\n", "chapter-99"], ["", "memo"], [custom, "chapter-99"]]) {
+    const note = `| 99 | Private note | Editorial | note | 7 | [${id}](${id}.md) |`;
+    const conflict = `<<<<<<< HEAD\n${note}\n=======\n## Total Word Count: 12\n>>>>>>> edits`;
+    edit(root, file, () => clean.replace(/## Total Word Count: .*/, prefix + conflict));
+    expect(invoke(root, ["reindex"]).code).toBe(0);
+    for (const line of [note, "<<<<<<< HEAD", "=======", ">>>>>>> edits"]) {
+      expect(read(root, file)).toContain(line);
+    }
   }
 });
