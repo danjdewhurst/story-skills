@@ -377,6 +377,14 @@ describe("docxMarkdown on hand-made zips", () => {
 });
 
 describe("story import of a .docx", () => {
+  test("a literal character reference survives a Word chapter heading (#969)", () => {
+    const dir = makeTempDir();
+    docxFile(path.join(dir, "draft.docx"), paragraph(run("Chapter 1: The &amp;mdash; Key")) + paragraph(run("Next.")));
+    expect(importCli(dir, "draft.docx", "--title", "Letters", "--dir", "book").code).toBe(0);
+    const [chapter] = chapterFiles(path.join(dir, "book"));
+    expect(fs.readFileSync(chapter, "utf8")).toContain("The &mdash; Key");
+  });
+
   test("builds imported emphasis and literal references, with no backslash before a final scene break (#965)", () => {
     const dir = makeTempDir();
     const br = "<w:r><w:br/></w:r>";
