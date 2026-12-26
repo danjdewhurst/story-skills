@@ -16070,7 +16070,8 @@ function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STYLE } = 
       }
       const { label: anchor, paragraph } = entry;
       const note = noteHref === null ? "" : `<a class="note-link" href="${escapeHtml(noteHref(anchor, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener noreferrer">${escapeHtml(label("note"))}</a>`;
-      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
+      const first = style.styled && part.kind === "chapter" && anchor === `${part.key}-p1`;
+      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"${first ? ' class="first"' : ""}><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
     }
     const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
     const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>
@@ -16117,7 +16118,7 @@ blockquote { margin: 0 0 1rem; margin-inline-start: 1.5rem; }
 .scene-break { border: 0; text-align: center; margin: 2rem 0; }
 .scene-break::after { content: "${cssString(style.sceneBreak ?? "* * *")}"; color: var(--muted); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-${book.images ? IMAGE_RULES : ""}${book.notes ? REVIEW_NOTE_RULES : ""}@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }
+${book.images ? imageRules(type, "1rem") : ""}${book.notes ? REVIEW_NOTE_RULES : ""}@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }
 ${noteUrl === "" ? "" : `.note-link { position: absolute; left: -5.5rem; top: 1.5rem; width: 5rem; text-align: right; font: 0.7rem/1.4 system-ui, sans-serif; color: var(--accent); text-decoration: none; opacity: 0.35; }
 p:hover .note-link, p:target .note-link, .note-link:focus { opacity: 1; }
 @media (max-width: 52rem) { .note-link { position: static; display: block; width: fit-content; margin-top: -1.4em; margin-inline-start: auto; opacity: 0.6; } }
@@ -16146,6 +16147,15 @@ ${sections.join(`
 </html>
 `;
 }
+function imageRules(type, gap, trim = null, inside = null) {
+  const margin = type.vertical ? `0 ${gap}` : `${gap} 0`;
+  const size = type.vertical ? `max-height: 100%; max-width: calc(100vw - 2 * ${gap});` : "max-width: 100%; height: auto;";
+  const paper = type.vertical && trim ? `@media print { img { max-width: calc(${trim.width} - ${inside} - 0.5in - 2 * ${gap}); } }
+` : "";
+  return `figure { margin: ${margin}; text-align: center;${trim ? " break-inside: avoid;" : ""} }
+img { ${size} }
+${paper}`;
+}
 function footnotesHtml(part, labels, tag) {
   if (part.notes === undefined) {
     return "";
@@ -16161,7 +16171,6 @@ ${notes.join(`
 </aside>`;
 }
 function reviewStyleRules(style, type, fonts, bylines = false) {
-  const opening = bylines ? ["section > h2 + p:not(.byline)", "section > h2 + p.byline + p"] : ["section > h2 + p"];
   const rules = [];
   if (fonts.heading !== null) {
     rules.push(`header h1, section > h2 { font-family: ${fonts.heading}; }`);
@@ -16174,10 +16183,10 @@ function reviewStyleRules(style, type, fonts, bylines = false) {
     rules.push(`section > h2 { ${heading} }`);
   }
   if (style.paragraphs === "indented") {
-    rules.push("section p { margin-block-end: 0; text-indent: 1.5em; }", `${opening.join(", ")}, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }`, "section.front p, section.back p { margin-block-end: 1rem; }");
+    rules.push("section p { margin-block-end: 0; text-indent: 1.5em; }", "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }", "section.front p, section.back p { margin-block-end: 1rem; }");
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`@media (min-width: 52.01rem) { ${opening.map((selector) => `section.chapter > ${selector.replace(/^section > /, "")}::first-letter`).join(", ")} { ${DROP_CAP_RULE} } }`);
+    rules.push(`@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${DROP_CAP_RULE} } }`);
   }
   return rules.length === 0 ? "" : `${rules.join(`
 `)}
@@ -16195,12 +16204,15 @@ function headingRule(headingStyle, type) {
   }
   return "";
 }
+function printDropCap(html) {
+  return html.replace(/^(\s*(?:<strong>)?(?:<em>)?)((?:&quot;|[\p{Pi}\p{Ps}'’])*[\p{L}\p{N}]\p{M}*)/u, '$1<span class="drop-cap">$2</span>');
+}
 function extraStyle(style) {
   return style.cssText ? `<style>
 ${style.cssText}</style>
 ` : "";
 }
-function printStyleRules(style, type, fonts, bylines = false) {
+function printStyleRules(style, type, fonts) {
   const rules = [];
   if (fonts.heading !== null) {
     rules.push(`h1 { font-family: ${fonts.heading}; }`);
@@ -16213,7 +16225,7 @@ function printStyleRules(style, type, fonts, bylines = false) {
     rules.push(`p { text-indent: 0; ${type.vertical ? "margin-left" : "margin-bottom"}: 0.7em; }`);
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`${bylines ? "section.chapter > h1 + p.first::first-letter, section.chapter > h1 + p.byline + p.first::first-letter" : "section.chapter > h1 + p.first::first-letter"} { ${DROP_CAP_RULE} }`);
+    rules.push(`span.drop-cap { ${DROP_CAP_RULE} }`);
   }
   return rules.length === 0 ? "" : `${rules.join(`
 `)}
@@ -16240,19 +16252,21 @@ function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) {
   const sections = [];
   for (const part of book.parts) {
     const paragraphs = [];
-    let first = true;
+    let paragraphClass = "first";
     for (const paragraph of part.paragraphs) {
       if (paragraph === null) {
         paragraphs.push({ quote: false, markup: `<p class="scene-break" aria-label="${escapeHtml(fillLabel(book.labels, "scene-break"))}">${sceneBreak}</p>` });
-        first = true;
+        paragraphClass = "after-break";
         continue;
       }
       if (paragraph.figure) {
         paragraphs.push({ quote: paragraph.quote, markup: `<figure>${paragraph.html}</figure>` });
         continue;
       }
-      paragraphs.push({ quote: paragraph.quote, markup: first ? `<p class="first">${paragraph.html}</p>` : `<p>${paragraph.html}</p>` });
-      first = false;
+      const dropCap = paragraphClass === "first" && part.kind === "chapter" && !paragraph.quote && style.dropCaps === true && type.cased && !type.vertical;
+      const html = dropCap ? printDropCap(paragraph.html) : paragraph.html;
+      paragraphs.push({ quote: paragraph.quote, markup: paragraphClass ? `<p class="${paragraphClass}">${html}</p>` : `<p>${html}</p>` });
+      paragraphClass = "";
     }
     if (part.kind === "chapter") {
       toc.push(`<li><a href="#${part.key}">${escapeHtml(part.title)}</a></li>`);
@@ -16297,7 +16311,7 @@ body { margin: 0; hyphens: auto; }
 section.front.copyright-page { break-before: page; font-size: 9pt; }
 .title-page { text-align: center; padding-top: 30%; }
 .title-page h1 { font-size: 26pt; font-weight: normal; margin: 0 0 1em; }
-.title-page .author { font-size: 14pt${type.cased ? "; font-variant: small-caps; letter-spacing: 0.05em" : ""}; }
+.title-page .author { text-align: center; text-indent: 0; font-size: 14pt${type.cased ? "; font-variant: small-caps; letter-spacing: 0.05em" : ""}; }
 .toc h1 { font-size: 14pt; font-weight: normal; text-align: center${type.cased ? "; font-variant: small-caps" : ""}; }
 .toc ol { list-style: none; padding: 0; }
 .toc a { color: inherit; text-decoration: none; }
@@ -16307,20 +16321,18 @@ section.chapter > h1, section.back > h1, section.back > .running-head { string-s
 .running-head { height: 0; margin: 0; }
 h1 { font-size: 16pt; font-weight: normal; text-align: center; margin: 1.5in 0 0.5in; break-after: avoid; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; widows: 2; orphans: 2; }
-p.first, p.scene-break + p { text-indent: 0; }
+p.first, p.after-break { text-indent: 0; }
 ${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4in;${type.cased ? " font-style: italic;" : ""} break-after: avoid; }
 ` : ""}${type.cased && style.dropCaps === null ? `/* A raised initial: floated drop caps render inconsistently across engines. */
-${bylines ? "section.chapter > h1 + p.first::first-letter, section.chapter > h1 + p.byline + p.first::first-letter" : "section.chapter > h1 + p.first::first-letter"} { font-size: 2.4em; line-height: 1; }
+section.chapter > p.first::first-letter { font-size: 2.4em; line-height: 1; }
 ` : ""}p.scene-break { text-align: center; text-indent: 0; margin: 0.8em 0; break-after: avoid; }
-${book.images ? `figure { margin: 0.8em 0; text-align: center; break-inside: avoid; }
-img { max-width: 100%; height: auto; }
-` : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
+${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
 blockquote p { text-indent: 0; text-align: start; }
-section.front p, section.back p { text-indent: 0; margin-bottom: 0.6em; text-align: ${rtl ? "right" : "left"}; }
+section.front p:not(.scene-break), section.back p:not(.scene-break) { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
 section.front:not(.copyright-page) p { text-align: center; }
 @media screen { body { max-width: ${trim.width}; margin: 2rem auto; padding: 0 1rem; } section { margin-top: 3rem; } }
 ${type.vertical ? `${PRINT_VERTICAL}@media screen { body { max-width: none; max-height: ${trim.height}; margin: auto 2rem; padding: 1rem 0; } section { margin-top: 0; margin-right: 3rem; } }
-` : ""}${printStyleRules(style, type, fonts, bylines)}</style>
+` : ""}${printStyleRules(style, type, fonts)}</style>
 ${extraStyle(style)}</head>
 <body>
 <section class="title-page"><h1>${escapeHtml(book.title)}</h1>${credits.map((line) => `<p class="author">${escapeHtml(line)}</p>`).join("")}</section>
@@ -16398,9 +16410,7 @@ function escapeHtml(value) {
 function cssString(value) {
   return String(value).replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/</g, "\\3C ").replace(/>/g, "\\3E ").replace(/&/g, "\\26 ").replace(/[\r\n\f]+/g, " ").replace(/[\u0000-\u001f\u007f]/g, (char) => `\\${char.charCodeAt(0).toString(16).toUpperCase()} `);
 }
-var TRIM_SIZES, DEFAULT_TRIM = "5.5x8.5", IMAGE_RULES = `figure { margin: 1rem 0; text-align: center; }
-img { max-width: 100%; height: auto; }
-`, REVIEW_NOTE_RULES = `.footnotes { margin-top: 2rem; padding-top: 0.5rem; border-top: 1px solid var(--rule); font-size: 0.9rem; }
+var TRIM_SIZES, DEFAULT_TRIM = "5.5x8.5", REVIEW_NOTE_RULES = `.footnotes { margin-top: 2rem; padding-top: 0.5rem; border-top: 1px solid var(--rule); font-size: 0.9rem; }
 .footnotes h3 { font-size: 1rem; margin: 0 0 0.75rem; }
 .noteref a, .footnote a { color: var(--accent); text-decoration: none; }
 `, PRINT_NOTE_RULES = `.footnotes { margin-top: 1.5em; font-size: 9pt; }
@@ -16422,6 +16432,10 @@ blockquote { margin: 0; margin-inline-start: 1.5rem; margin-block-end: 1rem; }
 h1 { margin: 1in 0 0 0.5in; }
 blockquote { margin: 1.5em 0.8em; }
 p.scene-break { margin: 0 0.8em; }
+p.byline { margin: 0 -0.3in 0 0.4in; }
+.footnotes { margin: 0 1.5em 0 0; }
+.footnotes h2 { margin: 0 0 0 0.5em; }
+.footnotes p { margin: 0 0 0 0.3em; }
 `, DROP_CAP_RULE = "float: left; font-size: 3.2em; line-height: 0.8; margin: 0.08em 0.08em 0 0;", OPENING_SINK_PAGES = 0.3, CONTENTS_ENTRIES_PER_PAGE = 25;
 var init_html = __esm(() => {
   init_typesetting();
@@ -16461,7 +16475,7 @@ function writeEpub(outFile, storyId, manuscript, writeOptions = {}) {
   const style = manuscript.style ?? CLASSIC_STYLE;
   const bylines = manuscript.chapters.some((chapter) => (chapter.byline ?? "") !== "");
   const placesImages = [...manuscript.front, ...manuscript.chapters, ...manuscript.back].some((entry) => [...entry.images?.values() ?? []].some((image) => image !== null));
-  const stylesheet = `${epubStylesheet(type, style, bylines)}${placesImages ? EPUB_IMAGE_RULES : ""}`;
+  const stylesheet = `${epubStylesheet(type, style, bylines)}${placesImages ? imageRules(type, "1em") : ""}`;
   const extra = style.cssText ?? "";
   const head = [
     stylesheet === "" ? "" : `<link rel="stylesheet" type="text/css" href="style.css"/>`,
@@ -16569,7 +16583,6 @@ function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
 `)}
 `;
   }
-  const opening = bylines ? ["h1 + p:not(.byline)", "h1 + p.byline + p"] : ["h1 + p"];
   if (fonts.heading !== null) {
     rules.push(`h1 { font-family: ${fonts.heading}; }`);
   }
@@ -16579,7 +16592,7 @@ function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   }
   const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
   if (style.paragraphs === "indented") {
-    rules.push("p { margin: 0; text-indent: 1.5em; }", `${opening.join(", ")}, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }`, `body.matter p { margin: ${after}; }`);
+    rules.push("p { margin: 0; text-indent: 1.5em; }", "p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
   } else if (style.paragraphs === "block") {
     rules.push(`p { margin: ${after}; text-indent: 0; }`);
   }
@@ -16588,7 +16601,7 @@ function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
     rules.push(`p.byline { text-align: center; text-indent: 0; margin: ${after}; }`);
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`${opening.map((selector) => `body.chapter > ${selector}::first-letter`).join(", ")} { ${DROP_CAP_RULE} }`);
+    rules.push(`body.chapter > p.first::first-letter { ${DROP_CAP_RULE} }`);
   }
   return `${rules.join(`
 `)}
@@ -16621,11 +16634,12 @@ function xhtmlParagraphs(body, markup, images = null, verse = false) {
     image: markup.image,
     note: (note) => `<a epub:type="noteref" role="doc-noteref" id="${xhtmlNoteRef(note.number, note.reference)}" href="#note-${note.number}"><sup>${note.number}</sup></a>`
   };
+  const first = markup.styled ? paragraphs.find((paragraph) => !paragraph.figure && !paragraph.sceneBreak) : null;
   const content = withBlockquotes(paragraphs.filter(shownParagraph).map((paragraph) => {
     const inline = paragraph.sceneBreak ? "" : paragraph.runs.map((run) => runMarkup(run, xmlEscape, "<br/>", media)).join("");
     return {
       quote: Boolean(paragraph.quote),
-      markup: paragraph.sceneBreak ? sceneBreak : paragraph.figure ? `<figure>${inline}</figure>` : `<p>${inline}</p>`
+      markup: paragraph.sceneBreak ? sceneBreak : paragraph.figure ? `<figure>${inline}</figure>` : `<p${paragraph === first ? ' class="first"' : ""}>${inline}</p>`
     };
   })).join("");
   const asides = notes.map((note) => {
@@ -17654,9 +17668,7 @@ function crc32(buffer) {
 function xmlEscape(value) {
   return String(value).replace(XML_INVALID_CHARACTERS, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-var EPUB_IMAGE_RULES = `figure { margin: 1em 0; text-align: center; }
-img { max-width: 100%; height: auto; }
-`, SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
+var SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
 var init_packaging = __esm(() => {
   init_deflate();
   init_files();
@@ -37460,11 +37472,14 @@ function buildPdf(project, format, { trim, paper, parts }, output, options) {
   const engine = withFlags(engineFlag, () => resolvePdfEngine(options.pdfEngine, { cwd: options.cwd }));
   const manuscript = manuscriptParts(project, "build", parts);
   assertMatterTitles(project, manuscript);
-  const style = projectBuildStyle(project);
+  let html;
   if (format === "print") {
+    const style = projectBuildStyle(project);
     withImages(project, manuscript, PAGE_IMAGES);
+    html = printHtml(htmlBook(manuscript, indentsFirstLines(format, style)), trim, style);
+  } else {
+    html = shunnHtml(manuscript, shunnMeta(project, options.anonymous), paper);
   }
-  const html = format === "print" ? printHtml(htmlBook(manuscript, indentsFirstLines(format, style)), trim, style) : shunnHtml(manuscript, shunnMeta(project, options.anonymous), paper);
   writeFile(output.outFile, isPlanning() ? "" : withFlags(engineFlag, () => renderPdf(html, engine)), output.writeOptions);
   const warnings = format === "print" ? [...manuscript.warnings, ...matterTodoWarnings(project, manuscript)] : manuscript.warnings;
   return { outFile: output.outFile, chapters: manuscript.chapters.length, format, pdf: true, engine: engine.name, warnings };

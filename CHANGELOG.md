@@ -82,6 +82,14 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story submissions` now reports malformed tracker frontmatter even when the file starts with a byte order mark. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
+- Print title pages now centre author and editor credits under the title. ([#1035](https://github.com/danjdewhurst/story-skills/issues/1035))
+- Print interiors now centre scene breaks in front and back matter. ([#1037](https://github.com/danjdewhurst/story-skills/issues/1037))
+- WeasyPrint now sets the opening line beside the drop cap so readers can see the first words. ([#1036](https://github.com/danjdewhurst/story-skills/issues/1036))
+- An illustration at the start of a chapter now preserves the first paragraph’s initial and indentation in EPUB, HTML and print builds. ([#1029](https://github.com/danjdewhurst/story-skills/issues/1029))
+- Vertical EPUB, HTML and print builds now scale portrait and landscape illustrations to fit the page. ([#1026](https://github.com/danjdewhurst/story-skills/issues/1026))
+- Vertical print books now leave space between columns for bylines, footnotes, figures and matter paragraphs. ([#1039](https://github.com/danjdewhurst/story-skills/issues/1039))
+- `story build --format shunn --pdf` now ignores `build-style`, so a missing stylesheet no longer blocks a submission. ([#1038](https://github.com/danjdewhurst/story-skills/issues/1038))
+- The PDF guides now explain that Chrome omits chapter titles from running heads. ([#1040](https://github.com/danjdewhurst/story-skills/issues/1040))
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.
   - The later chapter takes the `unnumbered-<NN>` label, so contents links reach their chapter.
 - Chapter edits now stop before writing if scenes share a number or a copy blocks a merge. ([#1257](https://github.com/danjdewhurst/story-skills/pull/1257))

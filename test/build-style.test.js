@@ -95,9 +95,9 @@ describe("build-style presets", () => {
     expect(addedRules(review, '@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }\n')).toBe([
       "section > h2 { text-align: center; font-weight: normal; font-variant: small-caps; letter-spacing: 0.08em; }",
       "section p { margin-block-end: 0; text-indent: 1.5em; }",
-      "section > h2 + p, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }",
+      "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }",
       "section.front p, section.back p { margin-block-end: 1rem; }",
-      `@media (min-width: 52.01rem) { section.chapter > h2 + p::first-letter { ${dropCap} } }`,
+      `@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${dropCap} } }`,
       ""
     ].join("\n"));
     const print = build(root, "print").toString("utf8");
@@ -108,19 +108,34 @@ describe("build-style presets", () => {
     expect(print).not.toContain("A raised initial");
     expect(addedRules(print, PRINT_LAST)).toBe([
       "section.chapter > h1, section.front > h1, section.back > h1 { text-align: center; font-weight: normal; font-variant: small-caps; letter-spacing: 0.08em; }",
-      `section.chapter > h1 + p.first::first-letter { ${dropCap} }`,
+      `span.drop-cap { ${dropCap} }`,
       ""
     ].join("\n"));
     expect(epubEntries(root).get("OEBPS/style.css")).toBe([
       `body { font-family: ${body}; }`,
       "h1 { text-align: center; font-weight: normal; font-variant: small-caps; letter-spacing: 0.08em; }",
       "p { margin: 0; text-indent: 1.5em; }",
-      "h1 + p, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
+      "p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
       "body.matter p { margin: 0 0 0.8em; }",
       "p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }",
-      `body.chapter > h1 + p::first-letter { ${dropCap} }`,
+      `body.chapter > p.first::first-letter { ${dropCap} }`,
       ""
     ].join("\n"));
+  });
+
+  test("print floats the opening initial inside emphasis and keeps quotes and accents with it", () => {
+    const root = project("build-style:\n  - drop-caps: true\n");
+    for (const [opening, markup] of [
+      ['"Hello,"', '<span class="drop-cap">&quot;H</span>ello,&quot;'],
+      ["*“E\u0301tude”*", '<em><span class="drop-cap">“E\u0301</span>tude”</em>'],
+      ["***The***", '<strong><em><span class="drop-cap">T</span>he</em></strong>']
+    ]) {
+      writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${opening} she said.\n\n***\n\nMorning.\n`);
+      const print = build(root, "print").toString();
+      expect(print).toContain(`<p class="first">${markup} she said.</p>`);
+      expect(print).toContain('<p class="after-break">Morning.</p>');
+      expect(print).not.toContain("::first-letter");
+    }
   });
 
   test("overrides win over the preset, in any entry", () => {

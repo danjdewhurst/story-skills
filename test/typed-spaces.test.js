@@ -131,7 +131,7 @@ describe("typed spaces in builds (#542)", () => {
     }
     // Indented build-style paragraphs: the EPUB and the review copy too.
     const indented = project("ja", body, "build-style:\n  - paragraphs: indented\n");
-    expect(archive(indented, { format: "epub" }, "OEBPS/chapter-01.xhtml")).toContain("<p>一つ目の段落。</p><p>「二つ目」の段落。</p>");
+    expect(archive(indented, { format: "epub" }, "OEBPS/chapter-01.xhtml")).toContain("<p class=\"first\">一つ目の段落。</p><p>「二つ目」の段落。</p>");
     const review = file(indented, { format: "html" });
     expect(review).toContain("</a>一つ目の段落。</p>");
     expect(review).not.toContain(`${IDEOGRAPHIC}一つ目`);

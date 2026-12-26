@@ -170,6 +170,48 @@ describe("images in builds", () => {
     expect(print).toContain("figure { margin: 0.8em 0; text-align: center; break-inside: avoid; }");
   });
 
+  test("figures before the first paragraph preserve its initial and indent with or without a byline", () => {
+    for (const byline of ["", "\nauthor: Ada Writer"]) {
+      const root = project();
+      writeMarkdown(path.join(root, "chapters", "chapter-01.md"), `title: Night\nnumber: 1\nstatus: draft${byline}`, `## Chapter Text\n\n${PROSE}\n`);
+      const print = () => fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8");
+      expect(print()).toContain("section.chapter > p.first::first-letter { font-size: 2.4em;");
+      const story = path.join(root, "story.md");
+      fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nbuild-style:\n  - preset: elegant\n"));
+      expect(print()).toContain('</figure>\n<p class="first"><span class="drop-cap">E</span>very night');
+      const review = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+      expect(review).toContain('</figure>\n<p id="ch01-p1" class="first">');
+      expect(review).toContain("section.chapter > p.first::first-letter");
+      const epub = entries(buildBook(root, { format: "epub" }).outFile);
+      expect(text(epub, "OEBPS/chapter-01.xhtml")).toContain('</figure><p class="first">Every night');
+      expect(text(epub, "OEBPS/style.css")).toContain("body.chapter > p.first::first-letter");
+    }
+  });
+
+  test("vertical books bound both image axes and space print columns across the page", () => {
+    const root = project();
+    const story = path.join(root, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nlanguage: ja\nwriting-mode: vertical\n"));
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: 風\nnumber: 1\nstatus: draft\nauthor: 浅野千尋", `## Chapter Text\n\n${PROSE}[^1]\n\n[^1]: 注の文。\n`);
+    createEntity(root, { kind: "matter", name: "Afterword", placement: "back" });
+    fs.appendFileSync(path.join(root, "matter", "afterword.md"), "\nThanks.\n\n***\n\nThe end.\n");
+    const print = fs.readFileSync(buildBook(root, { format: "print" }).outFile, "utf8");
+    const review = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+    const css = text(entries(buildBook(root, { format: "epub" }).outFile), "OEBPS/style.css");
+    for (const sheet of [print, review, css]) {
+      expect(sheet).toContain("figure { margin: 0 ");
+      expect(sheet).toContain("img { max-height: 100%; max-width: calc(100vw - ");
+    }
+    expect(print).toContain("@media print { img { max-width: calc(5.5in - 0.625in - 0.5in - ");
+    expect(print).toContain("p.byline { margin: 0 -0.3in 0 0.4in;");
+    expect(print).toContain(".footnotes { margin: 0 1.5em 0 0;");
+    expect(print).toContain(".footnotes h2 { margin: 0 0 0 0.5em;");
+    expect(print).toContain(".footnotes p { margin: 0 0 0 0.3em;");
+    expect(print).toContain("section.back p:not(.scene-break) { text-indent: 0; margin-left: 0.6em;");
+    expect(print.slice(print.indexOf('id="back-afterword"'))).toContain('<p class="scene-break"');
+    expect(print).toContain("p.scene-break { text-align: center;");
+  });
+
   test("a book without images builds as before, with no image rules", () => {
     const root = project("He waved.");
     const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");

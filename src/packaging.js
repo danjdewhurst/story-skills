@@ -7,7 +7,7 @@ import { deflateRaw } from "./deflate.js";
 import { readFileBytes, writeFile } from "./files.js";
 import { projectError } from "./exit-codes.js";
 import { imageSize, proseImageBytes } from "./scan-cover.js";
-import { cssString, DROP_CAP_RULE, escapeHtml, headingRule, withBlockquotes } from "./html.js";
+import { cssString, DROP_CAP_RULE, escapeHtml, headingRule, imageRules, withBlockquotes } from "./html.js";
 import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
 import { fillLabel, languagePack } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
@@ -51,7 +51,7 @@ export function writeEpub(outFile, storyId, manuscript, writeOptions = {}) {
   // A book whose prose places an image sets it no wider than the page, and
   // a figure centred, in any reading system.
   const placesImages = [...manuscript.front, ...manuscript.chapters, ...manuscript.back].some((entry) => [...(entry.images?.values() ?? [])].some((image) => image !== null));
-  const stylesheet = `${epubStylesheet(type, style, bylines)}${placesImages ? EPUB_IMAGE_RULES : ""}`;
+  const stylesheet = `${epubStylesheet(type, style, bylines)}${placesImages ? imageRules(type, "1em") : ""}`;
   const extra = style.cssText ?? "";
   const head = [
     stylesheet === "" ? "" : `<link rel="stylesheet" type="text/css" href="style.css"/>`,
@@ -193,10 +193,6 @@ export function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   if (!style.styled) {
     return rules.length === 0 ? "" : `${rules.join("\n")}\n`;
   }
-  // A story's byline under its heading (chapter `author`) sits between the
-  // heading and the first paragraph, so the rules that start a chapter look
-  // past it.
-  const opening = bylines ? ["h1 + p:not(.byline)", "h1 + p.byline + p"] : ["h1 + p"];
   if (fonts.heading !== null) {
     rules.push(`h1 { font-family: ${fonts.heading}; }`);
   }
@@ -207,7 +203,7 @@ export function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   // Space after a paragraph is below it, or to its left in vertical columns.
   const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
   if (style.paragraphs === "indented") {
-    rules.push("p { margin: 0; text-indent: 1.5em; }", `${opening.join(", ")}, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }`, `body.matter p { margin: ${after}; }`);
+    rules.push("p { margin: 0; text-indent: 1.5em; }", "p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
   } else if (style.paragraphs === "block") {
     rules.push(`p { margin: ${after}; text-indent: 0; }`);
   }
@@ -216,7 +212,7 @@ export function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
     rules.push(`p.byline { text-align: center; text-indent: 0; margin: ${after}; }`);
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`${opening.map((selector) => `body.chapter > ${selector}::first-letter`).join(", ")} { ${DROP_CAP_RULE} }`);
+    rules.push(`body.chapter > p.first::first-letter { ${DROP_CAP_RULE} }`);
   }
   return `${rules.join("\n")}\n`;
 }
@@ -265,11 +261,12 @@ function xhtmlParagraphs(body, markup, images = null, verse = false) {
     image: markup.image,
     note: (note) => `<a epub:type="noteref" role="doc-noteref" id="${xhtmlNoteRef(note.number, note.reference)}" href="#note-${note.number}"><sup>${note.number}</sup></a>`
   };
+  const first = markup.styled ? paragraphs.find((paragraph) => !paragraph.figure && !paragraph.sceneBreak) : null;
   const content = withBlockquotes(paragraphs.filter(shownParagraph).map((paragraph) => {
     const inline = paragraph.sceneBreak ? "" : paragraph.runs.map((run) => runMarkup(run, xmlEscape, "<br/>", media)).join("");
     return {
       quote: Boolean(paragraph.quote),
-      markup: paragraph.sceneBreak ? sceneBreak : paragraph.figure ? `<figure>${inline}</figure>` : `<p>${inline}</p>`
+      markup: paragraph.sceneBreak ? sceneBreak : paragraph.figure ? `<figure>${inline}</figure>` : `<p${paragraph === first ? ' class="first"' : ""}>${inline}</p>`
     };
   })).join("");
   const asides = notes.map((note) => {
@@ -279,12 +276,6 @@ function xhtmlParagraphs(body, markup, images = null, verse = false) {
   });
   return content + asides.join("");
 }
-
-// The EPUB rules for a book whose prose places images: none wider than
-// the page, and a figure centred on a line of its own.
-const EPUB_IMAGE_RULES = `figure { margin: 1em 0; text-align: center; }
-img { max-width: 100%; height: auto; }
-`;
 
 // The id of a footnote marker in an EPUB document: the first reference to
 // note 1 is noteref-1, the second noteref-1-2.
