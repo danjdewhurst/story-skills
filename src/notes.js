@@ -24,7 +24,7 @@ import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
 import { warn } from "./findings.js";
 import { openingWords, paragraphLabels } from "./html.js";
-import { htmlBook, SAMPLE_END } from "./packaging.js";
+import { htmlBook, SAMPLE_END, shunnComparisonText } from "./packaging.js";
 import { assertProjectParses, scanProject } from "./scan.js";
 
 const SAMPLE_REFUSAL = "this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose";
@@ -70,7 +70,8 @@ export function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   }
   const { review, shown, project } = readReturnedFile(file, { cwd, command: "notes", root });
   const book = htmlBook(manuscriptParts(project, "place notes", { includePending: true, warnLeftOut: false }));
-  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts }, shown);
+  const shortForm = ["short-story", "flash"].includes(project.story.data.form);
+  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, shortForm }, shown);
 }
 
 // The editor's returned Word file for `story <command>` (notes, apply), as
@@ -406,7 +407,7 @@ function documentParagraphs(xml, styles, comments) {
       return;
     }
     const segmentState = state();
-    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...(lineBreak ? { lineBreak } : {}) });
+    paragraph.segments.push({ text, state: segmentState, italic: run.italic, bold: run.bold, style: run.style, ...(lineBreak ? { lineBreak } : {}), ...(run.raised ? { raised: true } : {}) });
     collect(text, segmentState);
   };
   const record = (kind, attributes) => {
@@ -424,6 +425,10 @@ function documentParagraphs(xml, styles, comments) {
       continue;
     }
     if (FORMAT_CHANGES.has(name) && type !== "end") {
+      if (paragraph && run && name === "w:rPrChange") {
+        // The editor may have raised a typed digit.
+        paragraph.reformatted = true;
+      }
       record("formatting", attributes);
       if (type === "start") {
         skip = { name, depth: 1 };
@@ -533,6 +538,8 @@ function documentParagraphs(xml, styles, comments) {
         run.hidden = hiddenAfter(run.hidden, attributes);
       } else if (type !== "end" && name === "w:rStyle") {
         run.style = attributes["w:val"] ?? null;
+      } else if (type !== "end" && name === "w:vertAlign") {
+        run.raised = attributes["w:val"] === "superscript";
       } else if (type !== "end" && (name === "w:i" || name === "w:b")) {
         run[name === "w:i" ? "italic" : "bold"] = isOn(attributes);
       }
@@ -601,13 +608,13 @@ export function groups(paragraphs, joins) {
 // The text of some paragraphs before the changes (kept and deleted text,
 // split at every break but an inserted one) or after them (kept and
 // inserted text, split at every break but a deleted one).
-function textOf(paragraphs, members, view) {
+function textOf(paragraphs, members, view, read = (segment) => segment.text) {
   const dropped = view === "before" ? "inserted" : "deleted";
   const texts = [];
   let text = "";
   members.forEach((index, position) => {
     const paragraph = paragraphs[index];
-    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map((segment) => segment.text).join("");
+    text += paragraph.segments.filter((segment) => segment.state !== dropped && segment.state !== TRANSIENT).map(read).join("");
     if (paragraph.mark !== dropped || position === members.length - 1) {
       texts.push(displayText(text));
       text = "";
@@ -624,6 +631,41 @@ export function displayText(text) {
   return String(text).replace(/[\u0080-\u009f\u2028\u2029]/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
 }
 
+// Only change the verdict after placement. A renamed or missing heading can
+// leave a paragraph under the preceding chapter. Short fiction has no headings.
+function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm) {
+  const headings = new Set(originals.filter((original) => original.heading).map((original) => original.key));
+  if (!shortForm && parts.some((part) => part.kind === "chapter" && !headings.has(part.key))) {
+    return;
+  }
+
+  // Count every copy, including those without comments. Two similar matches
+  // can otherwise claim the same paragraph as unchanged.
+  const numbered = new Map();
+  for (const entry of labels) {
+    if (entry.numbered !== undefined) {
+      const printed = displayText(entry.numbered);
+      numbered.set(printed, numbered.has(printed) ? null : entry);
+    }
+  }
+  const sent = new Map();
+  for (const original of originals) {
+    if (!original.members.some((index) => paragraphs[index].segments.some((segment) => segment.raised))) continue;
+    const [printed] = textOf(paragraphs, original.members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
+    const current = numbered.get(printed.replace(/\s+/g, " ").trim());
+    if (current) sent.set(current.label, sent.has(current.label) ? null : { original, key: current.key });
+  }
+  for (const entry of mapped.values()) {
+    const match = sent.get(entry.to);
+    const original = originals[Number(entry.label)];
+    if (entry.status !== "edited" || match?.original !== original) continue;
+    if (!shortForm && original.key !== match.key) continue;
+    if (original.members.some((index) => paragraphs[index].reformatted)) continue;
+    entry.status = "unchanged";
+    entry.similarity = 1;
+  }
+}
+
 // The review's notes placed on the current paragraphs of a book: `labels`
 // are its labelled paragraphs (see paragraphLabels) and `parts` its parts,
 // whose titles place a note on a heading. Each note is { type: "comment" |
@@ -636,7 +678,7 @@ export function displayText(text) {
 // resolved, hidden, replies }, where `on` is the text its range covers; a
 // change adds { kinds, authors, date, before, after }, the paragraphs
 // before and after the changes.
-export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts }, file) {
+export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, parts, shortForm = false }, file) {
   // The paragraphs the editor was sent, each with its text and whether it
   // is a heading: by its style, or, in a build with no heading styles (a
   // Shunn manuscript), by being a part's title.
@@ -693,6 +735,10 @@ export function placeNotes({ paragraphs, quoted, comments, styled }, { labels, p
     .filter((index) => index !== undefined)
     .map(String);
   const mapped = new Map(mapLabels(previous, labels, [...new Set(wanted)]).map((entry) => [entry.label, entry]));
+
+  if (!styled && labels.some((entry) => entry.numbered !== undefined)) {
+    checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortForm);
+  }
 
   const place = (index) => {
     const original = originals[index];
