@@ -1249,7 +1249,7 @@ Chapters carry the accepted edits and, where you agreed, `status: revised`. `sty
 Run a reader panel on chapters 1 to 5 before I send them to beta readers.
 ```
 
-The skill runs five personas by default: a reader of your genre, a line editor, a sensitivity persona, a continuity-minded reader, and a first-page reader. It saves the text as `panel-round-N` (a git tag, with your approval, or a `story snapshot`) and builds a stamped review copy from it for paragraph labels, so feedback-triage can map those labels to a later draft with `story compare`. It gives each persona only the chapters in range plus `story context` for background (nothing from later chapters, the outline, or the synopsis; its `What <name> knows that the reader has not seen` subsection is deleted first), and writes one file per persona:
+The skill runs five personas by default: a reader of your genre, a line editor, a sensitivity persona, a continuity-minded reader, and a first-page reader. It saves the text as `panel-round-N` (a git tag, with your approval, or a `story snapshot`) and builds a stamped review copy from it for paragraph labels, so feedback-triage can map those labels to a later draft with `story compare`. Only the sensitivity persona gets research notes with a `risk` list and an in-range chapter in `used-in`, with spoilers and out-of-range details removed. Only the line editor gets the available style sheet and in-range prose findings. All personas get the chapters in range plus `story context` for background (nothing from later chapters, the outline, or the synopsis; its `What <name> knows that the reader has not seen` subsection is deleted first). The panel writes one file per persona:
 
 ```text
 feedback/
