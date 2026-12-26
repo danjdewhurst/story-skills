@@ -88,6 +88,26 @@ describe("story check", () => {
     }
   });
 
+  test("--json groups the findings by check, errors first in each, while the text puts every error first", () => {
+    const root = project({ pov: "nobody-here" });
+    const { envelope } = invokeJson(root, ["check", "--json"]);
+    expect(envelope.diagnostics.map(({ check, severity, code }) => [check, severity, code])).toEqual([
+      ["validate", "warning", "no-scene-records"],
+      ["links", "error", "missing-reference"],
+      ["continuity", "warning", "pov-not-in-cast"]
+    ]);
+    expect(findingLines(invoke(root, ["check"]).err).map((line) => line.split(":")[0])).toEqual(["error", "warning", "warning"]);
+
+    // Exercise all three severities within the same check.
+    const copy = makeTempDir();
+    fs.cpSync(path.join(examplesRoot, "the-unraveled-thread"), copy, { recursive: true });
+    const story = path.join(copy, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^---\r?\n/, "---\nseverity:\n  - warning: promise-unpaid\n    level: off\n"));
+    const findings = invokeJson(copy, ["check", "--json"]).envelope.diagnostics;
+    const severities = findings.filter((entry) => entry.check === "continuity").map((entry) => entry.severity);
+    expect(severities.join(" ")).toMatch(/^(error )+(warning )+dismissed$/);
+  });
+
   test("an impossible date is the validate error, not also the continuity warning", () => {
     const root = project({ date: "2024-13-45" });
     expect(invoke(root, ["continuity"]).err).toContain("[malformed-date]");
