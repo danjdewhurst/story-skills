@@ -29,6 +29,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.
   - The later chapter takes the `unnumbered-<NN>` label, so contents links reach their chapter.
 - `story split` now warns and omits artifacts lost or destroyed in the split chapter from the new chapter's `mentions`, so the copied list no longer breaks `story check`.
+  - If a character shares the artifact’s id, `split` keeps the mention and warns you to resolve the ambiguity.
 - `story split` keeps comments and fenced blocks that follow the scene break it splits at.
   - They were in neither chapter afterwards, with no warning. They now open the new chapter.
 - `story split` keeps each footnote in the chapter that has its marker.

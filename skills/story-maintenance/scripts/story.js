@@ -33720,11 +33720,28 @@ function splitNow(root, options) {
       copied.characters = asArray(copied.characters).filter((id) => !dead.has(id));
       copied.mentions = [...new Set([...asArray(copied.mentions), ...departed])];
     }
-    if (chapter.mentions.length > 0) {
+    const mentions = asArray(copied.mentions);
+    if (mentions.length > 0) {
       const gone = artifactsGoneSince(project, chapter.id);
-      const omitted = chapter.mentions.filter((id) => gone.has(id));
+      const characters = new Set(project.characters.map(({ id }) => id));
+      const ambiguous = [];
+      const omitted = [];
+      const keptMentions = mentions.filter((value) => {
+        const id = idText(value);
+        if (!gone.has(id))
+          return true;
+        if (characters.has(id)) {
+          ambiguous.push(id);
+          return true;
+        }
+        omitted.push(id);
+        return false;
+      });
+      if (ambiguous.length > 0) {
+        warnings.push(warn("split-references", `kept ${ambiguous.join(", ")} in ${newId}'s mentions because each id names both a character and a lost or destroyed artifact. story check flags the artifact until you separate the ids and correct the mentions`, label));
+      }
       if (omitted.length > 0) {
-        copied.mentions = asArray(copied.mentions).filter((id) => !gone.has(idText(id)));
+        copied.mentions = keptMentions;
         warnings.push(warn("split-references", `left ${omitted.join(", ")} out of ${newId}'s mentions because continuity/state.md records loss or destruction in ${chapter.id}. If it happens in ${newId}, update since and restore the mentions`, label));
       }
     }
