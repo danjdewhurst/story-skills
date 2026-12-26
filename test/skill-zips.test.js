@@ -6,7 +6,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { TARGETS, archiveName } from "../scripts/build-binaries.js";
 import { ALL_SKILLS_ZIP, MAX_DESCRIPTION_LENGTH, buildSkillZips, listFiles, parseArgs, skillEntries, skillNames } from "../scripts/build-skill-zips.js";
-import { makeTempDir, UNZIP_ON_PATH } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, UNZIP_ON_PATH } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const skillsDir = path.join(repoRoot, "skills");
@@ -157,13 +157,82 @@ describe("skill zips for claude.ai and release downloads (#394)", () => {
     const out = makeTempDir();
     writeSkill(root, "kept", { "SKILL.md": skillMd("kept") });
     writeSkill(root, "dropped", { "SKILL.md": skillMd("dropped") });
+    writeSkill(root, "edited", { "SKILL.md": skillMd("edited") });
     buildSkillZips(root, out);
+    fs.appendFileSync(path.join(out, "edited.zip"), "user edit");
+    fs.rmSync(path.join(root, "edited"), { recursive: true });
+    const foreign = makeTempDir();
+    writeSkill(foreign, "backup", { "SKILL.md": skillMd("backup"), "other.txt": "mine" });
+    writeSkill(foreign, "foreign", { "SKILL.md": skillMd("foreign") });
+    const elsewhere = makeTempDir();
+    buildSkillZips(foreign, elsewhere);
+    for (const file of ["backup.zip", "foreign.zip"]) {
+      fs.copyFileSync(path.join(elsewhere, file), path.join(out, file));
+    }
+    fs.writeFileSync(path.join(out, "thesis.zip"), "mine");
+    const preserved = ["backup.zip", "foreign.zip", "edited.zip", "thesis.zip"];
+    const contents = () => preserved.map((file) => fs.readFileSync(path.join(out, file)));
+    const before = contents();
     fs.writeFileSync(path.join(out, "story-skills_1.2.3_windows_x64.zip"), "binary");
     fs.writeFileSync(path.join(out, "notes.txt"), "keep");
     fs.rmSync(path.join(root, "dropped"), { recursive: true });
     expect(buildSkillZips(root, out)).toEqual(["kept.zip", ALL_SKILLS_ZIP]);
-    expect(fs.readdirSync(out).sort()).toEqual([ALL_SKILLS_ZIP, "kept.zip", "notes.txt", "story-skills_1.2.3_windows_x64.zip"]);
+    expect(contents()).toEqual(before);
+    expect(fs.readdirSync(out).sort()).toEqual([".story-skill-zips.json", ALL_SKILLS_ZIP, "kept.zip", "notes.txt", "story-skills_1.2.3_windows_x64.zip", ...preserved].sort());
   });
+
+  test("a failed combined archive still records the individual zips", () => {
+    const root = makeTempDir();
+    const out = makeTempDir();
+    writeSkill(root, "kept", { "SKILL.md": skillMd("kept") });
+    writeSkill(root, "dropped", { "SKILL.md": skillMd("dropped") });
+    fs.mkdirSync(path.join(out, ALL_SKILLS_ZIP));
+    expect(() => buildSkillZips(root, out)).toThrow();
+    expect(fs.existsSync(path.join(out, "dropped.zip"))).toBe(true);
+    fs.rmdirSync(path.join(out, ALL_SKILLS_ZIP));
+    fs.rmSync(path.join(root, "dropped"), { recursive: true });
+    buildSkillZips(root, out);
+    expect(fs.existsSync(path.join(out, "dropped.zip"))).toBe(false);
+  });
+
+  test.skipIf(CHMOD_IGNORED)("an unreadable stale zip is retried on the next build", () => {
+    const root = makeTempDir();
+    const out = makeTempDir();
+    for (const name of ["blocked", "dropped", "kept"]) {
+      writeSkill(root, name, { "SKILL.md": skillMd(name) });
+    }
+    buildSkillZips(root, out);
+    for (const name of ["blocked", "dropped"]) fs.rmSync(path.join(root, name), { recursive: true });
+    const kept = path.join(out, "kept.zip");
+    fs.chmodSync(kept, 0o200);
+    const blocked = path.join(out, "blocked.zip");
+    fs.chmodSync(blocked, 0);
+    try {
+      buildSkillZips(root, out);
+      expect(fs.existsSync(blocked)).toBe(true);
+      expect(fs.existsSync(path.join(out, "dropped.zip"))).toBe(false);
+    } finally {
+      fs.chmodSync(kept, 0o600);
+      fs.chmodSync(blocked, 0o600);
+    }
+    buildSkillZips(root, out);
+    expect(fs.existsSync(blocked)).toBe(false);
+  });
+
+  test("a stale zip is removed even when it exceeds the manuscript reader's entry limit", () => {
+    const root = makeTempDir();
+    const out = makeTempDir();
+    writeSkill(root, "kept", { "SKILL.md": skillMd("kept") });
+    const files = { "SKILL.md": skillMd("large") };
+    for (let i = 1; i < 10000; i += 1) files[`${i}.txt`] = "";
+    writeSkill(root, "large", files);
+    buildSkillZips(root, out);
+    const zip = path.join(out, "large.zip");
+    expect(fs.existsSync(zip)).toBe(true);
+    fs.rmSync(path.join(root, "large"), { recursive: true });
+    buildSkillZips(root, out);
+    expect(fs.existsSync(zip)).toBe(false);
+  }, 60000);
 
   test("arguments take an output folder", () => {
     expect(parseArgs(["--out", "x"]).out).toBe(path.resolve("x"));
@@ -176,7 +245,9 @@ describe("skill zips for claude.ai and release downloads (#394)", () => {
     const publish = readRepo(".github/workflows/publish.yml");
     const pack = publish.indexOf("node scripts/build-skill-zips.js --out dist/binaries");
     expect(pack).toBeGreaterThan(publish.indexOf("pattern: binary-*"));
-    expect(pack).toBeLessThan(publish.indexOf("sha256sum story-skills_"));
+    const cleanup = publish.indexOf("rm dist/binaries/.story-skill-zips.json");
+    expect(cleanup).toBeGreaterThan(pack);
+    expect(cleanup).toBeLessThan(publish.indexOf("sha256sum story-skills_"));
     expect(publish).toContain('sha256sum story-skills_"$version"_* *.zip');
     // One line per binary, one per skill folder, all-skills.zip and the VSIX.
     expect(publish).toContain(`[ "$(wc -l < "$sums")" -eq "$((${TARGETS.length} + skills + 1 + VSIX))" ]`);

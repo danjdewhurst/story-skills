@@ -22,8 +22,10 @@
 //   node scripts/build-skill-zips.js [--out <dir>]
 //
 // Zips land in dist/skills/ unless --out says otherwise.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeFile } from "../src/files.js";
 import { isMain } from "./is-main.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { deflateRaw } from "../src/deflate.js";
@@ -121,6 +123,25 @@ export function skillEntries(name, skillDir) {
 // match, so the binaries the workflow packs beside the zips are left alone.
 const SKILL_ZIP_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*\.zip$/;
 
+const MANIFEST = ".story-skill-zips.json";
+
+// A name or even a matching SKILL.md inside the zip cannot tell us who
+// wrote it. Only remove unchanged files recorded by the previous build.
+function fingerprint(file) {
+  const hash = createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  try {
+    const buffer = Buffer.allocUnsafe(65536);
+    let count;
+    while ((count = fs.readSync(fd, buffer)) > 0) {
+      hash.update(buffer.subarray(0, count));
+    }
+    return hash.digest("hex");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // Writes <name>.zip for every skill and all-skills.zip, removes the zip of
 // any skill that no longer exists, and returns the file names written.
 export function buildSkillZips(skillsDir, out) {
@@ -132,11 +153,12 @@ export function buildSkillZips(skillsDir, out) {
   const skills = names.map((name) => ({ name, entries: skillEntries(name, path.join(skillsDir, name)) }));
   fs.mkdirSync(out, { recursive: true });
   const written = [...names.map((name) => `${name}.zip`), ALL_SKILLS_ZIP];
-  for (const file of fs.readdirSync(out)) {
-    if (SKILL_ZIP_PATTERN.test(file) && !written.includes(file)) {
-      fs.rmSync(path.join(out, file));
-    }
+  const manifest = path.join(out, MANIFEST);
+  const previous = fs.lstatSync(manifest, { throwIfNoEntry: false });
+  if (previous && !previous.isFile()) {
+    throw new Error(`expected a regular file at ${manifest}`);
   }
+  const hashes = previous ? JSON.parse(fs.readFileSync(manifest, "utf8")) : {};
   // Both archives use the same buffers. Compress each file only once.
   const compressed = new WeakMap();
   const compress = (content) => {
@@ -144,10 +166,37 @@ export function buildSkillZips(skillsDir, out) {
     return compressed.get(content);
   };
   const write = (name, entries) => writeZip(path.join(out, name), entries, {}, undefined, compress);
-  for (const { name, entries } of skills) {
-    write(`${name}.zip`, entries);
+  try {
+    for (const { name, entries } of skills) {
+      const file = `${name}.zip`;
+      write(file, entries);
+      try {
+        hashes[file] = fingerprint(path.join(out, file));
+      } catch (error) {
+        // Replacing a write-only archive preserves its mode.
+        if (error.code !== "EACCES" && error.code !== "EPERM") throw error;
+        delete hashes[file];
+      }
+    }
+    write(ALL_SKILLS_ZIP, skills.flatMap((skill) => skill.entries));
+    for (const [file, hash] of Object.entries(hashes)) {
+      if (!SKILL_ZIP_PATTERN.test(file) || written.includes(file)) continue;
+      const target = path.join(out, file);
+      try {
+        if (fs.lstatSync(target, { throwIfNoEntry: false })?.isFile() && fingerprint(target) === hash) {
+          fs.rmSync(target);
+        }
+      } catch (error) {
+        // Keep the record so a later build can retry after permissions change.
+        if (error.code === "EACCES" || error.code === "EPERM" || error.code === "EBUSY") continue;
+        throw error;
+      }
+      delete hashes[file];
+    }
+  } finally {
+    // An earlier archive can succeed even when a later one fails.
+    writeFile(manifest, JSON.stringify(hashes) + "\n");
   }
-  write(ALL_SKILLS_ZIP, skills.flatMap((skill) => skill.entries));
   return written;
 }
 
