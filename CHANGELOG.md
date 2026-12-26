@@ -19,6 +19,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Fixed
 
+- The draft-next-chapter workflow's drafting agent can create its `draft/chapter-<number>` and `draft/maintenance-<date>` branches again.
+  - Its allow rule `Bash(git checkout -b draft/:*)` never matched a branch name, so Claude Code refused every `git checkout -b` the agent ran and nothing was drafted. The rule is now `Bash(git checkout -b draft/*)`.
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.

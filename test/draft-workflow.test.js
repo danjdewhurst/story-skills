@@ -129,11 +129,30 @@ function agentCommit(change) {
 
 // The workflow runs only on ubuntu-latest.
 describe.skipIf(REPEATS_LINUX_CI)("draft-next-chapter guardrails (#294)", () => {
+  // Claude Code reads a `:*` rule as a prefix that ends at a word boundary,
+  // so `draft/:*` never matches `draft/chapter-1`. A `*` rule matches the rest.
+  test("the draft job's allowed tools cover branches named draft/chapter-<number>", () => {
+    const allowed = /--allowedTools "([^"]+)"/.exec(jobText("draft"))[1];
+    const rules = allowed.split(",").filter((tool) => tool.startsWith("Bash(git checkout -b "));
+    const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const allows = (command) => rules.some((rule) => new RegExp(`^${rule.slice("Bash(".length, -1).split("*").map(escape).join(".*")}$`).test(command));
+    expect(allows("git checkout -b draft/chapter-1")).toBe(true);
+    expect(allows("git checkout -b draft/chapter-12")).toBe(true);
+    expect(allows("git checkout -b draft/maintenance-2026-12-26")).toBe(true);
+    expect(allows("git checkout -b other")).toBe(false);
+  });
+
+  test("no allow rule in the draft template ends a :* prefix mid-word", () => {
+    // A `:*` after a character that is not a letter, digit or underscore, such
+    // as the `/` in `draft/:*`, can never match a longer branch name.
+    expect([...WORKFLOW.matchAll(/[^A-Za-z0-9_]:\*\)/g)].map((match) => match[0])).toEqual([]);
+  });
+
   test("the draft job is read-only and the agent cannot push, open pull requests, or edit .git", () => {
     const draft = jobText("draft");
     expect(draft).toContain("permissions:\n      contents: read\n      pull-requests: read");
     const allowed = /--allowedTools "([^"]+)"/.exec(draft)[1];
-    expect(allowed.split(",").filter((tool) => !tool.startsWith("Bash(story "))).toEqual(["Bash(git checkout -b draft/:*)", "Bash(git add:*)", "Bash(git commit:*)", "Read", "Write", "Edit", "Glob", "Grep"]);
+    expect(allowed.split(",").filter((tool) => !tool.startsWith("Bash(story "))).toEqual(["Bash(git checkout -b draft/*)", "Bash(git add:*)", "Bash(git commit:*)", "Read", "Write", "Edit", "Glob", "Grep"]);
     // Each story command is named, and none takes --out or --pdf-engine, so
     // the agent cannot write outside the checkout or run a program it wrote.
     const storyCommands = allowed.split(",").filter((tool) => tool.startsWith("Bash(story ")).map((tool) => /^Bash\(story ([a-z-]+):\*\)$/.exec(tool)?.[1]);
