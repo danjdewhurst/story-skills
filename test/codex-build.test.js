@@ -202,6 +202,7 @@ describe("build --format codex", () => {
       "- one",
       "  continued",
       "1. first",
+      "",
       "Plain line",
       "> A quote",
       "",
@@ -307,6 +308,23 @@ describe("build --format codex", () => {
   test("notes join Chinese and Japanese lines without spaces", () => {
     const notes = noteRenderer();
     expect(notes("彼女は毎朝、", "駅の改札を", "通る。", "", "- 她每天", "  乘车。")).toBe("<p>彼女は毎朝、駅の改札を通る。</p>\n<ul>\n<li>她每天乘车。</li>\n</ul>");
+  });
+
+  test("notes use content columns to distinguish siblings from children", () => {
+    const notes = noteRenderer();
+    expect(notes("1. a.", " 2. b.", " 3. c.")).toBe("<ol>\n<li>a.</li>\n<li>b.</li>\n<li>c.</li>\n</ol>");
+    expect(notes("- a", " - b")).toBe("<ul>\n<li>a</li>\n<li>b</li>\n</ul>");
+    expect(notes("1. First", "\t- Child", "", "\tMore", "2. Second")).toBe("<ol>\n<li>First\n<ul>\n<li>Child</li>\n</ul>More</li>\n<li>Second</li>\n</ol>");
+    expect(notes(" 9. x", "10. y")).toBe('<ol start="9">\n<li>x</li>\n<li>y</li>\n</ol>');
+  });
+
+  test("notes keep lazy continuations in the list but quotes end it", () => {
+    const notes = noteRenderer();
+    expect(notes("1. a.", "lazy.", "2. b.", "3. c.", "  > A quote")).toBe("<ol>\n<li>a. lazy.</li>\n<li>b.</li>\n<li>c.</li>\n</ol>\n<blockquote><p>A quote</p></blockquote>");
+  });
+
+  test("notes keep an empty bullet between items", () => {
+    expect(noteRenderer()("- One", "- ", "- Two")).toBe("<ul>\n<li>One</li>\n<li></li>\n<li>Two</li>\n</ul>");
   });
 
   test("notes nest bullets", () => {

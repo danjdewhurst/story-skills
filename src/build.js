@@ -23,6 +23,7 @@ import {
   extractSection,
   isSceneBreakLine,
   kebabCase,
+  sourceIndent,
   sourceListItem,
   proseImages,
   splitFootnotes,
@@ -867,7 +868,7 @@ function synopsisPremise(project) {
 function synopsisSentences(section, pack) {
   const sentences = [];
   let lines = [];
-  let listIndent;
+  const columns = [];
   // splitSentences supplies any missing final stop at the end of a block.
   const flush = () => {
     if (lines.length > 0) {
@@ -878,15 +879,30 @@ function synopsisSentences(section, pack) {
     }
   };
   for (const line of section.split(/\r?\n/)) {
-    if (!line.trim() || /^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+    if (!line.trim()) {
       flush();
-      listIndent = undefined;
       continue;
     }
-    const item = sourceListItem(line, lines.length > 0, listIndent);
+    if (/^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+      flush();
+      columns.length = 0;
+      continue;
+    }
+    const item = sourceListItem(line, lines.length > 0, columns.at(-1));
     if (item) {
       flush();
-      listIndent = item.indent;
+    }
+    if (lines.length === 0 && columns.length > 0) {
+      const indent = item?.indent ?? sourceIndent(line);
+      while (columns.at(-1) > indent) {
+        columns.pop();
+      }
+    }
+    if (item) {
+      columns.push(item.content);
+      if (!item.rest) {
+        continue;
+      }
     }
     lines.push(item ? item.rest : line);
   }

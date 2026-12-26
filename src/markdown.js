@@ -683,17 +683,24 @@ function listItem(line, interrupting) {
   return { indent, rest: empty ? "" : line.slice(indent) };
 }
 
-// Synopsis and codex read whole lines, including the indentation of parent
-// lists. Count tabs in the margin without expanding tabs in the prose.
-export function sourceListItem(line, paragraphOpen, listIndent) {
-  const margin = /^[ \t]*/.exec(line)[0];
-  const indent = expandTabs(margin).length;
-  // At its own level a marker starts a sibling, even after item 1.
-  const marker = listMarker(line.slice(margin.length), paragraphOpen && (listIndent === undefined || indent > listIndent));
-  if (!marker || marker.empty) {
+export function sourceIndent(line) {
+  return expandTabs(/^[ \t]*/.exec(line)[0]).length;
+}
+
+// Only a marker at or beyond the current item's content column can
+// interrupt its paragraph. An earlier marker starts a sibling or ancestor.
+export function sourceListItem(line, paragraphOpen, contentColumn) {
+  const indent = sourceIndent(line);
+  const text = line.replace(/^[ \t]*/, "");
+  const marker = listMarker(text, paragraphOpen && (contentColumn === undefined || indent >= contentColumn));
+  if (!marker) {
     return null;
   }
-  return { indent, number: marker.number, rest: marker.after.trimStart() };
+  const rest = marker.after.replace(/^[ \t]*/, "");
+  const end = indent + text.length - marker.after.length;
+  const padding = expandTabs(line.slice(0, line.length - rest.length)).length - end;
+  const content = end + (marker.empty || padding > 4 ? 1 : padding);
+  return { indent, content, number: marker.number, rest };
 }
 
 function htmlBlock(line, interrupting) {

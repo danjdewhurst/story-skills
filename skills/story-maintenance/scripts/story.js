@@ -12358,14 +12358,21 @@ function listItem(line, interrupting) {
   const indent = line.length - after.length + (empty || spaces > 4 ? 1 : spaces);
   return { indent, rest: empty ? "" : line.slice(indent) };
 }
-function sourceListItem(line, paragraphOpen, listIndent) {
-  const margin = /^[ \t]*/.exec(line)[0];
-  const indent = expandTabs(margin).length;
-  const marker = listMarker(line.slice(margin.length), paragraphOpen && (listIndent === undefined || indent > listIndent));
-  if (!marker || marker.empty) {
+function sourceIndent(line) {
+  return expandTabs(/^[ \t]*/.exec(line)[0]).length;
+}
+function sourceListItem(line, paragraphOpen, contentColumn) {
+  const indent = sourceIndent(line);
+  const text = line.replace(/^[ \t]*/, "");
+  const marker = listMarker(text, paragraphOpen && (contentColumn === undefined || indent >= contentColumn));
+  if (!marker) {
     return null;
   }
-  return { indent, number: marker.number, rest: marker.after.trimStart() };
+  const rest = marker.after.replace(/^[ \t]*/, "");
+  const end = indent + text.length - marker.after.length;
+  const padding = expandTabs(line.slice(0, line.length - rest.length)).length - end;
+  const content = end + (marker.empty || padding > 4 ? 1 : padding);
+  return { indent, content, number: marker.number, rest };
 }
 function htmlBlock(line, interrupting) {
   const text = line.slice(indentOf(line));
@@ -36473,18 +36480,24 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       out.push("<hr>");
       continue;
     }
-    const item = sourceListItem(line, paragraph.length > 0 || lists.length > 0 && !blank, lists.at(-1)?.indent);
+    if (QUOTE_MARKERS2.test(line)) {
+      flush();
+      quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS2, ""));
+      continue;
+    }
+    const item = sourceListItem(line, paragraph.length > 0 || lists.length > 0 && !blank, lists.at(-1)?.content);
     if (item) {
       flushParagraph();
       const tag = item.number === null ? "ul" : "ol";
-      while (lists.length && lists.at(-1).indent > item.indent) {
+      while (lists.length > 1 && lists.at(-2).content > item.indent) {
         closeList();
       }
-      if (lists.at(-1)?.indent === item.indent && lists.at(-1).tag !== tag) {
+      if (lists.at(-1)?.content > item.indent && lists.at(-1).tag !== tag) {
         closeList();
       }
       flushItemText();
-      if (lists.at(-1)?.indent === item.indent) {
+      if (lists.at(-1)?.content > item.indent) {
+        lists.at(-1).content = item.content;
         listHtml.push("</li>");
       } else {
         const start = item.number ?? 1;
@@ -36493,17 +36506,25 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
 `);
         }
         listHtml.push(`<${tag}${start === 1 ? "" : ` start="${start}"`}>`);
-        lists.push({ indent: item.indent, tag });
+        lists.push({ content: item.content, tag });
       }
       listHtml.push(`
 <li>`);
-      paragraphs.push(item.rest);
+      if (item.rest) {
+        paragraphs.push(item.rest);
+      }
       blank = false;
       continue;
     }
-    if (lists.length && (blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
+    if (blank && lists.length) {
+      const indent = sourceIndent(line);
+      while (lists.at(-1)?.content > indent) {
+        closeList();
+      }
+    }
+    if (lists.length) {
       const text = line.trim();
-      if (blank) {
+      if (blank || paragraphs.length === 0) {
         paragraphs.push(text);
         blank = false;
       } else {
@@ -36512,11 +36533,6 @@ ${body.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`
       continue;
     }
     flushList();
-    if (QUOTE_MARKERS2.test(line)) {
-      flushParagraph();
-      quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS2, ""));
-      continue;
-    }
     paragraph.push(line);
   }
   if (fence !== null) {
@@ -37626,7 +37642,7 @@ function synopsisPremise(project) {
 function synopsisSentences(section, pack) {
   const sentences = [];
   let lines = [];
-  let listIndent;
+  const columns = [];
   const flush = () => {
     if (lines.length > 0) {
       for (const sentence of splitSentences(lines.join(" "), { capitalStart: false, pack })) {
@@ -37636,15 +37652,30 @@ function synopsisSentences(section, pack) {
     }
   };
   for (const line of section.split(/\r?\n/)) {
-    if (!line.trim() || /^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+    if (!line.trim()) {
       flush();
-      listIndent = undefined;
       continue;
     }
-    const item = sourceListItem(line, lines.length > 0, listIndent);
+    if (/^ {0,3}#{3,6}(?:[ \t]|$)/.test(line) || isSceneBreakLine(line)) {
+      flush();
+      columns.length = 0;
+      continue;
+    }
+    const item = sourceListItem(line, lines.length > 0, columns.at(-1));
     if (item) {
       flush();
-      listIndent = item.indent;
+    }
+    if (lines.length === 0 && columns.length > 0) {
+      const indent = item?.indent ?? sourceIndent(line);
+      while (columns.at(-1) > indent) {
+        columns.pop();
+      }
+    }
+    if (item) {
+      columns.push(item.content);
+      if (!item.rest) {
+        continue;
+      }
     }
     lines.push(item ? item.rest : line);
   }

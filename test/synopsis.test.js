@@ -396,6 +396,17 @@ describe("synopsis", () => {
     expect(synopsisBook(root).text).toContain("The storm hits the coast. Mara rows out.");
   });
 
+  test.each([
+    ["1. First\n 2. Second\n 3. Third", "First. Second. Third."],
+    ["1. First\n\t- Child\n\n\tMore\n2. Second", "First. Child. More. Second."],
+    ["- One\n\nBorn in\n1822. Left later.", "One. Born in 1822. Left later."],
+    ["- One\n- \n- Two", "One. Two."]
+  ])("keeps list markers out of the synopsis for %s", (source, expected) => {
+    const { root } = synopsisProject();
+    writeArc(root, "test-arc", `## Rising Action\n\n${source}`);
+    expect(synopsisBook(root, { pages: 3 }).text).toContain(expected);
+  });
+
   test("skips starter text and turns list items into sentences", () => {
     const root = arcProject();
     const arc = path.join(root, "plot", "arcs", "main.md");

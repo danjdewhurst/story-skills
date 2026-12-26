@@ -23,7 +23,7 @@ import { inlineHtml, LINE_BREAK } from "./packaging.js";
 import { typesetting } from "./typesetting.js";
 import { chapterByline, creditLines, nameList, publishingMeta } from "./publishing.js";
 import { fillLabel } from "./languages/index.js";
-import { extractSection, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, sourceListItem } from "./markdown.js";
+import { extractSection, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, sourceIndent, sourceListItem } from "./markdown.js";
 import { asArray, readMarkdown } from "./scan.js";
 
 // The entity kinds with a page each, in the order the index lists them.
@@ -751,18 +751,24 @@ function markdownHtml(lines, titled = false) {
       out.push("<hr>");
       continue;
     }
-    const item = sourceListItem(line, paragraph.length > 0 || (lists.length > 0 && !blank), lists.at(-1)?.indent);
+    if (QUOTE_MARKERS.test(line)) {
+      flush();
+      quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS, ""));
+      continue;
+    }
+    const item = sourceListItem(line, paragraph.length > 0 || (lists.length > 0 && !blank), lists.at(-1)?.content);
     if (item) {
       flushParagraph();
       const tag = item.number === null ? "ul" : "ol";
-      while (lists.length && lists.at(-1).indent > item.indent) {
+      while (lists.length > 1 && lists.at(-2).content > item.indent) {
         closeList();
       }
-      if (lists.at(-1)?.indent === item.indent && lists.at(-1).tag !== tag) {
+      if (lists.at(-1)?.content > item.indent && lists.at(-1).tag !== tag) {
         closeList();
       }
       flushItemText();
-      if (lists.at(-1)?.indent === item.indent) {
+      if (lists.at(-1)?.content > item.indent) {
+        lists.at(-1).content = item.content;
         listHtml.push("</li>");
       } else {
         const start = item.number ?? 1;
@@ -770,18 +776,26 @@ function markdownHtml(lines, titled = false) {
           listHtml.push("\n");
         }
         listHtml.push(`<${tag}${start === 1 ? "" : ` start="${start}"`}>`);
-        lists.push({ indent: item.indent, tag });
+        lists.push({ content: item.content, tag });
       }
       listHtml.push("\n<li>");
-      paragraphs.push(item.rest);
+      if (item.rest) {
+        paragraphs.push(item.rest);
+      }
       blank = false;
       continue;
     }
-    // An indented line goes on with the item, as a paragraph of its own
-    // after a blank line.
-    if (lists.length && (blank ? /^(?: {2}|\t)[ \t]*\S/ : /^\s+\S/).test(line)) {
+    // A lazy continuation needs no indent. After a blank line, only a
+    // paragraph indented to the item's content column stays in that item.
+    if (blank && lists.length) {
+      const indent = sourceIndent(line);
+      while (lists.at(-1)?.content > indent) {
+        closeList();
+      }
+    }
+    if (lists.length) {
       const text = line.trim();
-      if (blank) {
+      if (blank || paragraphs.length === 0) {
         paragraphs.push(text);
         blank = false;
       } else {
@@ -790,11 +804,6 @@ function markdownHtml(lines, titled = false) {
       continue;
     }
     flushList();
-    if (QUOTE_MARKERS.test(line)) {
-      flushParagraph();
-      quote.push(quotedCode.get(index) ?? line.replace(QUOTE_MARKERS, ""));
-      continue;
-    }
     paragraph.push(line);
   }
   if (fence !== null) {
