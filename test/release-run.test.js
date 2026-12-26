@@ -6,7 +6,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { git as gitIn, gitEnv, makeTempDir, reusableFixture, treeSnapshot } from "./helpers.js";
 import { MISSING_BUN_MESSAGE } from "../scripts/bun-missing.js";
-import { PREFLIGHT, USAGE, parseReleaseArgs, releaseDeps, runRelease } from "../scripts/release.js";
+import { PREFLIGHT } from "../scripts/verify.js";
+import { USAGE, parseReleaseArgs, releaseDeps, runRelease } from "../scripts/release.js";
 
 // These tests drive scripts/release.js end to end with every external command
 // stubbed. Nothing here starts gh, npm, or bun, and git runs only against a

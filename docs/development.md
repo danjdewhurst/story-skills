@@ -43,7 +43,8 @@ All scripts live in `package.json`.
 | Script | What it runs | When to use it |
 | --- | --- | --- |
 | `bun run story -- <args>` | `bin/story.js` from source | Trying CLI changes |
-| `bun run test` | `bun test --parallel=4 --no-isolate --timeout 60000 ./test/*.test.js` | Every change |
+| `bun run verify` | Checks the Bun pin and runs the [CI test job](#ci) after setup | Before opening a pull request |
+| `bun run test` | `bun test --parallel=4 --no-isolate --timeout 60000 ./test/*.test.js` | Running the suite without coverage |
 | `bun run test:coverage` | Tests with lcov coverage, then `scripts/check-coverage.js`, then `check:fallback` | Any change to `src/`, parsing, scanning, validation, or release readiness |
 | `bun run test:examples` | `scripts/check-examples.js` | Changes to examples, the project format, validation, or the schema |
 | `bun run check:metadata` | `scripts/check-metadata.js` | Changes to skills, plugin manifests, templates, versions, or `CHANGELOG.md` |
@@ -713,17 +714,15 @@ The GitLab template pins its Node image by digest. To refresh it, run `docker bu
 
 The release script only updates the Story Skills version. `test/gitlab-template.test.js` checks the pipeline rules, confirms that CI covers the image's Node version and runs the job scripts offline with the local CLI.
 
-To reproduce CI locally before opening a pull request, run the `test` job's steps in the same order. [`AGENTS.md`](https://github.com/danjdewhurst/story-skills/blob/main/AGENTS.md) lists the same gates; if the two ever disagree, follow `ci.yml`.
+After `bun install`, run the test job locally with one command.
 
 ```shell
-bun run check:metadata
-bun run check:evals
-bun run check:links
-bun run eval:selftest
-bun run test:coverage
-bun run test:examples
-node skills/story-maintenance/scripts/story.js --help
+bun run verify
 ```
+
+It checks the Bun version first, then runs the checks above in order. It stops at the first failure and prints the command to retry that step. After fixing the problem, run `bun run verify` again to include the remaining checks. Coverage already runs the full suite once.
+
+The command shares its list with release preflight. You can run it on a branch with uncommitted edits. It skips release operations and separate CI jobs such as the property seeds and platform matrices.
 
 ### Documentation website
 
