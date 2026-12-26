@@ -1483,7 +1483,7 @@ The frontmatter has no nested fields, so `build-style` is a list of `key: value`
 | `heading-font` | font names, comma-separated | The chapter heading and title font. Running heads and page numbers in the print interior use it too. |
 | `heading-style` | `centered`, `small-caps`, `left` | Chapter headings centred, centred in spaced small capitals, or bold and set flush with the start of the line (the right in a right-to-left book). |
 | `scene-break` | one line of text | What a scene break prints, such as `"* * *"`, `"~"`, or `"❦"`. Quote it: YAML reads an unquoted `*` as an alias. |
-| `drop-caps` | `true`, `false` | A drop cap about three lines deep on each chapter's first paragraph, even after a byline or illustration, or none. Unset, the print interior keeps its enlarged first letter. |
+| `drop-caps` | `true`, `false` | A drop cap about three lines deep on each chapter's first paragraph, even after a byline or illustration, or none. A leading scene break suppresses the initial. Unset, the print interior keeps its enlarged first letter. |
 | `paragraphs` | `indented`, `block` | A first-line indent with no space between paragraphs, or no indent with space between them. |
 | `css` | a `.css` file in the project | An extra stylesheet added after the build's own rules, so it can override them. |
 
@@ -1494,6 +1494,8 @@ The presets:
 | `classic` | Georgia (an EPUB keeps the reader's font) | Each build's own | `* * *` | Print interior's enlarged first letter | Each build's own: indented in print, blocks in the review copy, the reading system's in the EPUB |
 | `modern` | Classic text, sans-serif headings (Avenir Next, Segoe UI, Helvetica Neue, Arial) | `left` | `• • •` | None | `block` |
 | `elegant` | Palatino, Book Antiqua, or Iowan Old Style | `small-caps` | `❦` | `true` | `indented` |
+
+In custom print CSS, target `span.drop-cap` for a floated initial. The default raised initial still uses `::first-letter`. The print interior marks the first paragraph of a chapter or scene with `p.first` and adds `.after-break` after a scene break.
 
 A key set in `build-style` beats the preset's choice, so `preset: elegant` with `drop-caps: false` keeps everything elegant but the drop cap. A key cannot be set twice.
 

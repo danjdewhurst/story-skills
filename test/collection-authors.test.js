@@ -103,14 +103,14 @@ describe("collection and anthology authors (#473)", () => {
     const text = build(root, "epub");
     expect(text).toContain("<dc:creator>Ada Writer</dc:creator><dc:language>");
     expect(text).not.toContain("byline");
-    expect(text).toContain("body.chapter > p.first::first-letter");
+    expect(text).toContain("body > p.first::first-letter");
   });
 
   test("a styled EPUB keeps its drop cap and first-line indent off the byline", () => {
     const root = anthology("editor: Cara Editor\nbuild-style:\n  - drop-caps: true\n");
     const text = build(root, "epub");
     expect(text).toContain("p.byline { text-align: center; text-indent: 0;");
-    expect(text).toContain("body.chapter > p.first::first-letter {");
+    expect(text).toContain("body > p.first::first-letter {");
   });
 
   test("DOCX sets each byline as a Byline paragraph under the heading", () => {
@@ -176,7 +176,7 @@ describe("collection and anthology authors (#473)", () => {
     expect(print).toContain(`<p class="author">Edited by Cara Editor</p>`);
     expect(print).toContain(`<h1>Low Tide</h1>\n<p class="byline">by Ben Other</p>`);
     expect(print).toContain(`@top-center { content: "Cara Editor";`);
-    expect(print).toContain("section.chapter > p.first::first-letter");
+    expect(print).toContain("section.chapter > p.first:not(.after-break)::first-letter");
   });
 
   test("a collection by one writer with an editor credits both on the title page", () => {

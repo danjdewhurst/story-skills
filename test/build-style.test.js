@@ -115,10 +115,10 @@ describe("build-style presets", () => {
       `body { font-family: ${body}; }`,
       "h1 { text-align: center; font-weight: normal; font-variant: small-caps; letter-spacing: 0.08em; }",
       "p { margin: 0; text-indent: 1.5em; }",
-      "p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
+      "h1 + p, p.byline + p, figure + p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
       "body.matter p { margin: 0 0 0.8em; }",
       "p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }",
-      `body.chapter > p.first::first-letter { ${dropCap} }`,
+      `body > p.first::first-letter { ${dropCap} }`,
       ""
     ].join("\n"));
   });
@@ -128,14 +128,33 @@ describe("build-style presets", () => {
     for (const [opening, markup] of [
       ['"Hello,"', '<span class="drop-cap">&quot;H</span>ello,&quot;'],
       ["*“E\u0301tude”*", '<em><span class="drop-cap">“E\u0301</span>tude”</em>'],
+      ["»Hallo«", '<span class="drop-cap">»H</span>allo«'],
+      ["”Hej”", '<span class="drop-cap">”H</span>ej”'],
+      ["¿Qué", '<span class="drop-cap">¿Q</span>ué'],
+      ["¡Ay", '<span class="drop-cap">¡A</span>y'],
+      ["…and", '<span class="drop-cap">…a</span>nd'],
+      ["«\u00a0Bonjour", '<span class="drop-cap">«\u00a0B</span>onjour'],
+      ["«\u202fBonjour", '<span class="drop-cap">«\u202fB</span>onjour'],
+      ["“*Hello*”", '<span class="drop-cap">“<em>H</em></span><em>ello</em>”'],
+      ["“*H*”", '<span class="drop-cap">“<em>H</em></span>”'],
+      ["&more", "&amp;more"],
+      ["<more", "&lt;more"],
       ["***The***", '<strong><em><span class="drop-cap">T</span>he</em></strong>']
     ]) {
       writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft", `## Chapter Text\n\n${opening} she said.\n\n***\n\nMorning.\n`);
       const print = build(root, "print").toString();
       expect(print).toContain(`<p class="first">${markup} she said.</p>`);
-      expect(print).toContain('<p class="after-break">Morning.</p>');
+      expect(print).toContain('<p class="first after-break">Morning.</p>');
       expect(print).not.toContain("::first-letter");
     }
+  });
+
+  test("a leading scene break suppresses the chapter initial in all three formats", () => {
+    const root = project("build-style:\n  - preset: elegant\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Arrival\nnumber: 1\nstatus: draft", "## Chapter Text\n\n***\n\nMorning.\n");
+    expect(build(root, "print").toString()).toContain('<p class="first after-break">Morning.</p>');
+    expect(build(root, "html").toString()).toContain('<p id="ch01-p1">');
+    expect(epubEntries(root).get("OEBPS/chapter-01.xhtml")).toContain('<p class="scene-break">❦</p><p>Morning.</p>');
   });
 
   test("overrides win over the preset, in any entry", () => {

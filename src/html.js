@@ -131,6 +131,8 @@ export function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STY
     const sectionId = part.kind === "chapter" ? part.key : `matter-${part.key}`;
     toc.push(`<li><a href="#${sectionId}">${escapeHtml(part.title)}</a></li>`);
     const body = [];
+    // A figure can precede the opening, but a scene break (null) ends it.
+    const opening = style.styled && part.kind === "chapter" ? part.paragraphs.find((paragraph) => !paragraph?.figure) : null;
     for (const entry of labelledParagraphs(part)) {
       if (entry === null) {
         body.push({ quote: false, markup: `<hr class="scene-break" aria-label="${escapeHtml(label("scene-break"))}">` });
@@ -144,8 +146,7 @@ export function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STY
       const note = noteHref === null
         ? ""
         : `<a class="note-link" href="${escapeHtml(noteHref(anchor, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener noreferrer">${escapeHtml(label("note"))}</a>`;
-      const first = style.styled && part.kind === "chapter" && anchor === `${part.key}-p1`;
-      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"${first ? ' class="first"' : ""}><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
+      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"${paragraph === opening ? ' class="first"' : ""}><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
     }
     const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
     const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>\n`;
@@ -278,7 +279,6 @@ blockquote { margin: 0; margin-inline-start: 1.5rem; margin-block-end: 1rem; }
 const PRINT_VERTICAL = `html { writing-mode: vertical-rl; }
 h1 { margin: 1in 0 0 0.5in; }
 blockquote { margin: 1.5em 0.8em; }
-p.scene-break { margin: 0 0.8em; }
 p.byline { margin: 0 -0.3in 0 0.4in; }
 .footnotes { margin: 0 1.5em 0 0; }
 .footnotes h2 { margin: 0 0 0 0.5em; }
@@ -340,7 +340,27 @@ export const DROP_CAP_RULE = "float: left; font-size: 3.2em; line-height: 0.8; m
 // the initial itself, inside any emphasis. Keep opening punctuation and
 // combining marks with it and never split an escaped character or a tag.
 function printDropCap(html) {
-  return html.replace(/^(\s*(?:<strong>)?(?:<em>)?)((?:&quot;|[\p{Pi}\p{Ps}'’])*[\p{L}\p{N}]\p{M}*)/u, '$1<span class="drop-cap">$2</span>');
+  // Match only punctuation and whole quote entities. A raw ampersand
+  // could start any entity, so it must never count as punctuation.
+  const prefix = /^(?:&quot;|(?!&)[\p{Pi}\p{Pf}\p{Ps}\p{Pe}\p{Po}\u00a0\u202f])*/u;
+  const leading = html.match(/^\s*/u)[0];
+  const quote = html.slice(leading.length).match(prefix)[0];
+  const rest = html.slice(leading.length + quote.length);
+  const tags = rest.match(/^(?:<strong>)?(?:<em>)?/)[0];
+  const text = rest.slice(tags.length);
+  const punctuation = text.match(prefix)[0];
+  const letter = text.slice(punctuation.length).match(/^[\p{L}\p{N}]\p{M}*/u);
+  if (!letter) return html;
+  const initial = punctuation + letter[0];
+  const tail = text.slice(initial.length);
+  if (!quote || !tags) {
+    return `${leading}${tags}<span class="drop-cap">${quote}${initial}</span>${tail}`;
+  }
+  // A quote outside emphasis belongs to the same float. Split the
+  // emphasis around the span without changing the rest of the word.
+  const close = (tags.includes("<em>") ? "</em>" : "") + (tags.includes("<strong>") ? "</strong>" : "");
+  const remainder = tail.startsWith(close) ? tail.slice(close.length) : tags + tail;
+  return `${leading}<span class="drop-cap">${quote}${tags}${initial}${close}</span>${remainder}`;
 }
 
 // The extra stylesheet as a second <style> element, after the build's own
@@ -401,7 +421,7 @@ export function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) 
     for (const paragraph of part.paragraphs) {
       if (paragraph === null) {
         paragraphs.push({ quote: false, markup: `<p class="scene-break" aria-label="${escapeHtml(fillLabel(book.labels, "scene-break"))}">${sceneBreak}</p>` });
-        paragraphClass = "after-break";
+        paragraphClass = "first after-break";
         continue;
       }
       if (paragraph.figure) {
@@ -479,15 +499,15 @@ section.chapter > h1, section.back > h1, section.back > .running-head { string-s
 .running-head { height: 0; margin: 0; }
 h1 { font-size: 16pt; font-weight: normal; text-align: center; margin: 1.5in 0 0.5in; break-after: avoid; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; widows: 2; orphans: 2; }
-p.first, p.after-break { text-indent: 0; }
+p.first { text-indent: 0; }
 ${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4in;${type.cased ? " font-style: italic;" : ""} break-after: avoid; }
 ` : ""}${type.cased && style.dropCaps === null ? `/* A raised initial: floated drop caps render inconsistently across engines. */
-section.chapter > p.first::first-letter { font-size: 2.4em; line-height: 1; }
-` : ""}p.scene-break { text-align: center; text-indent: 0; margin: 0.8em 0; break-after: avoid; }
-${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
+section.chapter > p.first:not(.after-break)::first-letter { font-size: 2.4em; line-height: 1; }
+` : ""}${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
 blockquote p { text-indent: 0; text-align: start; }
-section.front p:not(.scene-break), section.back p:not(.scene-break) { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
+section.front p, section.back p { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
 section.front:not(.copyright-page) p { text-align: center; }
+section p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }
 @media screen { body { max-width: ${trim.width}; margin: 2rem auto; padding: 0 1rem; } section { margin-top: 3rem; } }
 ${type.vertical ? `${PRINT_VERTICAL}@media screen { body { max-width: none; max-height: ${trim.height}; margin: auto 2rem; padding: 1rem 0; } section { margin-top: 0; margin-right: 3rem; } }
 ` : ""}${printStyleRules(style, type, fonts)}</style>

@@ -203,7 +203,7 @@ export function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   // Space after a paragraph is below it, or to its left in vertical columns.
   const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
   if (style.paragraphs === "indented") {
-    rules.push("p { margin: 0; text-indent: 1.5em; }", "p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
+    rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, figure + p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
   } else if (style.paragraphs === "block") {
     rules.push(`p { margin: ${after}; text-indent: 0; }`);
   }
@@ -212,7 +212,7 @@ export function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
     rules.push(`p.byline { text-align: center; text-indent: 0; margin: ${after}; }`);
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`body.chapter > p.first::first-letter { ${DROP_CAP_RULE} }`);
+    rules.push(`body > p.first::first-letter { ${DROP_CAP_RULE} }`);
   }
   return `${rules.join("\n")}\n`;
 }
@@ -261,7 +261,7 @@ function xhtmlParagraphs(body, markup, images = null, verse = false) {
     image: markup.image,
     note: (note) => `<a epub:type="noteref" role="doc-noteref" id="${xhtmlNoteRef(note.number, note.reference)}" href="#note-${note.number}"><sup>${note.number}</sup></a>`
   };
-  const first = markup.styled ? paragraphs.find((paragraph) => !paragraph.figure && !paragraph.sceneBreak) : null;
+  const first = markup.chapter && markup.styled ? paragraphs.find((paragraph) => !paragraph.figure) : null;
   const content = withBlockquotes(paragraphs.filter(shownParagraph).map((paragraph) => {
     const inline = paragraph.sceneBreak ? "" : paragraph.runs.map((run) => runMarkup(run, xmlEscape, "<br/>", media)).join("");
     return {
@@ -298,7 +298,7 @@ function chapterXhtml(chapter, root, head, markup) {
   // XHTML needs a non-blank <title>; an untitled chapter uses its heading.
   const title = String(chapter.title ?? "").trim() || heading;
   const byline = (chapter.byline ?? "") === "" ? "" : `<p class="byline"><em>${xmlEscape(chapter.byline)}</em></p>`;
-  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, markup, chapter.images, chapter.verse)}`, markup.styled ? "chapter" : "");
+  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? "chapter" : "");
 }
 
 function matterXhtml(entry, placement, root, head, markup) {
