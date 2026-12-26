@@ -1153,6 +1153,12 @@ function checkPropCustody(project, context, errors) {
   }
 }
 
+export function artifactsGoneSince(project, chapterId) {
+  const chronology = chapterChronology(project);
+  const windows = goneWindows(project, { chronology, chapterNumbers: chronology.numbers });
+  return new Set(windows.filter(({ since }) => since === chapterId).map(({ artifact }) => artifact));
+}
+
 // Each artifact's object-state entries in story-time `since` order (no
 // `since` first, then the chronology's total `compare` order, which sorts
 // the same in Bun and Node when only some chapters are dated), as windows

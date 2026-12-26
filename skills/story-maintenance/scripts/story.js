@@ -20248,6 +20248,11 @@ function checkPropCustody(project, context, errors) {
     }
   }
 }
+function artifactsGoneSince(project, chapterId) {
+  const chronology = chapterChronology(project);
+  const windows = goneWindows(project, { chronology, chapterNumbers: chronology.numbers });
+  return new Set(windows.filter(({ since }) => since === chapterId).map(({ artifact }) => artifact));
+}
 function goneWindows(project, context) {
   const histories = new Map;
   for (const entry of project.continuity ? stateEntries(project.continuity.data["object-state"]) : []) {
@@ -33715,6 +33720,14 @@ function splitNow(root, options) {
       copied.characters = asArray(copied.characters).filter((id) => !dead.has(id));
       copied.mentions = [...new Set([...asArray(copied.mentions), ...departed])];
     }
+    if (chapter.mentions.length > 0) {
+      const gone = artifactsGoneSince(project, chapter.id);
+      const omitted = chapter.mentions.filter((id) => gone.has(id));
+      if (omitted.length > 0) {
+        copied.mentions = asArray(copied.mentions).filter((id) => !gone.has(idText(id)));
+        warnings.push(warn("split-references", `left ${omitted.join(", ")} out of ${newId}'s mentions because continuity/state.md records loss or destruction in ${chapter.id}. If it happens in ${newId}, update since and restore the mentions`, label));
+      }
+    }
     const secondBody = `# ${markdown.data.numbered === false ? title : chapterHeading(number, title)}
 
 ${CHAPTER_TEXT}${split.second}`;
@@ -33757,6 +33770,7 @@ var init_mutate_split = __esm(() => {
   init_files();
   init_markdown();
   init_footnotes();
+  init_continuity();
   init_findings();
   init_exit_codes();
   init_scan();
