@@ -545,7 +545,7 @@ export function assertProjectParses(project, action, ignore = () => false, { inc
   const errors = (project.fileErrors ?? []).filter((error) => !ignored.includes(error.file) && !ignore(error));
   if (errors.length > 0) {
     const failure = projectError(`Cannot ${action}: fix ${errors.length === 1 ? "this file first (story validate reports it)" : "these files first (story validate reports them)"}:\n${errors.map((error) => `- ${error.message}`).join("\n")}`);
-    if (includeFile && errors.length === 1) failure.diagnosticFile = errors[0].file;
+    if (includeFile) failure.diagnosticFile = errors[0].file;
     throw failure;
   }
 }

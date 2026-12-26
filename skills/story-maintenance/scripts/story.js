@@ -19158,7 +19158,7 @@ function assertProjectParses(project, action, ignore = () => false, { includeFil
     const failure = projectError(`Cannot ${action}: fix ${errors.length === 1 ? "this file first (story validate reports it)" : "these files first (story validate reports them)"}:
 ${errors.map((error) => `- ${error.message}`).join(`
 `)}`);
-    if (includeFile && errors.length === 1)
+    if (includeFile)
       failure.diagnosticFile = errors[0].file;
     throw failure;
   }
