@@ -131,7 +131,7 @@ By default, output is plain text with stable line prefixes, so you can filter it
 - `validate`, `links`, `continuity`, `check`, and `mentions` with no entity write only to **stderr**: one summary line, then one line per finding, prefixed `error:`, `warning:`, or `dismissed:`. The exceptions on stdout are [GitHub Actions annotations](#annotations-in-github-actions) with `check --format github` and a [GitLab Code Quality report](#gitlab-code-quality) with `check --format gitlab`.
 - `compare`, `notes`, `apply <file.docx>`, `similarity`, `progress`, `submissions`, `timeline`, `prose`, `pacing`, `clues`, `voices`, `names`, `mentions <kind> <id>`, `series`, and `translation` write their report to stdout and the same summary and finding lines to stderr.
 - Every other command writes its report or confirmation to stdout.
-- A command that cannot run, for example because of an unknown option or a missing argument, prints one error line to stderr and exits 2. An unknown command also prints the full help text after the error.
+- A command that cannot run, for example because of an unknown option or a missing argument, prints one error line to stderr and exits 2. For an unknown command, a second line on stderr points to `story --help`.
 - Pointing any command at a directory without `story.md` prints `<path> is not a story project: missing story.md` to stderr and exits 3. In a project that has `story.md`, `validate` reports each other missing required file as an `error:` finding and exits 1.
 
 To capture findings, redirect stderr:
