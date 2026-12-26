@@ -12869,6 +12869,7 @@ function todoBodyLine(body, first) {
 `).length - 1;
 }
 function commentCuts(source, ranges) {
+  const cuts = ranges.slice();
   let next = -1;
   let trailing = 0;
   for (let index = ranges.length - 1;index >= 0; index--) {
@@ -12887,10 +12888,11 @@ function commentCuts(source, ranges) {
       start--;
     if (trailing === 0 && start < range.start && escaped(source, start))
       start++;
-    range.start = start;
+    if (start !== range.start)
+      cuts[index] = { ...range, start };
     next = start;
   }
-  return ranges;
+  return cuts;
 }
 function scanComments(text, replacement = "") {
   const source = String(text);
@@ -44595,7 +44597,7 @@ function chapterSource(project, chapter, builtBody) {
   const offsets = [];
   let position = 0;
   const comments = commentRanges(prose);
-  for (const range of [...comments, { start: prose.length, end: prose.length }]) {
+  for (const range of [...commentCuts(prose, comments), { start: prose.length, end: prose.length }]) {
     for (let index = position;index < range.start; index += 1) {
       stripped += prose[index];
       offsets.push(index);

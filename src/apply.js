@@ -53,7 +53,7 @@ import { EXIT_CODES, exitCodeFor, projectError, usageError } from "./exit-codes.
 import { readTextFile, writeFile, withUndoLog } from "./files.js";
 import { warn } from "./findings.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentRanges, flattenHeadings, isSceneBreak, isSceneBreakLine, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
+import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentCuts, commentRanges, flattenHeadings, isSceneBreak, isSceneBreakLine, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
 import { assertWritable, undoCommand } from "./mutate-writes.js";
 import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, readReturnedFile, span } from "./notes.js";
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
@@ -2181,7 +2181,7 @@ function chapterSource(project, chapter, builtBody) {
   const offsets = [];
   let position = 0;
   const comments = commentRanges(prose);
-  for (const range of [...comments, { start: prose.length, end: prose.length }]) {
+  for (const range of [...commentCuts(prose, comments), { start: prose.length, end: prose.length }]) {
     for (let index = position; index < range.start; index += 1) {
       stripped += prose[index];
       offsets.push(index);

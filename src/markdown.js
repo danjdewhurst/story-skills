@@ -1362,8 +1362,10 @@ export function todoBodyLine(body, first) {
 // Spaces before a final comment are not a hard break. Work backwards so
 // adjacent comments can share a line end. Keep spaces after the last one,
 // and never expose a backslash as a new break. Use the same cuts to map
-// TODO offsets back to the source.
-function commentCuts(source, ranges) {
+// TODO and Word paragraph offsets back to the source. Keep the raw
+// comment boundaries intact for moving comments with edited paragraphs.
+export function commentCuts(source, ranges) {
+  const cuts = ranges.slice();
   let next = -1;
   let trailing = 0;
   for (let index = ranges.length - 1; index >= 0; index--) {
@@ -1377,10 +1379,10 @@ function commentCuts(source, ranges) {
     let start = range.start;
     while (source[start - 1] === " ") start--;
     if (trailing === 0 && start < range.start && escaped(source, start)) start++;
-    range.start = start;
+    if (start !== range.start) cuts[index] = { ...range, start };
     next = start;
   }
-  return ranges;
+  return cuts;
 }
 
 // Removes HTML comments. `replacement` stands in for each comment: builds

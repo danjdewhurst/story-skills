@@ -1097,6 +1097,17 @@ describeTextRules("story apply: moves", () => {
     expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
   });
 
+  test("a comment after two spaces on a wrapped line does not block edits elsewhere", () => {
+    for (const note of ["<!-- check -->", "<!-- check --> <!-- date -->"]) {
+      const book = sentEdited(proseOf(BOAT, `She left.  ${note}\nHe stayed.`, DOOR));
+      const original = chapter(book, 1);
+      const file = returned(book, (xml) => xml.replace("The tower door stands open.", "The tower door stands shut."));
+      const result = story(book.dir, "apply", file, "--path", "book");
+      expect(result.code).toBe(0);
+      expect(chapter(book, 1)).toBe(original.replace("The tower door stands open.", "The tower door stands shut."));
+    }
+  });
+
   test("a moved paragraph with an inline comment moves once, with its comment", () => {
     const commented = "The tower door <!-- check --> stands open.";
     const book = sentEdited(proseOf(BOAT, CALL, commented));
