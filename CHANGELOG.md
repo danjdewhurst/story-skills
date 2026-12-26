@@ -101,7 +101,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Word counts now end a URL or email address where the Chinese, Japanese or Thai text beside it goes on. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A sentence with no space around `www.example.com` or `foo@bar.com` was counted as part of the address, so counts in such books can rise.
 - `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
-- The Helix setup guide now lists `story` first so you can rename story ids when Marksman is installed.
+- The Helix setup guide now lists `story` first so you can rename story ids when Marksman is installed. ([#1206](https://github.com/danjdewhurst/story-skills/issues/1206))
 - In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `story lsp` now finds inline links the way `story rename` does, so both follow the same links.
 - `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
