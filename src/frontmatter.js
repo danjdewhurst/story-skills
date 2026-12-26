@@ -4,12 +4,12 @@ import { projectError } from "./exit-codes.js";
 // `----` or `--- # end` never closes the block. The YAML source may be empty.
 export const FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
-const OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n/;
+export const FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
 
 export function parseFrontmatter(markdown, filePath = "markdown") {
   const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
   if (!match) {
-    if (OPENING_PATTERN.test(markdown)) {
+    if (FRONTMATTER_OPENING_PATTERN.test(markdown)) {
       throw projectError(`${filePath} has unclosed YAML frontmatter: add a line holding only --- after the last field`);
     }
     throw projectError(`${filePath} is missing YAML frontmatter`);

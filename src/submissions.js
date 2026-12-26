@@ -16,7 +16,7 @@ import { parseClockDate } from "./continuity.js";
 import { projectError, usageError } from "./exit-codes.js";
 import { assertSafeProjectDirectory, lstatIfExists, readTextFile } from "./files.js";
 import { err, outputText, warn } from "./findings.js";
-import { parseFrontmatter } from "./frontmatter.js";
+import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter } from "./frontmatter.js";
 import { fencedLineIndexes } from "./markdown.js";
 import { plural } from "./plural.js";
 import { requireStoryFile } from "./scan-files.js";
@@ -195,7 +195,7 @@ function rowLabel(row) {
 // The tracker's text as { start, lines }: its lines, and the index of the
 // first one after any frontmatter.
 function trackerLines(text) {
-  if (!/^---[ \t]*\r?\n/.test(text)) {
+  if (!FRONTMATTER_OPENING_PATTERN.test(text)) {
     return { start: 0, lines: text.split(/\r?\n/) };
   }
   let body;

@@ -433,12 +433,12 @@ describe("story collect (#885)", () => {
     expect(treeSnapshot(collection)).toEqual(before);
   });
 
-  test("numbered: false on a collected chapter is not an edit, and a CRLF chapter is left as it is", () => {
+  test.each(["---", "\uFEFF---", "--- \t"])("numbered: false and a CRLF chapter with opening fence %j are left unchanged", (fence) => {
     const { collection } = bareCollectedShelf();
     const first = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(first, fs.readFileSync(first, "utf8").replace("number: 1\n", "number: 1\nnumbered: false\n").replace("# Chapter 1: Low Tide", "# Low Tide"), "utf8");
     const second = path.join(collection, "chapters", "chapter-02.md");
-    fs.writeFileSync(second, fs.readFileSync(second, "utf8").replace(/\n/g, "\r\n"), "utf8");
+    fs.writeFileSync(second, fs.readFileSync(second, "utf8").replace(/^---/, fence).replace(/\n/g, "\r\n"), "utf8");
     const before = treeSnapshot(collection);
     const json = JSON.parse(run(collection, "--json").out);
     expect(json.ok).toBe(true);
