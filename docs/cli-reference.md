@@ -315,7 +315,7 @@ Every result has the same envelope:
 
 | Field | Meaning |
 |---|---|
-| `apiVersion` | `"story/v2"`. Fields may be added within a version; renaming, removing, or retyping one changes it. `story/v1`, in 0.16.0, put the check name in `code`; `story/v2` puts the rule code there and the check name in `check`. |
+| `apiVersion` | `"story/v2"`. Use the result schema from the same CLI release because new finding codes can appear within a version. Fields may be added within a version; renaming, removing, or retyping one changes it. `story/v1`, in 0.16.0, put the check name in `code`; `story/v2` puts the rule code there and the check name in `check`. |
 | `command` | The command that ran, such as `"continuity"`. |
 | `ok` | `true` exactly when the command exits `0`. |
 | `data` | The command's result: counts for `validate`, `links`, `continuity` and `check`, plus `coverage` for the latter two. `continuity` also includes `proseReview`. For `check` it also includes `strict` and a `checks` summary; the report, grid, or profile for the others. `null` when the command stopped before producing one. Fields a project does not set are `null`, not missing. |

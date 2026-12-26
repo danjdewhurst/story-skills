@@ -367,11 +367,6 @@ function parseYamlBlocks(source, record) {
   // Keep reading these as text for existing projects. Other YAML readers
   // can reject them or interpret them as a mapping or sequence.
   const unquoted = [];
-  const checkPlain = (value, index) => {
-    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`#|>]/.test(value)) {
-      unquoted.push({ line: index + 2, value });
-    }
-  };
   const blocks = [];
 
   // Every parse error names the file line and says how to write it instead.
@@ -445,7 +440,9 @@ function parseYamlBlocks(source, record) {
       fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
     }
     if (first !== '"' && first !== "'" && first !== "[") {
-      checkPlain(value, index);
+      if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+        unquoted.push({ line: index + 2, value });
+      }
     }
     return { value: parseScalar(value), text: value, comment };
   };
@@ -494,7 +491,11 @@ function parseYamlBlocks(source, record) {
         if (/:([ \t]|$)/.test(item)) {
           fail(index, "Flow mappings are not supported. Quote an entry that holds a colon, such as tags: [\"note: draft\"]");
         }
-        checkPlain(item, index);
+        // Some readers take ?word as a mapping in a flow list. A lone
+        // dash before a comma or ] is text, but a space after it matters.
+        if (/^[?%@`#|>]|^-[ \t]/.test(item) || (item === "-" && isSpace(value[stop - 1]))) {
+          unquoted.push({ line: index + 2, value: item });
+        }
         if (/^[&*!]/.test(item)) {
           fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
         }

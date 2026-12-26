@@ -2305,11 +2305,6 @@ function parseYamlBlocks(source, record) {
   const texts = Object.create(null);
   const positions = Object.create(null);
   const unquoted = [];
-  const checkPlain = (value, index) => {
-    if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`#|>]/.test(value)) {
-      unquoted.push({ line: index + 2, value });
-    }
-  };
   const blocks = [];
   const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
     const number = index + 2;
@@ -2362,7 +2357,9 @@ function parseYamlBlocks(source, record) {
       fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
     }
     if (first !== '"' && first !== "'" && first !== "[") {
-      checkPlain(value, index);
+      if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+        unquoted.push({ line: index + 2, value });
+      }
     }
     return { value: parseScalar(value), text: value, comment };
   };
@@ -2410,7 +2407,9 @@ function parseYamlBlocks(source, record) {
         if (/:([ \t]|$)/.test(item)) {
           fail(index, 'Flow mappings are not supported. Quote an entry that holds a colon, such as tags: ["note: draft"]');
         }
-        checkPlain(item, index);
+        if (/^[?%@`#|>]|^-[ \t]/.test(item) || item === "-" && isSpace(value[stop - 1])) {
+          unquoted.push({ line: index + 2, value: item });
+        }
         if (/^[&*!]/.test(item)) {
           fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
         }
