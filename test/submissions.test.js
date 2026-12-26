@@ -428,3 +428,11 @@ ${extra ? "1 | " : ""}Ada Byrne | 2026-06-02 | declined`);
     expect(envelope.data.rows[0].name).toBe("Ada Byrne");
   });
 }
+
+test("commenting out a row keeps the following reminders and source lines", () => {
+  const { cwd, root } = project();
+  writeTracker(root, bookTracker([ROWS[3], `<!-- ${ROWS[1]} -->`, ROWS[0]]));
+  const { envelope } = json(cwd, ["submissions", root, "--date", TODAY]);
+  expect(envelope.data.rows.map(({ line, name }) => [line, name])).toEqual([[11, "Ola Press"], [13, "Jane Agent (Big Lit)"]]);
+  expect(envelope.data.overdue).toBe(1);
+});

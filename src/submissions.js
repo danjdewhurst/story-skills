@@ -128,6 +128,7 @@ function hasCellBreak(line) {
 // the reading stops, once the tracker tables hold more than MAX_TRACKER_ROWS
 // rows, so a huge file is refused before its rows are split into cells.
 function trackerTables(body, start) {
+  const source = body.split(/\r?\n/);
   const lines = maskMarkup(body).split(/\r?\n/);
   const tables = [];
   let total = 0;
@@ -139,7 +140,14 @@ function trackerTables(body, start) {
     const tracker = headers.includes("status") && headers.includes("date sent");
     const rows = [];
     let next = index + 2;
-    for (; next < lines.length && lines[next].trim() !== "" && hasCellBreak(lines[next]); next += 1) {
+    for (; next < lines.length; next += 1) {
+      // A single commented-out row does not end the live table.
+      if (lines[next].trim() === "" && source[next].trimStart().startsWith("<!--") && hasCellBreak(source[next])) {
+        continue;
+      }
+      if (!hasCellBreak(lines[next])) {
+        break;
+      }
       if (!tracker) {
         continue;
       }
