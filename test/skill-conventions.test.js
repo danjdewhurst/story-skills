@@ -822,6 +822,12 @@ describe("review skill instructions match the CLI", () => {
     expect(read("reader-panel/references/line-editor.md")).toContain("Your inputs include `style-sheet.md` when there is one");
   });
 
+  test("the sensitivity persona gets the research notes its guide tells it to check", () => {
+    expect(read("reader-panel/SKILL.md")).toContain("remove out-of-range `used-in` entries, story uses and spoilers");
+    expect(read("reader-panel/references/sensitivity-reader.md")).toContain("Research notes with a `risk` list that the chapters in range rely on.");
+    expect(read("reader-panel/SKILL.md")).toContain("Only the sensitivity persona also gets the `research/` notes that have a `risk` list and whose `used-in` names a chapter in range.");
+  });
+
   test("the sensitivity persona records the Canon check value that simulated reads use", () => {
     expect(read("reader-panel/references/sensitivity-reader.md")).toContain("Record the note's **Canon check** as `not checked (simulated read)`");
   });
