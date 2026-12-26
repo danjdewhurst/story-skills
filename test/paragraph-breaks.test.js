@@ -347,6 +347,15 @@ describe("line ends and inline markup in builds", () => {
     expect(html("Verse.[^1]\n\n[^1]: Roses  \nViolets  \nBlue.")).toContain("Roses<br>Violets<br>Blue.");
   });
 
+  test("trailing tabs do not create hard breaks in footnotes", () => {
+    expect(html("Verse.[^1]\n\n[^1]: First\t\nNext\t\nLast.")).toContain("First Next Last.");
+  });
+
+  test("narration keeps literal backslashes at paragraph ends", () => {
+    const root = project("en", "Path\\\n\nNext.\\\nStill here.\\\n   \nEnd.");
+    expect(file(root, { format: "narration" })).toContain("Path\\\n\nNext.\nStill here.\\\n\nEnd.");
+  });
+
   test("a fenced command keeps its continuation backslash (#1034)", () => {
     const root = project("en", "```\nmake \\\n  all\n```");
     expect(file(root, { format: "html" })).toContain("make \\<br>all");
