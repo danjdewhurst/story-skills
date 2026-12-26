@@ -19,6 +19,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Fixed
 
+- `story lsp` stays responsive after a rename or other change that touches many files, because it no longer checks the whole project once per file opened, saved or closed.
+  - The first open, save or close still gets findings at once; the ones that follow close together share one later check.
+  - Hover, completion and other requests no longer wait for a long run of full checks ([#1207](https://github.com/danjdewhurst/story-skills/issues/1207)).
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.

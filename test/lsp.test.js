@@ -548,6 +548,7 @@ describe("language server diagnostics", () => {
     fs.writeFileSync(path.join(root, earlier), start);
     client.sent.length = 0;
     client.notify("textDocument/didSave", { textDocument: { uri: uri(root, earlier) } });
+    client.timers.at(-1).run();
     expect(travel().relatedInformation).toEqual(expected);
   });
 
@@ -584,15 +585,35 @@ describe("language server diagnostics", () => {
     const change = (newText, version) => client.notify("textDocument/didChange", { textDocument: { uri: uri(root, file), version }, contentChanges: [{ text: newText }] });
     change(fixed, 2);
     change(fixed, 3);
-    expect(client.timers.map((timer) => timer.delay)).toEqual([CHECK_DELAY_MS, CHECK_DELAY_MS]);
-    expect(client.cancelled).toContain(1);
+    // The open's check is still cooling down, so its timer is the first.
+    expect(client.timers.map((timer) => timer.delay)).toEqual([CHECK_DELAY_MS, CHECK_DELAY_MS, CHECK_DELAY_MS]);
+    expect(client.cancelled).toContain(2);
     expect(client.diagnostics(root, file)).toHaveLength(1);
     client.timers.at(-1).run();
     expect(client.diagnostics(root, file)).toEqual([]);
     client.notify("textDocument/didChange", { textDocument: { uri: uri(root, file), version: 4 }, contentChanges: [] });
     client.notify("textDocument/didChange", { textDocument: { uri: uri(root, "chapters/unopened.md"), version: 1 }, contentChanges: [{ text: "" }] });
-    expect(client.timers).toHaveLength(2);
+    expect(client.timers).toHaveLength(4);
     client.notify("textDocument/didClose", { textDocument: { uri: uri(root, file) } });
+    client.timers.at(-1).run();
+    expect(client.diagnostics(root, file)).toHaveLength(1);
+  });
+
+  test("coalesces a burst of opens and saves into one check per project", () => {
+    const root = readOnlyProject();
+    const client = startServer({ folders: [root] });
+    const file = "chapters/chapter-03.md";
+    const checks = () => client.sent.filter((message) => message.method === "textDocument/publishDiagnostics" && message.params.uri === uri(root, file)).length;
+    client.open(root, file);
+    const immediate = checks();
+    const others = fs.readdirSync(path.join(root, "chapters")).filter((name) => /^chapter-\d+\.md$/.test(name) && name !== "chapter-03.md").map((name) => `chapters/${name}`);
+    others.forEach((other) => client.open(root, other));
+    [file, ...others].forEach((other) => client.notify("textDocument/didSave", { textDocument: { uri: uri(root, other) } }));
+    others.forEach((other) => client.notify("textDocument/didClose", { textDocument: { uri: uri(root, other) } }));
+    expect(checks()).toBe(immediate);
+    expect(client.timers.filter((timer) => timer.delay === CHECK_DELAY_MS)).toHaveLength(2);
+    client.timers.at(-1).run();
+    expect(checks()).toBe(immediate + 1);
     expect(client.diagnostics(root, file)).toHaveLength(1);
   });
 

@@ -94,6 +94,9 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
   // The uris each project's last check published diagnostics for.
   const published = new Map();
   const pending = new Map();
+  // A project checked by an open, save or close, until `delay` after that
+  // check: a burst of them waits for one later check instead of one each.
+  const cooling = new Map();
   // Each workspace folder, and the projects checked for it.
   const folders = new Map();
   let capabilities = {};
@@ -222,6 +225,30 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     pending.set(root, schedule(() => {
       pending.delete(root);
       checkProject(root);
+    }, delay));
+  }
+
+  // The first check after a quiet spell runs at once. Checks asked for while
+  // it cools down wait for one later check, which reads the latest files.
+  function checkSoon(root) {
+    if (pending.has(root)) {
+      return;
+    }
+    if (cooling.has(root)) {
+      pending.set(root, schedule(() => {
+        pending.delete(root);
+        checkAndCool(root);
+      }, delay));
+      return;
+    }
+    checkAndCool(root);
+  }
+
+  function checkAndCool(root) {
+    checkProject(root);
+    cancel(cooling.get(root));
+    cooling.set(root, schedule(() => {
+      cooling.delete(root);
     }, delay));
   }
 
@@ -463,10 +490,11 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
     },
     shutdown() {
       shuttingDown = true;
-      for (const timer of pending.values()) {
+      for (const timer of [...pending.values(), ...cooling.values()]) {
         cancel(timer);
       }
       pending.clear();
+      cooling.clear();
       return null;
     },
     "textDocument/definition": definition,
@@ -509,7 +537,7 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       const file = uriPath(textDocument.uri);
       if (file !== null) {
         documents.set(file, { uri: textDocument.uri, text: textDocument.text, version: textDocument.version ?? null });
-        checkDocumentProject(file, checkNow);
+        checkDocumentProject(file, checkSoon);
       }
     },
     "textDocument/didChange"({ textDocument, contentChanges }) {
@@ -522,12 +550,12 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
       }
     },
     "textDocument/didSave"({ textDocument }) {
-      checkDocumentProject(uriPath(textDocument.uri), checkNow);
+      checkDocumentProject(uriPath(textDocument.uri), checkSoon);
     },
     "textDocument/didClose"({ textDocument }) {
       const file = uriPath(textDocument.uri);
       documents.delete(file);
-      checkDocumentProject(file, checkNow);
+      checkDocumentProject(file, checkSoon);
     },
     "workspace/didChangeWatchedFiles"({ changes }) {
       for (const root of [...published.keys()].filter((root) => !fs.existsSync(path.join(root, "story.md")))) {
