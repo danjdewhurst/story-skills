@@ -695,18 +695,20 @@ export const COMMANDS = [
     args: 1,
     options: ["where", "query", "json"],
     run({ parsed, io, root, overrides }) {
-      const report = applySeverity(listReport(root(), parsed.positionals[1], parsed.options.where, parsed.options.query), overrides);
+      const list = listReport(root(), parsed.positionals[1], parsed.options.where, parsed.options.query);
+      const report = applySeverity(list, overrides);
       if (wantsJson(parsed)) {
         return reportJson(io, "list", report);
       }
       // As with grid, a partly unreadable project would silently drop the
       // files that fail to parse, so nothing is listed until the scan is
-      // clean. A saved query's warnings follow the count.
-      if (report.ok) {
+      // clean. A saved query's warnings follow the count, also one that
+      // severity promotes to an error: that fails the command, not the scan.
+      if (list.ok) {
         io.stdout.write(formatList(report));
         io.stderr.write(`${report.items.length} of ${report.total} ${report.kind} matched\n`);
         printFindings(io, report);
-        return 0;
+        return report.ok ? EXIT_CODES.ok : EXIT_CODES.findings;
       }
       return reportResult(io, report, "Listed", "List failed");
     }

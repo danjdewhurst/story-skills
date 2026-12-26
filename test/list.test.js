@@ -344,7 +344,27 @@ describe("story list --query (#532)", () => {
     result = invoke(root, ["list", "--query", "typo"]);
     expect(result.code).toBe(1);
     expect(result.out).toBe("");
-    expect(result.err).toContain(`error: ${warning} [query-unknown-key]`);
+    expect(result.err).toBe(`0 of 4 chapters matched\nerror: ${warning} [query-unknown-key]\n`);
+  });
+
+  test("a query warning promoted to an error still prints the list, and fails after it", () => {
+    const root = sampleProject();
+    configure(root, 'queries:\n  - name: unhooked\n    kind: chapters\n    where: ["!hooked"]');
+    const plain = invoke(root, ["list", "--query", "unhooked"]);
+    expect(plain.code).toBe(0);
+    expect(plain.out.trimEnd().split("\n")).toHaveLength(4);
+    expect(plain.err).toMatch(/^4 of 4 chapters matched\nwarning: .* \[query-unknown-key\]\n$/);
+    configure(root, "severity:\n  - warning: query-unknown-key\n    level: error");
+    const promoted = invoke(root, ["list", "--query", "unhooked"]);
+    expect(promoted.code).toBe(1);
+    expect(promoted.out).toBe(plain.out);
+    expect(promoted.err).toBe(plain.err.replace("warning:", "error:"));
+    // A file that fails to parse still lists nothing.
+    fs.writeFileSync(path.join(root, "chapters", "chapter-03.md"), "---\ntitle: [unclosed\n---\n", "utf8");
+    const broken = invoke(root, ["list", "--query", "unhooked"]);
+    expect(broken.code).toBe(1);
+    expect(broken.out).toBe("");
+    expect(broken.err).toStartWith("List failed: ");
   });
 
   test("a story.md that does not parse, or queries that is not a list, stops --query", () => {
