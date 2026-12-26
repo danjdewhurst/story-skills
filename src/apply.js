@@ -59,7 +59,7 @@ import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, 
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
 import { shellWord } from "./report.js";
 import { assertProjectParses, relative, scanProject } from "./scan.js";
-import { nextSnapshotId, snapshotProject } from "./snapshots.js";
+import { nextSnapshotId, snapshotPathFlag, snapshotProject } from "./snapshots.js";
 import { withBaseProject } from "./story.js";
 import { assertNoInterruptedChange, interruptedChange, undoInterruptedChange } from "./undo.js";
 
@@ -195,8 +195,7 @@ function snapshotBeforeApply(root, cwd) {
   try {
     id = nextSnapshotId(root, "before-apply-");
     const snapshot = snapshotProject(root, { name: id, id, unparsed: true });
-    const where = path.relative(cwd, root).split(path.sep).join("/");
-    return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${where === "" ? "" : ` --path ${shellWord(where)}`}` };
+    return { id: snapshot.id, dir: snapshot.dir, restore: `story snapshot --restore ${snapshot.id}${snapshotPathFlag(cwd, root)}` };
   } catch (error) {
     error.hint = joinHint(error.hint, `story apply stopped before writing any chapter: it could not save the project as snapshot ${id} first`);
     throw error;

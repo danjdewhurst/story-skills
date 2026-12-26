@@ -829,6 +829,16 @@ export function diagramProject(root, options = {}) {
 // Book passes and individual chapter passes have independent records.
 export function projectPasses(root, change = {}) {
   const project = scanProject(root);
+  // Unreadable chapters are absent from the scan. Check before looking
+  // up a chapter or reporting an apparently empty revision history.
+  const requested = change.chapter === undefined ? null : String(change.chapter).trim();
+  assertProjectParses(project, "read revision passes", ({ file }) => {
+    if (file === "story.md") return false;
+    if (!file.startsWith("chapters/")) return true;
+    if (requested === null || file === `chapters/${requested}.md`) return false;
+    const match = CHAPTER_FILENAME_PATTERN.exec(path.basename(file));
+    return !match || !/^\d+$/.test(requested) || Number(match[1]) !== Number(requested);
+  });
   const chapter = change.chapter === undefined ? null : project.chapters[chapterIndex(project.chapters, change.chapter, "--chapter")];
   const file = chapter ? projectPath(project.root, chapter.file) : "story.md";
   const target = chapter?.file ?? path.join(project.root, file);
@@ -855,9 +865,6 @@ export function projectPasses(root, change = {}) {
   const wantsChange = Boolean(change.init) || change.start !== undefined || change.done !== undefined;
   if (!wantsChange) {
     return report(document.data, { changed: false });
-  }
-  if (project.fileErrors.some((error) => error.file === file)) {
-    throw projectError(`${file} cannot be parsed; fix it before recording revision passes`);
   }
   const passErrors = [];
   validatePasses(document.data, file, passErrors);

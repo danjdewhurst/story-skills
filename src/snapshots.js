@@ -368,7 +368,7 @@ export function restoreSnapshot(root, options = {}) {
     const changed = done.created.length + done.updated.length + done.deleted.length;
     const state = changed === 0 ? "no file was restored" : `the project is part restored (${changed} of ${plan.writes.length + plan.deletes.length} files changed)`;
     const code = exitCodeFor(error);
-    const undo = changed === 0 ? "" : `: ${restoreUndo(safetyId, restored, done.created.length)} puts it back`;
+    const undo = changed === 0 ? "" : `: ${restoreUndo(safetyId, restored, done.created.length, options.pathFlag)} puts it back`;
     throw Object.assign(new Error(`Restoring snapshot ${id} stopped: ${error.message}\n${state[0].toUpperCase()}${state.slice(1)}. Snapshot ${safetyId} holds the project as it was before${undo}`), {
       exitCode: code === EXIT_CODES.findings ? EXIT_CODES.refused : code
     });
@@ -627,14 +627,20 @@ function nextSafetyId(projectRoot, id) {
   return nextSnapshotId(projectRoot, `before-restore-${id}-`);
 }
 
-// A file created by a partial restore did not exist in the safety
-// snapshot. A whole-book undo would also revert unrelated later edits.
-function restoreUndo(id, restored, created) {
-  if (restored.only && created) return `remove the recovered file ${restored.only} and run story reindex`;
-  return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}`;
+// Keep follow-up commands in the same project, including in previews.
+export function snapshotPathFlag(cwd, root) {
+  const where = path.relative(cwd, root).split(path.sep).join("/");
+  return where === "" ? "" : ` --path ${shellWord(/^[-~]/.test(where) ? "./" + where : where)}`;
 }
 
-export function formatRestore(result) {
+// A file created by a partial restore did not exist in the safety
+// snapshot. A whole-book undo would also revert unrelated later edits.
+function restoreUndo(id, restored, created, pathFlag = "") {
+  if (restored.only && created) return `remove the recovered file ${restored.only} and run story reindex${pathFlag}`;
+  return `story snapshot --restore ${id}${restored.only ? ` --only ${shellWord(restored.only)}` : ""}${pathFlag}`;
+}
+
+export function formatRestore(result, pathFlag = "") {
   const note = verificationNote(result.restored);
   if (result.safety === null) {
     return `${note}${result.restored.only ?? "The project"} already matches snapshot ${result.restored.id}: nothing to restore\n`;
@@ -646,8 +652,8 @@ export function formatRestore(result) {
     ...result.created.map((file) => `  create  ${file}`),
     ...result.deleted.map((file) => `  delete  ${file}`),
     ...result.removedFolders.map((folder) => `  rmdir   ${folder}`),
-    ...(result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : ["Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex"]),
-    `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length)}`
+    ...(result.reindexed ? [] : result.restored.reindexError ? [`Registries not rebuilt: ${result.restored.reindexError}`] : [`Registries not rebuilt: some restored files do not parse. Fix them (story validate${pathFlag} lists them), then run story reindex${pathFlag}`]),
+    `Undo it: ${restoreUndo(result.safety.id, result.restored, result.created.length, pathFlag)}`
   ];
   return `${note}${lines.join("\n")}\n`;
 }
@@ -665,12 +671,12 @@ export function formatRestorePreview(result) {
   return `${verificationNote(result.restored)}Restoring ${result.restored.only ? `${result.restored.only} from ` : ""}snapshot ${result.restored.id} would first save the project as snapshot ${result.safety.id}${deleted}\n`;
 }
 
-export function formatSnapshot(result) {
+export function formatSnapshot(result, pathFlag = "") {
   const counts = [`${result.chapters} ${result.chapters === 1 ? "chapter" : "chapters"}`, `${formatNumber(result.words)} words`];
   if (result.characters !== undefined) {
     counts.push(`${formatNumber(result.characters)} characters`);
   }
-  return `${result.replaced ? "Replaced" : "Saved"} snapshot ${result.id} in ${result.dir}/ (${counts.join(", ")}; ${result.files} ${result.files === 1 ? "file" : "files"}${unparsedNote(result)})\nCompare with it later: story compare --snapshot ${result.id}\n`;
+  return `${result.replaced ? "Replaced" : "Saved"} snapshot ${result.id} in ${result.dir}/ (${counts.join(", ")}; ${result.files} ${result.files === 1 ? "file" : "files"}${unparsedNote(result)})\nCompare with it later: story compare --snapshot ${result.id}${pathFlag}\n`;
 }
 
 export function formatSnapshotList(report) {

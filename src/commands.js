@@ -37,7 +37,7 @@ import { formatSeriesReport } from "./series.js";
 import { assertTranslationLink, formatTranslationReport } from "./translation.js";
 import { formatSimilarity } from "./similarity.js";
 import { followUpDays, formatSubmissions, recountOverdue, submissionsReport } from "./submissions.js";
-import { SNAPSHOTS_DIR, assertSnapshotSpelling, formatRestore, formatRestorePreview, formatSnapshot, formatSnapshotList, listSnapshots, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "./snapshots.js";
+import { SNAPSHOTS_DIR, assertSnapshotSpelling, formatRestore, formatRestorePreview, formatSnapshot, formatSnapshotList, listSnapshots, planRestore, restoreSnapshot, snapshotId, snapshotPathFlag, snapshotProject } from "./snapshots.js";
 import { formatTimeline } from "./timeline.js";
 import { formatVoices } from "./voices.js";
 import {
@@ -882,7 +882,7 @@ export const COMMANDS = [
       return runWrite(context, "snapshot", (target) => {
         seed(target);
         return snapshotProject(target, { name, id, force });
-      }, formatSnapshot);
+      }, (result) => formatSnapshot(result, snapshotPathFlag(context.cwd, projectRoot)));
     }
   },
   {
@@ -1404,7 +1404,9 @@ function runRestore(context, name) {
     }
     return plan;
   };
-  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target) }), formatRestore, formatRestorePreview);
+  const pathFlag = snapshotPathFlag(context.cwd, projectRoot);
+  return runWrite(context, "snapshot", (target) => restoreSnapshot(target, { name: restore, only, plan: seed(target), pathFlag }),
+    (result) => formatRestore(result, pathFlag), formatRestorePreview);
 }
 
 // Runs a write command: `write(projectRoot)` makes the changes and

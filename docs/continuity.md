@@ -1568,7 +1568,7 @@ revision-passes:
   # ...and so on to proof
 ```
 
-`story passes` exits 0 unless it cannot write: a pass name that is not kebab-case exits 2 with `Revision pass names must be kebab-case, got <name>`, and a `revision-passes` list that `story validate` would reject exits 3 with `Fix revision-passes in story.md before changing it: ...`. `story validate` requires a list of objects, each with a kebab-case `pass` listed once and an optional `status` of `pending` (the default), `in-progress`, or `done`.
+`story passes` exits 3 if it cannot read or parse `story.md` or a chapter it needs. The book report checks all chapters. With `--chapter`, only the selected chapter and `story.md` need to parse. A pass name that is not kebab-case exits 2 with `Revision pass names must be kebab-case, got <name>`, and a `revision-passes` list that `story validate` would reject exits 3 with `Fix revision-passes in story.md before changing it: ...`. `story validate` requires a list of objects, each with a kebab-case `pass` listed once and an optional `status` of `pending` (the default), `in-progress`, or `done`.
 
 While `story.md` has `status: revising`, [`story next`](#story-next) turns the ladder into an action: `Plan revision passes` when none are recorded, then `Revision pass: <name>` with the pass's focus and checks, until every pass is done. The [`revision-continuity`](../skills/revision-continuity/SKILL.md) skill works through the passes one at a time.
 

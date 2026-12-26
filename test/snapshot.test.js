@@ -105,7 +105,7 @@ describe("story snapshot", () => {
     fs.writeFileSync(path.join(root, "dist", "book.md"), "built\n");
     const result = invoke(cwd, ["snapshot", "Before Line Edit", "--path", root]);
     expect(result.code).toBe(0);
-    expect(result.out).toBe("Saved snapshot before-line-edit in .snapshots/before-line-edit/ (2 chapters, 7 words; 16 files)\nCompare with it later: story compare --snapshot before-line-edit\n");
+    expect(result.out).toBe("Saved snapshot before-line-edit in .snapshots/before-line-edit/ (2 chapters, 7 words; 16 files)\nCompare with it later: story compare --snapshot before-line-edit --path book\n");
     const dir = path.join(root, ".snapshots", "before-line-edit");
     expect(fs.readFileSync(path.join(dir, "chapters", "chapter-01.md"), "utf8")).toBe(fs.readFileSync(path.join(root, "chapters", "chapter-01.md"), "utf8"));
     expect(fs.existsSync(path.join(dir, "story.md"))).toBe(true);
@@ -576,7 +576,7 @@ describe("story snapshot --restore", () => {
     expect(again.out).toContain("  create  chapters/chapter-02.md\n");
     expect(again.out).toContain("  delete  chapters/chapter-03.md\n");
     expect(again.out).toContain("  delete  notes/idea.md\n  rmdir   notes\n");
-    expect(again.out).toEndWith("Undo it: story snapshot --restore before-restore-draft-one-2\n");
+    expect(again.out).toEndWith("Undo it: story snapshot --restore before-restore-draft-one-2 --path book\n");
   });
 
   function expectRefusal({ cwd, root }, message, extra = []) {
@@ -742,6 +742,17 @@ describe("story snapshot --restore", () => {
     expectRefusal(book, "snapshot.json lists");
   });
 
+  test("recovery commands use the original project outside its folder", () => {
+    const { cwd, root } = revised();
+    const folder = path.join(cwd, "my book");
+    fs.renameSync(root, folder);
+    const file = "chapters/chapter-01.md";
+    const restore = invoke(cwd, ["snapshot", "--restore", "draft-one", "--only", file, "--path", folder]);
+    expect(restore.code).toBe(0);
+    expect(restore.out).toEndWith(`Undo it: story snapshot --restore before-restore-draft-one-1 --only ${file} --path 'my book'\n`);
+    expect(invoke(folder, ["snapshot", "local"]).out).toEndWith("story compare --snapshot local\n");
+  });
+
   test("a restore that fails part way names the safety snapshot", () => {
     const { cwd, root } = revised();
     // A folder where the snapshot has chapter 2, so writing it fails after
@@ -751,7 +762,7 @@ describe("story snapshot --restore", () => {
     expect(failed.code).toBe(4);
     expect(failed.err).toContain("Restoring snapshot draft-one stopped: ");
     expect(failed.err).toContain("The project is part restored (");
-    expect(failed.err).toContain("Snapshot before-restore-draft-one-1 holds the project as it was before: story snapshot --restore before-restore-draft-one-1 puts it back");
+    expect(failed.err).toContain("Snapshot before-restore-draft-one-1 holds the project as it was before: story snapshot --restore before-restore-draft-one-1 --path book puts it back");
     expect(fs.readFileSync(path.join(root, ".snapshots", "before-restore-draft-one-1", "chapters", "chapter-01.md"), "utf8")).toContain("Rewritten opening.");
   });
 
@@ -853,7 +864,7 @@ describe("story snapshot --restore", () => {
     // Its undo puts the broken chapter back, and leaves the reindex for later.
     const undo = invoke(cwd, ["snapshot", "--restore", "before-restore-good-1", "--path", root]);
     expect(undo.code).toBe(0);
-    expect(undo.out).toContain("Registries not rebuilt: some restored files do not parse. Fix them (story validate lists them), then run story reindex\n");
+    expect(undo.out).toContain("Registries not rebuilt: some restored files do not parse. Fix them (story validate --path book lists them), then run story reindex --path book\n");
     expect(fs.readFileSync(chapter, "utf8")).toContain("title: [broken");
     expect(json(invoke(cwd, ["snapshot", "--restore", "good", "--json", "--path", root])).data.reindexed).toBe(true);
   });
