@@ -797,6 +797,7 @@ describe("import chapter authors", () => {
     ["    BY: Cara Third\n\nSmoke rose.\n", "Cara Third", "Smoke rose.", "txt"],
     ['---\ntítulo: Sal\nauthor: "bad\n---\n# Salt\n\nA.', undefined, "A."],
     ["<!-- draft -->\n\nBy Ana Writer\n\nA. <!-- end -->", "Ana Writer", "<!-- draft -->\n\nA. <!-- end -->"],
+    ["---\ntítulo: Sal\n---\n# Salt\n\nA.", undefined, "A."],
     ["---\nauthor: Dev Fourth\n---\n# Wake\n\nThe wake spread.\n", "Dev Fourth", "The wake spread."],
     ["---\nauthor: Dev Fourth\n---\n# Gull\n\nby _Eli Fifth_\n\nA gull cried.\n", "Eli Fifth", "A gull cried."],
     ["# Close\n\nBy Ben Other\nThe line runs on.\n", undefined, "By Ben Other\nThe line runs on."],
@@ -1409,6 +1410,12 @@ describe("import manuscript boundaries", () => {
     expect(chapterText(root, 2).trim()).toBe("More.");
   });
 
+  test("keeps a single chapter before a divider when another chapter follows", () => {
+    const { root } = draft("---\nstatus: draft\n---\n# Chapter 1\nA.\n## Outline\n- beat\n\n---\n\n# Chapter 2\nB.");
+    expect(titles(scanProject(root))).toEqual(["Chapter 1", "Chapter 2"]);
+    expect(chapterText(root, 1).trim()).toBe("A.");
+  });
+
   test("keeps chapters on both sides of an outline divider", () => {
     const { root } = draft("---\nstatus: draft\n---\n# Chapter 1\nA.\n# Chapter 2\nB.\n## Outline\n- beat\n\n---\n\n# Chapter 3\nC.");
     expect(titles(scanProject(root))).toEqual(["Chapter 1", "Chapter 2", "Chapter 3"]);
@@ -1421,14 +1428,42 @@ describe("import manuscript boundaries", () => {
     expect(chapterText(result.root, 1).trim()).toBe("A.");
   });
 
-  test("round-trips literal Markdown chapter titles through export", () => {
-    const { root } = draft("# Chapter 1: Bell\n\nA.");
-    const title = "The *Real* One __init__ C:\\[x] &amp;";
-    const file = path.join(root, "chapters", "chapter-01.md");
-    fs.writeFileSync(file, chapterFile(root, 1).replace("title: Bell", "title: " + JSON.stringify(title)));
-    const { outFile } = exportManuscript(root);
-    const copy = importManuscript({ cwd: path.dirname(root), source: outFile, title: "Copy" });
-    expect(titles(scanProject(copy.root))).toEqual([title]);
+  for (const body of ["## Outline\n- beat\n\n---\n\nA.", "A.\n\n## Outline\n- beat"]) {
+    test(`frontmatter wins over a stale heading with ${body}`, () => {
+      const result = draft(`---\ntitle: The Bell\nnumber: 1\nnumbered: false\nauthor: Ana Writer\n---\n# Chapter 1: Old Name\n\n${body}`);
+      const [chapter] = scanProject(result.root).chapters;
+      expect(chapter.frontmatter).toMatchObject({ title: "The Bell", numbered: false, author: "Ana Writer" });
+      expect(chapterText(result.root, 1).trim()).toBe("A.");
+    });
+  }
+
+  for (const title of ["The *Real* One __init__ C:\\[x] &amp;", "Bell <!-- x -->", "Bell #", "Bell {#x}", "Bell {.unnumbered}"]) {
+    test(`round-trips literal Markdown chapter title ${title} through export`, () => {
+      const { root } = draft("# Chapter 1: Bell\n\nA.");
+      const file = path.join(root, "chapters", "chapter-01.md");
+      fs.writeFileSync(file, chapterFile(root, 1).replace("title: Bell", "title: " + JSON.stringify(title)));
+      const { outFile } = exportManuscript(root);
+      const copy = importManuscript({ cwd: path.dirname(root), source: outFile, title: "Copy" });
+      const project = scanProject(copy.root);
+      expect(titles(project)).toEqual([title]);
+      expect(project.chapters[0].frontmatter.numbered).not.toBe(false);
+    });
+  }
+
+  for (const indent of ["  ", ""]) {
+    test(`reads authors in a list indented by ${indent.length} beside a Unicode key`, () => {
+      const cwd = makeTempDir();
+      fs.writeFileSync(path.join(cwd, "book.md"), `---\ntítulo: Sal\nauthor:\n${indent}- Ana Writer\n${indent}- Ben Other\nstatus: draft\n---\n# Chapter 1\n\nA.`);
+      const result = importManuscript({ cwd, source: "book.md", title: "Book", bylines: true });
+      expect(scanProject(result.root).chapters[0].frontmatter.author).toEqual(["Ana Writer", "Ben Other"]);
+    });
+  }
+
+  test("escaped punctuation at the end of a heading stays literal", () => {
+    const { root } = draft("# Chapter 1: Bell \\{.unnumbered}\n\nA.\n\n# Chapter 2: Salt \\#\n\nB.");
+    const project = scanProject(root);
+    expect(titles(project)).toEqual(["Bell {.unnumbered}", "Salt #"]);
+    expect(project.chapters[0].frontmatter.numbered).not.toBe(false);
   });
 
   test("skips sections with only typed spaces", () => {

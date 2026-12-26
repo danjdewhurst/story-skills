@@ -12,7 +12,7 @@ import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
 import { fillLabel, languagePack } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
 import { characterReference } from "./entities.js";
-import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
+import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
 import { creditLines, publishingMeta } from "./publishing.js";
 import { typesetting, writtenTag } from "./typesetting.js";
 
@@ -1405,9 +1405,15 @@ function canPairEmphasis(opener, closer) {
   return opener.delimiter === closer.delimiter && !ruleOfThree;
 }
 
-// The same inline formatting as a build, reduced to a plain chapter title.
-export function inlineText(text) {
-  return inlineRuns(text.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("");
+// Drops a trailing Pandoc attribute block (`{#arrival .unnumbered}`) and
+// closing hashes (`## Title ##`).
+export function cleanHeadingText(text) {
+  const heading = scanComments(text).text
+    .replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "")
+    .replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
+    .replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "")
+    .trim();
+  return inlineRuns(heading.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("").trim();
 }
 
 // Inline markdown (emphasis, code spans, character references, autolinks,

@@ -9,7 +9,7 @@ import { checkList, checkSet, isLanguageTag, languagePack, projectLanguage } fro
 import { compareText, lowerCase } from "./languages/locale.js";
 import { withStyleLists } from "./languages/style.js";
 import { chapterHeading, characterCount, commentRanges, escapeRegExp, fencedLineIndexes, isSceneBreakLine, maskMarkup, proseStart, scanComments, sectionHeadingPattern, splitFences, titleCaseSlug, trimSourceSpace, wordCount } from "./markdown.js";
-import { inlineText } from "./packaging.js";
+import { cleanHeadingText } from "./packaging.js";
 import { countUnit } from "./forms.js";
 import { ArchiveError } from "./archive.js";
 import { docxMarkdown } from "./docx.js";
@@ -805,20 +805,24 @@ function storySkillsChapter(text, rules) {
   // Any other top-level heading above the text is reported.
   const own = lines.find((line) => isOwnHeading(line.text, title));
   const skipped = lines.filter((line) => line !== own && !outline.has(line));
+  const chapter = { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
   if (!heading && skipped.length > 0) {
-    // A manuscript can have a status and a trailing outline. Keep all of
-    // its chapters when another heading precedes the planning section.
-    const before = masked.slice(0, boundary.index).split("\n");
-    if (own) {
-      before[own.line - firstLine] = "";
-    }
-    if (prose.trim() === "" || splitByChapterHeadings(before.join("\n"), rules, null).sections.length > 0) {
+    // Several chapters before the outline belong to a manuscript. A
+    // single chapter keeps its frontmatter even when the heading is stale.
+    const before = parsed.body.slice(0, boundary.index);
+    const { sections } = splitByChapterHeadings(before, rules, null);
+    if (sections.length > 1 || (sections.length === 1 && splitByChapterHeadings(prose, rules, null).sections.length > 0)) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
-      return { manuscript: parsed.body.slice(0, boundary.index) + blank + parsed.body.slice(start) };
+      return { manuscript: before + blank + parsed.body.slice(start) };
+    }
+    if (prose.trim() === "") {
+      // A trailing outline follows the chapter's prose instead of opening it.
+      const earlier = sections[0]?.prose ?? trimSourceSpace(stripTitleHeading(before, rules));
+      return { ...chapter, title: title || sections[0]?.title || "", prose: earlier, skipped: [] };
     }
   }
   const section = heading ? "## Chapter Text" : "## Outline";
-  return { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped, section };
+  return { ...chapter, section };
 }
 
 // Whether a line is a `# ` heading that names the chapter's title, as Story
@@ -874,7 +878,7 @@ function frontmatterAuthors(source, body) {
     return importedNames(parseFrontmatter(block).data.author);
   } catch {
     // A Unicode key elsewhere can make otherwise simple YAML unreadable.
-    const author = /^author:[ \t]+\S.*$/m.exec(block);
+    const author = /^author:.*(?:\n(?:[ \t#].*|-[ \t].*|$))*/m.exec(block);
     if (!author) {
       return [];
     }
@@ -1202,17 +1206,6 @@ function setextHeadingText(lines, index, hidden, underline = /^ {0,3}(?:=+|-+)[ 
   return cleanHeadingText(text);
 }
 
-// Drops a trailing Pandoc attribute block (`{#arrival .unnumbered}`) and
-// closing hashes (`## Title ##`).
-function cleanHeadingText(text) {
-  const heading = scanComments(text).text
-    .replace(/\s*\{[#.-][^{}]*\}\s*$/, "")
-    .replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
-    .replace(/\s*\{[#.-][^{}]*\}\s*$/, "")
-    .trim();
-  return inlineText(heading).trim();
-}
-
 function plainChapterTitle(lines, index, rules) {
   const text = lines[index].trim();
   const alone = (lines[index - 1] ?? "").trim() === "" && (lines[index + 1] ?? "").trim() === "";
@@ -1247,7 +1240,7 @@ function finishChapter(section) {
 // `{.unnumbered}` or `{-}`, builds with its title alone (`numbered: false`).
 function unnumberedHeading(lines, index, hidden, markdown, rules) {
   const line = lines[index];
-  if (markdown && /\{[^{}]*(?:\.unnumbered|(?:^|[{\s])-(?=[\s}]))[^{}]*\}[\s#]*$/.test(scanComments(line).text)) {
+  if (markdown && /(?<!\\)\{[^{}]*(?:\.unnumbered|(?:^|[{\s])-(?=[\s}]))[^{}]*\}[\s#]*$/.test(scanComments(line).text)) {
     return true;
   }
   const text = markdown ? setextHeadingText(lines, index, hidden) ?? atxHeadingText(line) : line.trim();
