@@ -547,3 +547,16 @@ test("impact follows both a chapter and a repaired scene with the same id", () =
   expect(data.carried).toContainEqual(expect.objectContaining({ code: "unsupported-value", file: "scenes/chapter-09-scene-01.md" }));
   expect(code).toBe(0);
 });
+
+test("renaming a location leaves errors on a character with the same id alone", () => {
+  const root = copyBook();
+  edit(root, "characters/old-pike.md", "status: alive", "status: invalid");
+  fs.mkdirSync(path.join(root, "worldbuilding/locations"), { recursive: true });
+  writeMarkdown(path.join(root, "worldbuilding/locations/old-pike.md"), "name: Old Pike\ntype: town");
+  reindexProject(root);
+  expect(invoke(root, ["check"]).err).toContain("unsupported value invalid");
+  const result = invokeJson(root, ["impact", "rename", "location", "old-pike", "New Pike"]);
+  expect(result.envelope.data.added.errors).toBe(0);
+  expect(result.envelope.data.cleared).not.toContainEqual(expect.objectContaining({ file: "characters/old-pike.md" }));
+  expect(result.code).toBe(0);
+});
