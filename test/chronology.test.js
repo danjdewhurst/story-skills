@@ -53,6 +53,9 @@ test("an undated flash-forward needs a timely recovery on every ending", () => {
   const choices = { 1: [2, 3], 2: [7], 7: [4], 3: [4], 4: [5, 6] };
   for (const day of [15, 25]) {
     const book = chronologyOf([1, 2, 3, 4, 5, 6, 7], { 2: 1, 7: 20, 3: 30, 5: 10, 6: day }, choices);
+    // If every route passes through 5, its day 10 recovery is enough.
+    const shared = chronologyOf([1, 2, 3, 4, 5, 6, 7], { 2: 1, 7: 20, 3: 30, 5: 10, 6: day }, { ...choices, 4: [5], 5: [6] });
+    expect(shared.deadOnPath(id(4), id(2), new Set([id(5), id(6)]))).toBe(false);
     // Chapter 4 inherits day 20 on the path through the loss in 2.
     expect(book.deadOnPath(id(4), id(2), new Set([id(5), id(6)]))).toBe(day === 25);
   }
