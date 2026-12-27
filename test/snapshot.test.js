@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -301,6 +302,94 @@ describe("story snapshot", () => {
     const name = "é".repeat(MAX_READ_BYTES / 2);
     expect(() => snapshotProject(root, { name, id: "large" })).toThrow("snapshot.json exceeds");
     expect(fs.existsSync(path.join(root, ".snapshots"))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32")("a killed replacement leaves the original restorable and reports staging files (#1093)", () => {
+    const { cwd, root } = small();
+    snapshotProject(root, { name: "draft" });
+    writeChapter(root, 1, "Rewritten.");
+    // Stop just after the chapter lands, without depending on copy speed.
+    const child = spawnSync(process.execPath, ["-e", `
+      const fs = require("node:fs");
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        rename(from, to);
+        if (to.endsWith("chapter-01.md")) process.kill(process.pid, "SIGKILL");
+      };
+      require("./src/snapshots.js").snapshotProject(process.argv[1], { name: "draft", force: true });
+    `, root], { timeout: 20000 });
+    expect(child.signal).toBe("SIGKILL");
+    expect(restoreSnapshot(root, { name: "draft" }).updated).toContain("chapters/chapter-01.md");
+    expect(fs.readFileSync(path.join(root, "chapters/chapter-01.md"), "utf8")).toContain("First paragraph.");
+    expect(invoke(cwd, ["snapshot", "--list", "--path", root]).out).toContain(".snapshots/.draft.story-");
+  });
+
+  test("a failed directory swap restores the original or keeps it for recovery (#1093)", () => {
+    const { cwd, root } = small();
+    snapshotProject(root, { name: "draft" });
+    const folder = path.join(root, ".snapshots");
+    const target = path.join(folder, "draft");
+    const original = identity(target);
+    const rename = fs.renameSync;
+    for (const rollbackFails of [false, true]) {
+      const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (to === target && (rollbackFails || path.basename(from) === "new")) throw new Error("rename failed");
+        return rename(from, to);
+      });
+      try {
+        expect(() => snapshotProject(root, { name: "draft", force: true })).toThrow(rollbackFails ? "Cannot put snapshot draft back" : "rename failed");
+      } finally {
+        spy.mockRestore();
+      }
+      if (!rollbackFails) {
+        expect(identity(target)).toBe(original);
+        expect(listSnapshots(root).warnings).toEqual([]);
+      }
+    }
+    const report = json(invoke(cwd, ["snapshot", "--list", "--json", "--path", root]));
+    expect(report.diagnostics).toEqual([expect.objectContaining({ code: "interrupted-write" })]);
+    const backup = path.join(root, report.diagnostics[0].file, "old");
+    expect(identity(backup)).toBe(original);
+    expect(report.diagnostics[0].message).toContain(report.diagnostics[0].file + "/old");
+    fs.renameSync(backup, path.join(folder, ".draft.story-123.backup"));
+    expect(invoke(cwd, ["snapshot", "--list", "--path", root]).out).toContain(".snapshots/.draft.story-123.backup");
+  });
+
+  test("cleanup failure reports the leftover without hiding a successful replacement (#1093)", () => {
+    const { cwd, root } = small();
+    snapshotProject(root, { name: "draft" });
+    writeChapter(root, 1, "Rewritten.");
+    const remove = fs.rmSync;
+    const spy = spyOn(fs, "rmSync").mockImplementation((file, options) => {
+      if (path.basename(file).startsWith(".draft.story-")) throw new Error("busy");
+      return remove(file, options);
+    });
+    try {
+      const report = json(invoke(cwd, ["snapshot", "draft", "--force", "--json", "--path", root]));
+      expect(report.ok).toBe(true);
+      expect(report.diagnostics).toEqual([expect.objectContaining({ code: "interrupted-write" })]);
+      expect(report.data.changes).toContainEqual({ action: "update", path: ".snapshots/draft/chapters/chapter-01.md" });
+      expect(JSON.stringify(report.writes)).not.toContain(".draft.story-");
+      expect(planRestore(root, "draft").writes).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test.skipIf(CHMOD_IGNORED)("rename, move and restore keep private files private (#1094)", () => {
+    const { cwd, root } = project();
+    const mode = (file) => fs.statSync(path.join(root, file)).mode & 0o777;
+    const character = "characters/ada-quill.md";
+    const chapter = "chapters/chapter-01.md";
+    for (const file of [character, chapter]) fs.chmodSync(path.join(root, file), 0o600);
+    snapshotProject(root, { name: "draft" });
+    expect(invoke(cwd, ["rename", "character", "ada-quill", "Ada", "--path", root]).code).toBe(0);
+    expect(invoke(cwd, ["move", "chapter", "chapter-01", "--number", "9", "--path", root]).code).toBe(0);
+    expect(mode("characters/ada.md")).toBe(0o600);
+    expect(mode("chapters/chapter-09.md")).toBe(0o600);
+    restoreSnapshot(root, { name: "draft" });
+    expect(mode(character)).toBe(0o600);
+    expect(mode(chapter)).toBe(0o600);
   });
 
   test("a failed --force leaves the old snapshot as it was, and a failed first snapshot leaves nothing", () => {

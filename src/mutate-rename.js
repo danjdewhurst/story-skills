@@ -174,7 +174,7 @@ function renameNow(root, options) {
     commitWrites(() => {
       writeReferencePlan(project.root, plan);
       if (!interrupted) {
-        writeFile(newFile, renamedContents, { root: project.root, unchangedFrom: null });
+        writeFile(newFile, renamedContents, { root: project.root, mode: fs.statSync(oldFile).mode & 0o777, unchangedFrom: null });
       }
       removeMovedFile(project.root, { oldFile, original: markdown.rawMarkdown, newFile, written: renamedContents });
     });

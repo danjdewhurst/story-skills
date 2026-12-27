@@ -337,6 +337,24 @@ function record(target, existed, action) {
     }
   }
 }
+function recordReplacement(staged, target, previous) {
+  for (const journal of journals) {
+    if (journal.planned !== planning > 0)
+      continue;
+    const removed = new Set(previous.files);
+    for (const [file, entry] of [...journal.entries]) {
+      if (!isPathInside(staged, file))
+        continue;
+      journal.entries.delete(file);
+      const final = path.join(target, path.relative(staged, file));
+      if (entry.action === "mkdir" && previous.directories.has(final))
+        continue;
+      journal.entries.set(final, { existed: removed.delete(final), action: entry.action });
+    }
+    for (const file of removed)
+      journal.entries.set(file, { existed: true, action: "delete" });
+  }
+}
 function forgetChanges(target) {
   const key = path.resolve(target);
   for (const journal of journals) {
@@ -32406,7 +32424,10 @@ function commitMoves(root, plan, moves, beforeDelete = () => {}, alsoChanged = [
   assertWritable(root, [...plan.keys(), ...moves.map((move) => move.oldFile), ...alsoChanged], moves.map((move) => move.newFile));
   commitWrites(() => {
     writeReferencePlan(root, plan);
-    moves.forEach((move, index) => writeFile(move.newFile, contents[index], { root, unchangedFrom: present[index] ? contents[index] : null }));
+    moves.forEach((move, index) => {
+      const mode = present[index] ? undefined : fs13.statSync(move.oldFile).mode & 511;
+      writeFile(move.newFile, contents[index], { root, mode, unchangedFrom: present[index] ? contents[index] : null });
+    });
     beforeDelete();
     for (const index of [...moves.keys()].reverse()) {
       removeMovedFile(root, { ...moves[index], original: originals[index], written: contents[index] });
@@ -34760,7 +34781,7 @@ function renameNow(root, options) {
     commitWrites(() => {
       writeReferencePlan(project.root, plan);
       if (!interrupted) {
-        writeFile(newFile, renamedContents, { root: project.root, unchangedFrom: null });
+        writeFile(newFile, renamedContents, { root: project.root, mode: fs19.statSync(oldFile).mode & 511, unchangedFrom: null });
       }
       removeMovedFile(project.root, { oldFile, original: markdown.rawMarkdown, newFile, written: renamedContents });
     });
@@ -36110,25 +36131,18 @@ function snapshotProject(root, options = {}) {
     throw refusedError(`Snapshot ${id} already exists in ${SNAPSHOTS_DIR}/${id}: choose another name, or add --force to replace it`);
   }
   assertWriteAllowed(target);
-  if (existing)
+  if (existing) {
     assertSnapshotSpelling(target);
-  const previous = existing ? snapshotFiles(target, projectRoot) : null;
-  const backup = existing ? path38.join(projectRoot, SNAPSHOTS_DIR, `.${id}.story-${process.pid}.backup`) : null;
-  if (backup !== null) {
-    fs23.rmSync(backup, { recursive: true, force: true });
-    fs23.cpSync(target, backup, { recursive: true });
+    return replaceSnapshot(project, target, id, options);
   }
   try {
     if (madeFolder) {
       writeFile(path38.join(folder, SNAPSHOTS_GITIGNORE), SNAPSHOTS_GITIGNORE_TEXT, { root: projectRoot });
     }
-    const manifest = writeSnapshot(project, target, id, options, previous);
-    return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: existing !== null, warnings: [] };
+    const manifest = writeSnapshot(project, target, id, options);
+    return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: false, warnings: [] };
   } catch (error) {
     fs23.rmSync(target, { recursive: true, force: true });
-    if (backup !== null) {
-      fs23.renameSync(backup, target);
-    }
     if (madeFolder) {
       fs23.rmSync(path38.join(folder, SNAPSHOTS_GITIGNORE), { force: true });
       try {
@@ -36137,11 +36151,58 @@ function snapshotProject(root, options = {}) {
     }
     forgetChanges(madeFolder ? folder : target);
     throw error;
+  }
+}
+function replaceSnapshot(project, target, id, options) {
+  const folder = path38.dirname(target);
+  const previous = snapshotFiles(target, project.root);
+  const work = fs23.mkdtempSync(path38.join(folder, `.${id}.story-`));
+  const staged = path38.join(work, "new");
+  const backup = path38.join(work, "old");
+  const warnings = [];
+  let keepBackup = false;
+  try {
+    const manifest = writeSnapshot(project, staged, id, options);
+    assertSafeProjectDirectory(target, project.root);
+    assertSafeProjectDirectory(work, project.root);
+    assertSafeProjectDirectory(staged, project.root);
+    fs23.chmodSync(staged, fs23.statSync(target).mode & 511);
+    fs23.renameSync(target, backup);
+    keepBackup = true;
+    try {
+      fs23.renameSync(staged, target);
+    } catch (error) {
+      fs23.renameSync(backup, target);
+      keepBackup = false;
+      throw error;
+    }
+    keepBackup = false;
+    syncFolder(folder);
+    recordReplacement(staged, target, previous);
+    return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: true, warnings };
+  } catch (error) {
+    forgetChanges(staged);
+    if (keepBackup) {
+      throw refusedError(`Cannot put snapshot ${id} back (${error.message}). Move ${projectPath(project.root, backup)} back to ${SNAPSHOTS_DIR}/${id} when the destination is free`);
+    }
+    throw error;
   } finally {
-    if (backup !== null) {
-      fs23.rmSync(backup, { recursive: true, force: true });
+    if (!keepBackup) {
+      try {
+        fs23.rmSync(work, { recursive: true, force: true });
+      } catch {
+        warnings.push(snapshotLeftover(work, id, false));
+      }
     }
   }
+}
+function snapshotLeftover(work, id, legacy) {
+  const dir = `${SNAPSHOTS_DIR}/${path38.basename(work)}`;
+  if (!legacy && !fs23.existsSync(path38.join(work, "old"))) {
+    return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${SNAPSHOTS_DIR}/${id} before removing this work folder.`, dir);
+  }
+  const old = legacy ? dir : `${dir}/old`;
+  return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${old} for the previous copy. To recover it, move any current copy aside and rename the saved folder to ${SNAPSHOTS_DIR}/${id}.`, dir);
 }
 function readSnapshotText(root, file) {
   try {
@@ -36154,18 +36215,10 @@ function readSnapshotText(root, file) {
     throw failure;
   }
 }
-function writeSnapshot(project, target, id, options, previous) {
+function writeSnapshot(project, target, id, options) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
   const manifestPath = path38.join(target, SNAPSHOT_MANIFEST);
-  if (previous) {
-    const copies = new Set(files.map((file) => path38.join(target, path38.relative(projectRoot, file))));
-    for (const file of previous) {
-      if (file !== manifestPath && !copies.has(file))
-        removeFile(file);
-    }
-    removeEmptyFolders(target);
-  }
   const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path38.join(target, path38.relative(projectRoot, file));
@@ -36197,29 +36250,19 @@ function snapshotFiles(directory, root) {
   assertSafeProjectDirectory(path38.dirname(directory), root);
   assertSafeProjectDirectory(directory, root);
   const files = [];
+  const directories = new Set;
   const walk = (folder) => {
+    directories.add(folder);
     for (const entry of fs23.readdirSync(folder, { withFileTypes: true })) {
       const full = path38.join(folder, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.isDirectory())
         walk(full);
-      } else {
+      else
         files.push(full);
-      }
     }
   };
   walk(directory);
-  return files;
-}
-function removeEmptyFolders(folder) {
-  for (const entry of fs23.readdirSync(folder, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      const full = path38.join(folder, entry.name);
-      removeEmptyFolders(full);
-      if (fs23.readdirSync(full).length === 0) {
-        fs23.rmdirSync(full);
-      }
-    }
-  }
+  return { files, directories };
 }
 function listSnapshots(root, { withHash = false } = {}) {
   const projectRoot = path38.resolve(root);
@@ -36230,7 +36273,13 @@ function listSnapshots(root, { withHash = false } = {}) {
     return { ok: true, errors: [], warnings, snapshots: [] };
   }
   assertSafeProjectDirectory(folder, projectRoot);
-  const snapshots = fs23.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => {
+  const entries = fs23.readdirSync(folder, { withFileTypes: true });
+  for (const entry of entries) {
+    const match = /^\.([a-z0-9-]+)\.story-(?:[a-zA-Z0-9_-]{6}|(\d+\.backup))$/.exec(entry.name);
+    if (entry.isDirectory() && match)
+      warnings.push(snapshotLeftover(path38.join(folder, entry.name), match[1], !!match[2]));
+  }
+  const snapshots = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).map((entry) => {
     const blank = { name: entry.name, id: entry.name, created: null, chapters: null, words: null };
     try {
       const text = readManifest(path38.join(folder, entry.name, SNAPSHOT_MANIFEST));
@@ -36302,7 +36351,7 @@ function restoreSnapshot(root, options = {}) {
   const warnings = [];
   try {
     for (const write of plan.writes) {
-      writeFile(at(write.path), write.text, { root: projectRoot, unchangedFrom: write.original });
+      writeFile(at(write.path), write.text, { root: projectRoot, unchangedFrom: write.original, mode: write.mode });
       done[write.created ? "created" : "updated"].push(write.path);
     }
     for (const file of plan.deletes) {
@@ -36356,7 +36405,8 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     if (current === text) {
       continue;
     }
-    writes.push({ path: spelled, text, created: existing === null, original: current });
+    const mode = existing === null ? fs23.statSync(source).mode & 511 : undefined;
+    writes.push({ path: spelled, text, created: existing === null, original: current, mode });
   }
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readSnapshotText(projectRoot, path38.join(projectRoot, ...file.split("/"))) }));
   const folders = emptiedFolders(projectRoot, deletes.map((file) => file.path), writes, identity);
@@ -36566,8 +36616,10 @@ Compare with it later: story compare --snapshot ${result.id}${pathFlag}
 `;
 }
 function formatSnapshotList(report) {
+  const warnings = report.warnings.map((warning) => `Warning: ${warning.message}
+`).join("");
   if (report.snapshots.length === 0) {
-    return `No snapshots yet: story snapshot <name> takes one
+    return warnings + `No snapshots yet: story snapshot <name> takes one
 `;
   }
   const lines = report.snapshots.map((snapshot) => {
@@ -36577,7 +36629,7 @@ function formatSnapshotList(report) {
     const label = snapshot.name === snapshot.id ? snapshot.id : `${snapshot.id} (${snapshot.name})`;
     return `- ${label}: ${when}, ${chapters}, ${words}${unparsedNote(snapshot)}`;
   });
-  return `Snapshots: ${report.snapshots.length}
+  return warnings + `Snapshots: ${report.snapshots.length}
 
 ${lines.join(`
 `)}

@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { MAX_READ_BYTES, assertSafeProjectDirectory, assertWriteAllowed, contentHash, currentText, decodeUtf8, fileIdentity, forgetChanges, lstatIfExists, projectPath, readFileBytes, readTextFile, removeDirectory, removeFile, writeFile } from "./files.js";
+import { MAX_READ_BYTES, assertSafeProjectDirectory, assertWriteAllowed, contentHash, currentText, decodeUtf8, fileIdentity, forgetChanges, lstatIfExists, projectPath, readFileBytes, readTextFile, recordReplacement, removeDirectory, removeFile, syncFolder, writeFile } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { formatNumber } from "./compare.js";
 import { shellWord } from "./report.js";
@@ -122,29 +122,19 @@ export function snapshotProject(root, options = {}) {
   if (existing && !options.force) {
     throw refusedError(`Snapshot ${id} already exists in ${SNAPSHOTS_DIR}/${id}: choose another name, or add --force to replace it`);
   }
-  // The backup and the rollback below are not made through writeFile, so a
-  // project whose lock could not be made is refused before them.
   assertWriteAllowed(target);
-  if (existing) assertSnapshotSpelling(target);
-  const previous = existing ? snapshotFiles(target, projectRoot) : null;
-  // The snapshot being replaced is kept aside until the new one is whole,
-  // so a failed write (a full disk, an unreadable file) leaves it as it was.
-  const backup = existing ? path.join(projectRoot, SNAPSHOTS_DIR, `.${id}.story-${process.pid}.backup`) : null;
-  if (backup !== null) {
-    fs.rmSync(backup, { recursive: true, force: true });
-    fs.cpSync(target, backup, { recursive: true });
+  if (existing) {
+    assertSnapshotSpelling(target);
+    return replaceSnapshot(project, target, id, options);
   }
   try {
     if (madeFolder) {
       writeFile(path.join(folder, SNAPSHOTS_GITIGNORE), SNAPSHOTS_GITIGNORE_TEXT, { root: projectRoot });
     }
-    const manifest = writeSnapshot(project, target, id, options, previous);
-    return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: existing !== null, warnings: [] };
+    const manifest = writeSnapshot(project, target, id, options);
+    return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: false, warnings: [] };
   } catch (error) {
     fs.rmSync(target, { recursive: true, force: true });
-    if (backup !== null) {
-      fs.renameSync(backup, target);
-    }
     // A .snapshots/ folder this snapshot made goes too, unless something
     // else is in it now.
     if (madeFolder) {
@@ -158,11 +148,62 @@ export function snapshotProject(root, options = {}) {
     // What was put back is as it was before, so the failure reports none of it.
     forgetChanges(madeFolder ? folder : target);
     throw error;
+  }
+}
+
+// Directory rename cannot replace a nonempty directory portably. Build
+// the entire copy first, then keep the original until publication succeeds.
+function replaceSnapshot(project, target, id, options) {
+  const folder = path.dirname(target);
+  const previous = snapshotFiles(target, project.root);
+  const work = fs.mkdtempSync(path.join(folder, `.${id}.story-`));
+  const staged = path.join(work, "new");
+  const backup = path.join(work, "old");
+  const warnings = [];
+  let keepBackup = false;
+  try {
+    const manifest = writeSnapshot(project, staged, id, options);
+    assertSafeProjectDirectory(target, project.root);
+    assertSafeProjectDirectory(work, project.root);
+    assertSafeProjectDirectory(staged, project.root);
+    fs.chmodSync(staged, fs.statSync(target).mode & 0o777);
+    fs.renameSync(target, backup);
+    keepBackup = true;
+    try {
+      fs.renameSync(staged, target);
+    } catch (error) {
+      fs.renameSync(backup, target);
+      keepBackup = false;
+      throw error;
+    }
+    keepBackup = false;
+    syncFolder(folder);
+    recordReplacement(staged, target, previous);
+    return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: true, warnings };
+  } catch (error) {
+    forgetChanges(staged);
+    if (keepBackup) {
+      throw refusedError(`Cannot put snapshot ${id} back (${error.message}). Move ${projectPath(project.root, backup)} back to ${SNAPSHOTS_DIR}/${id} when the destination is free`);
+    }
+    throw error;
   } finally {
-    if (backup !== null) {
-      fs.rmSync(backup, { recursive: true, force: true });
+    if (!keepBackup) {
+      try {
+        fs.rmSync(work, { recursive: true, force: true });
+      } catch {
+        warnings.push(snapshotLeftover(work, id, false));
+      }
     }
   }
+}
+
+function snapshotLeftover(work, id, legacy) {
+  const dir = `${SNAPSHOTS_DIR}/${path.basename(work)}`;
+  if (!legacy && !fs.existsSync(path.join(work, "old"))) {
+    return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${SNAPSHOTS_DIR}/${id} before removing this work folder.`, dir);
+  }
+  const old = legacy ? dir : `${dir}/old`;
+  return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${old} for the previous copy. To recover it, move any current copy aside and rename the saved folder to ${SNAPSHOTS_DIR}/${id}.`, dir);
 }
 
 function readSnapshotText(root, file) {
@@ -181,19 +222,10 @@ function readSnapshotText(root, file) {
 // owner, so a file only its owner may read stays that way. The counts leave
 // out a file that does not parse (one a safety snapshot keeps); `unparsed`
 // says how many there are.
-function writeSnapshot(project, target, id, options, previous) {
+function writeSnapshot(project, target, id, options) {
   const projectRoot = project.root;
   const files = markdownFiles(projectRoot);
   const manifestPath = path.join(target, SNAPSHOT_MANIFEST);
-  if (previous) {
-    // Remove stale spellings first. A case-insensitive disk would otherwise
-    // keep an old folder name or delete a newly written file via its alias.
-    const copies = new Set(files.map((file) => path.join(target, path.relative(projectRoot, file))));
-    for (const file of previous) {
-      if (file !== manifestPath && !copies.has(file)) removeFile(file);
-    }
-    removeEmptyFolders(target);
-  }
   const sha256 = Object.create(null);
   for (const file of files) {
     const copy = path.join(target, path.relative(projectRoot, file));
@@ -229,30 +261,17 @@ function snapshotFiles(directory, root) {
   assertSafeProjectDirectory(path.dirname(directory), root);
   assertSafeProjectDirectory(directory, root);
   const files = [];
+  const directories = new Set();
   const walk = (folder) => {
+    directories.add(folder);
     for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
       const full = path.join(folder, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-      } else {
-        files.push(full);
-      }
+      if (entry.isDirectory()) walk(full);
+      else files.push(full);
     }
   };
   walk(directory);
-  return files;
-}
-
-function removeEmptyFolders(folder) {
-  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      const full = path.join(folder, entry.name);
-      removeEmptyFolders(full);
-      if (fs.readdirSync(full).length === 0) {
-        fs.rmdirSync(full);
-      }
-    }
-  }
+  return { files, directories };
 }
 
 // The project's snapshots, oldest first, each as its manifest says. A
@@ -266,7 +285,12 @@ export function listSnapshots(root, { withHash = false } = {}) {
     return { ok: true, errors: [], warnings, snapshots: [] };
   }
   assertSafeProjectDirectory(folder, projectRoot);
-  const snapshots = fs.readdirSync(folder, { withFileTypes: true })
+  const entries = fs.readdirSync(folder, { withFileTypes: true });
+  for (const entry of entries) {
+    const match = /^\.([a-z0-9-]+)\.story-(?:[a-zA-Z0-9_-]{6}|(\d+\.backup))$/.exec(entry.name);
+    if (entry.isDirectory() && match) warnings.push(snapshotLeftover(path.join(folder, entry.name), match[1], !!match[2]));
+  }
+  const snapshots = entries
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
     .map((entry) => {
       const blank = { name: entry.name, id: entry.name, created: null, chapters: null, words: null };
@@ -363,7 +387,7 @@ export function restoreSnapshot(root, options = {}) {
   const warnings = [];
   try {
     for (const write of plan.writes) {
-      writeFile(at(write.path), write.text, { root: projectRoot, unchangedFrom: write.original });
+      writeFile(at(write.path), write.text, { root: projectRoot, unchangedFrom: write.original, mode: write.mode });
       done[write.created ? "created" : "updated"].push(write.path);
     }
     for (const file of plan.deletes) {
@@ -395,7 +419,7 @@ export function restoreSnapshot(root, options = {}) {
 }
 
 // What restoring snapshot `name` changes, read from the project without
-// changing anything: { id, name, writes: [{ path, text, created, original }],
+// changing anything: { id, name, writes: [{ path, text, created, original, mode }],
 // deletes: [{ path, original }], folders, verified }, every path relative to the
 // project and spelled as the project spells it, and `original` the text
 // the change replaces (null for none), so one saved meanwhile is refused.
@@ -435,7 +459,8 @@ export function planRestore(root, name, { identity = fileIdentity, only } = {}) 
     }
     // The text read here is the one replaced, so an edit saved meanwhile
     // stops the restore rather than being lost.
-    writes.push({ path: spelled, text, created: existing === null, original: current });
+    const mode = existing === null ? fs.statSync(source).mode & 0o777 : undefined;
+    writes.push({ path: spelled, text, created: existing === null, original: current, mode });
   }
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot)
     .map((file) => projectPath(projectRoot, file))
@@ -698,8 +723,9 @@ export function formatSnapshot(result, pathFlag = "") {
 }
 
 export function formatSnapshotList(report) {
+  const warnings = report.warnings.map((warning) => `Warning: ${warning.message}\n`).join("");
   if (report.snapshots.length === 0) {
-    return "No snapshots yet: story snapshot <name> takes one\n";
+    return warnings + "No snapshots yet: story snapshot <name> takes one\n";
   }
   const lines = report.snapshots.map((snapshot) => {
     const when = snapshot.created === null ? "unknown date" : `${snapshot.created.slice(0, 16).replace("T", " ")} UTC`;
@@ -708,7 +734,7 @@ export function formatSnapshotList(report) {
     const label = snapshot.name === snapshot.id ? snapshot.id : `${snapshot.id} (${snapshot.name})`;
     return `- ${label}: ${when}, ${chapters}, ${words}${unparsedNote(snapshot)}`;
   });
-  return `Snapshots: ${report.snapshots.length}\n\n${lines.join("\n")}\n`;
+  return warnings + `Snapshots: ${report.snapshots.length}\n\n${lines.join("\n")}\n`;
 }
 
 // The files a snapshot holds that did not parse, so its counts leave out.

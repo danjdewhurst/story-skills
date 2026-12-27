@@ -418,6 +418,23 @@ function record(target, existed, action) {
   }
 }
 
+// Publish staged writes under their final paths. The old tree supplies
+// the distinction between creates, updates and files left out of the copy.
+export function recordReplacement(staged, target, previous) {
+  for (const journal of journals) {
+    if (journal.planned !== (planning > 0)) continue;
+    const removed = new Set(previous.files);
+    for (const [file, entry] of [...journal.entries]) {
+      if (!isPathInside(staged, file)) continue;
+      journal.entries.delete(file);
+      const final = path.join(target, path.relative(staged, file));
+      if (entry.action === "mkdir" && previous.directories.has(final)) continue;
+      journal.entries.set(final, { existed: removed.delete(final), action: entry.action });
+    }
+    for (const file of removed) journal.entries.set(file, { existed: true, action: "delete" });
+  }
+}
+
 // Drops the changes recorded for `target`, a file or a folder, from every
 // open journal. For a command that puts back what it changed before it fails
 // (a snapshot's rollback), so the failure does not report files that are as

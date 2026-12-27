@@ -84,7 +84,10 @@ export function commitMoves(root, plan, moves, beforeDelete = () => {}, alsoChan
   commitWrites(() => {
     writeReferencePlan(root, plan);
     // A file an interrupted run wrote already holds these contents.
-    moves.forEach((move, index) => writeFile(move.newFile, contents[index], { root, unchangedFrom: present[index] ? contents[index] : null }));
+    moves.forEach((move, index) => {
+      const mode = present[index] ? undefined : fs.statSync(move.oldFile).mode & 0o777;
+      writeFile(move.newFile, contents[index], { root, mode, unchangedFrom: present[index] ? contents[index] : null });
+    });
     beforeDelete();
     // A chapter's scenes go before the chapter, so a rerun still finds the
     // chapter and its remaining scenes.
