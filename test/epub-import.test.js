@@ -125,6 +125,13 @@ describe("epubMarkdown", () => {
     }
   });
 
+  test("consecutive EPUB scene breaks remain separate without intervening prose", () => {
+    for (const tail of ["---", "* * *"]) {
+      const { text } = markdown([`<p>---<br/>${tail}</p>`]);
+      expect(wordParagraphs(text)).toEqual([{ sceneBreak: true }, { sceneBreak: true }]);
+    }
+  });
+
   test("protects dash lines with typed spacing and preformatted indentation", () => {
     const body = "<p>Before<br/>-&nbsp;-&nbsp;-</p><pre>Next\n  ---</pre>";
     expect(markdown([body]).text).toBe("Before\\\n&#45;\u00a0-\u00a0-\n\nNext\\\n\u00a0\u00a0&#45;--\n");
