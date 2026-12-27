@@ -1,13 +1,12 @@
 // story merge: two adjacent chapters made one, with their notes, fields, and
 // progressions combined.
-import fs from "node:fs";
 import path from "node:path";
 import { scenePath } from "./finding-ids.js";
 import { idText } from "./continuity.js";
 import { linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
-import { projectPath, removeFile } from "./files.js";
+import { lstatIfExists, projectPath, removeFile } from "./files.js";
 import { hasOpenOutline, hidingComment, maskMarkup, proseStart } from "./markdown.js";
 import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
@@ -18,7 +17,6 @@ import {
   CHAPTER_STATUSES,
   scanProject,
   assertProjectParses,
-  canonicalChapterId,
   entityConfig,
   nextSceneNumber,
   readMarkdown,
@@ -101,7 +99,7 @@ function mergeNow(root, options) {
   const scenes = project.scenes.filter((scene) => scene.chapter === second.id).sort((left, right) => left.scene - right.scene);
   const firstScene = nextSceneNumber(project, first.id);
   const sceneFiles = scenes.map((scene, index) => path.join(project.root, "scenes", `${first.id}-scene-${String(firstScene + index).padStart(2, "0")}.md`));
-  const taken = sceneFiles.find((file) => fs.existsSync(file));
+  const taken = sceneFiles.find((file) => lstatIfExists(file));
   if (taken) {
     throw refusedError(`${relative(project, taken)} already exists; nothing was changed`);
   }
@@ -111,7 +109,8 @@ function mergeNow(root, options) {
     scenes: [...scenes, ...project.scenes.filter((scene) => runIds.has(scene.chapter))].map((scene) => scene.id),
     changed: [first.file, second.file, ...scenes.map((scene) => scene.file), ...chapterRunFiles(project, run)],
     created: sceneFiles,
-    chapterTargets: run.map((entry) => path.join(project.root, "chapters", `${canonicalChapterId(entry.number - 1)}.md`))
+    run,
+    removed: second
   });
 
   const files = [first, second].map((chapter) => relative(project, chapter.file));

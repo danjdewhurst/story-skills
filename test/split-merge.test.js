@@ -1333,6 +1333,24 @@ describe("renumbering a run (#1213)", () => {
     for (const [file, prefix] of files) expect(read(root, file)).toContain(`${links(3, prefix)} ${links(4, prefix)}`);
   });
 
+  test.each(["split", "merge"])("%s refuses an occupied shift destination before changing references", (action) => {
+    const root = threeChapters();
+    writeChapter(root, 4, "Four", "They landed.\n");
+    if (action === "split") {
+      fs.renameSync(path.join(root, "chapters/chapter-03.md"), path.join(root, "chapters/chapter-05.md"));
+    } else {
+      writeChapter(root, 5, "Five", "They waited.\n");
+      fs.renameSync(path.join(root, "chapters/chapter-03.md"), path.join(root, "chapters/third.md"));
+      fs.renameSync(path.join(root, "chapters/chapter-05.md"), path.join(root, "chapters/chapter-03.md"));
+    }
+    writePromise(root, "clues", "the-ring", "status: planted\nplanted: chapter-04");
+    const before = snapshot(root);
+    const run = () => action === "split" ? splitChapter(root, { id: "chapter-02", at: "1" })
+      : mergeChapters(root, { id: "chapter-02", next: "third" });
+    expect(run).toThrow("already exists");
+    expect(snapshot(root)).toEqual(before);
+  });
+
   test("refuses a chapter already filed under its destination number", () => {
     const root = threeChapters();
     fs.renameSync(path.join(root, "chapters/chapter-03.md"), path.join(root, "chapters/chapter-04.md"));
