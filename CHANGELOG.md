@@ -90,6 +90,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story doctor --fix` now restores a missing schema version or registry field and rebuilds registries without YAML headers except the plot registry. ([#1083](https://github.com/danjdewhurst/story-skills/issues/1083))
   - This includes existing matter and research registries. Invalid registry YAML or a missing structure in an existing plot registry stops repairs before they write any files.
 - `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. It keeps parentheses in filenames. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
+- `story impact` keeps existing scene errors when a chapter move repairs a scene filename.
+- `story check --since` reports posthumous appearances when `died-in` points to a replacement chapter at the old number.
 - `story impact` follows renumbered chapters and renamed characters, and reports a new clock warning when a different scene runs backward. ([#1126](https://github.com/danjdewhurst/story-skills/issues/1126), [#1128](https://github.com/danjdewhurst/story-skills/issues/1128))
   - Moving prose to another line keeps image and footnote findings. When a scene’s filename and chapter field disagree, findings follow the actual file move.
   - Findings can follow prose into either half of a split, a scene into another chapter or a character’s short name through a prose rename.

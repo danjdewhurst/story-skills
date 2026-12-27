@@ -524,3 +524,15 @@ test("impact distinguishes a retained scene from a scene given the same number a
   expect(impact.cleared.errors).toContainEqual(expect.objectContaining({ file: first, message: expect.stringContaining("nowhere") }));
   expect(impact.ok).toBe(false);
 });
+
+test("moving a chapter carries only the exact scene path it repairs", () => {
+  const root = copyBook();
+  writeMarkdown(path.join(root, "scenes/opening.md"), "title: Opening\nchapter: chapter-01\nscene: 1\nstatus: invalid");
+  writeMarkdown(path.join(root, "scenes/reopening.md"), "title: Return\nchapter: chapter-02\nscene: 2\nstatus: invalid");
+  writeMarkdown(path.join(root, "characters/opening.md"), "name: Opening\nrole: minor\nstatus: invalid");
+  reindexProject(root);
+  const { code, envelope: { data } } = invokeJson(root, ["impact", "move", "chapter", "chapter-01", "--number", "9"]);
+  expect(data.carried.filter((entry) => entry.code === "unsupported-value").map((entry) => entry.file)).toEqual(["scenes/chapter-09-scene-01.md"]);
+  expect(data.added.errors).toBe(0);
+  expect(code).toBe(0);
+});

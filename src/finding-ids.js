@@ -1,8 +1,17 @@
 const CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
 
+const CURRENT_ID = new RegExp(String.raw`(?<![\w/-])scenes/(?!chapter-\d+-scene-\d+\.md)([^/\r\n]+?)\.md(?![\w.-])|${CHAPTER_OR_SCENE_ID.source}`, "gu");
+
 // Text from the old version with the ids its chapters and scenes have now.
 export function withCurrentIds(text, moved) {
-  return text.replace(CHAPTER_OR_SCENE_ID, (id, chapter, scene = "") => {
+  // Match a repaired scene filename as a whole, before mapping numbered
+  // ids. Its destination may itself be the source of another move.
+  return text.replace(CURRENT_ID, (id, filename, chapter, scene = "") => {
+    if (filename !== undefined) {
+      const destination = moved.get(filename);
+      return destination && /^chapter-\d+-scene-\d+$/.test(destination)
+        ? `scenes/${destination}.md` : id;
+    }
     if (scene !== "" && moved.has(id)) {
       return moved.get(id);
     }
@@ -50,7 +59,7 @@ export function unmatched(current, earlier, moved, onMatch) {
     const keyOf = ({ code, file, texts }, ids) => {
       const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
       // Other entities can have the same id without moving with the chapter.
-      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/chapter-\d+-scene-\d+)\.md$/.test(file)
+      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/[^/\r\n]+)\.md$/.test(file)
         ? withCurrentIds(file, ids) : file;
       return [code, movedFile, text].join("\n");
     };
@@ -67,7 +76,8 @@ export function unmatched(current, earlier, moved, onMatch) {
     left = left.filter((entry) => {
       const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
       // When two chapters merge, prefer the finding already in the kept file.
-      const matches = (old) => old.tally >= entry.tally && (!flexible || sameReferences(old.texts[index], entry.texts[index], moved));
+      const matches = (old) => old.tally >= entry.tally &&
+        (!flexible || (!old.requireMappedReferences && sameReferences(old.texts[index], entry.texts[index], moved)));
       const kept = candidates.length > 1 ? candidates.findLastIndex((old) => old.file === entry.file && matches(old)) : -1;
       const at = kept === -1 ? candidates.findLastIndex(matches) : kept;
       if (at === -1) {

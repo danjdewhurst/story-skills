@@ -42735,7 +42735,11 @@ var init_json = __esm(() => {
 
 // src/finding-ids.js
 function withCurrentIds(text, moved) {
-  return text.replace(CHAPTER_OR_SCENE_ID, (id, chapter, scene = "") => {
+  return text.replace(CURRENT_ID, (id, filename, chapter, scene = "") => {
+    if (filename !== undefined) {
+      const destination = moved.get(filename);
+      return destination && /^chapter-\d+-scene-\d+$/.test(destination) ? `scenes/${destination}.md` : id;
+    }
     if (scene !== "" && moved.has(id)) {
       return moved.get(id);
     }
@@ -42759,7 +42763,7 @@ function unmatched(current, earlier, moved, onMatch) {
     const flexible = pass >= variants;
     const keyOf = ({ code, file, texts }, ids) => {
       const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
-      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/chapter-\d+-scene-\d+)\.md$/.test(file) ? withCurrentIds(file, ids) : file;
+      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/[^/\r\n]+)\.md$/.test(file) ? withCurrentIds(file, ids) : file;
       return [code, movedFile, text].join(`
 `);
     };
@@ -42775,7 +42779,7 @@ function unmatched(current, earlier, moved, onMatch) {
     const matched = new Set;
     left = left.filter((entry) => {
       const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
-      const matches = (old) => old.tally >= entry.tally && (!flexible || sameReferences(old.texts[index], entry.texts[index], moved));
+      const matches = (old) => old.tally >= entry.tally && (!flexible || !old.requireMappedReferences && sameReferences(old.texts[index], entry.texts[index], moved));
       const kept = candidates.length > 1 ? candidates.findLastIndex((old) => old.file === entry.file && matches(old)) : -1;
       const at = kept === -1 ? candidates.findLastIndex(matches) : kept;
       if (at === -1) {
@@ -42796,9 +42800,10 @@ function sameReferences(old, current, moved) {
   const mapped = old.replace(CHAPTER_OR_SCENE_ID, (id) => ids[index++] === id ? id : withCurrentIds(id, moved));
   return mapped === current;
 }
-var CHAPTER_OR_SCENE_ID, chapterOf2 = (number) => `chapter-${number.padStart(2, "0")}`, NAMED_CHAPTERS, CHAPTER_COUNTS, NOT_MOVED;
+var CHAPTER_OR_SCENE_ID, CURRENT_ID, chapterOf2 = (number) => `chapter-${number.padStart(2, "0")}`, NAMED_CHAPTERS, CHAPTER_COUNTS, NOT_MOVED;
 var init_finding_ids = __esm(() => {
   CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
+  CURRENT_ID = new RegExp(String.raw`(?<![\w/-])scenes/(?!chapter-\d+-scene-\d+\.md)([^/\r\n]+?)\.md(?![\w.-])|${CHAPTER_OR_SCENE_ID.source}`, "gu");
   NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf2(number)];
   CHAPTER_COUNTS = {
     "clock-backward": NAMED_CHAPTERS,
@@ -42995,13 +43000,14 @@ function findingsAt(oldRoot, ref, project) {
   try {
     const old = scanProject(oldRoot);
     const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
-    const identify = identifier(oldRoot);
+    const { moved, retained } = movedIds(old, project);
+    const identify = identifier(oldRoot, retained);
     const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identify);
     return {
       errors: listed("errors"),
       warnings: listed("warnings"),
       dismissed: listed("dismissed", (entry) => entry.finding),
-      moved: [...movedIds(old, project)]
+      moved: [...moved]
     };
   } catch (error) {
     error.message = `At git ref ${ref}: ${error.message}`;
@@ -43203,18 +43209,24 @@ function movedChapters(previous, current) {
     ...sameTitle,
     ...pairChapters(previous.filter((old) => !usedOld.has(old)), current.filter((now) => !usedNow.has(now)))
   ];
+  const retained = new Set;
+  const byId = new Map(current.map((chapter) => [chapter.id, chapter]));
   const moved = new Map(previous.map((old) => [old.id, null]));
   for (const [old, now] of pairs) {
     if (old.id === now.id) {
       moved.delete(old.id);
     } else {
       moved.set(old.id, now.id);
+      const first = byId.get(old.id)?.paragraphs;
+      if (first?.length && first.length < old.paragraphs.length && now.paragraphs.length < old.paragraphs.length && first.every((paragraph, index) => paragraph === old.paragraphs[index])) {
+        retained.add(old.id);
+      }
     }
   }
-  return moved;
+  return { moved, retained };
 }
 function movedIds(old, project) {
-  const moved = movedChapters(comparableChapters(old), comparableChapters(project));
+  const { moved, retained } = movedChapters(comparableChapters(old), comparableChapters(project));
   for (const [id, now] of moved) {
     if (now === null && project.fileErrors.some((error) => error.file === `chapters/${id}.md`)) {
       moved.delete(id);
@@ -43229,7 +43241,7 @@ function movedIds(old, project) {
   };
   const current = titles(project.scenes);
   const scenes = [...titles(old.scenes)].map(([title, id]) => [id, current.get(title)]).filter(([id, now]) => id && now && withCurrentIds(id, moved) !== now);
-  return new Map([...moved, ...scenes]);
+  return { moved: new Map([...moved, ...scenes]), retained };
 }
 function listedLines2(finding) {
   if (withoutLineNumbers(finding) === withoutReferenceHint(finding)) {
@@ -43238,7 +43250,7 @@ function listedLines2(finding) {
   const [, list, more = "0"] = /\(lines? ([\d, ]*\d)(?:, and (\d+) more)?\)(?!.*\(lines? \d)/.exec(finding.message) ?? [];
   return list === undefined ? 0 : list.split(",").length + Number(more);
 }
-function identifier(root) {
+function identifier(root, retained) {
   const files = new Map;
   const dataOf = (file) => {
     if (!files.has(file)) {
@@ -43267,6 +43279,7 @@ function identifier(root) {
     const loose = loosened(finding);
     return {
       code: finding.code,
+      requireMappedReferences: finding.code === "posthumous-appearance" && !retained?.has(/who died in (chapter-\d+);/.exec(finding.message)?.[1]),
       file: file ?? "",
       tally: tally === undefined ? listedLines2(finding) : Number(tally) || 1,
       texts: [
