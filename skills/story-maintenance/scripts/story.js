@@ -20530,7 +20530,7 @@ function checkStateAgainstStory(project, context, warnings) {
   }
   for (const { artifact, field, value, scene, entry } of settled) {
     if (!entry) {
-      warnings.push(warn("object-not-recorded", `${relative2(project, scene.file)} state-changes set ${artifact} ${field} ${value} but ${label} has no object-state entry for ${artifact}`, relative2(project, scene.file), chapterOf(scene)));
+      warnings.push(warn("object-not-recorded", `${relative2(project, scene.file)} state-changes set ${artifact} ${field} ${value} but ${label} has no object-state entry for ${artifact}${byPath ? " on this path" : ""}`, relative2(project, scene.file), chapterOf(scene)));
       continue;
     }
     const stated = idText(entry[field]);
