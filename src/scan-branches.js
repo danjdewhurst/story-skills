@@ -15,13 +15,13 @@ export function chapterChoices(chapter, label) {
     return { choices, problems };
   }
   if (!Array.isArray(chapter.choices)) {
-    problems.push(err("field-not-list", `${label} frontmatter field choices must be a list of { text, to } entries`, label));
+    problems.push(err("field-not-list", `${label} frontmatter field choices must be a list of entries with text and to`, label));
     return { choices, problems };
   }
   chapter.choices.forEach((choice, index) => {
     const at = `${label} choices[${index}]`;
     if (!choice || typeof choice !== "object" || Array.isArray(choice)) {
-      problems.push(err("invalid-choice", `${at} must have text and to, such as { text: Follow the light, to: chapter-02 }`, label));
+      problems.push(err("invalid-choice", `${at} must have text and to, such as "  - text: Follow the light" then "    to: chapter-02" on the next line`, label));
       return;
     }
     const text = typeof choice.text === "string" ? choice.text.trim() : "";

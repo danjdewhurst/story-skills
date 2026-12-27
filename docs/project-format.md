@@ -233,6 +233,8 @@ Fields the tools do not know are kept and ignored. Some example character files 
 
 Because an unknown field is ignored, a misspelt one drops its data silently, so `story validate` warns (`near-miss-key`) about a field that looks like a misspelling of one the file's kind defines: a different case, `_` or a space for `-`, a dropped hyphen, or a small typo: one wrong, missing, extra, or swapped letter, or two in a name of six letters or more that starts with the right letter. When two fields are equally close, such as `number` and `numbered` for `numberd`, it names the ones not set. On a chapter, `arcs_advanced` gives `chapters/chapter-03.md has arcs_advanced; did you mean arcs-advanced?` and `stauts` gives `did you mean status?`. It stays quiet when the intended field is also set, for small typos in fields shorter than four letters, for names far from every known field, and for a field another kind of file defines, such as `location` on a chapter.
 
+This check also covers the top-level keys in `continuity/state.md`, `style-sheet.md` and `progress.md`. For example, `knowledge_state`, `watch_words` and `session` should be `knowledge-state`, `watch-words` and `sessions`.
+
 In an entity file, `near-miss-key` tells you to remove variants such as `ID`, `Id` and `_id`. The file name sets the id. An exact `id` field gets the same advice under `frontmatter-id`.
 
 ### How the CLI rewrites frontmatter
@@ -1047,7 +1049,7 @@ A verse chapter is a poem. Every chapter of a `form: poetry-collection` book is 
 
 ### Branching chapters
 
-An interactive story, such as a choose-your-own-adventure book or a Twine game, is a set of chapters joined by choices. Each chapter is a passage, and its `choices` say where the reader can go next:
+An interactive story, such as a choose-your-own-adventure book or a Twine game, is a set of chapters joined by choices. Each chapter is a passage, and its `choices` say where the reader can go next. Start each choice with `- text:` and put `to:` on the next line, aligned with `text:`.
 
 ```yaml
 ---

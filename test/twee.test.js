@@ -146,11 +146,21 @@ describe("twee build", () => {
     expect(messages(validateLinks(root).errors)).toEqual(["chapters/chapter-04.md choices[0] references missing chapter chapter-9"]);
 
     chapter(root, 4, "End.", "choices: chapter-01");
-    expect(() => buildBook(root, { format: "twee" })).toThrow("chapters/chapter-04.md frontmatter field choices must be a list of { text, to } entries");
+    expect(() => buildBook(root, { format: "twee" })).toThrow("chapters/chapter-04.md frontmatter field choices must be a list of entries with text and to");
 
     chapter(root, 4, "End.");
     writeMarkdown(path.join(root, "chapters", "Chapter [06].md"), "title: Odd\nnumber: 6\nstatus: draft", "\n## Chapter Text\n\nOdd.\n");
     expect(() => buildBook(root, { format: "twee" })).toThrow("chapters/Chapter [06].md: chapter file names must be kebab-case to name a passage");
+  });
+
+  test("the invalid-choice example parses as a choice (#1072)", () => {
+    const root = project();
+    chapter(root, 1, "Start.", "choices:\n  - chapter-02");
+    chapter(root, 2, "End.");
+    const { message } = validateProject(root).errors.find(({ code }) => code === "invalid-choice");
+    const lines = [...message.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    expect(parseFrontmatter(`---\nchoices:\n${lines.join("\n")}\n---\n`).data.choices)
+      .toEqual([{ text: "Follow the light", to: "chapter-02" }]);
   });
 
   test("validate reports every malformed choice", () => {
@@ -176,7 +186,7 @@ describe("twee build", () => {
     const errors = messages(validateProject(root).errors);
     expect(errors).toContain("chapters/chapter-01.md choices[8] to chapter-02  must be a kebab-case chapter id");
     expect(errors).toEqual([
-      "chapters/chapter-01.md choices[0] must have text and to, such as { text: Follow the light, to: chapter-02 }",
+      "chapters/chapter-01.md choices[0] must have text and to, such as \"  - text: Follow the light\" then \"    to: chapter-02\" on the next line",
       "chapters/chapter-01.md choices[1] needs text: the words the reader picks, quoted if they look like a number",
       "chapters/chapter-01.md choices[2] text cannot contain [, ], |, ->, <-, or a line break, or end in <, which Twine reads as link syntax",
       "chapters/chapter-01.md choices[3] text cannot contain [, ], |, ->, <-, or a line break, or end in <, which Twine reads as link syntax",

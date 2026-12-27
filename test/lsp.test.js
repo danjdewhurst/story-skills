@@ -343,6 +343,29 @@ describe("finding locations", () => {
     expect(at("missing-key[0] then pov")).toEqual(range(1, 0, 1, 3));
   });
 
+  test("a margin comment between items does not end the list (#1132)", () => {
+    const lines = [
+      "---", "character-state:", "  - character: ann", "knowledge-state:",
+      "  - character: ann", "# Act two", "  - character: ghost", "---"
+    ];
+    const find = findingLocator(() => lines.join("\n"));
+    const message = "a.md knowledge-state[1] references missing character ghost";
+    expect(find("a.md", { file: "a.md", code: "state-missing-character", message })).toEqual(range(6, 4, 6, 13));
+  });
+
+  test("missing destinations point to the to value in the named list (#1073)", () => {
+    const lines = [
+      "---", "name: nowhere", "routes:", "  - to: 'nowhere'", "    hours: 3",
+      "distances:", "  - distance: 3", "    to: nowhere", "---"
+    ];
+    const find = findingLocator(() => lines.join("\n"));
+    const atDestination = (kind) => find("a.md", {
+      file: "a.md", code: "missing-reference", message: `a.md ${kind} references missing location nowhere`
+    });
+    expect(atDestination("route")).toEqual(range(3, 9, 3, 16));
+    expect(atDestination("distance")).toEqual(range(7, 8, 7, 15));
+  });
+
   test("missing ids point to values in lists and to whole chapter or scene tokens in prose", () => {
     const lines = [
       "---", "title: kai", "pov: kai # home", "characters: [kai-lin, 'kai']", "locations:", "  - kai", "---",

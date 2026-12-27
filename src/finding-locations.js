@@ -36,6 +36,7 @@ const NUMBER = /^\d+$/;
 const LIST_ITEM = /^(\s*)-(?:\s|$)/;
 const RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
 const MISSING_REFERENCE = "references missing ";
+const MISSING_DESTINATION = /^(route|distance) references missing location (.+)$/;
 // A cast entry or relationship to change. The rest of the message says why,
 // in words that can also be keys (`status: cut`, `mentions`).
 const LISTED_CHARACTER = /^lists (.+?), (?:who|whose) /;
@@ -146,8 +147,13 @@ function namedReference(document, code, message) {
     target = `cast ${listed[1]}`;
   } else if (related) {
     target = `character ${related[1]}`;
-  } else if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
-    target = message.slice(MISSING_REFERENCE.length);
+  } else if (code === "missing-reference") {
+    const destination = MISSING_DESTINATION.exec(message);
+    if (destination) {
+      target = `${destination[1]}s ${destination[2]}`;
+    } else if (message.startsWith(MISSING_REFERENCE)) {
+      target = message.slice(MISSING_REFERENCE.length);
+    }
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
     if (match) {
@@ -171,11 +177,15 @@ function namedReference(document, code, message) {
 function referenceRanges({ lines, frontmatter }) {
   const found = new Map();
   const values = frontmatterValues(frontmatter.map((index) => lines[index]));
-  for (const { key, value, line, start, end } of values) {
-    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
+  for (const { key, listKey, value, line, start, end } of values) {
+    let kinds;
+    if (key === "to" && (listKey === "routes" || listKey === "distances")) {
+      kinds = [listKey];
+    } else if (Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
+      kinds = [FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or "), ...(CAST_FIELDS.has(key) ? ["cast"] : [])];
+    } else {
       continue;
     }
-    const kinds = [FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or "), ...(CAST_FIELDS.has(key) ? ["cast"] : [])];
     for (const kind of kinds) {
       const target = `${kind} ${value}`;
       if (!found.has(target)) {
@@ -280,6 +290,9 @@ function listItems(lines, frontmatter, key) {
   const items = [];
   let indent = null;
   for (const index of frontmatter.filter((line) => line > keyIndex)) {
+    if (/^\s*#/.test(lines[index])) {
+      continue;
+    }
     const match = LIST_ITEM.exec(lines[index]);
     // An unindented line that is not an item is the next key.
     if (match === null && /^\S/.test(lines[index])) {

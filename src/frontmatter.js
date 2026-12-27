@@ -343,12 +343,12 @@ export const BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/
 // the whole document, including the opening fence.
 export function frontmatterValues(lines) {
   const entries = [];
-  const record = (key, index, parsed, item = false) => {
+  const record = (key, index, parsed, item, listKey) => {
     if (parsed.header) {
       // A stripped block scalar can itself be an id, on the next line.
       const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
       if (column >= 0) {
-        entries.push({ key, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
+        entries.push({ key, listKey, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
       }
       return;
     }
@@ -361,7 +361,7 @@ export function frontmatterValues(lines) {
       const column = line.indexOf(text, from);
       from = column + text.length;
       const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
-      entries.push({ key, value, line: index + 1, start: column + quote, end: from - quote });
+      entries.push({ key, listKey, value, line: index + 1, start: column + quote, end: from - quote });
     }
   };
   try {
@@ -570,18 +570,18 @@ function parseYamlBlocks(source, record) {
 
   // A key's value starting on line index; returns the line after it, and the
   // first line's trailing comment and flow list entries.
-  const readValue = (target, key, text, index, indent, listKey) => {
+  const readValue = (target, key, text, index, indent, listKey, plainItem = false) => {
     const parsed = inlineValue(text, index);
     const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
     if (parsed.header) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
-      record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
+      record?.(key, index, { header: parsed.header, value: block.value }, plainItem, listKey);
       source.block = parsed.header[0];
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
-      record?.(listKey ?? key, index, parsed, listKey !== undefined);
+      record?.(key, index, parsed, plainItem, listKey);
     }
     return source;
   };
@@ -642,16 +642,16 @@ function parseYamlBlocks(source, record) {
           fail(index, nestedHint(itemText));
         }
         const holder = Object.create(null);
-        const { end, comment, flow } = readValue(holder, "item", rest, index, indent, listKey);
+        const { end, comment, flow } = readValue(holder, listKey, rest, index, indent, listKey, true);
         index = end;
-        items.push(holder.item);
+        items.push(holder[listKey]);
         sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
         gap = index;
         continue;
       }
 
       const item = Object.create(null);
-      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent);
+      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent, listKey);
       index = end;
       const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
       const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
@@ -665,7 +665,7 @@ function parseYamlBlocks(source, record) {
           fail(next, "Remove or rename one of the two keys in this list item", `Duplicate frontmatter key: ${child[1]}`);
         }
         const keyGap = index;
-        const source = readValue(item, child[1], child[2], next, childIndent);
+        const source = readValue(item, child[1], child[2], next, childIndent, listKey);
         index = source.end;
         keyLines.at(-1).nextKey = child[1];
         keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
