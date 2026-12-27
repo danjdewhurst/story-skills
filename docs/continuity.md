@@ -374,6 +374,8 @@ object-state:
 | `knowledge-state` | `character` must exist; `knows` is required; `learned-in`, when set, must be a chapter id; `fact`, when set, must be a kebab-case id, unique per character | none |
 | `object-state` | `artifact` must be an artifact id; `owner` must be a character or faction id; `location` must be a location id; `status` must be an artifact status and match the artifact file; `since`, when set, must be a chapter id | anything else |
 
+In branching books, an `object-state` entry on a sibling branch cannot account for a change on the current path. If no entry applies, `object-not-recorded` identifies the missing record on this path.
+
 Keep one `character-state` entry per character and one `object-state` entry per artifact and `since` chapter; a repeat is a warning. Several `object-state` entries for one artifact with different `since` chapters are its history (see [Prop custody](#prop-custody)); only the latest is compared with the artifact file's `status`. `story validate` also warns about a key that looks like a misspelt checked key, such as `learned_in` or `since_chapter` in a state entry or `died_in` in a character file (it checks every kind of file this way; see [Frontmatter syntax](project-format.md#frontmatter-syntax)), because a missing `learned-in`, `since`, or `died-in` means "before the story".
 
 | Severity | Message | Fix |

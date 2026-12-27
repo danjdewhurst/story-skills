@@ -768,7 +768,9 @@ state-changes:
       setState(root, 2, { "object-state": entries });
       const result = checkProjectContinuity(root);
       expect(codes(result, "state-object-drift")).toEqual([]);
-      expect(codes(result, "object-not-recorded")).toHaveLength(entries === three ? 1 : 0);
+      expect(codes(result, "object-not-recorded")).toEqual(entries === three
+        ? [expect.stringContaining("no object-state entry for brass-key on this path")]
+        : []);
     }
   });
 
