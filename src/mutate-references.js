@@ -503,7 +503,8 @@ export function renameLinkTargets(root, file, body, context, newId) {
 }
 
 // Resolve each original target once, even when several files shift together.
-export function rewriteLinkTargets(body, lookup, renameLabels = true) {
+export function rewriteLinkTargets(body, lookup, renameTokens) {
+  const shiftedLabels = new Set();
   const nameIn = (target) => {
     const move = lookup(target);
     const name = move && targetFileName(target, move.id);
@@ -521,13 +522,19 @@ export function rewriteLinkTargets(body, lookup, renameLabels = true) {
       const { id, newId, name } = move;
       const open = start - 2;
       const text = open - id.length;
-      if (renameLabels && text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
+      if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
+        // Record the output offset so the registry pass cannot shift this label twice.
+        shiftedLabels.add(result.length + text - position);
         replace(text, open, newId);
       }
       replace(start + name[0], start + name[1], `${newId}.md`);
     }
   }
-  return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
+  result += body.slice(position);
+  if (renameTokens) {
+    result = mapOutsideLinks(result, (text, offset) => renameTokens(text, offset, shiftedLabels));
+  }
+  return result.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
     const move = nameIn(target);
     if (!move) return match;
     const { name, newId } = move;
@@ -542,17 +549,15 @@ export function rewriteLinkTargets(body, lookup, renameLabels = true) {
 export function numberedBodyRenamer(root, moves, ids) {
   const destinations = new Map(moves.map(({ context, newId }) => [context.entityFile, { id: context.id, newId }]));
   const token = idTokenPattern("[a-z0-9]+(?:-[a-z0-9]+)*");
-  const rename = (text) => text.replace(token, (id) => {
+  const rename = (text, offset, shiftedLabels) => text.replace(token, (id, index) => {
+    if (shiftedLabels.has(offset + index)) return id;
     if (ids.has(id)) return ids.get(id);
     const scene = /^(.+)(-scene-\d+)$/.exec(id);
     return scene && ids.has(scene[1]) ? ids.get(scene[1]) + scene[2] : id;
   });
   return (body, file) => {
-    // In registries the token pass already rewrites labels. Doing both
-    // would move a label twice when adjacent chapters shift together.
-    const tokens = hasIdTokens(root, file);
-    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)), !tokens);
-    return tokens ? mapOutsideLinks(linked, rename) : linked;
+    const lookup = (target) => destinations.get(resolveLinkTarget(root, file, target));
+    return rewriteLinkTargets(body, lookup, hasIdTokens(root, file) ? rename : null);
   };
 }
 
