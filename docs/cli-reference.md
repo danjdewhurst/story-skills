@@ -4196,6 +4196,7 @@ These commands run before there is a `story.md` to read, so `severity` rejects a
 | `kept-story-options` | warning | `--force` kept an existing `story.md`, so some options were not applied. |
 | `docx-content-left-out` | warning | `import` read a Word document with content it does not carry over: comments, footnotes, images, text boxes, tables, equations, list numbering, ruby readings, or symbols with no plain character (named by font and code), or tracked changes it read as accepted. |
 | `import-content-left-out` | warning | `import` read an OpenDocument text or an EPUB with content it does not carry over: comments, footnotes, images, text boxes, tables, lists, ruby readings, an EPUB contents page, or EPUB documents outside the reading order, or tracked changes it read as accepted. |
+| `unresolved-import-footnote` | warning | `import` could not safely match a footnote across chapters in the same file. |
 | `unsplit-chapter-lines` | warning | `import` found chapter lines it did not split on. |
 | `unused-chapter-text` | warning | `import` read a chapter file and found text above its `## Chapter Text` heading, other than frontmatter, the `# ` heading that names the chapter's title, and its `## Outline` section, that it does not import. |
 

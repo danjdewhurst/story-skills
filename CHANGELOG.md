@@ -61,6 +61,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story import` keeps the full title when a heading puts `One Night in Rome` on the line after `Chapter Twenty`. ([#1006](https://github.com/danjdewhurst/story-skills/issues/1006))
 - `story import` preserves typed `--` and `---` in Word, OpenDocument and EPUB prose. ([#1000](https://github.com/danjdewhurst/story-skills/issues/1000))
 - Word import, notes and edits keep emoji stored as extended symbols. Notes and edits also keep known Insert Symbol characters and warn when they omit an unknown symbol.
+- `story import` now puts Markdown footnotes in each chapter that uses them, so builds include notes defined at the end of the manuscript. ([#1014](https://github.com/danjdewhurst/story-skills/issues/1014))
+  - Import warns and leaves notes in place when an indented paragraph might continue a note or shared copies would exceed 5 MiB per file.
 - Footnotes stay with their markers after links, adjacent notes and stray backticks. ([#1247](https://github.com/danjdewhurst/story-skills/pull/1247))
   - Validation now finds TODOs immediately after links and brackets and recognises footnote definitions after comments.
   - If moving a definition would split a multiline comment, `story split` stops without changing the chapter. Close the comment before the definition or move the note beside its marker, then retry.

@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { importFootnotes } from "../src/footnotes.js";
 import { runCli } from "../src/cli.js";
 import { compareImportNames, extractNameCandidates, importManuscript } from "../src/import.js";
 import { lstatIfExists } from "../src/files.js";
@@ -106,6 +107,132 @@ function importedTwice(fixture = twice) {
   const { copy } = fixture();
   return { cwd: copy, root: path.join(copy, "twice") };
 }
+
+describe("manuscript footnotes (#1014)", () => {
+  test("builds both chapters with the definitions at the end of the file", () => {
+    const cwd = makeTempDir();
+    fs.writeFileSync(path.join(cwd, "fn.md"), "# Tale\n\n## Chapter 1: A\n\nThe bell rang.[^1]\n\n## Chapter 2: B\n\nIt stopped.[^2]\n\n[^1]: Cast in 1702.\n[^2]: Local legend.\n");
+    const result = importManuscript({ source: "fn.md", title: "Fn", cwd });
+    expect(result.warnings).toEqual([]);
+    expect(chapterText(result.root, 1).trim()).toBe("The bell rang.[^1]\n\n[^1]: Cast in 1702.");
+    expect(chapterText(result.root, 2).trim()).toBe("It stopped.[^2]\n\n[^2]: Local legend.");
+    expect(invoke(cwd, ["build", "fn", "--format", "html"]).code).toBe(0);
+    const html = fs.readFileSync(path.join(result.root, "dist/fn.html"), "utf8");
+    expect(html).not.toContain("[^");
+    expect(html).toContain('href="#ch01-fn1"');
+    expect(html).toContain('href="#ch02-fn1"');
+    expect(html.match(/Cast in 1702\.|Local legend\./g)).toEqual(["Cast in 1702.", "Local legend."]);
+  });
+
+  const separated = manuscript("# Chapter 1\nFirst.\n[^n]: A note.\n---\nLast.\n\n# Chapter 2\nHere.[^n]", { chapters: 2 });
+  const other = manuscript("# Chapter 1\nElsewhere.[^n]");
+  test("leaves a paragraph break at the old site and never supplies a different file", () => {
+    expect(separated().chapters.map(({ text }) => text.trim())).toEqual(["First.\n\n---\nLast.", "Here.[^n]\n\n[^n]: A note."]);
+    expect(other().chapters[0].text.trim()).toBe("Elsewhere.[^n]");
+  });
+
+  const shared = manuscript([
+    "# Chapter 1", "First.[^A] Again.[^a] <!-- [^unused] -->", "",
+    "# Chapter 2", "Second.[^a]", "", "[^a]: A line", "continued.", "[^unused]: Keep.", "",
+    "# Chapter 3", "Third.[^a]"
+  ].join("\n"), { chapters: 3 });
+  test("copies a shared note only once per chapter and leaves unused notes alone", () => {
+    const { chapters, warnings } = shared();
+    expect(warnings).toEqual([]);
+    expect(chapters.map(({ text }) => text.trim())).toEqual([
+      "First.[^A] Again.[^a] <!-- [^unused] -->\n\n[^a]: A line\ncontinued.",
+      "Second.[^a]\n\n[^a]: A line\ncontinued.\n[^unused]: Keep.",
+      "Third.[^a]\n\n[^a]: A line\ncontinued."
+    ]);
+  });
+
+  const duplicate = "# Chapter 1\nOne.[^a]\n\n[^a]: First.\n\n# Chapter 2\nTwo.[^A]\n\n[^A]: Second.";
+  const local = manuscript(duplicate, { chapters: 2 });
+  const ambiguous = manuscript(duplicate + "\n\n# Chapter 3\nThree.[^a]", { chapters: 3 });
+  test("keeps local numbering and warns only when another chapter needs an ambiguous note", () => {
+    expect(local().warnings).toEqual([]);
+    const { chapters, warnings } = ambiguous();
+    expect(warnings.map(({ code }) => code)).toEqual(["unresolved-import-footnote"]);
+    expect(chapters.map(({ text }) => text.trim())).toEqual(["One.[^a]\n\n[^a]: First.", "Two.[^A]\n\n[^A]: Second.", "Three.[^a]"]);
+  });
+
+  const several = manuscript([
+    "# Chapter 1", "One.[^a][^b][^local]", "", "[^a]: First.", "[^b]: Second.", "[^local]: Here.", "",
+    "# Chapter 2", "Two.[^A][^B][^local]", "", "[^A]: Third.", "[^B]: Fourth.", "[^local]: There.", "",
+    "# Chapter 3", "Three.[^A][^b][^a]", "", "# Chapter 4", "Four.[^B]"
+  ].join("\n"), { chapters: 4 });
+  test("reports each ambiguous footnote once across chapters, ignoring local numbering", () => {
+    const { warnings } = several();
+    expect(warnings.map(({ code }) => code)).toEqual(["unresolved-import-footnote", "unresolved-import-footnote"]);
+    expect(warnings[0].message).toContain("[^a]");
+    expect(warnings[1].message).toContain("[^b]");
+  });
+
+  for (const [extension, note] of [
+    ["md", "[^1]: First.\n\n    Second."],
+    ["md", "[^1]: First.\n\n\tSecond."],
+    ["txt", "[^1]: First.\n\n    Second."],
+    ["txt", "[^1]: First.\n\n    ```\n    code\n    ```\n\nPlain text."],
+    ["text", "[^1]: First.\n\n\tSecond."],
+    ["md", "[^1]: First.\n<!-- c -->\n\n    Second."],
+    ["md", "> [^1]: First.\n>\n>     Second."]
+  ]) {
+    test(`keeps a possible continuation in .${extension} beside ${JSON.stringify(note)}`, () => {
+      const cwd = makeTempDir();
+      const source = `draft.${extension}`;
+      fs.writeFileSync(path.join(cwd, source), `# Chapter 1\nA.[^1]\n\n# Chapter 2\nB.\n\n${note}`);
+      const { root, warnings } = importManuscript({ source, title: "Draft", cwd });
+      expect(warnings.map(({ code }) => code)).toEqual(["unresolved-import-footnote"]);
+      expect(warnings[0].message).toContain("indented paragraph");
+      const expected = extension === "md" ? note : note.replace(/^[ \t]+/gm, "");
+      expect(chapterText(root, 1).trim()).toBe("A.[^1]");
+      expect(chapterText(root, 2).trim()).toBe(`B.\n\n${expected}`);
+    });
+  }
+
+  const indentedNotes = manuscript("Chapter 1\n\n\tA.[^1]\n\nChapter 2\n\n\tB.[^2]\n\n\t[^1]: First.\n\n\t[^2]: Second.", { chapters: 2, extension: "txt" });
+  test("a second indented plain-text definition starts a separate note", () => {
+    const { chapters, warnings } = indentedNotes();
+    expect(warnings).toEqual([]);
+    expect(chapters.map(({ text }) => text.trim())).toEqual(["A.[^1]\n\n[^1]: First.", "B.[^2]\n\n[^2]: Second."]);
+  });
+
+  const fence = "```\ncode\n```\n\n    Plain text.";
+  const fenced = manuscript(`# Chapter 1\nA.[^1]\n\n# Chapter 2\nB.\n\n[^1]: First.\n\n${fence}`, { chapters: 2 });
+  test("an unindented fence separates a note from an indented paragraph", () => {
+    const { chapters, warnings } = fenced();
+    expect(warnings).toEqual([]);
+    expect(chapters.map(({ text }) => text.trim())).toEqual(["A.[^1]\n\n[^1]: First.", `B.\n\n${fence}`]);
+  });
+
+  const indentedHeading = manuscript("# Chapter 1\nB.\n\n[^1]: First.\n\n    # Chapter 2\n    A.[^1]", { chapters: 2, extension: "txt" });
+  test("an indented plain-text chapter heading does not continue a note", () => {
+    const { chapters, warnings } = indentedHeading();
+    expect(warnings).toEqual([]);
+    expect(chapters.map(({ text }) => text.trim())).toEqual(["B.", "A.[^1]\n\n[^1]: First."]);
+  });
+
+  test("limits cumulative shared definition bytes before copying and does not charge moves", () => {
+    const note = "[^1]: é";
+    const second = "[^2]: 三";
+    const original = ["A.[^1][^2]", "B.[^1][^2]", `C.[^2]\n\n${note}\n${second}`];
+    const chapters = original.map((prose) => ({ prose }));
+    const limit = Buffer.byteLength(note) + 2 * Buffer.byteLength(second);
+    expect(importFootnotes(chapters, limit - 1)[0].reason).toContain("byte limit");
+    expect(chapters.map(({ prose }) => prose)).toEqual(original);
+    expect(importFootnotes(chapters, limit)).toEqual([]);
+    expect(chapters[0].prose).toBe(`A.[^1][^2]\n\n${note}\n${second}`);
+    expect(chapters[2].prose).toBe(`C.[^2]\n\n${second}`);
+  });
+
+  const unsafe = manuscript("# Chapter 1\nOne.[^a]\n\n# Chapter 2\nTwo.\n\n[^a]: Start <!--\n\nend -->\n\nStill here.", { chapters: 2 });
+  test("leaves a note in place when moving it would split a comment", () => {
+    const { chapters, warnings } = unsafe();
+    expect(warnings.map(({ code }) => code)).toEqual(["unresolved-import-footnote"]);
+    expect(chapters[0].text.trim()).toBe("One.[^a]");
+    expect(chapters[1].text.trim()).toBe("Two.\n\n[^a]: Start <!--\n\nend -->\n\nStill here.");
+  });
+});
 
 describe("manuscript import", () => {
   test("imports a manuscript file split on chapter headings", () => {

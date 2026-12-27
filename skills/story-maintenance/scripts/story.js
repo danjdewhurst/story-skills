@@ -1869,6 +1869,7 @@ var init_findings = __esm(() => {
     "kept-story-options": "warning",
     "docx-content-left-out": "warning",
     "import-content-left-out": "warning",
+    "unresolved-import-footnote": "warning",
     "unsplit-chapter-lines": "warning",
     "unused-chapter-text": "warning",
     "usage-error": "error",
@@ -1879,7 +1880,7 @@ var init_findings = __esm(() => {
   RETIRED_CODES = {
     "unsupported-footnote": "builds set footnotes"
   };
-  PROJECTLESS_CODES = ["kept-story-options", "docx-content-left-out", "import-content-left-out", "unsplit-chapter-lines", "unused-chapter-text"];
+  PROJECTLESS_CODES = ["kept-story-options", "docx-content-left-out", "import-content-left-out", "unresolved-import-footnote", "unsplit-chapter-lines", "unused-chapter-text"];
   CONTINUITY_ERROR_CODES = [
     "entry-not-mapping",
     "revived-without-death",
@@ -12761,6 +12762,11 @@ function scanComments(text, replacement = "") {
 }
 function commentRanges(text) {
   return scanMarkup(String(text)).ranges.filter((range) => range.kind === "comment").map(({ start, end }) => ({ start, end }));
+}
+function maskComments(text) {
+  if (!text.includes("<!--"))
+    return text;
+  return blankRanges(text, commentRanges(text).map(({ start, end }) => [start, end]));
 }
 function hidingComment(texts, joined) {
   const comments = (text) => commentRanges(text).map(({ start, end }) => text.slice(start, end));
@@ -26355,6 +26361,271 @@ var init_config = __esm(() => {
   NO_OVERRIDES = Object.freeze({ severity: [], exemptions: [] });
 });
 
+// src/footnotes.js
+import { Buffer as Buffer7 } from "node:buffer";
+function separateFootnotes(texts, start) {
+  const located = texts.map((text) => text.includes("[^") ? locateFootnotes(text, start) : { definitions: [], markers: [] });
+  const taken = new Set(located.flatMap(({ definitions, markers }) => [...definitions, ...markers].map((entry) => footnoteLabel(entry.label))));
+  let number = [...taken].reduce((highest, label) => NUMERIC_LABEL.test(label) ? Math.max(highest, Number(label)) : highest, 0);
+  const suffixes = new Map;
+  const nextLabel = (label) => {
+    if (NUMERIC_LABEL.test(label)) {
+      number += 1;
+      return String(number);
+    }
+    const suffix = (suffixes.get(footnoteLabel(label)) ?? 1) + 1;
+    suffixes.set(footnoteLabel(label), suffix);
+    const end = `-${suffix}`;
+    return `${label.slice(0, MAX_LABEL - end.length).replace(/[\uD800-\uDBFF]$/, "")}${end}`;
+  };
+  const freeLabel = (label) => {
+    let free = nextLabel(label);
+    while (taken.has(footnoteLabel(free))) {
+      free = nextLabel(label);
+    }
+    taken.add(footnoteLabel(free));
+    return free;
+  };
+  const joined = new Map;
+  return texts.map((text, index) => {
+    const { definitions, markers } = located[index];
+    const own = new Map;
+    for (const [entries, role] of [[definitions, "defined"], [markers, "used"]]) {
+      for (const entry of entries) {
+        const key = footnoteLabel(entry.label);
+        own.set(key, { label: entry.label, defined: false, used: false, ...own.get(key), [role]: true });
+      }
+    }
+    const renamed = new Map;
+    for (const [key, roles] of own) {
+      const before = joined.get(key);
+      if (before !== undefined && clashes(before, roles)) {
+        renamed.set(key, freeLabel(roles.label));
+      } else {
+        joined.set(key, {
+          defined: roles.defined || before?.defined === true,
+          bound: roles.defined && roles.used || before?.bound === true
+        });
+      }
+    }
+    let result = "";
+    let position = 0;
+    for (const { label, labelStart } of [...definitions, ...markers].sort((left, right) => left.labelStart - right.labelStart)) {
+      const next = renamed.get(footnoteLabel(label));
+      if (next !== undefined) {
+        result += text.slice(position, labelStart) + next;
+        position = labelStart + label.length;
+      }
+    }
+    return result + text.slice(position);
+  });
+}
+function clashes(before, { defined, used }) {
+  return before.defined && defined || before.bound || defined && used;
+}
+function divideFootnotes(first, second) {
+  if (!first.includes("[^") || !second.includes("[^")) {
+    return { halves: [first, second], lost: null };
+  }
+  const parts = [part(first), part(second, 0)];
+  const { texts, lost } = distribute(parts);
+  return { halves: lost === null ? texts : [first, second], lost };
+}
+function importFootnotes(chapters, maxCopyBytes, plainSource = null) {
+  const candidates = chapters.filter(({ prose }) => prose.includes("[^"));
+  if (candidates.length < 2)
+    return [];
+  const parts = candidates.map(({ prose }) => part(prose, 0));
+  const continuations = new Set;
+  if (plainSource) {
+    const { definitions } = locateFootnotes(plainSource.normalized, 0);
+    findContinuations(continuations, definitions, plainSource.normalized, plainSource.original.split(`
+`));
+  }
+  for (const [index, { definitions, lines }] of parts.entries()) {
+    findContinuations(continuations, definitions, candidates[index].prose, lines);
+  }
+  const warnings = [];
+  const { texts, lost, reason } = distribute(parts, { maxCopyBytes, continuations, warnings });
+  if (lost !== null) {
+    warnings.push({ label: lost, reason: reason ?? "surrounding markup could hide or split the note" });
+    return warnings;
+  }
+  for (const [index, text] of texts.entries()) {
+    candidates[index].prose = text;
+  }
+  return warnings;
+}
+function findContinuations(continuations, definitions, text, lines) {
+  if (!definitions.length)
+    return;
+  const visible = maskComments(text).split(`
+`);
+  const quote = /^(?: {0,3}>[ \t]?)*/;
+  for (const [index, { label, end }] of definitions.entries()) {
+    const limit = definitions[index + 1]?.start ?? lines.length;
+    let next = end;
+    while (next < limit && visible[next].replace(quote, "").trim() === "")
+      next += 1;
+    if (next > end && next < limit && sourceIndent(lines[next].replace(quote, "")) >= 4) {
+      continuations.add(footnoteLabel(label));
+    }
+  }
+}
+function distribute(parts, { maxCopyBytes, continuations, warnings } = {}) {
+  const importing = continuations !== undefined;
+  let copiedBytes = 0;
+  const readers = new Map;
+  const defined = new Map;
+  const repeated = new Set;
+  for (const section of parts) {
+    for (const key of section.used) {
+      if (!readers.has(key))
+        readers.set(key, []);
+      readers.get(key).push(section);
+    }
+    for (const { label } of section.definitions) {
+      const key = footnoteLabel(label);
+      if (defined.has(key))
+        repeated.add(key);
+      else
+        defined.set(key, label);
+    }
+  }
+  if (importing) {
+    for (const [key, label] of defined) {
+      if (!repeated.has(key))
+        continue;
+      if (readers.get(key)?.some((part) => !part.firstDefinitions.has(key))) {
+        warnings.push({ label, reason: "more than one definition matches" });
+      }
+      defined.delete(key);
+    }
+  }
+  for (const from of parts) {
+    for (const definition of from.definitions) {
+      const key = footnoteLabel(definition.label);
+      if (!defined.delete(key))
+        continue;
+      const targets = (readers.get(key) ?? []).filter((to) => to !== from);
+      if (!targets.length)
+        continue;
+      if (importing && definition.end < from.lines.length && continuations.has(key)) {
+        return { lost: definition.label, reason: "an indented paragraph may continue the note" };
+      }
+      const text = from.lines.slice(definition.start, definition.end).join(`
+`);
+      if (importing) {
+        const copies = targets.length - (from.used.has(key) ? 0 : 1);
+        copiedBytes += copies * Buffer7.byteLength(text);
+        if (copiedBytes > maxCopyBytes) {
+          return { lost: definition.label, reason: `copying shared notes would exceed the ${maxCopyBytes} byte limit` };
+        }
+      }
+      if (maskMarkup(text) !== from.masked.slice(definition.start, definition.end).join(`
+`)) {
+        return { lost: definition.label };
+      }
+      for (const to of targets) {
+        to.gained.set(key, definition.label);
+        const other = to.firstDefinitions.get(key);
+        if (other === undefined) {
+          to.added.push(text);
+        } else {
+          to.above.set(other.start, text);
+        }
+      }
+      if (!from.used.has(key)) {
+        for (let line = definition.start;line < definition.end; line += 1) {
+          from.removed.add(line);
+        }
+      }
+    }
+  }
+  const texts = parts.map((section) => partText(section, importing));
+  for (const [index, { gained, start }] of parts.entries()) {
+    if (!gained.size)
+      continue;
+    const defined = new Set(locateFootnotes(texts[index], start).definitions.map((entry) => footnoteLabel(entry.label)));
+    for (const [key, label] of gained) {
+      if (!defined.has(key))
+        return { lost: label };
+    }
+  }
+  return { texts, lost: null };
+}
+function part(text, start) {
+  const { definitions, markers, masked } = locateFootnotes(text, start);
+  return {
+    start,
+    lines: text.split(`
+`),
+    masked: masked.split(`
+`),
+    definitions,
+    firstDefinitions: new Map([...definitions].reverse().map((entry) => [footnoteLabel(entry.label), entry])),
+    used: new Set(markers.map((marker) => footnoteLabel(marker.label))),
+    removed: new Set,
+    gained: new Map,
+    above: new Map,
+    added: []
+  };
+}
+function partText({ lines, definitions, removed, above, added }, importing) {
+  if (!removed.size && !added.length && !above.size)
+    return lines.join(`
+`);
+  const starts = new Set(definitions.map((definition) => definition.start));
+  const noteLines = new Set(definitions.flatMap(({ start, end }) => Array.from({ length: end - start }, (_, index) => start + index)));
+  const kept = [];
+  let gap = false;
+  let endsInNote = false;
+  for (const [index, line] of lines.entries()) {
+    if (removed.has(index)) {
+      gap = true;
+      continue;
+    }
+    if (gap) {
+      gap = false;
+      const afterBlank = kept.length === 0 || kept.at(-1).trim() === "";
+      if (afterBlank && line.trim() === "") {
+        continue;
+      }
+      if (!afterBlank && line.trim() !== "" && !starts.has(index)) {
+        kept.push("");
+      }
+    }
+    if (above.has(index)) {
+      kept.push(above.get(index));
+    }
+    kept.push(line);
+    if (line.trim() !== "") {
+      endsInNote = noteLines.has(index);
+    }
+  }
+  if (importing) {
+    while (kept.at(-1) === "")
+      kept.pop();
+    if (added.length && !endsInNote)
+      kept.push("");
+    return kept.concat(added).join(`
+`);
+  }
+  const text = kept.join(`
+`);
+  return added.length === 0 ? text : `${text.trimEnd()}${endsInNote ? `
+` : `
+
+`}${added.join(`
+`)}
+`;
+}
+var NUMERIC_LABEL, MAX_LABEL = 999;
+var init_footnotes = __esm(() => {
+  init_markdown();
+  NUMERIC_LABEL = /^\d{1,9}$/;
+});
+
 // src/archive.js
 import zlib from "node:zlib";
 function printable(text) {
@@ -28454,7 +28725,7 @@ var init_passes = __esm(() => {
 });
 
 // src/undo.js
-import { Buffer as Buffer7 } from "node:buffer";
+import { Buffer as Buffer8 } from "node:buffer";
 import path20 from "node:path";
 function interruptedChange(root) {
   const projectRoot = path20.resolve(root);
@@ -28566,7 +28837,7 @@ function parsedLine(bytes) {
   }
 }
 function isUndoEntry(entry, first) {
-  return entry !== null && typeof entry === "object" && typeof entry.path === "string" && isUndoablePath(entry.path) && (entry.after === null || /^[0-9a-f]{64}$/.test(entry.after)) && (!first || entry.before === null || typeof entry.before === "string" && Buffer7.byteLength(entry.before) <= MAX_READ_BYTES) && (entry.mode === undefined || Number.isInteger(entry.mode) && entry.mode >= 0 && entry.mode <= 511);
+  return entry !== null && typeof entry === "object" && typeof entry.path === "string" && isUndoablePath(entry.path) && (entry.after === null || /^[0-9a-f]{64}$/.test(entry.after)) && (!first || entry.before === null || typeof entry.before === "string" && Buffer8.byteLength(entry.before) <= MAX_READ_BYTES) && (entry.mode === undefined || Number.isInteger(entry.mode) && entry.mode >= 0 && entry.mode <= 511);
 }
 function stateOf(value, hashed = false) {
   return value === null ? ABSENT : hashed ? value : contentHash(value);
@@ -31700,7 +31971,7 @@ var init_translation = __esm(() => {
 });
 
 // src/preview.js
-import { Buffer as Buffer8 } from "node:buffer";
+import { Buffer as Buffer9 } from "node:buffer";
 import fs14 from "node:fs";
 import os3 from "node:os";
 import path28 from "node:path";
@@ -32047,7 +32318,7 @@ function copyRegularFile(from, to, keepHead = false) {
 function copyUndoLog(from, to) {
   fs14.writeFileSync(to, "");
   try {
-    forEachLine(from, MAX_UNDO_LINE_BYTES, (line) => fs14.appendFileSync(to, Buffer8.concat([line, LINE_FEED])));
+    forEachLine(from, MAX_UNDO_LINE_BYTES, (line) => fs14.appendFileSync(to, Buffer9.concat([line, LINE_FEED])));
   } catch {
     fs14.appendFileSync(to, LINE_FEED);
   }
@@ -32155,7 +32426,7 @@ var init_preview = __esm(() => {
   init_scan();
   init_series();
   init_translation();
-  LINE_FEED = Buffer8.from(`
+  LINE_FEED = Buffer9.from(`
 `);
   IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
   NOT_POSSIBLE = new Set(["EEXIST", "EINVAL", "EISDIR", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EPERM", "ERR_INVALID_ARG_VALUE"]);
@@ -34494,177 +34765,6 @@ var init_mutate_restructure = __esm(() => {
   init_mutate_move();
 });
 
-// src/footnotes.js
-function separateFootnotes(texts, start) {
-  const located = texts.map((text) => text.includes("[^") ? locateFootnotes(text, start) : { definitions: [], markers: [] });
-  const taken = new Set(located.flatMap(({ definitions, markers }) => [...definitions, ...markers].map((entry) => footnoteLabel(entry.label))));
-  let number = [...taken].reduce((highest, label) => NUMERIC_LABEL.test(label) ? Math.max(highest, Number(label)) : highest, 0);
-  const suffixes = new Map;
-  const nextLabel = (label) => {
-    if (NUMERIC_LABEL.test(label)) {
-      number += 1;
-      return String(number);
-    }
-    const suffix = (suffixes.get(footnoteLabel(label)) ?? 1) + 1;
-    suffixes.set(footnoteLabel(label), suffix);
-    const end = `-${suffix}`;
-    return `${label.slice(0, MAX_LABEL - end.length).replace(/[\uD800-\uDBFF]$/, "")}${end}`;
-  };
-  const freeLabel = (label) => {
-    let free = nextLabel(label);
-    while (taken.has(footnoteLabel(free))) {
-      free = nextLabel(label);
-    }
-    taken.add(footnoteLabel(free));
-    return free;
-  };
-  const joined = new Map;
-  return texts.map((text, index) => {
-    const { definitions, markers } = located[index];
-    const own = new Map;
-    for (const [entries, role] of [[definitions, "defined"], [markers, "used"]]) {
-      for (const entry of entries) {
-        const key = footnoteLabel(entry.label);
-        own.set(key, { label: entry.label, defined: false, used: false, ...own.get(key), [role]: true });
-      }
-    }
-    const renamed = new Map;
-    for (const [key, roles] of own) {
-      const before = joined.get(key);
-      if (before !== undefined && clashes(before, roles)) {
-        renamed.set(key, freeLabel(roles.label));
-      } else {
-        joined.set(key, {
-          defined: roles.defined || before?.defined === true,
-          bound: roles.defined && roles.used || before?.bound === true
-        });
-      }
-    }
-    let result = "";
-    let position = 0;
-    for (const { label, labelStart } of [...definitions, ...markers].sort((left, right) => left.labelStart - right.labelStart)) {
-      const next = renamed.get(footnoteLabel(label));
-      if (next !== undefined) {
-        result += text.slice(position, labelStart) + next;
-        position = labelStart + label.length;
-      }
-    }
-    return result + text.slice(position);
-  });
-}
-function clashes(before, { defined, used }) {
-  return before.defined && defined || before.bound || defined && used;
-}
-function divideFootnotes(first, second) {
-  if (!first.includes("[^") || !second.includes("[^")) {
-    return { halves: [first, second], lost: null };
-  }
-  const halves = [half(first), half(second, 0)];
-  const moved = new Set;
-  for (const [home, { definitions }] of halves.entries()) {
-    for (const definition of definitions) {
-      const key = footnoteLabel(definition.label);
-      if (moved.has(key)) {
-        continue;
-      }
-      moved.add(key);
-      const from = halves[home];
-      const to = halves[1 - home];
-      const text = from.lines.slice(definition.start, definition.end).join(`
-`);
-      if (!to.used.has(key)) {
-        continue;
-      }
-      if (maskMarkup(text) !== from.masked.slice(definition.start, definition.end).join(`
-`)) {
-        return { halves: [first, second], lost: definition.label };
-      }
-      to.gained.set(key, definition.label);
-      const other = to.firstDefinitions.get(key);
-      if (other === undefined) {
-        to.added.push(text);
-      } else {
-        to.above.set(other.start, text);
-      }
-      if (!from.used.has(key)) {
-        for (let line = definition.start;line < definition.end; line += 1) {
-          from.removed.add(line);
-        }
-      }
-    }
-  }
-  const texts = halves.map(halfText);
-  for (const [index, { gained, start }] of halves.entries()) {
-    const defined = new Set(locateFootnotes(texts[index], start).definitions.map((entry) => footnoteLabel(entry.label)));
-    for (const [key, label] of gained) {
-      if (!defined.has(key)) {
-        return { halves: [first, second], lost: label };
-      }
-    }
-  }
-  return { halves: texts, lost: null };
-}
-function half(text, start) {
-  const { definitions, markers, masked } = locateFootnotes(text, start);
-  return {
-    start,
-    lines: text.split(`
-`),
-    masked: masked.split(`
-`),
-    definitions,
-    firstDefinitions: new Map([...definitions].reverse().map((entry) => [footnoteLabel(entry.label), entry])),
-    used: new Set(markers.map((marker) => footnoteLabel(marker.label))),
-    removed: new Set,
-    gained: new Map,
-    above: new Map,
-    added: []
-  };
-}
-function halfText({ lines, definitions, removed, above, added }) {
-  const starts = new Set(definitions.map((definition) => definition.start));
-  const noteLines = new Set(definitions.flatMap(({ start, end }) => Array.from({ length: end - start }, (_, index) => start + index)));
-  const kept = [];
-  let gap = false;
-  let endsInNote = false;
-  for (const [index, line] of lines.entries()) {
-    if (removed.has(index)) {
-      gap = true;
-      continue;
-    }
-    if (gap) {
-      gap = false;
-      const afterBlank = kept.length === 0 || kept.at(-1).trim() === "";
-      if (afterBlank && line.trim() === "") {
-        continue;
-      }
-      if (!afterBlank && line.trim() !== "" && !starts.has(index)) {
-        kept.push("");
-      }
-    }
-    if (above.has(index)) {
-      kept.push(above.get(index));
-    }
-    kept.push(line);
-    if (line.trim() !== "") {
-      endsInNote = noteLines.has(index);
-    }
-  }
-  const text = kept.join(`
-`);
-  return added.length === 0 ? text : `${text.trimEnd()}${endsInNote ? `
-` : `
-
-`}${added.join(`
-`)}
-`;
-}
-var NUMERIC_LABEL, MAX_LABEL = 999;
-var init_footnotes = __esm(() => {
-  init_markdown();
-  NUMERIC_LABEL = /^\d{1,9}$/;
-});
-
 // src/mutate-split.js
 import path36 from "node:path";
 function refuseSplitAdoption(project, chapter, run) {
@@ -35334,7 +35434,7 @@ var init_mutate = __esm(() => {
 });
 
 // src/snapshots.js
-import { Buffer as Buffer9 } from "node:buffer";
+import { Buffer as Buffer10 } from "node:buffer";
 import fs23 from "node:fs";
 import path38 from "node:path";
 function readManifest(file) {
@@ -35476,7 +35576,7 @@ function writeSnapshot(project, target, id, options, previous) {
   };
   const contents = `${JSON.stringify({ ...manifest, version: 2, sha256 }, null, 2)}
 `;
-  if (Buffer9.byteLength(JSON.stringify(manifest)) > MAX_READ_BYTES || Buffer9.byteLength(contents) > MAX_MANIFEST_BYTES) {
+  if (Buffer10.byteLength(JSON.stringify(manifest)) > MAX_READ_BYTES || Buffer10.byteLength(contents) > MAX_MANIFEST_BYTES) {
     throw refusedError(`Cannot save snapshot ${id}: snapshot.json exceeds the size limit for metadata or file hashes`);
   }
   writeFile(manifestPath, contents, { root: projectRoot, mode: 384 });
@@ -35896,7 +35996,7 @@ var init_snapshots = __esm(() => {
 });
 
 // src/stdin.js
-import { Buffer as Buffer10 } from "node:buffer";
+import { Buffer as Buffer11 } from "node:buffer";
 import fs24 from "node:fs";
 import tty from "node:tty";
 function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs24.readSync, maxBytes = MAX_STDIN_BYTES } = {}) {
@@ -35904,7 +36004,7 @@ function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs24.readS
     throw usageError(`story ${command} - reads from stdin, but stdin is a terminal: pipe the text in, such as story ${command} - < draft.md`);
   }
   const chunks = [];
-  const buffer = Buffer10.alloc(CHUNK_BYTES);
+  const buffer = Buffer11.alloc(CHUNK_BYTES);
   let total = 0;
   for (;; ) {
     let read;
@@ -35930,9 +36030,9 @@ function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs24.readS
     if (total > maxBytes) {
       throw usageError(`Refusing to read more than ${maxBytes} bytes from stdin`);
     }
-    chunks.push(Buffer10.from(buffer.subarray(0, read)));
+    chunks.push(Buffer11.from(buffer.subarray(0, read)));
   }
-  return Buffer10.concat(chunks);
+  return Buffer11.concat(chunks);
 }
 function stdinText(command, bytes) {
   const zipAdvice = command === "import" ? "story import reads a Word document, an OpenDocument text, or an EPUB only from a .docx, .odt, or .epub file, not from stdin: pass the file's path instead" : "Save or export it as markdown or plain text first";
@@ -37515,7 +37615,7 @@ var init_codex = __esm(() => {
 });
 
 // src/ics.js
-import { Buffer as Buffer11 } from "node:buffer";
+import { Buffer as Buffer12 } from "node:buffer";
 function listText(items) {
   return items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
@@ -37528,7 +37628,7 @@ function foldLine(line) {
   let current = "";
   let octets = 0;
   for (const char of line.match(/\\[^]|[^]/gu) ?? []) {
-    const size = Buffer11.byteLength(char, "utf8");
+    const size = Buffer12.byteLength(char, "utf8");
     if (octets + size > ICS_LINE_OCTETS) {
       parts.push(current);
       current = " ";
@@ -39993,7 +40093,7 @@ var init_story = __esm(() => {
 });
 
 // src/import.js
-import { Buffer as Buffer12 } from "node:buffer";
+import { Buffer as Buffer13 } from "node:buffer";
 import fs28 from "node:fs";
 import path42 from "node:path";
 function importRules(pack) {
@@ -40120,7 +40220,7 @@ function importManuscript(options) {
       const title = chapter.title || `Chapter ${number}`;
       const name = `chapter-${String(number).padStart(2, "0")}.md`;
       const text = chapterMarkdown(title, number, counts, chapter.prose, chapter.unnumbered, chapter.authors);
-      const bytes = Buffer12.byteLength(text, "utf8");
+      const bytes = Buffer13.byteLength(text, "utf8");
       if (bytes > MAX_READ_BYTES) {
         throw usageError(`Cannot import: ${name} would be ${bytes} bytes, over the ${MAX_READ_BYTES} byte limit story reads. Split the manuscript with chapter headings first`);
       }
@@ -40332,7 +40432,7 @@ function readSourceDocument(name, filePath, rules) {
   } catch (error) {
     throw error instanceof ArchiveError ? usageError(`Cannot import ${filePath}: ${error.message}`) : error;
   }
-  const size = Buffer12.byteLength(converted.text, "utf8");
+  const size = Buffer13.byteLength(converted.text, "utf8");
   if (size > MAX_IMPORT_FILE_BYTES) {
     throw usageError(`Cannot import ${filePath}: its text is ${size} bytes as markdown, over the ${MAX_IMPORT_FILE_BYTES} byte limit; split it into several documents and import the folder`);
   }
@@ -40468,7 +40568,9 @@ function splitChapters(documents, warnings, rules, bylines) {
     const body = withoutLeadingFrontmatter(source);
     const offset = source.slice(0, source.length - body.length).split(`
 `).length - 1;
-    const text = normalizeSource(own?.manuscript ?? body, document.name);
+    const manuscript = own?.manuscript ?? body;
+    const plain = /\.te?xt$/i.test(document.name);
+    const text = normalizeSource(manuscript, document.name, plain);
     const { sections, unused, markdown, authors } = splitByChapterHeadings(text, rules, bylines);
     if (unused.length > 0) {
       const count = unused.length === 1 ? "1 plain-text chapter line was" : `${unused.length} plain-text chapter lines were`;
@@ -40476,7 +40578,12 @@ function splitChapters(documents, warnings, rules, bylines) {
       warnings.push({ ...warn("unsplit-chapter-lines", `${shownText2(document.name)}: ${count} not used to split chapters (first "${shownText2(unused[0].text)}" at line ${unused[0].index + 1 + offset}): ${why}. See "How chapters are split" in docs/manuscripts.md`), source: document.path });
     }
     const found = sections.length > 0 ? sections : [singleChapter(text, document, rules)];
-    chapters.push(...bylines === null ? found : withBylines(found, authors.length > 0 ? authors : frontmatterAuthors(source, body), bylines));
+    const entries = bylines === null ? found : withBylines(found, authors.length > 0 ? authors : frontmatterAuthors(source, body), bylines);
+    const plainSource = plain && text !== manuscript ? { original: manuscript, normalized: text } : null;
+    for (const unresolved of importFootnotes(entries, MAX_IMPORT_FILE_BYTES, plainSource)) {
+      warnings.push({ ...warn("unresolved-import-footnote", `${shownText2(document.name)}: could not safely match footnote [^${shownText2(unresolved.label)}] across chapters because ${unresolved.reason}. Put each note in the chapter that uses it`), source: document.path });
+    }
+    chapters.push(...entries);
   }
   return chapters.filter((chapter) => chapter.prose.trim() !== "" || chapter.bylined);
 }
@@ -40667,8 +40774,8 @@ function isBylineName(name, stopwords) {
 function withoutEmphasis(text) {
   return text.trim().replace(/^([*_]{1,2})(.+)\1$/, "$2").trim();
 }
-function normalizeSource(text, name) {
-  if (/\.te?xt$/i.test(name)) {
+function normalizeSource(text, name, plain) {
+  if (plain) {
     return text.replace(/^[ \t]+/gm, "");
   }
   if (archiveReader(name) !== null) {
@@ -40966,6 +41073,7 @@ var ROMAN_NUMERAL = "(?!i\\s+[^\\s:.\\-–—])(?=[ivxlc])c{0,3}(?:xc|xl|l?x{0,3
 var init_import = __esm(() => {
   init_unicode();
   init_words();
+  init_footnotes();
   init_findings();
   init_frontmatter();
   init_languages();
@@ -41382,17 +41490,17 @@ var init_collect = __esm(() => {
 });
 
 // src/lsp-transport.js
-import { Buffer as Buffer13 } from "node:buffer";
+import { Buffer as Buffer14 } from "node:buffer";
 function encodeMessage(message) {
-  const body = Buffer13.from(JSON.stringify(message), "utf8");
-  return Buffer13.concat([Buffer13.from(`Content-Length: ${body.length}\r
+  const body = Buffer14.from(JSON.stringify(message), "utf8");
+  return Buffer14.concat([Buffer14.from(`Content-Length: ${body.length}\r
 \r
 `, "ascii"), body]);
 }
 function messageReader(onMessage, onProblem) {
-  let pending = Buffer13.alloc(0);
+  let pending = Buffer14.alloc(0);
   return (chunk) => {
-    pending = Buffer13.concat([pending, chunk]);
+    pending = Buffer14.concat([pending, chunk]);
     for (let headerEnd = pending.indexOf(HEADER_END);headerEnd !== -1; headerEnd = pending.indexOf(HEADER_END)) {
       const header = pending.subarray(0, headerEnd).toString("ascii");
       const length = CONTENT_LENGTH.exec(header);
@@ -41421,7 +41529,7 @@ function messageReader(onMessage, onProblem) {
 }
 var HEADER_END, CONTENT_LENGTH;
 var init_lsp_transport = __esm(() => {
-  HEADER_END = Buffer13.from(`\r
+  HEADER_END = Buffer14.from(`\r
 \r
 `, "ascii");
   CONTENT_LENGTH = /^content-length:[ \t]*(\d+)[ \t]*$/im;
@@ -42268,7 +42376,7 @@ var init_impact = __esm(() => {
 });
 
 // src/since.js
-import { Buffer as Buffer14 } from "node:buffer";
+import { Buffer as Buffer15 } from "node:buffer";
 import fs31 from "node:fs";
 import path45 from "node:path";
 function projectCheckSince(root, ref, { overrides, strict = false }) {
@@ -42458,7 +42566,7 @@ function writeSized(file, head, size) {
   });
 }
 function imageHead(entry, content) {
-  const isPointer = (bytes) => Buffer14.from(bytes).toString("latin1").startsWith(LFS_POINTER);
+  const isPointer = (bytes) => Buffer15.from(bytes).toString("latin1").startsWith(LFS_POINTER);
   if (!isPointer(content.subarray(0, LFS_POINTER.length))) {
     return content.subarray(0, IMAGE_SIGNATURE_BYTES);
   }
@@ -42645,11 +42753,11 @@ var init_since = __esm(() => {
   MAX_VERSION_BYTES = 256 * 1024 * 1024;
   BATCH_BYTES = 32 * 1024 * 1024;
   SIGNATURES = {
-    ".gif": Buffer14.from("GIF89a"),
-    ".jpeg": Buffer14.from([255, 216, 255]),
-    ".jpg": Buffer14.from([255, 216, 255]),
-    ".png": Buffer14.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    ".webp": Buffer14.from("RIFF\x00\x00\x00\x00WEBP")
+    ".gif": Buffer15.from("GIF89a"),
+    ".jpeg": Buffer15.from([255, 216, 255]),
+    ".jpg": Buffer15.from([255, 216, 255]),
+    ".png": Buffer15.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    ".webp": Buffer15.from("RIFF\x00\x00\x00\x00WEBP")
   };
   CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
   NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf2(number)];

@@ -1,7 +1,8 @@
 // Footnotes as chapters are joined and divided: labels belong to one
 // chapter, so a merge or a collection keeps each chapter's notes apart, and
 // a split keeps each note with its marker.
-import { footnoteLabel, locateFootnotes, maskMarkup } from "./markdown.js";
+import { Buffer } from "node:buffer";
+import { footnoteLabel, locateFootnotes, maskComments, maskMarkup, sourceIndent } from "./markdown.js";
 
 // A numeric label this short stays an exact integer when it is counted on.
 const NUMERIC_LABEL = /^\d{1,9}$/;
@@ -94,30 +95,115 @@ export function divideFootnotes(first, second) {
   if (!first.includes("[^") || !second.includes("[^")) {
     return { halves: [first, second], lost: null };
   }
-  const halves = [half(first), half(second, 0)];
-  const moved = new Set();
-  for (const [home, { definitions }] of halves.entries()) {
-    for (const definition of definitions) {
-      const key = footnoteLabel(definition.label);
-      if (moved.has(key)) {
-        continue;
+  const parts = [part(first), part(second, 0)];
+  const { texts, lost } = distribute(parts);
+  return { halves: lost === null ? texts : [first, second], lost };
+}
+
+// Imported chapters can each have their own numbering. Unlike a split of
+// one chapter, only a unique definition can supply another chapter's note.
+export function importFootnotes(chapters, maxCopyBytes, plainSource = null) {
+  const candidates = chapters.filter(({ prose }) => prose.includes("[^"));
+  if (candidates.length < 2) return [];
+  const parts = candidates.map(({ prose }) => part(prose, 0));
+  // Plain-text normalization removes indents but keeps line numbers. Read
+  // definitions as imported and check the original lines for indentation.
+  const continuations = new Set();
+  if (plainSource) {
+    const { definitions } = locateFootnotes(plainSource.normalized, 0);
+    findContinuations(continuations, definitions, plainSource.normalized, plainSource.original.split("\n"));
+  }
+  for (const [index, { definitions, lines }] of parts.entries()) {
+    findContinuations(continuations, definitions, candidates[index].prose, lines);
+  }
+  const warnings = [];
+  const { texts, lost, reason } = distribute(parts, { maxCopyBytes, continuations, warnings });
+  if (lost !== null) {
+    warnings.push({ label: lost, reason: reason ?? "surrounding markup could hide or split the note" });
+    return warnings;
+  }
+  for (const [index, text] of texts.entries()) {
+    candidates[index].prose = text;
+  }
+  return warnings;
+}
+
+// A blank line ends the chapter parser's note, but an indented paragraph
+// after it can still belong to the same Pandoc note.
+function findContinuations(continuations, definitions, text, lines) {
+  if (!definitions.length) return;
+  // A fence starts a block of its own. Only skip comments, blank lines and
+  // empty quote markers. A separately indented definition starts a new note.
+  const visible = maskComments(text).split("\n");
+  const quote = /^(?: {0,3}>[ \t]?)*/;
+  for (const [index, { label, end }] of definitions.entries()) {
+    const limit = definitions[index + 1]?.start ?? lines.length;
+    let next = end;
+    while (next < limit && visible[next].replace(quote, "").trim() === "") next += 1;
+    if (next > end && next < limit && sourceIndent(lines[next].replace(quote, "")) >= 4) {
+      continuations.add(footnoteLabel(label));
+    }
+  }
+}
+
+function distribute(parts, { maxCopyBytes, continuations, warnings } = {}) {
+  const importing = continuations !== undefined;
+  let copiedBytes = 0;
+  const readers = new Map();
+  const defined = new Map();
+  const repeated = new Set();
+  for (const section of parts) {
+    for (const key of section.used) {
+      if (!readers.has(key)) readers.set(key, []);
+      readers.get(key).push(section);
+    }
+    for (const { label } of section.definitions) {
+      const key = footnoteLabel(label);
+      if (defined.has(key)) repeated.add(key);
+      else defined.set(key, label);
+    }
+  }
+  // Report all ambiguous labels even if a later safety check stops the move.
+  if (importing) {
+    for (const [key, label] of defined) {
+      if (!repeated.has(key)) continue;
+      if (readers.get(key)?.some((part) => !part.firstDefinitions.has(key))) {
+        warnings.push({ label, reason: "more than one definition matches" });
       }
-      moved.add(key);
-      const from = halves[home];
-      const to = halves[1 - home];
+      defined.delete(key);
+    }
+  }
+  for (const from of parts) {
+    for (const definition of from.definitions) {
+      const key = footnoteLabel(definition.label);
+      // Only the first definition of each label is a candidate.
+      if (!defined.delete(key)) continue;
+      const targets = (readers.get(key) ?? []).filter((to) => to !== from);
+      if (!targets.length) continue;
+      if (importing && definition.end < from.lines.length && continuations.has(key)) {
+        return { lost: definition.label, reason: "an indented paragraph may continue the note" };
+      }
       const text = from.lines.slice(definition.start, definition.end).join("\n");
-      if (!to.used.has(key)) {
-        continue;
+      if (importing) {
+        // Moving a definition costs no extra copy. Check the whole file
+        // before partText materializes any expanded chapter.
+        const copies = targets.length - (from.used.has(key) ? 0 : 1);
+        copiedBytes += copies * Buffer.byteLength(text);
+        if (copiedBytes > maxCopyBytes) {
+          return { lost: definition.label, reason: `copying shared notes would exceed the ${maxCopyBytes} byte limit` };
+        }
       }
       if (maskMarkup(text) !== from.masked.slice(definition.start, definition.end).join("\n")) {
-        return { halves: [first, second], lost: definition.label };
+        return { lost: definition.label };
       }
-      to.gained.set(key, definition.label);
-      const other = to.firstDefinitions.get(key);
-      if (other === undefined) {
-        to.added.push(text);
-      } else {
-        to.above.set(other.start, text);
+      for (const to of targets) {
+        to.gained.set(key, definition.label);
+        const other = to.firstDefinitions.get(key);
+        if (other === undefined) {
+          to.added.push(text);
+        } else {
+          to.above.set(other.start, text);
+        }
       }
       if (!from.used.has(key)) {
         for (let line = definition.start; line < definition.end; line += 1) {
@@ -126,19 +212,18 @@ export function divideFootnotes(first, second) {
       }
     }
   }
-  const texts = halves.map(halfText);
-  for (const [index, { gained, start }] of halves.entries()) {
+  const texts = parts.map((section) => partText(section, importing));
+  for (const [index, { gained, start }] of parts.entries()) {
+    if (!gained.size) continue;
     const defined = new Set(locateFootnotes(texts[index], start).definitions.map((entry) => footnoteLabel(entry.label)));
     for (const [key, label] of gained) {
-      if (!defined.has(key)) {
-        return { halves: [first, second], lost: label };
-      }
+      if (!defined.has(key)) return { lost: label };
     }
   }
-  return { halves: texts, lost: null };
+  return { texts, lost: null };
 }
 
-function half(text, start) {
+function part(text, start) {
   const { definitions, markers, masked } = locateFootnotes(text, start);
   return {
     start,
@@ -155,7 +240,8 @@ function half(text, start) {
   };
 }
 
-function halfText({ lines, definitions, removed, above, added }) {
+function partText({ lines, definitions, removed, above, added }, importing) {
+  if (!removed.size && !added.length && !above.size) return lines.join("\n");
   const starts = new Set(definitions.map((definition) => definition.start));
   const noteLines = new Set(definitions.flatMap(({ start, end }) => Array.from({ length: end - start }, (_, index) => start + index)));
   const kept = [];
@@ -185,6 +271,11 @@ function halfText({ lines, definitions, removed, above, added }) {
     if (line.trim() !== "") {
       endsInNote = noteLines.has(index);
     }
+  }
+  if (importing) {
+    while (kept.at(-1) === "") kept.pop();
+    if (added.length && !endsInNote) kept.push("");
+    return kept.concat(added).join("\n");
   }
   const text = kept.join("\n");
   return added.length === 0 ? text : `${text.trimEnd()}${endsInNote ? "\n" : "\n\n"}${added.join("\n")}\n`;

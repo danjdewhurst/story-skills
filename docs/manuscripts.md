@@ -126,6 +126,14 @@ Import fills in `word-count` and rebuilds the chapter registry, so you do not ne
 
 ### How chapters are split
 
+A Markdown manuscript can put its [footnotes](#footnotes) at the end of the file. Import moves each unique definition to the chapter that uses it and copies it if several chapters use it. Unused notes stay in place. Each file in a folder is independent.
+
+Chapters can reuse a label such as `[^1]` with their own definitions. If another chapter needs that label and has no definition, import leaves the duplicate definitions in place and reports `unresolved-import-footnote` once for each ambiguous label in the file.
+
+Import leaves all notes in a file in place and gives the same warning if moving a note could break a comment, hide a definition in markup or separate a possible continuation. Import also leaves notes in place and warns if extra copies of shared definitions would total more than 5 MiB per source file. Put the definitions beside their markers and import again.
+
+After a blank line, a paragraph or code fence indented by at least four columns could belong to a Pandoc note. Import checks inside block quotes, skips comment lines and checks indentation before removing it from `.txt` and `.text` files. An unindented fence ends the check. A separate definition starts a new note even if indented in plain text. Builds treat a continuation paragraph as prose, so join the note into one paragraph if needed.
+
 A chapter heading is a markdown heading of any level (`#` to `######`, or a one-line setext heading underlined with `===` or `---` after a blank line) whose text starts with the word `Chapter`, in any letter case (`CHAPTER 9 - Loud` counts too), or is a `Prologue`, `Epilogue`, `Interlude`, or `Afterword` heading:
 
 | Heading in the source | Chapter title |
