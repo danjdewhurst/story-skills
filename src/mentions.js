@@ -1,9 +1,10 @@
 import { warn } from "./findings.js";
 import { projectPath } from "./files.js";
-import { checkList, checkSet, languagePack } from "./languages/index.js";
+import { checkList, languagePack } from "./languages/index.js";
 import { lowerCase, upperCase } from "./languages/locale.js";
-import { escapeRegExp, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
-import { existingNames, givenName, isInitial } from "./names.js";
+import { breaksParagraph, escapeRegExp, isHeadingLine, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
+import { existingNames, givenName, isInitial, isTitleWord } from "./names.js";
+import { punctuation, SENTENCE_OPENERS } from "./punctuation.js";
 import { readMarkdown } from "./scan.js";
 import { nfc } from "./unicode.js";
 import { wordMatcher } from "./words.js";
@@ -37,7 +38,6 @@ const BLANKED = "\u0000";
 // given name that is an initial (see isInitial) is not looked for alone.
 export function mentionNames(project) {
   const pack = project.pack ?? languagePack();
-  const titles = checkSet(pack, "titleWords");
   const seen = new Set();
   const names = [];
   const add = (kind, id, name) => {
@@ -54,7 +54,7 @@ export function mentionNames(project) {
     }
     const name = nfc(entry.name);
     add(entry.kind, entry.id, name);
-    add(entry.kind, entry.id, withoutTitles(name, titles, pack));
+    add(entry.kind, entry.id, withoutTitles(name, pack));
   }
   return names;
 }
@@ -66,12 +66,20 @@ function proseGivenName(name, pack) {
   return given === "" || isInitial(given) ? "" : given;
 }
 
-// `name` without the titles and articles it opens with (`titles`, the
+// `name` without the titles and articles it opens with (the
 // pack's `titleWords`), or `name` itself when it has none or is all titles.
-function withoutTitles(name, titles, pack) {
+function withoutTitles(name, pack) {
   const words = name.split(/\s+/);
-  const first = words.findIndex((word) => !titles?.has(lowerCase(word, pack).replace(/[.’']/g, "")));
-  return titles && first > 0 ? words.slice(first).join(" ") : name;
+  const first = words.findIndex((word) => !isTitleWord(word, pack));
+  return first > 0 ? words.slice(first).join(" ") : name;
+}
+
+// Share the gap with rename so it keeps CRLF and block quote markers.
+const NAME_GAP = /(?:[^\S\n]*\n[^\S\n]*(?:>[^\S\n]*)*|[^\S\n]+)/gu;
+
+function quoteDepth(line) {
+  const prefix = line.match(/^(?:[ \t]*>)+/u);
+  return prefix ? prefix[0].split(">").length - 1 : 0;
 }
 
 // A name as a pattern for wordMatcher. Its words are apart by spaces, or by
@@ -93,7 +101,7 @@ function namePattern(name, pack) {
     const variants = words.length > 1 ? [first, upper, lower] : first === lower ? [first, upper] : [first];
     const unique = [...new Set(variants)].map(escapeRegExp);
     return `${unique.length === 1 ? unique[0] : `(?:${unique.join("|")})`}${rest}`;
-  }).join("(?:[^\\S\\n]+|[^\\S\\n]*\\n[^\\S\\n]*)");
+  }).join(NAME_GAP.source);
   return new RegExp(body, "gu");
 }
 
@@ -128,6 +136,14 @@ export function findMentions(text, names) {
   const spans = new Map();
   for (const entry of names) {
     for (const [start, end] of find(entry.pattern, { name: entry.name })) {
+      // A newly opened quote starts a block, even without a blank line.
+      const written = text.slice(start, end);
+      if (written.includes(">") && written.includes("\n")) {
+        const depth = quoteDepth(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
+        if (written.split("\n").slice(1).some((line) => quoteDepth(line) > depth)) {
+          continue;
+        }
+      }
       const key = `${start}:${end}`;
       const span = spans.get(key) ?? { start, end, entities: [] };
       if (!span.entities.some((entity) => entity.kind === entry.kind && entity.id === entry.id)) {
@@ -163,7 +179,7 @@ export function ambiguousMention(text, mention, pack, uses = wordUse(text)) {
   }
   const written = nfc(mention.text);
   const lower = lowerCase(written, pack);
-  return lower !== written && opensSentence(text, mention.start) && uses(lower);
+  return lower !== written && opensSentence(text, mention.start, pack) && uses(lower);
 }
 
 // Whether `text` uses a word (in NFC) as a whole word, as written: the
@@ -179,12 +195,32 @@ function wordUse(text) {
   };
 }
 
-function opensSentence(text, start) {
-  const before = text.slice(Math.max(0, start - 200), start).replace(/[ \t"'“”‘’«»„()[\]*_>#—–-]+$/u, "");
-  if (before === "" || before.endsWith("\n")) {
-    return true;
+function opensSentence(text, start, pack) {
+  const { openers, closers } = punctuation(pack);
+  let quoted = false;
+  let wrapped = false;
+  for (let index = start - 1; index >= 0; index -= 1) {
+    const mark = text[index];
+    if (mark === "\n") {
+      // Look back across one soft wrap, never across a blank quote line.
+      if (wrapped) {
+        return true;
+      }
+      wrapped = true;
+      const previous = text.slice(text.lastIndexOf("\n", index - 1) + 1, index).trimEnd();
+      const prefix = text.slice(index + 1, start);
+      const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
+      if (!content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content)
+        || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix)) {
+        return true;
+      }
+    } else if (openers.includes(mark)) {
+      quoted = true;
+    } else if (!closers.includes(mark) && !/[\s"'“”‘’«»„()[\]*_>#—–-]/u.test(mark)) {
+      return SENTENCE_OPENERS.includes(mark) || ".!?…".includes(mark) || (quoted && ",:".includes(mark));
+    }
   }
-  return /[.!?…]$/u.test(before.trimEnd());
+  return true;
 }
 
 // Mentions with the line and column they are on in the chapter file, and
@@ -328,9 +364,13 @@ export function entityMentions(project, kind, id) {
   return { names: own.map((entry) => entry.name), chapters, matches };
 }
 
+// Print a wrapped name on one line without the quote continuation.
+export function inlineName(text) {
+  return text.replace(/\n(?:[ \t]*>)+/gu, " ").replace(/\s+/gu, " ");
+}
+
 export function formatMentions(report) {
-  // A name wrapped onto the next line prints on one.
-  const lines = report.matches.map((match) => `${match.file}:${match.line}:${match.column}: ${match.text.replace(/\s+/gu, " ")}: ${match.excerpt}`);
+  const lines = report.matches.map((match) => `${match.file}:${match.line}:${match.column}: ${inlineName(match.text)}: ${match.excerpt}`);
   const heading = `${report.kind} ${report.id} (${report.names.join(", ")})`;
   if (report.matches.length === 0) {
     lines.push(`No mentions of ${heading} in chapter prose`);
@@ -357,10 +397,6 @@ const RENAME_COLLECTIONS = {
   term: ["glossaryTerms", "term"]
 };
 
-// The spaces, or the one line break, between two words of a name in prose.
-// The line break comes first, so a CRLF break is taken whole, with its \r.
-const NAME_GAP = /([^\S\n]*\n[^\S\n]*|[^\S\n]+)/u;
-
 // story rename --prose: the forms of entity `kind` `id`'s name that prose
 // may use, each with the form of `newName` it becomes, the longest first.
 // The full name and the name without its titles ("Edran Vale" for "Captain
@@ -373,13 +409,13 @@ const NAME_GAP = /([^\S\n]*\n[^\S\n]*|[^\S\n]+)/u;
 // name without its titles too, since a title the prose puts before it
 // ("Captain Edran Vale" for a character named "Edran Vale") stays in the
 // prose.
-function renameForms(project, kind, id, newName, pack, titles) {
+function renameForms(project, kind, id, newName, pack) {
   const [collection, field] = RENAME_COLLECTIONS[kind];
   const entity = project[collection].find((entry) => entry.id === id);
   const oldName = nfc(String(entity?.[field] ?? "").trim());
   const target = String(newName).trim();
-  const oldBare = withoutTitles(oldName, titles, pack);
-  const targetBare = withoutTitles(target, titles, pack);
+  const oldBare = withoutTitles(oldName, pack);
+  const targetBare = withoutTitles(target, pack);
   const forms = [[oldName, oldBare === oldName ? targetBare : target], [oldBare, targetBare]];
   const given = kind === "character" ? proseGivenName(oldName, pack) : "";
   if (given !== "") {
@@ -430,8 +466,7 @@ function renameClash(forms, names, kind, id, pack) {
 // matches to check as { file, line, column, text, excerpt, reason }.
 export function proseRenames(project, kind, id, newName) {
   const pack = project.pack ?? languagePack();
-  const titles = checkSet(pack, "titleWords");
-  const forms = renameForms(project, kind, id, newName, pack, titles);
+  const forms = renameForms(project, kind, id, newName, pack);
   const names = mentionNames(project);
   const clash = renameClash(forms, names, kind, id, pack);
   if (clash) {
@@ -463,7 +498,7 @@ export function proseRenames(project, kind, id, newName) {
         result.aliases += 1;
         return;
       }
-      const replacement = renamedText(written, form.from, form.to, pack, titles);
+      const replacement = renamedText(written, form.from, form.to, pack);
       if (replacement === mention.text) {
         return;
       }
@@ -509,13 +544,13 @@ function uncertainRename(text, mention, form, pack, uses, calendar) {
 // written otherwise, and its case carries over only when `from` and `to`
 // both open with a title or article or neither does, so "the Hollow"
 // renamed to "Deep" is "Deep", not "deep".
-function renamedText(written, from, to, pack, titles) {
-  const gaps = written.split(NAME_GAP).filter((part, index) => index % 2 === 1);
+function renamedText(written, from, to, pack) {
+  const gaps = written.match(NAME_GAP) ?? [];
   const words = to.split(/\s+/u);
   let text = words.map((word, index) => (index === 0 ? word : `${gaps[index - 1] ?? " "}${word}`)).join("");
   const [first] = Array.from(written);
   const [named] = Array.from(from);
-  const opensWithTitle = (name) => Boolean(titles?.has(lowerCase(name.split(/\s+/u)[0], pack).replace(/[.’']/g, "")));
+  const opensWithTitle = (name) => isTitleWord(name.split(/\s+/u)[0], pack);
   if (first !== named && opensWithTitle(from) === opensWithTitle(to)) {
     const [lead] = Array.from(text);
     const cased = first === upperCase(first, pack) ? upperCase(lead, pack) : lowerCase(lead, pack);

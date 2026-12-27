@@ -23,7 +23,7 @@ import { workflowPinActions } from "./workflows.js";
 import { isTruthy, optionValues } from "./options.js";
 import { STDIN_ARG, readStdin, stdinText } from "./stdin.js";
 import { assertNoInterruptedChange } from "./undo.js";
-import { formatMentions } from "./mentions.js";
+import { formatMentions, inlineName } from "./mentions.js";
 import { formatNames } from "./names.js";
 import { formatNotes, projectNotes } from "./notes.js";
 import { applyDocument, formatApply } from "./apply.js";
@@ -1517,7 +1517,7 @@ function formatProseRenames(result) {
   }
   const { edits, aliases, review } = result.prose;
   const plural = (count, word, words = `${word}s`) => `${count} ${count === 1 ? word : words}`;
-  const lines = edits.map((edit) => `${edit.file}:${edit.line}:${edit.column}: ${edit.from.replace(/\s+/gu, " ")} → ${edit.to.replace(/\s+/gu, " ")}${edit.endLine > edit.line ? ` (wraps to line ${edit.endLine})` : ""}\n`);
+  const lines = edits.map((edit) => `${edit.file}:${edit.line}:${edit.column}: ${inlineName(edit.from)} → ${inlineName(edit.to)}${edit.endLine > edit.line ? ` (wraps to line ${edit.endLine})` : ""}\n`);
   const files = new Set(edits.map((edit) => edit.file)).size;
   const summary = edits.length === 0 ? "No names to rename in chapter prose" : `Renamed ${plural(edits.length, "name")} in ${plural(files, "chapter")}`;
   // The matches left to check, listed as story mentions lists matches.

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { checkProjectContinuity, createEntity, createStoryProject, mentionsReport } from "../src/story.js";
-import { auditMentions, formatMentions } from "../src/mentions.js";
+import { ambiguousMention, auditMentions, formatMentions } from "../src/mentions.js";
 import { scanProject } from "../src/scan.js";
 import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
@@ -191,9 +191,9 @@ describe("names in prose against chapter frontmatter", () => {
 
   test("a one-word name that opens a sentence is not counted when the chapter also uses it as a word", () => {
     const root = mentionsProject();
-    chapter(root, 1, "", "She cut a rose for the table.\n\nRose from her chair, she left. \"Go.\" Rose was not listening.");
+    chapter(root, 1, "", "She cut a rose for the table.\n\nRose from her chair, she left. \"Go.\" Rose was not listening.\n\n¿Rose petals? ¡Rose! Tom said, \"Rose petals.\"");
     expect(messages(checkProjectContinuity(root).warnings.filter((warning) => warning.code === "named-not-listed"))).toEqual([]);
-    chapter(root, 1, "", "She cut a rose for the table, and told Rose.");
+    chapter(root, 1, "", "She cut a rose for the table, and told\nRose.");
     expect(messages(checkProjectContinuity(root).warnings.filter((warning) => warning.code === "named-not-listed"))).toEqual([
       "chapters/chapter-01.md names character rose-hale (\"Rose\") but does not list them in characters or mentions"
     ]);
@@ -234,4 +234,10 @@ describe("names in prose against chapter frontmatter", () => {
     expect(run.out).toBe("");
     expect(run.err).toContain("[mention-not-named]");
   });
+});
+
+test("a capital at the start of prose can open a sentence with or without quotes", () => {
+  for (const prefix of ["", "“"]) {
+    expect(ambiguousMention(prefix + "Rose petals from a rose.", { start: prefix.length, text: "Rose" })).toBe(true);
+  }
 });

@@ -323,3 +323,37 @@ describe("story rename --prose", () => {
     expect(planned(names, "The aether hummed. Aether flowed.", "term", "aether", "ether").next).toBe("The ether hummed. Ether flowed.\n");
   });
 });
+
+test("a soft wrap keeps a name mid-sentence, including in a quote (#1109)", () => {
+  const text = "She cut a rose and gave it to\nRose.\n\n> She told\n> Rose.\n## Garden\nRose petals\n***\nRose petals";
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.next).toBe(text.replaceAll("Rose.", "Lily.") + "\n");
+  expect(plan.review).toHaveLength(2);
+});
+
+test("inverted marks and speech after a tag can open sentences (#1162)", () => {
+  const text = 'Una luz. —¿Luz del pasillo? —¡Luz! Dijo, "Luz del día." Dijo: “Luz.” Luego, Luz salió.';
+  const plan = planned((root) => character(root, "luz-ortega", "name: Luz Ortega"), text, "character", "luz-ortega", "Clara Ortega");
+  expect(plan.next).toBe(text.replace("Luz salió", "Clara salió") + "\n");
+  expect(plan.review.map(({ reason }) => reason)).toEqual(Array(4).fill("ordinary-word"));
+});
+
+test("mentions and rename preserve a wrapped name inside one block quote (#1110)", () => {
+  const root = emptyProject();
+  location(root, "port-kestrel", "name: Port Kestrel");
+  character(root, "ann-lee", "name: Ann Lee");
+  const file = chapter(root, 1, "> Port\n> Kestrel.\n> Ann\n> Lee.\n> Port\n>\n> Kestrel.\n\nPort\n> Kestrel.");
+  const mentions = invoke(root, ["mentions", "location", "port-kestrel"]);
+  expect(mentions.out).toContain("1 mention of location");
+  expect(mentions.out).toContain(": Port Kestrel:");
+  expect(invoke(root, ["rename", "location", "port-kestrel", "Port Osprey", "--prose"]).code).toBe(0);
+  expect(invoke(root, ["rename", "character", "ann-lee", "Ruth Dale", "--prose"]).code).toBe(0);
+  expect(prose(file)).toBe("> Port\n> Osprey.\n> Ruth\n> Dale.\n> Port\n>\n> Kestrel.\n\nPort\n> Kestrel.\n");
+});
+
+test("sentence starts include the first word and a paragraph after a standalone dash", () => {
+  const text = "Rose petals fell. She picked a rose\n—\nRose petals again.";
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.review).toHaveLength(2);
+  expect(plan.edits).toEqual([]);
+});

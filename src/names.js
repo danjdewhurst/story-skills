@@ -14,8 +14,6 @@ import { UNSPACED_LETTERS } from "./words.js";
 
 const MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
 
-const NO_WORDS = new Set();
-
 const UNSPACED_LETTER = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
 // The interpuncts that part a foreign name written in Japanese (ジョン・スミス)
 // or Chinese (哈利·波特), and brackets around a reading set against a name
@@ -40,14 +38,25 @@ export function nameWords(name) {
     : splitWords(part)));
 }
 
+// Style lists use straight apostrophes. Keep the punctuation-free spelling
+// for abbreviations and existing lists, and allow French l’ before a title.
+export function isTitleWord(word, pack) {
+  const titles = checkSet(pack, "titleWords");
+  if (!titles) {
+    return false;
+  }
+  const key = lowerCase(word, pack).replace(/’/g, "'");
+  return titles.has(key) || titles.has(key.replace(/[.']/g, ""))
+    || (pack.code === "fr" && key.startsWith("l'") && titles.has(key.slice(2).replace(/\./g, "")));
+}
+
 // The first word of a name that is not a title or article ("Lord Maren" is
 // known as Maren), or "" when the name is all titles. The titles are the
 // language pack's `titleWords`; without them every name keeps its first
 // word.
 export function givenName(name, pack = languagePack()) {
-  const titles = checkSet(pack, "titleWords") ?? NO_WORDS;
   const words = nameWords(name);
-  const index = words.findIndex((word) => !titles.has(lowerCase(word, pack).replace(/[.’']/g, "")));
+  const index = words.findIndex((word) => !isTitleWord(word, pack));
   return index === -1 ? "" : words[index];
 }
 

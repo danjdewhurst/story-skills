@@ -2445,7 +2445,7 @@ Checks one or more candidate names against every name in the story bible: charac
 | `check` | It looks like an existing name (both have at least three characters and share the first four characters, or start with the same character and differ by at most one edit, two if both have at least five characters. Length counts UTF-16 code units after normalisation, including digits), or shares an initial with a protagonist, antagonist, deuteragonist, or narrator | Warning |
 | `clear` | No clash or look-alike | Nothing |
 
-Titles such as `Lord`, `Captain`, or `The` are skipped when finding a given name, so `Lord Maren` is compared as `Maren`. The titles come from the language pack for `story.md` `language`; a language without a title list compares a name from its first word. `names` exits 1 when any candidate is `taken`, and with no names it prints its usage line and exits 2.
+Titles such as `Lord`, `Captain`, or `The` are skipped when finding a given name, so `Lord Maren` is compared as `Maren`. In French, `L'abbé Faria` and `L’abbé Faria` both give `Faria`. The titles come from the language pack for `story.md` `language`; a language without a title list compares a name from its first word. `names` exits 1 when any candidate is `taken`, and with no names it prints its usage line and exits 2.
 
 With `--json`, `data.names` has one entry per candidate, in the order given: `name`, `status` (`taken`, `check`, or `clear`), and the existing names behind it as `clashes`, `lookalikes`, and `initials` (one per error or warning). Each match gives the entity's `kind`, `id`, `name` (the name or alias matched, such as a character's given name), `full` (the whole name), and `file` (relative to the project root).
 
@@ -2492,7 +2492,7 @@ With a kind and id, lists every place the prose of a drafted chapter (any `statu
 
 The names looked for are the entity's `name`, its `aliases` (characters and glossary terms), a character's given name (`Edran` for `Captain Edran Vale`, but not an initial: one letter of a script with capital letters, such as the `J` of `J. R. Dunn`), and any name without its leading titles or articles (`Hollow` for `The Hollow`), from the language pack's title list. Only chapter prose is read: not the outline, HTML comments, or code fences. A name matches:
 
-- **Within a paragraph.** The words of a name may wrap onto the next line, but a name never runs across a blank line, a comment, or a fence.
+- **Within a paragraph.** The words of a name may wrap onto the next line, including inside a Markdown block quote, but a name never runs across a blank line, a comment, or a fence.
 - **As written.** A character called `Rose` is not found in "a rose". Only the first letter of a name of two or more words may be either case, so `The Hollow` matches "the Hollow"; a one-word name written in lower case also matches with a capital.
 - **In either Unicode form.** An accented or voiced letter may be typed as one character or as a letter and a combining mark (`é` or `e` + U+0301, `が` or `か` + U+3099, as macOS file names and some input methods write them); both forms match each other, and lines, columns, and excerpts are those of the file as written.
 - **As whole words.** `Bath` does not match "Bathsheba". Possessives (`Maren's`) and hyphenated compounds count. In Chinese and Japanese a name matches inside a run of characters, and in Thai at the word breaks the segmenter finds, as for [`prose`](#prose) watch words.
@@ -3082,7 +3082,7 @@ Renamed chapter chapter-01 to chapter-01: ~/stories/the-salt-road/chapters/chapt
 - Aliases are left as written, since a nickname usually outlives a change of name, and the end of the line reports how many.
 - A possessive or hyphenated suffix stays (`Edran's` becomes `Mara's`, `Vale-born` keeps `-born`).
 - A first letter cased differently from the name is cased the same way in the replacement ("the Hollow" becomes "the Deep"), unless only one of the two names opens with a title or article: "the Hollow" renamed to "Deep" becomes "Deep". Other case is not matched, so a name in all capitals is left as written.
-- A name wrapped across lines keeps its line break between the new name's words.
+- A name wrapped across lines keeps its line break and any block quote markers between the new name's words.
 - The replacement is written as you typed the new name.
 - A place two entities' names share (two characters called Ann, say) is left as written, with a `prose-name-shared` warning that lists it.
 - Some matches are left as written and listed after the summary line, for you to check and rename by hand if they are the name:
