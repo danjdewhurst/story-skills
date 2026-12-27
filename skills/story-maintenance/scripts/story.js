@@ -8668,6 +8668,9 @@ function resolvePack(language) {
       labels: { ...pack.labels, ...layer.labels }
     });
   }
+  if (layers.includes(es_default)) {
+    pack.labels[SPANISH_JOINER] = true;
+  }
   pack.tag = language;
   pack.locale = canonicalTag(lookup) ?? canonicalTag(subtags[0]) ?? "und";
   pack.familyNameFirst = [...keys].some((key) => FAMILY_NAME_FIRST.has(key));
@@ -8726,7 +8729,7 @@ function fillLabel(labels, key, values = {}, escape = (text) => text) {
   return `${text}${escape(template.slice(last))}`;
 }
 function spanishJoiner(labels) {
-  return labels?.and === es_default.labels.and;
+  return labels?.[SPANISH_JOINER] === true && labels.and === es_default.labels.and;
 }
 function joinNames(names, labels) {
   const filled = new Set;
@@ -8737,7 +8740,7 @@ function joinNames(names, labels) {
     return fillLabel(useE ? { and: "{a} e {b}" } : joiner, "and", { a: joined, b: name });
   });
 }
-var DEFAULT_LANGUAGE = "en", PACKS, TAG_PATTERN, LANGUAGE_ALIASES, GRANDFATHERED, CHINESE_SCRIPTS, REGION_SCRIPTS, RESOLVED, FAMILY_NAME_FIRST, SETS, LABEL_KEYS, I_SOUND;
+var DEFAULT_LANGUAGE = "en", PACKS, TAG_PATTERN, LANGUAGE_ALIASES, GRANDFATHERED, CHINESE_SCRIPTS, REGION_SCRIPTS, SPANISH_JOINER, RESOLVED, FAMILY_NAME_FIRST, SETS, LABEL_KEYS, I_SOUND;
 var init_languages = __esm(() => {
   init_ar();
   init_base();
@@ -8888,6 +8891,7 @@ var init_languages = __esm(() => {
     lzh: "Hant"
   };
   REGION_SCRIPTS = { tw: "Hant", hk: "Hant", mo: "Hant", cn: "Hans", sg: "Hans" };
+  SPANISH_JOINER = Symbol("Spanish default conjunction");
   RESOLVED = new Map;
   FAMILY_NAME_FIRST = new Set(["zh", "ja", "ko", "hu"]);
   SETS = new WeakMap;
@@ -11059,6 +11063,9 @@ function buildLabels(data, pack = languagePack(projectLanguage(data))) {
   const set = (key, value) => {
     if (typeof value !== "string" || isPlaceholder(value) || isBlankLabel(key, value)) {
       return false;
+    }
+    if (key === "and") {
+      delete labels[SPANISH_JOINER];
     }
     labels[key] = key !== "chapter" ? value : value.includes("{n}") ? value.trim() : `${value.trim()} {n}`;
     return true;
@@ -40642,7 +40649,7 @@ function afterDeterminer(prose, index, rules, pack) {
   return false;
 }
 function straight(word) {
-  return word.replace(/’/g, "'");
+  return nfc(word).replace(/’/g, "'");
 }
 function withoutPossessive(name) {
   return name.replace(/['’]s$/, "");

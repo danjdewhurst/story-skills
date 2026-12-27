@@ -1,6 +1,6 @@
 import { storyDateError } from "./continuity.js";
 import { err, warn } from "./findings.js";
-import { fillLabel, isLanguageTag, joinNames, LABEL_KEYS, languagePack, projectLanguage } from "./languages/index.js";
+import { fillLabel, isLanguageTag, joinNames, LABEL_KEYS, languagePack, projectLanguage, SPANISH_JOINER } from "./languages/index.js";
 import { COUNT_LABELS, dropCountForms } from "./languages/locale.js";
 import { countTodoMarkers } from "./markdown.js";
 import { chapterNumerals } from "./numerals.js";
@@ -117,6 +117,9 @@ export function buildLabels(data, pack = languagePack(projectLanguage(data))) {
   const set = (key, value) => {
     if (typeof value !== "string" || isPlaceholder(value) || isBlankLabel(key, value)) {
       return false;
+    }
+    if (key === "and") {
+      delete labels[SPANISH_JOINER];
     }
     labels[key] = key !== "chapter" ? value : value.includes("{n}") ? value.trim() : `${value.trim()} {n}`;
     return true;

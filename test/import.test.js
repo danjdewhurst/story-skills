@@ -1009,6 +1009,18 @@ describe("import chapter authors", () => {
     expect(messages(validateProjectOf(project).errors)).toEqual([]);
   });
 
+  test.each(["NFC", "NFD"])("--bylines keeps prose protected by a decomposed stopword (%s)", (form) => {
+    const cwd = makeTempDir();
+    const root = path.join(cwd, "lamps");
+    const opening = "By Café Noir".normalize(form);
+    writeMarkdown(path.join(root, "story.md"), "title: Lamps");
+    writeMarkdown(path.join(root, "style-sheet.md"), "add-words:\n  - candidate-stopwords: Café".normalize("NFD"));
+    fs.writeFileSync(path.join(cwd, "draft.md"), `# Salt\n\n${opening}\n\nSalt dried.\n`);
+    importManuscript({ cwd, source: "draft.md", title: "Lamps", dir: "lamps", force: true, bylines: true });
+    expect(prose(root, 1)).toBe(`${opening}\n\nSalt dried.`);
+    expect(scanProject(root).chapters[0].frontmatter.author).toBeUndefined();
+  });
+
   const ownLabel = "# Chapter 1: Salt\n\n*a story by Ada Writer & Ben Other*\n\nSalt dried.\n";
   const newProjectLabel = bylined(ownLabel);
   test("--bylines reads the byline label of the project it imports into", () => {
