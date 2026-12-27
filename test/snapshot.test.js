@@ -374,6 +374,26 @@ describe("story snapshot", () => {
     expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
   });
 
+  test("a failed lookup of a former directory stops publication", () => {
+    const { root } = small();
+    const notes = path.join(root, "notes");
+    fs.mkdirSync(notes);
+    fs.writeFileSync(path.join(notes, "page.md"), "First draft.");
+    snapshotProject(root, { name: "draft" });
+    fs.rmSync(notes, { recursive: true });
+    const stat = fs.lstatSync;
+    const spy = spyOn(fs, "lstatSync").mockImplementation((file, ...args) => {
+      if (String(file).endsWith(path.join("new", "notes"))) throw new Error("lookup failed");
+      return stat(file, ...args);
+    });
+    try {
+      expect(() => snapshotProject(root, { name: "draft", force: true })).toThrow("lookup failed");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(root, ".snapshots/draft/notes/page.md"), "utf8")).toBe("First draft.");
+  });
+
   test("a snapshot folder with descendants can become a Markdown file", () => {
     const { root } = small();
     const notes = path.join(root, "notes.md");
