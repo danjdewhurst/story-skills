@@ -301,6 +301,18 @@ describe("--dry-run", () => {
     expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
   });
 
+  test("a dry run still refuses a symlinked chapters folder on the requested route", () => {
+    const book = fs.realpathSync(copyExample("the-unraveled-thread", ["story.md"]));
+    const outside = fs.realpathSync(makeTempDir());
+    fs.symlinkSync(book, path.join(outside, "current"), "junction");
+    fs.symlinkSync(outside, path.join(book, "chapters"), "junction");
+    const alias = path.join(book, "chapters", "current");
+    const add = (root) => createEntity(root, { kind: "chapter", name: "Arrival", number: 1 });
+    expect(() => add(alias)).toThrow("symlinked project directory");
+    expect(() => previewChanges(alias, add)).toThrow("symlinked project directory");
+    expect(fs.readdirSync(outside)).toEqual(["current"]);
+  });
+
   test("a nested alias through an external folder runs only on the scratch book", () => {
     const book = fs.realpathSync(castBook());
     const outside = fs.realpathSync(makeTempDir());

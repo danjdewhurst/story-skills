@@ -33003,7 +33003,7 @@ function previewChanges(root, run) {
         routes.add(path28.join(mirror(realPath3(folder)), path28.relative(folder, requested)));
       }
     }
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases: [...routes], ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, scratch, aliases: [...routes], ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -33325,7 +33325,9 @@ function copyProject(source, target, roots, depth = 0) {
         if (isPathInside(roots.realSource, real)) {
           fs14.symlinkSync(path28.join(roots.copyRoot, path28.relative(roots.realSource, real)), to, "junction");
         } else {
-          copyAliasRoute(alias, roots.copyRoot);
+          const parent = fs14.mkdtempSync(path28.join(roots.scratch, "alias-"));
+          copyAliasRoute(path28.join(parent, path28.relative(to, alias)), roots.copyRoot);
+          fs14.symlinkSync(parent, to, "junction");
         }
         continue;
       }
