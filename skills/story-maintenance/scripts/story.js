@@ -19680,7 +19680,7 @@ function checkCharacterDeaths(project, context, errors, warnings) {
     }
     const deathWritten = !context.chronology.outline.has(character.diedIn);
     const revivalWritten = character.revivedIn !== "" && !context.chronology.outline.has(character.revivedIn);
-    if (deathWritten && !revivalWritten && character.status !== "deceased") {
+    if (deathWritten && !revivalWritten && character.status !== "deceased" && character.status !== "cut") {
       errors.push(err("death-status-mismatch", `${label} has died-in ${character.diedIn} but status ${idText(character.status) || "unset"}; set status: deceased`, label));
     }
     if (revivalWritten && character.status === "deceased" && !diesAgain(character, context.chronology)) {

@@ -130,6 +130,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, the comment ran to the next `-->` in a later chapter, and the prose between them left builds and word counts without a warning.
   - The message names the chapter to fix, and nothing is changed. A chapter whose unclosed comment hides nothing in the joined text still merges.
 - `story remove chapter` leaves an exemption's `chapter` as written and warns about the entry, instead of clearing it and making the exemptions log invalid. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story check` lets cut characters keep a recorded death without asking you to change their status to deceased. ([#1057](https://github.com/danjdewhurst/story-skills/issues/1057))
 - `story remove chapter` warns when `current-chapter` in `continuity/state.md` is now past the last chapter, and gives the number to set. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.

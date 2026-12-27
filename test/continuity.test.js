@@ -1438,6 +1438,16 @@ describe("cut characters still referenced (#115)", () => {
     ]);
   });
 
+  test("a cut character can keep a recorded death in an existing chapter", () => {
+    const root = castProject(1);
+    writeBaseChapter(root, 1, "characters:\n  - ann");
+    setCharacter(root, "bob", "cut", "died-in: chapter-01");
+    expect(continuity(root).errors).toEqual([]);
+
+    setCharacter(root, "bob", "cut", "died-in: chapter-09");
+    expect(messages(continuity(root).errors)).toContain("characters/bob.md died-in references missing chapter chapter-09");
+  });
+
   test("a clean cut gives no warning", () => {
     const root = castProject(1);
     writeBaseChapter(root, 1, "characters:\n  - ann");
