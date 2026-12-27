@@ -136,6 +136,28 @@ describe("story collect (#885)", () => {
     expect(run(collection).out).toContain("no story changed");
   });
 
+  test("reserves exact matches for all renamed stories before trying trimmed prose", () => {
+    const { parent, collection } = shelf();
+    const plain = story(parent, "plain", "Morning", "author: Ada Writer");
+    const indented = story(parent, "indented", "Morning", "author: Ada Writer");
+    chapter(plain, 1, "Morning", "朝。");
+    chapter(indented, 1, "Morning", "　朝。");
+    setStories(collection, ["../plain", "../indented"]);
+    expect(run(collection).code).toBe(0);
+    fs.writeFileSync(path.join(collection, "chapters", "chapter-01.md"), readChapter(collection, 1)
+      .replace("status: draft", "status: final").replace('pov: ""', "pov: aya"));
+    fs.writeFileSync(path.join(collection, "chapters", "chapter-02.md"), readChapter(collection, 2)
+      .replace('pov: ""', "pov: ren"));
+
+    fs.renameSync(plain, path.join(parent, "plain-new"));
+    fs.renameSync(indented, path.join(parent, "indented-new"));
+    setStories(collection, ["../indented-new", "../plain-new"]);
+    const result = run(collection);
+    expect(result.code, result.err).toBe(0);
+    expect(parseFrontmatter(readChapter(collection, 1)).data).toMatchObject({ status: "draft", pov: "ren", "collected-from": "../indented-new" });
+    expect(parseFrontmatter(readChapter(collection, 2)).data).toMatchObject({ status: "final", pov: "aya", "collected-from": "../plain-new" });
+  });
+
   for (const secondLabel of [1, 2]) {
     test(`renaming a story collected before indent preservation keeps metadata (second footnote [^${secondLabel}])`, () => {
       const { parent, salt, collection } = collectedShelf();

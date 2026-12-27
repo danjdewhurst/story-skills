@@ -42437,11 +42437,18 @@ ${errors.map((error) => `- ${error.message}`).join(`
     }
     return { story, number, content, previous };
   });
-  for (const entry of planned.filter((candidate) => candidate.previous === undefined)) {
-    const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && entry.content.hashes.includes(candidate.markdown.data["collected-hash"]));
-    if (renamed) {
-      claimed.add(renamed);
-      entry.previous = renamed;
+  for (const hashesFor of [(content) => [content.hash], (content) => content.legacyHashes()]) {
+    for (const entry of planned) {
+      if (claimed.size === collected.length)
+        break;
+      if (entry.previous)
+        continue;
+      const hashes = hashesFor(entry.content);
+      const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && hashes.includes(candidate.markdown.data["collected-hash"]));
+      if (renamed) {
+        claimed.add(renamed);
+        entry.previous = renamed;
+      }
     }
   }
   const leaving = collected.filter((entry) => !claimed.has(entry));
@@ -42578,12 +42585,15 @@ function storyContent(story, ownAuthors, cwd) {
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
   const hashOf = (text) => contentHash(JSON.stringify([title, authors, text]));
   const hash = hashOf(prose);
-  const hashes = [hash, hashOf(texts.join(CHAPTER_JOIN))];
-  if (texts.some((text) => text.trim() !== text)) {
-    const trimmed = texts.map((text) => text.trim()).filter(Boolean);
-    hashes.push(hashOf(trimmed.join(CHAPTER_JOIN)), hashOf(separateFootnotes(trimmed, 0).join(CHAPTER_JOIN)));
+  function legacyHashes() {
+    const hashes = [hashOf(texts.join(CHAPTER_JOIN))];
+    if (texts.some((text) => text.trim() !== text)) {
+      const trimmed = texts.map((text) => text.trim()).filter(Boolean);
+      hashes.push(hashOf(trimmed.join(CHAPTER_JOIN)), hashOf(separateFootnotes(trimmed, 0).join(CHAPTER_JOIN)));
+    }
+    return hashes;
   }
-  return { title, authors, prose, verseModes, hash, hashes };
+  return { title, authors, prose, verseModes, hash, legacyHashes };
 }
 function byNumber(left, right) {
   return left.number - right.number || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
