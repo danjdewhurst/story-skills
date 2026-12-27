@@ -33210,6 +33210,8 @@ function copyLinkTargets(context, targets, runRoot) {
   const stage = (target) => {
     try {
       const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot) && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
+      if (besideAlias && !fs14.existsSync(context.realOf(target, target)))
+        return;
       stageLinkTarget(target, context, 0, besideAlias);
     } catch {}
   };

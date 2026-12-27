@@ -380,6 +380,9 @@ function copyLinkTargets(context, targets, runRoot) {
       // when the physical copy contains its path in a skipped folder.
       const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot)
         && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
+      // Match validation through the original junction. Resolving a relative
+      // symlink from its physical parent can make a missing Windows link work.
+      if (besideAlias && !fs.existsSync(context.realOf(target, target))) return;
       stageLinkTarget(target, context, 0, besideAlias);
     } catch {
       // A file where a folder would go: the link is reported as missing,
