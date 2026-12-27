@@ -29,7 +29,7 @@ export function previewChanges(root, run) {
   const requested = path.resolve(root);
   requireStoryFile(requested);
   const projectRoot = realPath(requested);
-  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
+  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch, aliasParent) => {
     fs.mkdirSync(path.dirname(copyRoot), { recursive: true });
     // Mirror the physical folder for series backlinks. Use the caller's
     // alias for folder-derived ids, Markdown targets and reported paths.
@@ -62,7 +62,7 @@ export function previewChanges(root, run) {
       }
     }
     // The editor keys unsaved buffers by the path it opened.
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, scratch, aliases: [...routes], ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliasParent, aliases: [...routes], ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -162,7 +162,7 @@ export function previewNewProject(root, run) {
 }
 
 // Runs `run(copyRoot)` in a scratch folder that stands in for the
-// filesystem root, after `prepare(copyRoot, mirror, atRoot, scratch)` copies into it
+// filesystem root, after `prepare(copyRoot, mirror, atRoot, scratch, aliasParent)` copies into it
 // what the command reads (and makes the folders above copyRoot), and
 // removes the folder afterwards. `prepare` may return `isCurrent(path)`,
 // false for a real path the copy must not take from the disk, and `targets`,
@@ -184,8 +184,15 @@ function inScratch(target, run, prepare, requested = target) {
   // Windows drives. Stage and translate paths for both roots.
   const drives = new Set([fsRoot, path.parse(requested).root]);
   const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
+  // Stage links beside an external alias against its real folder before
+  // falling back to the general filesystem mirror.
+  const aliasParent = (real) => {
+    const parent = fs.mkdtempSync(path.join(scratch, "alias-"));
+    roots.unshift([parent, real]);
+    return parent;
+  };
   try {
-    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch, aliasParent) ?? {};
     if (!atRoot) {
       // The real path a scratch path mirrors; null for an unrelated drive, and
       // for one the copy must not take from the disk.
@@ -528,7 +535,7 @@ function copyProject(source, target, roots, depth = 0) {
         } else {
           // Keep the parent a link so scans still reject symlinked project
           // directories. Only the requested route belongs in its scratch target.
-          const parent = fs.mkdtempSync(path.join(roots.scratch, "alias-"));
+          const parent = roots.aliasParent(real);
           copyAliasRoute(path.join(parent, path.relative(to, alias)), roots.copyRoot);
           fs.symlinkSync(parent, to, "junction");
         }

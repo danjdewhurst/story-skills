@@ -32981,7 +32981,7 @@ function previewChanges(root, run) {
   const requested = path28.resolve(root);
   requireStoryFile(requested);
   const projectRoot = realPath3(requested);
-  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
+  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch, aliasParent) => {
     fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
     const alias = mirror(requested);
     const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
@@ -33003,7 +33003,7 @@ function previewChanges(root, run) {
         routes.add(path28.join(mirror(realPath3(folder)), path28.relative(folder, requested)));
       }
     }
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, scratch, aliases: [...routes], ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliasParent, aliases: [...routes], ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -33077,8 +33077,13 @@ function inScratch(target, run, prepare, requested = target) {
   const copyRoot = atRoot ? path28.join(scratch, "project") : mirror(target);
   const drives = new Set([fsRoot, path28.parse(requested).root]);
   const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
+  const aliasParent = (real) => {
+    const parent = fs14.mkdtempSync(path28.join(scratch, "alias-"));
+    roots.unshift([parent, real]);
+    return parent;
+  };
   try {
-    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch, aliasParent) ?? {};
     if (!atRoot) {
       const real = (copy) => {
         const root = roots.find(([from]) => isPathInside(from, copy));
@@ -33325,7 +33330,7 @@ function copyProject(source, target, roots, depth = 0) {
         if (isPathInside(roots.realSource, real)) {
           fs14.symlinkSync(path28.join(roots.copyRoot, path28.relative(roots.realSource, real)), to, "junction");
         } else {
-          const parent = fs14.mkdtempSync(path28.join(roots.scratch, "alias-"));
+          const parent = roots.aliasParent(real);
           copyAliasRoute(path28.join(parent, path28.relative(to, alias)), roots.copyRoot);
           fs14.symlinkSync(parent, to, "junction");
         }
