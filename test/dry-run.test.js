@@ -301,6 +301,17 @@ describe("--dry-run", () => {
     expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
   });
 
+  test("a nested alias through an external folder runs only on the scratch book", () => {
+    const book = fs.realpathSync(castBook());
+    const outside = fs.realpathSync(makeTempDir());
+    fs.symlinkSync(book, path.join(outside, "current"), "junction");
+    fs.symlinkSync(outside, path.join(book, "links"), "junction");
+    const alias = path.join(book, "links", "current");
+    const { changes } = previewChanges(alias, (copy) => createEntity(copy, { kind: "character", name: "Ada Quill" }));
+    expect(changes).toContainEqual({ action: "create", path: "characters/ada-quill.md" });
+    expect(fs.existsSync(path.join(book, "characters", "ada-quill.md"))).toBe(false);
+  });
+
   test("a nested alias can reach a hidden folder through a linked parent", () => {
     const book = fs.realpathSync(castBook());
     const hidden = path.join(book, ".aliases");
