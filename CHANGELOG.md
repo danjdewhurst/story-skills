@@ -105,13 +105,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The draft-next-chapter workflow now asks for the correct drafting context for chapters 1 to 9. ([#1205](https://github.com/danjdewhurst/story-skills/issues/1205))
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
-- `story notes` and `story compare --anchor` keep repeated lines in order when earlier chapters grow or the review copy includes extra title lines or scene breaks. ([#1053](https://github.com/danjdewhurst/story-skills/issues/1053))
-- `story notes` uses distinctive paragraphs to keep heading and repeated-line comments with a renumbered chapter. ([#1052](https://github.com/danjdewhurst/story-skills/issues/1052))
+- `story notes` and `story compare --anchor` keep repeated lines in order when earlier chapters grow or the review copy includes extra title lines or scene breaks. ([#1049](https://github.com/danjdewhurst/story-skills/issues/1049))
+- `story notes` uses distinctive paragraphs to keep heading and repeated-line comments with a renumbered chapter. ([#1050](https://github.com/danjdewhurst/story-skills/issues/1050))
   - Shunn reviews use footnoted prose to identify a chapter and exclude generated notes and bylines.
   - One moved line in a rewritten chapter no longer overrides its matching heading.
-- `story notes` keeps comments on a chapter heading when an editor inserts a tracked paragraph before it. ([#1050](https://github.com/danjdewhurst/story-skills/issues/1050))
+- `story notes` keeps comments on a chapter heading when an editor inserts a tracked paragraph before it. ([#1052](https://github.com/danjdewhurst/story-skills/issues/1052))
   - Shunn reviews keep split headings with their chapters and page breaks in prose no longer turn paragraphs into headings.
-- `story notes` reports title-page comments as unplaced, including Shunn bylines. ([#1049](https://github.com/danjdewhurst/story-skills/issues/1049))
+- `story notes` reports title-page comments as unplaced, including Shunn bylines. ([#1053](https://github.com/danjdewhurst/story-skills/issues/1053))
 - `story notes` no longer marks a uniquely matched Shunn paragraph as edited when only its raised footnote numbers differ from the prose. ([#953](https://github.com/danjdewhurst/story-skills/issues/953))
 - `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread. ([#961](https://github.com/danjdewhurst/story-skills/issues/961))
 - `story diagram timeline` keeps events on the same custom-calendar day together even when their dates are written differently. ([#1062](https://github.com/danjdewhurst/story-skills/issues/1062))
