@@ -599,6 +599,70 @@ describe("story merge", () => {
     }
   });
 
+  test("merge and impact die keep progressions in validation order on a backwards path", () => {
+    const root = threeChapters();
+    for (const number of [4, 5, 6]) {
+      writeChapter(root, number, `Part ${number}`, "Words.\n");
+    }
+    for (const [number, targets] of [[1, [4, 3]], [3, [5]], [4, [2]]]) {
+      setFields(root, `chapters/chapter-0${number}.md`, "choices:\n" + targets.map((to) => `  - text: Go to ${to}\n    to: chapter-0${to}\n`).join(""));
+    }
+    const file = "characters/jonas.md";
+    const changes = [2, 4, 6].map((number) => `  - from: chapter-0${number}\n    field: mood\n    value: calm\n`).join("");
+    writeMarkdown(path.join(root, file), `name: Jonas\nrole: supporting\nstatus: alive\nprogressions:\n${changes}`, "# Jonas\n");
+    mergeChapters(root, { id: "chapter-05", next: "chapter-06" });
+    expect(data(root, file).progressions.map((item) => item.from)).toEqual(["chapter-02", "chapter-04", "chapter-05"]);
+    expect(invoke(root, ["validate"]).code).toBe(0);
+    setFields(root, file, "died-in: chapter-01\nrevived-in: chapter-04\n");
+    const impact = invoke(root, ["impact", "die", "jonas", "chapter-02"]);
+    expect(impact.out).toContain("Adds nothing");
+  });
+
+  test("separates an open outline from list dialogue in the count and build", () => {
+    const root = threeChapters();
+    const dialogue = "- Come in, said Ann.\n- I would rather not, said Bob.\n\nThe door banged.";
+    writeChapter(root, 1, "One", "", "# Chapter 1: One\n\n## Outline\n\n1. Ann waits\n");
+    writeChapter(root, 2, "Two", "", `# Chapter 2: Two\n\n${dialogue}\n`);
+    mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
+    expect(prose(root, "chapter-01")).toBe(dialogue);
+    expect(data(root, "chapters/chapter-01.md")["word-count"]).toBe(13);
+    expect(invoke(root, ["build", "--format", "markdown"]).code).toBe(0);
+    expect(read(root, "dist/short-book.md")).toContain(dialogue);
+  });
+
+  test("updates current-chapter without adding a missing object-state list", () => {
+    const root = threeChapters();
+    edit(root, "continuity/state.md", (text) => text.replace("object-state: []\n", ""));
+    mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
+    const state = data(root, "continuity/state.md");
+    expect(state["current-chapter"]).toBe(1);
+    expect(state).not.toHaveProperty("object-state");
+  });
+
+  test("keeps recovery regardless of row order, preserves destruction and leaves other chapters alone", () => {
+    const root = threeChapters();
+    const row = (artifact, status, chapter) => `  - artifact: ${artifact}\n    status: ${status}\n    since: chapter-0${chapter}`;
+    edit(root, "continuity/state.md", (text) => text.replace("object-state: []", [
+      "object-state:", row("key", "active", 2), row("key", "lost", 1),
+      row("map", "destroyed", 1), row("map", "active", 2), row("key", "lost", 3)
+    ].join("\n")));
+    const result = mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
+    expect(codes(result).filter((code) => code === "merge-conflicts")).toHaveLength(2);
+    expect(data(root, "continuity/state.md")["object-state"]).toEqual([
+      { artifact: "key", status: "active", since: "chapter-01" },
+      { artifact: "map", status: "destroyed", since: "chapter-01" },
+      { artifact: "key", status: "lost", since: "chapter-02" }
+    ]);
+  });
+
+  test("refuses to collapse a death and revival before moving any scenes", () => {
+    const root = book();
+    setFields(root, "characters/mara-quill.md", "died-in: chapter-01\nrevived-in: chapter-02\n");
+    const before = snapshot(root);
+    expect(() => mergeChapters(root, { id: "chapter-01", next: "chapter-02" })).toThrow("died-in and revived-in");
+    expect(snapshot(root)).toEqual(before);
+  });
+
   test("keeps the later of two progressions that now start in the same chapter, and moves current-chapter off the merged one", () => {
     const root = threeChapters();
     edit(root, "characters/mara-quill.md", (text) => text.replace("\n---\n", "\nprogressions:\n  - from: chapter-01\n    field: occupation\n    value: clerk\n  - from: chapter-02\n    field: occupation\n    value: ferry hand\n  - from: chapter-03\n    field: occupation\n    value: pilot\n---\n"));

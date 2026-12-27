@@ -13930,14 +13930,14 @@ function outlineRunsIntoProse(markdownBody) {
 `);
   const { ranges } = scanMarkup(body);
   const masked = maskMarkupRanges(body, ranges);
+  return hasOpenOutline(body, masked, ranges) && chapterProse(body).trim() !== "";
+}
+function hasOpenOutline(body, masked, ranges) {
   if (sectionHeadingPattern("Chapter Text").test(masked)) {
     return false;
   }
   const outlineMatch = sectionHeadingPattern("Outline").exec(masked);
-  if (!outlineMatch || outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length, ranges).divider) {
-    return false;
-  }
-  return chapterProse(body).trim() !== "";
+  return outlineMatch !== null && !outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length, ranges).divider;
 }
 function extractSection(markdown, heading) {
   const masked = maskMarkup(markdown);
@@ -33507,14 +33507,30 @@ function exemptionEntries(root) {
 }
 function followExemptionEntry(entry, kind, oldId, newId) {
   const renamed = { ...entry };
+  const dir = entityConfig(kind).dir.replace(/\\/g, "/");
+  const scene = new RegExp(`^${escapeRegExp(oldId)}-scene-\\d+$`);
+  const followPath = (file, folder, id) => {
+    if (folder === dir && id === oldId || kind === "chapter" && folder === "scenes" && scene.test(id)) {
+      return `${folder}/${newId}${id.slice(oldId.length)}.md`;
+    }
+    return file;
+  };
   if (typeof entry.pattern === "string") {
-    renamed.pattern = renameIdText(entry.pattern, oldId, newId);
+    const token = idTokenPattern(`${escapeRegExp(oldId)}(?:-scene-\\d+)?`);
+    const mentions = new RegExp(`${ENTITY_PATH}|${token.source}`, "gu");
+    renamed.pattern = entry.pattern.replace(mentions, (match, folder, id) => {
+      if (folder === undefined) {
+        return newId + match.slice(oldId.length);
+      }
+      return followPath(match, folder, id);
+    });
   }
   const file = typeof entry.file === "string" ? exemptionFile(entry.file) : null;
-  const dir = entityConfig(kind).dir.replace(/\\/g, "/");
-  const ownScene = kind === "chapter" && file !== null && new RegExp(`^scenes/${escapeRegExp(oldId)}-scene-\\d+\\.md$`).test(file);
-  if (file !== null && (file === `${dir}/${oldId}.md` || ownScene)) {
-    renamed.file = renameIdText(file, oldId, newId);
+  if (file?.endsWith(".md")) {
+    const followed = followPath(file, path29.posix.dirname(file), path29.posix.basename(file, ".md"));
+    if (followed !== file) {
+      renamed.file = followed;
+    }
   }
   if (kind === "chapter" && entry.chapter === oldId) {
     renamed.chapter = newId;
@@ -33938,7 +33954,7 @@ function addFrontmatterListValue(root, relativePath, field, value) {
     }), { root, unchangedFrom: markdown.rawMarkdown });
   }
 }
-var EXEMPTION_TEXT_KEYS, ID_TOKEN_REGISTRIES, ENTRY_IDENTITY_FIELDS, NESTED_TO_KINDS, FRONTMATTER_FILES;
+var EXEMPTION_TEXT_KEYS, ENTITY_PATH, ID_TOKEN_REGISTRIES, ENTRY_IDENTITY_FIELDS, NESTED_TO_KINDS, FRONTMATTER_FILES;
 var init_mutate_references = __esm(() => {
   init_continuity();
   init_frontmatter();
@@ -33951,6 +33967,7 @@ var init_mutate_references = __esm(() => {
   init_validate_files();
   init_scan();
   EXEMPTION_TEXT_KEYS = ["pattern", "file", "chapter"];
+  ENTITY_PATH = `(${ENTITY_SCAN_DIRS.map(escapeRegExp).join("|")})/([^/\\s]+?)\\.md`;
   ID_TOKEN_REGISTRIES = new Set(["plot/timeline.md", "plot/_index.md"]);
   ENTRY_IDENTITY_FIELDS = {
     relationships: "character",
@@ -35932,6 +35949,12 @@ function mergeNow(root, options) {
     throw usageError(`${second.id} does not follow ${first.id}: merge takes neighbouring chapters, and ${between.join(", ")} ${between.length === 1 ? "comes" : "come"} between them`);
   }
   const choices = refuseUnsafeBranching(project, "merge", [first, second], second);
+  for (const character of project.characters) {
+    const events = [character.diedIn, character.revivedIn];
+    if (events.includes(first.id) && events.includes(second.id)) {
+      throw refusedError(`${relative(project, character.file)} would have died-in and revived-in in the same chapter; record the revival in a later chapter before merging. Nothing was changed`);
+    }
+  }
   const scenes = project.scenes.filter((scene) => scene.chapter === second.id).sort((left, right) => left.scene - right.scene);
   const firstScene = nextSceneNumber(project, first.id);
   const sceneFiles = scenes.map((scene, index) => path37.join(project.root, "scenes", `${first.id}-scene-${String(firstScene + index).padStart(2, "0")}.md`));
@@ -35979,6 +36002,7 @@ function mergeNow(root, options) {
     followSamples(project.root, plan, second.id, first.id);
     const chapters = current.chapters.filter((entry) => entry.id !== second.id).map((entry) => entry.id === first.id ? { ...entry, date: merged.date } : entry);
     reorderProgressions(current, plan, linearChapterChronology({ ...current, chapters }));
+    warnings.push(...mergeObjectState(project.root, plan, first.id, second.id));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);
     writeReferencePlan(project.root, plan);
@@ -36009,6 +36033,41 @@ function mergeNow(root, options) {
     changed: [first.file].concat(reindexed.changed),
     warnings
   };
+}
+function mergeObjectState(root, plan, first, second) {
+  const label = "continuity/state.md";
+  const file = path37.join(root, label);
+  const text = plan.get(file);
+  if (!text) {
+    return [];
+  }
+  const original = parseFrontmatter(plan.originals.get(file), file).data["object-state"];
+  if (!Array.isArray(original)) {
+    return [];
+  }
+  const later = new Map;
+  original.forEach((entry, index) => {
+    if (entry?.since === second && idText(entry.artifact)) {
+      later.set(idText(entry.artifact), index);
+    }
+  });
+  const dropped = new Set;
+  const warnings = [];
+  original.forEach((entry, index) => {
+    const artifact = idText(entry?.artifact);
+    if (entry?.since !== first || !later.has(artifact)) {
+      return;
+    }
+    const destroyed = String(entry.status).trim().toLowerCase() === "destroyed";
+    dropped.add(destroyed ? later.get(artifact) : index);
+    warnings.push(warn("merge-conflicts", `${label} records ${artifact} in both chapters. Kept the object-state from ${destroyed ? first : second}${destroyed ? " because destruction is permanent" : ""} and dropped the one from ${destroyed ? second : first}`, label));
+  });
+  if (dropped.size) {
+    const data = parseFrontmatter(text, file).data;
+    data["object-state"] = data["object-state"].filter((_, index) => !dropped.has(index));
+    plan.set(file, replaceFrontmatter(text, data));
+  }
+  return warnings;
 }
 function mergeProgressions(root, plan, chapterId) {
   const dirs = PROGRESSION_KINDS.map((kind) => entityConfig(kind).dir);
@@ -36176,7 +36235,10 @@ function mergedChapterBody(firstBody, secondBody, firstNumber, secondNumber) {
   let head = firstBody.slice(0, firstStart);
   let firstProse = firstBody.slice(firstStart);
   const secondNotes = foldedNotes(secondBody, secondMasked, secondStart);
-  if (secondNotes.text.trim() !== "") {
+  const blankLines = /^(?:[ \t]*\r?\n)*/;
+  const secondProse = secondBody.slice(secondStart).replace(blankLines, "").trimEnd();
+  const addedNotes = secondNotes.text.trim() !== "";
+  if (addedNotes) {
     const firstRange = chapterNotesRange(firstBody, firstMasked, firstStart);
     const notes = noteSections(firstBody.slice(firstRange.start, firstRange.end), firstMasked.slice(firstRange.start, firstRange.end));
     const added = noteSections(secondNotes.text, secondNotes.masked);
@@ -36196,23 +36258,21 @@ function mergedChapterBody(firstBody, secondBody, firstNumber, secondNumber) {
     head = `${head.slice(0, firstRange.start)}
 ${text}${firstRange.end === firstRange.start ? `
 ` : ""}${tail}`;
-    if (!firstMasked.slice(0, firstStart).split(`
+  }
+  if ((addedNotes || secondProse !== "" && hasOpenOutline(firstBody, firstMasked)) && !firstMasked.slice(0, firstStart).split(`
 `).some((line) => CHAPTER_TEXT_HEADING.test(line))) {
-      head = `${head.trimEnd()}
+    head = `${head.trimEnd()}
 
 ## Chapter Text
 
 `;
-      firstProse = firstProse.replace(/^(?:[ \t]*\r?\n)+/, "");
-    }
+    firstProse = firstProse.replace(/^(?:[ \t]*\r?\n)+/, "");
   }
-  const blankLines = /^(?:[ \t]*\r?\n)*/;
   const lead = firstProse.match(blankLines)[0] || (head === "" || head.endsWith(`
 `) ? "" : `
 
 `);
   const firstText = firstProse.replace(blankLines, "").trimEnd();
-  const secondProse = secondBody.slice(secondStart).replace(blankLines, "").trimEnd();
   const parts = [firstText];
   if (firstText !== "" && secondProse !== "") {
     parts.push(sceneBreakLine(firstBody) ?? sceneBreakLine(secondBody) ?? "* * *");

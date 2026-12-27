@@ -1121,6 +1121,9 @@ describe("move", () => {
     append(root, "plot/timeline.md", `${unspaced}\n- chapter-03-scene-09 happens\n`);
     expect(messages(validateLinks(root).errors)).toEqual([...Array(4).fill("plot/timeline.md references missing chapter chapter-02"), "plot/timeline.md references missing scene chapter-03-scene-09"]);
 
+    // The move above tested both dates. Clear them before merging the two
+    // chapters, which cannot hold a death and revival together.
+    edit(root, "characters/edran.md", "died-in: chapter-01\nrevived-in: chapter-03\n", "");
     mergeChapters(root, { id: "chapter-01", next: "chapter-03" });
     expect(queryFilters(root)).toEqual([["chapter=chapter-01"], ["chapter=chapter-01"]]);
   });

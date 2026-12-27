@@ -2752,14 +2752,16 @@ export function outlineRunsIntoProse(markdownBody) {
   const body = String(markdownBody).replace(/\r\n?/g, "\n");
   const { ranges } = scanMarkup(body);
   const masked = maskMarkupRanges(body, ranges);
+  return hasOpenOutline(body, masked, ranges) && chapterProse(body).trim() !== "";
+}
+
+// A merge needs the same boundary check even before there is any prose.
+export function hasOpenOutline(body, masked, ranges) {
   if (sectionHeadingPattern("Chapter Text").test(masked)) {
     return false;
   }
   const outlineMatch = sectionHeadingPattern("Outline").exec(masked);
-  if (!outlineMatch || outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length, ranges).divider) {
-    return false;
-  }
-  return chapterProse(body).trim() !== "";
+  return outlineMatch !== null && !outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length, ranges).divider;
 }
 
 export function extractSection(markdown, heading) {

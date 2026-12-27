@@ -345,6 +345,24 @@ describe("exemption patterns follow rename and move (#104)", () => {
     expect(continuity.err).not.toContain("warning:");
   });
 
+  test("a clue's dismissal survives renaming and removing an artifact with the same id", () => {
+    const root = newProject();
+    for (const name of ["One", "Two"]) {
+      createEntity(root, { kind: "chapter", name });
+    }
+    createEntity(root, { kind: "artifact", name: "Brass Key" });
+    createEntity(root, { kind: "clue", name: "Brass Key", planted: "chapter-02", payoff: "chapter-01", status: "paid-off" });
+    const pattern = "continuity/clues/brass-key.md pays off in chapter-01";
+    writeExemptions(root, [{ pattern, reason: "Told out of order" }]);
+    renameEntity(root, { kind: "artifact", id: "brass-key", name: "Iron Key" });
+    expect(invoke(root, ["check"]).err).toContain(`dismissed: ${pattern}`);
+    renameEntity(root, { kind: "artifact", id: "iron-key", name: "Brass Key" });
+    const removed = invoke(root, ["remove", "artifact", "brass-key"]);
+    expect(removed.code).toBe(0);
+    expect(removed.err).not.toContain("stale-exemption");
+    expect(invoke(root, ["check"]).err).toContain(`dismissed: ${pattern}`);
+  });
+
   test("a moved scene's id follows in patterns", () => {
     const root = newProject();
     createEntity(root, { kind: "chapter", name: "One" });
