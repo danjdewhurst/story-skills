@@ -494,6 +494,13 @@ function withWritable(folder, make) {
   }
 }
 
+// Recreate only the requested route through a skipped or external folder.
+// This subtree is new, so no copied link can redirect these writes.
+function copyAliasRoute(alias, copyRoot) {
+  fs.mkdirSync(path.dirname(alias), { recursive: true });
+  fs.symlinkSync(copyRoot, alias, "junction");
+}
+
 // Copies the folders a write command can read, as markdownFiles walks them:
 // not dist/, node_modules/, hidden folders, a subfolder that is another
 // project, or folders deeper than the scan limit.
@@ -508,20 +515,20 @@ function copyProject(source, target, roots, depth = 0) {
       } else {
         const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
         if (!alias) continue;
-        // Keep only the requested route through a skipped folder. This
-        // subtree is new, so no copied link can redirect these writes.
-        fs.mkdirSync(path.dirname(alias), { recursive: true });
-        fs.symlinkSync(roots.copyRoot, alias, "junction");
+        copyAliasRoute(alias, roots.copyRoot);
       }
     } else if (entry.isSymbolicLink()) {
       // Resolve parent links on the requested route too. Their relative
       // targets may rely on a directory that is absent from the copy.
-      if (roots.aliases?.some((alias) => isPathInside(to, alias))) {
+      const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
+      if (alias) {
         const real = realPath(from);
         if (isPathInside(roots.realSource, real)) {
           fs.symlinkSync(path.join(roots.copyRoot, path.relative(roots.realSource, real)), to, "junction");
-          continue;
+        } else {
+          copyAliasRoute(alias, roots.copyRoot);
         }
+        continue;
       }
       // Typed as its target is: on Windows a folder link made before its
       // target exists would otherwise be a file link, and unusable.

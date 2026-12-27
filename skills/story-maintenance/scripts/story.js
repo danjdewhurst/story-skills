@@ -33300,6 +33300,10 @@ function withWritable(folder, make) {
     fs14.chmodSync(folder, mode);
   }
 }
+function copyAliasRoute(alias, copyRoot) {
+  fs14.mkdirSync(path28.dirname(alias), { recursive: true });
+  fs14.symlinkSync(copyRoot, alias, "junction");
+}
 function copyProject(source, target, roots, depth = 0) {
   fs14.mkdirSync(target);
   for (const entry of fs14.readdirSync(source, { withFileTypes: true })) {
@@ -33312,16 +33316,18 @@ function copyProject(source, target, roots, depth = 0) {
         const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
         if (!alias)
           continue;
-        fs14.mkdirSync(path28.dirname(alias), { recursive: true });
-        fs14.symlinkSync(roots.copyRoot, alias, "junction");
+        copyAliasRoute(alias, roots.copyRoot);
       }
     } else if (entry.isSymbolicLink()) {
-      if (roots.aliases?.some((alias) => isPathInside(to, alias))) {
+      const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
+      if (alias) {
         const real = realPath3(from);
         if (isPathInside(roots.realSource, real)) {
           fs14.symlinkSync(path28.join(roots.copyRoot, path28.relative(roots.realSource, real)), to, "junction");
-          continue;
+        } else {
+          copyAliasRoute(alias, roots.copyRoot);
         }
+        continue;
       }
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
