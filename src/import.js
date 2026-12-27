@@ -811,7 +811,7 @@ function storySkillsChapter(text, rules) {
     // single chapter keeps its frontmatter even when the heading is stale.
     const before = parsed.body.slice(0, boundary.index);
     const { sections } = splitByChapterHeadings(before, rules, null);
-    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null).sections.length;
+    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null).headingCount;
     if (sections.length + following > 1) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
@@ -829,6 +829,7 @@ function storySkillsChapter(text, rules) {
     }
   }
   const section = heading ? "## Chapter Text" : "## Outline";
+  if (own) chapter.prose = [...headingNotes(own.text), prose].filter(Boolean).join("\n\n");
   return { ...chapter, section };
 }
 
@@ -1088,7 +1089,7 @@ function splitByChapterHeadings(text, rules, bylines) {
         sections.push(finishChapter(current));
       }
       current = { title, lines: part, unnumbered: unnumberedHeading(lines, index, hidden, markdown, rules) };
-      for (const note of headingNotes(line)) current.lines.push(note);
+      if (markdown) current.lines.push(...headingNotes(line));
     } else if (markdown && underlines.has(index)) {
       continue;
     } else if (current) {
@@ -1099,10 +1100,11 @@ function splitByChapterHeadings(text, rules, bylines) {
   }
 
   if (!current) {
-    return { sections: [], unused, markdown, authors: [] };
+    return { sections: [], headingCount: 0, unused, markdown, authors: [] };
   }
 
   sections.push(finishChapter(current));
+  const headingCount = sections.length; // Exclude a synthetic Opening section.
   let opening = trimSourceSpace(stripTitleHeading(preamble.join("\n"), rules));
   // --bylines: a by-line under the title, before the first chapter, credits
   // the file's chapters.
@@ -1124,7 +1126,7 @@ function splitByChapterHeadings(text, rules, bylines) {
     sections.unshift({ title: "Opening", prose: opening });
   }
 
-  return { sections, unused, markdown, authors: credit?.authors ?? [] };
+  return { sections, headingCount, unused, markdown, authors: credit?.authors ?? [] };
 }
 
 // Numbered plain-text chapter lines (`Chapter 3`) that did not split, because

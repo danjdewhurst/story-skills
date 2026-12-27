@@ -1403,6 +1403,19 @@ describe("import manuscript boundaries", () => {
     });
   }
 
+  test("opening prose before one interlude does not replace chapter metadata", () => {
+    const { root } = draft("---\ntitle: Arrival\nnumber: 1\n---\n## Outline\n- beat\n\n---\n\nProse.\n\n## Interlude\nMore.");
+    expect(titles(scanProject(root))).toEqual(["Arrival"]);
+    expect(chapterText(root, 1)).toContain("## Interlude");
+  });
+
+  for (const boundary of ["## Chapter Text", "## Outline\n- beat\n\n---"]) {
+    test(`keeps the chapter's own heading note above ${boundary.split("\n")[0]}`, () => {
+      const { root } = draft(`---\ntitle: Bell\nnumber: 1\n---\n# Chapter 1: Bell <!-- note -->\n${boundary}\n\nA.`);
+      expect(chapterText(root, 1).trim()).toBe("<!-- note -->\n\nA.");
+    });
+  }
+
   test("splits chapters after an opening outline with chapter metadata", () => {
     const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Chapter 1: Bell\nA.\n# Chapter 2: Salt\nB.");
     expect(titles(scanProject(root))).toEqual(["Bell", "Salt"]);
