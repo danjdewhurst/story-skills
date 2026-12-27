@@ -2061,1237 +2061,6 @@ var init_clues = __esm(() => {
   LIVE_STATUSES = new Set(["planned", "planted", "paid-off"]);
 });
 
-// src/frontmatter.js
-function parseFrontmatter(markdown, filePath = "markdown") {
-  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
-  if (!match) {
-    if (FRONTMATTER_OPENING_PATTERN.test(markdown)) {
-      throw projectError(`${filePath} has unclosed YAML frontmatter: add a line holding only --- after the last field`);
-    }
-    throw projectError(`${filePath} is missing YAML frontmatter`);
-  }
-  const [whole, , raw = "", separator] = match;
-  return {
-    data: parseYamlBlocks(yamlSource(raw, separator)).data,
-    body: markdown.slice(whole.length),
-    raw
-  };
-}
-function scalarText(data, key) {
-  return data?.[SCALAR_TEXT]?.[key];
-}
-function fieldLine(data, key, itemIndex = -1) {
-  const source = data?.[FIELD_LINES]?.[key];
-  return source?.items?.[itemIndex] ?? source?.line;
-}
-function unquotedValues(data) {
-  return data?.[UNQUOTED_VALUES] ?? [];
-}
-function stringifyFrontmatter(data) {
-  const lines = ["---"];
-  for (const [key, value] of Object.entries(data)) {
-    if (Array.isArray(value)) {
-      if (value.length === 0) {
-        lines.push(`${key}: []`);
-        continue;
-      }
-      lines.push(`${key}:`);
-      for (const item of value) {
-        lines.push(...stringifyItem(key, item));
-      }
-    } else {
-      lines.push(`${key}: ${formatScalar(value)}`);
-    }
-  }
-  lines.push("---", "", "");
-  return lines.join(`
-`);
-}
-function replaceFrontmatter(markdown, data, bodyOverride) {
-  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
-  if (!match) {
-    throw new Error("Cannot replace missing YAML frontmatter");
-  }
-  const [whole, opening, raw = "", separator, closingLine] = match;
-  const eol = opening.endsWith(`\r
-`) ? `\r
-` : `
-`;
-  const closing = `${separator ?? eol}${closingLine}`;
-  const crlfClose = closing.startsWith("\r");
-  const { data: original, blocks } = parseYamlBlocks(yamlSource(raw, separator));
-  const generatedEnd = eol === `\r
-` ? "\r" : "";
-  const lines = [];
-  const written = new Set;
-  for (const block of blocks) {
-    if (block.key === undefined) {
-      lines.push(block.line);
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(data, block.key)) {
-      continue;
-    }
-    written.add(block.key);
-    const value = data[block.key];
-    if (isDeepEqual(original[block.key], value)) {
-      lines.push(...block.lines);
-    } else {
-      lines.push(...stringifyEntry(block.key, value, block, generatedEnd));
-    }
-  }
-  for (const [key, value] of Object.entries(data)) {
-    if (!written.has(key)) {
-      lines.push(...stringifyEntry(key, value, undefined, generatedEnd));
-    }
-  }
-  const rest = bodyOverride === undefined ? markdown.slice(whole.length) : String(bodyOverride);
-  if (lines.length === 0) {
-    return `${opening}${separator ?? ""}${closingLine}${rest}`;
-  }
-  let body = lines.join(`
-`);
-  if (crlfClose && body.endsWith("\r")) {
-    body = body.slice(0, -1);
-  }
-  return `${opening}${body}${closing}${rest}`;
-}
-function yamlSource(raw, separator) {
-  return raw !== "" && separator === `\r
-` ? `${raw}\r` : raw;
-}
-function stringifyEntry(key, value, original = {}, lineEnd = "") {
-  if (!Array.isArray(value) || value.length === 0 || original.flow && !value.some(isNested)) {
-    return [`${key}: ${inlineText(value, original)}${lineEnd}`];
-  }
-  const originalItems = original.items ?? [];
-  const indent = original.indent ?? "  ";
-  const lines = [`${key}:${original.comment ?? ""}${lineEnd}`, ...original.leading ?? []];
-  const take = unusedByValue(originalItems);
-  const reused = new Set;
-  const matches = value.map((item) => {
-    const reuse = take(item);
-    if (reuse) {
-      reused.add(reuse);
-    }
-    return reuse;
-  });
-  value.forEach((item, index) => {
-    if (matches[index]) {
-      lines.push(...matches[index].before, ...matches[index].lines);
-      return;
-    }
-    const positional = originalItems[index];
-    let replaced;
-    if (isPlainObject(item)) {
-      const namedPass = key === "revision-passes" && typeof item.pass === "string";
-      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && (namedPass ? candidate.value.pass === item.pass : sameKeys(candidate.value, item)));
-    }
-    if (!replaced && !reused.has(positional))
-      replaced = positional;
-    if (replaced) {
-      reused.add(replaced);
-      lines.push(...replaced.before);
-    }
-    lines.push(...stringifyItem(key, item, indent, replaced, lineEnd));
-  });
-  return lines;
-}
-function inlineText(value, source = {}) {
-  const text = source.flow && Array.isArray(value) ? flowText(value, source.flow) : formatScalar(value);
-  return `${text}${source.comment ?? ""}`;
-}
-function flowText(value, entries) {
-  const take = unusedByValue(entries);
-  return flowList(value, (item) => take(item)?.text ?? formatFlowEntry(item));
-}
-function flowList(value, textOf) {
-  const texts = value.map(textOf);
-  if (/^TODO\b/i.test(texts[0] ?? "")) {
-    texts[0] = quote(String(value[0]));
-  }
-  return `[${texts.join(", ")}]`;
-}
-function unusedByValue(entries) {
-  const queues = new Map;
-  for (const entry of entries) {
-    const entryKey = valueKey(entry.value);
-    if (!queues.has(entryKey)) {
-      queues.set(entryKey, { entries: [], next: 0 });
-    }
-    queues.get(entryKey).entries.push(entry);
-  }
-  return (value) => {
-    const queue = queues.get(valueKey(value));
-    const entry = queue?.entries[queue.next];
-    if (entry && isDeepEqual(entry.value, value)) {
-      queue.next += 1;
-      return entry;
-    }
-    return;
-  };
-}
-function isNested(value) {
-  return Array.isArray(value) || isPlainObject(value);
-}
-function sameKeys(left, right) {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  return leftKeys.length === rightKeys.length && leftKeys.every((childKey, index) => childKey === rightKeys[index]);
-}
-function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
-  if (!isPlainObject(item)) {
-    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
-  }
-  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
-  let keys = Object.keys(item);
-  if (keys.length === 0) {
-    throw new Error("Cannot stringify empty mapping in " + key);
-  }
-  if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
-    keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
-  }
-  let trailing = [];
-  for (const [key, source] of keyed) {
-    if (!Object.hasOwn(item, key)) {
-      trailing.push(...source.before);
-    } else if (trailing.length) {
-      keyed.set(key, { ...source, before: trailing.concat(source.before) });
-      trailing = [];
-    }
-  }
-  const width = original.keyLines ? original.childIndent : indent.length + 2;
-  const first = indent + "-" + " ".repeat(width - indent.length - 1);
-  const rest = " ".repeat(width);
-  const lines = [];
-  keys.forEach((childKey, index) => {
-    const childValue = item[childKey];
-    const source = keyed.get(childKey);
-    const prefix = index === 0 ? first : rest;
-    const gap = source?.before ?? [];
-    const moveGap = index === 0 && gap.length > 0;
-    if (!moveGap)
-      lines.push(...gap);
-    const next = keys[index + 1];
-    const safeBlock = !source?.block || !moveGap && (source.nextKey === next || next !== undefined && !keyed.has(next) && !source.block.includes("+"));
-    if (source && safeBlock && isDeepEqual(original.value[childKey], childValue)) {
-      lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
-    } else {
-      lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
-    }
-    if (moveGap)
-      lines.push(...gap);
-  });
-  lines.push(...trailing);
-  return lines;
-}
-function valueKey(value) {
-  return JSON.stringify(value) ?? String(value);
-}
-function isDeepEqual(left, right) {
-  if (left === right) {
-    return true;
-  }
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((entry, index) => isDeepEqual(entry, right[index]));
-  }
-  if (isPlainObject(left) && isPlainObject(right)) {
-    const leftKeys = Object.keys(left);
-    const rightKeys = Object.keys(right);
-    return leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index] && isDeepEqual(left[key], right[key]));
-  }
-  return false;
-}
-function frontmatterValues(lines) {
-  const entries = [];
-  const record = (key, index, parsed, item, listKey) => {
-    if (parsed.header) {
-      const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
-      if (column >= 0) {
-        entries.push({ key, listKey, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
-      }
-      return;
-    }
-    const line = lines[index];
-    let from = line.indexOf(item ? "-" : ":") + 1;
-    for (const { value, text } of parsed.flow ?? [parsed]) {
-      if (text === undefined) {
-        continue;
-      }
-      const column = line.indexOf(text, from);
-      from = column + text.length;
-      const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
-      entries.push({ key, listKey, value, line: index + 1, start: column + quote, end: from - quote });
-    }
-  };
-  try {
-    parseYamlBlocks(lines.join(`
-`), record);
-  } catch {
-    return [];
-  }
-  return entries;
-}
-function parseYamlBlocks(source, record) {
-  const rawLines = source === "" ? [] : source.split(`
-`);
-  const lines = rawLines.map((line) => line.replace(/\r$/, ""));
-  const data = Object.create(null);
-  const texts = Object.create(null);
-  const positions = Object.create(null);
-  const unquoted = [];
-  const blocks = [];
-  const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
-    const number = index + 2;
-    const error = projectError(`${problem} (line ${number}). ${hint}`);
-    error.frontmatterLine = { number, hint };
-    throw error;
-  };
-  const strayReturn = lines.findIndex((line) => line.includes("\r"));
-  if (strayReturn >= 0) {
-    fail(strayReturn, 'Remove it, or write it as \\r inside a double-quoted value, such as note: "a\\rb"', "Unsupported line break: a carriage return with no line feed after it");
-  }
-  const nextContent = (index) => {
-    let next = index;
-    while (next < lines.length && isBlankOrComment(lines[next])) {
-      next += 1;
-    }
-    return next;
-  };
-  const inlineValue = (text, index) => {
-    const { value, comment } = splitComment(text);
-    if (value === "") {
-      return { empty: true, comment };
-    }
-    const first = value[0];
-    if (first === "|" || first === ">") {
-      const header = BLOCK_HEADER_PATTERN.exec(value);
-      if (!header) {
-        fail(index, `Quote a value that starts with ${first}, such as epigraph: "${first} text", or put ${first} alone after the colon and the text on indented lines below`);
-      }
-      return { header, comment };
-    }
-    if (first === "[" && !/^\[TODO\b/i.test(value)) {
-      const entries = parseFlowList(value, index);
-      return { value: entries.map((entry) => entry.value), flow: entries.length > 0 ? entries : undefined, comment };
-    }
-    if (first === "{") {
-      fail(index, 'Flow mappings are not supported. Quote the value, such as type: "{family}", or write a list of key: value items, such as relationships: then   - character: sera-voss on the next line');
-    }
-    if (first === "&" || first === "*" || first === "!") {
-      fail(index, `Anchors, aliases, and tags are not supported. Quote the value, such as note: ${JSON.stringify(value)}`);
-    }
-    if (first === "'") {
-      const close = quoteEnd(value, 0);
-      if (close !== value.length - 1) {
-        const hint = close < 0 ? "Add a closing ' at the end of the value. For several lines, use a block scalar, such as summary: | then the text on indented lines" : "Double an apostrophe inside the value, such as title: 'Ember''s End', or move the closing quote to the end";
-        fail(index, `${hint}. For a leading apostrophe, use double quotes, such as title: "'Tis the Season"`, close < 0 ? "Unclosed quoted value" : "Text after closing quote");
-      }
-    }
-    if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
-      fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
-    }
-    if (first !== '"' && first !== "'" && first !== "[") {
-      if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
-        unquoted.push({ line: index + 2, value });
-      }
-    }
-    return { value: parseScalar(value), text: value, comment };
-  };
-  const parseFlowList = (value, index) => {
-    if (!value.endsWith("]")) {
-      fail(index, 'Close the list with ], such as characters: [sera-voss, kael-voss], or quote a value that starts with [, such as note: "[sic] text"');
-    }
-    const end = value.length - 1;
-    const items = [];
-    let at = 1;
-    for (;; ) {
-      while (at < end && isSpace(value[at])) {
-        at += 1;
-      }
-      if (at >= end) {
-        break;
-      }
-      let item;
-      if (value[at] === '"' || value[at] === "'") {
-        const close = quoteEnd(value, at);
-        if (close < 0 || close >= end) {
-          fail(index, 'Close each quoted entry, such as characters: ["Sera Voss", kael-voss]');
-        }
-        item = value.slice(at, close + 1);
-        at = close + 1;
-        while (at < end && isSpace(value[at])) {
-          at += 1;
-        }
-        if (at < end && value[at] !== ",") {
-          fail(index, 'Separate list entries with commas, such as characters: ["Sera Voss", kael-voss]');
-        }
-      } else {
-        let stop = at;
-        while (stop < end && value[stop] !== ",") {
-          stop += 1;
-        }
-        item = trimSpaces(value.slice(at, stop));
-        at = stop;
-        if (item === "") {
-          fail(index, "Remove the empty entry between two commas, such as characters: [sera-voss, kael-voss]");
-        }
-        if (/[[\]{}]/.test(item)) {
-          fail(index, 'Lists inside lists are not supported. Quote an entry that holds brackets or braces, such as tags: ["[draft]", final]');
-        }
-        if (/:([ \t]|$)/.test(item)) {
-          fail(index, 'Flow mappings are not supported. Quote an entry that holds a colon, such as tags: ["note: draft"]');
-        }
-        if (/^[?%@`#|>]|^-[ \t]/.test(item) || item === "-" && isSpace(value[stop - 1])) {
-          unquoted.push({ line: index + 2, value: item });
-        }
-        if (/^[&*!]/.test(item)) {
-          fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
-        }
-      }
-      items.push({ value: parseScalar(item), text: item });
-      if (value[at] === ",") {
-        at += 1;
-      }
-    }
-    return items;
-  };
-  const blockScalar = (header, index, parentIndent) => {
-    const [, style, chompBefore, digitAfter, digitBefore, chompAfter] = header;
-    const chomp = chompBefore ?? chompAfter ?? "";
-    const digit = digitAfter ?? digitBefore;
-    let blockIndent = digit ? parentIndent + Number(digit) : null;
-    const text = [];
-    let end = index + 1;
-    let scan = index + 1;
-    for (;scan < lines.length; scan += 1) {
-      const line = lines[scan];
-      if (line.trim() === "") {
-        text.push("");
-        continue;
-      }
-      const indent = /^ */.exec(line)[0].length;
-      if (indent <= parentIndent) {
-        break;
-      }
-      if (blockIndent === null) {
-        blockIndent = indent;
-      }
-      if (indent < blockIndent) {
-        fail(scan, "Indent every line of a block scalar at least as far as its first line");
-      }
-      text.push(line.slice(blockIndent));
-      end = scan + 1;
-    }
-    const body = text.slice(0, end - index - 1);
-    if (body.length === 0) {
-      return { value: chomp === "+" ? `
-`.repeat(text.length) : "", end };
-    }
-    const joined = style === "|" ? body.join(`
-`) : foldLines(body);
-    const trailing = chomp === "-" ? "" : chomp === "+" ? `
-`.repeat(1 + text.length - body.length) : `
-`;
-    return { value: joined + trailing, end };
-  };
-  const readValue = (target, key, text, index, indent, listKey, plainItem = false) => {
-    const parsed = inlineValue(text, index);
-    const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
-    if (parsed.header) {
-      const block = blockScalar(parsed.header, index, indent);
-      target[key] = block.value;
-      record?.(key, index, { header: parsed.header, value: block.value }, plainItem, listKey);
-      source.block = parsed.header[0];
-      source.end = block.end;
-    } else {
-      target[key] = parsed.empty ? "" : parsed.value;
-      record?.(key, index, parsed, plainItem, listKey);
-    }
-    return source;
-  };
-  const nestedHint = (line) => {
-    const text = line.trim();
-    if (/^-(\s|$)/.test(text)) {
-      return "Lists inside lists are not supported. Give each entry its own item, such as   - sera-voss, or write a flow list, such as   - [sera-voss, kael-voss]";
-    }
-    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
-      return "Line up every key of a list item under its first key, such as   - character: sera-voss then     type: sibling. Deeper nesting is not supported";
-    }
-    return "Write a value that runs over several lines as a block scalar, such as   - | then the text on lines indented past the dash";
-  };
-  const parseList = (start, indent, listKey) => {
-    const items = [];
-    const sources = [];
-    let index = start;
-    let gap = start;
-    while (index < lines.length) {
-      if (isBlankOrComment(lines[index])) {
-        const next = nextContent(index);
-        const following = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
-        if (following && following[1].length === indent) {
-          index = next;
-          continue;
-        }
-        break;
-      }
-      const match = LIST_ITEM_PATTERN.exec(lines[index]);
-      if (!match || match[1].length !== indent) {
-        if (/^ */.exec(lines[index])[0].length > indent) {
-          fail(index, nestedHint(lines[index]));
-        }
-        break;
-      }
-      const itemStart = index;
-      if (listKey === "characters") {
-        positions[listKey].items.push(index + 2);
-      }
-      const before = rawLines.slice(gap, itemStart);
-      const rest = match[2] ?? "";
-      const itemText = trimSpaces(rest);
-      const childIndent = indent + 1 + /^[ \t]*/.exec(rest)[0].length;
-      const objectMatch = ITEM_KEY_PATTERN.exec(itemText);
-      if (!objectMatch) {
-        if (/^-([ \t]|$)/.test(itemText)) {
-          fail(index, nestedHint(itemText));
-        }
-        const holder = Object.create(null);
-        const { end, comment, flow } = readValue(holder, listKey, rest, index, indent, listKey, true);
-        index = end;
-        items.push(holder[listKey]);
-        sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
-        gap = index;
-        continue;
-      }
-      const item = Object.create(null);
-      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent, listKey);
-      index = end;
-      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
-      const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
-      while (index < lines.length) {
-        const next = nextContent(index);
-        const child = next < lines.length ? childPattern.exec(lines[next]) : null;
-        if (!child) {
-          break;
-        }
-        if (Object.prototype.hasOwnProperty.call(item, child[1])) {
-          fail(next, "Remove or rename one of the two keys in this list item", `Duplicate frontmatter key: ${child[1]}`);
-        }
-        const keyGap = index;
-        const source = readValue(item, child[1], child[2], next, childIndent, listKey);
-        index = source.end;
-        keyLines.at(-1).nextKey = child[1];
-        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
-      }
-      items.push(item);
-      sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, keyLines });
-      gap = index;
-    }
-    return { items, sources, nextIndex: index };
-  };
-  for (let index = 0;index < lines.length; ) {
-    const line = lines[index];
-    if (isBlankOrComment(line)) {
-      blocks.push({ line: rawLines[index] });
-      index += 1;
-      continue;
-    }
-    const pair = KEY_PATTERN.exec(line);
-    if (!pair) {
-      fail(index, topLevelHint(line));
-    }
-    const [, key, after] = pair;
-    if (Object.prototype.hasOwnProperty.call(data, key)) {
-      fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
-    }
-    if (key === "characters" || key === "pov" || key === "died-in" || key === "time") {
-      positions[key] = { line: index + 2, items: [] };
-    }
-    const parsed = inlineValue(after, index);
-    const { comment } = parsed;
-    if (parsed.header) {
-      const block = blockScalar(parsed.header, index, 0);
-      data[key] = block.value;
-      record?.(key, index, { header: parsed.header, value: block.value });
-      blocks.push({ key, lines: rawLines.slice(index, block.end), items: [], comment });
-      index = block.end;
-      continue;
-    }
-    if (!parsed.empty) {
-      data[key] = parsed.value;
-      record?.(key, index, parsed);
-      if (parsed.text !== undefined) {
-        texts[key] = parsed.text;
-      }
-      blocks.push({ key, lines: [rawLines[index]], items: [], comment, flow: parsed.flow });
-      index += 1;
-      continue;
-    }
-    const next = nextContent(index + 1);
-    const first = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
-    if (!first) {
-      data[key] = "";
-      blocks.push({ key, lines: [rawLines[index]], items: [], comment });
-      index += 1;
-      continue;
-    }
-    const list = parseList(index + 1, first[1].length, key);
-    data[key] = list.items;
-    const leading = list.sources[0].before;
-    list.sources[0].before = [];
-    blocks.push({
-      key,
-      lines: rawLines.slice(index, list.nextIndex),
-      indent: first[1],
-      leading,
-      comment,
-      items: list.items.map((item, itemIndex) => ({ value: toPlainObject(item), ...list.sources[itemIndex] }))
-    });
-    index = list.nextIndex;
-  }
-  const plain = toPlainObject(data);
-  if (unquoted.length)
-    Object.defineProperty(plain, UNQUOTED_VALUES, { value: unquoted });
-  Object.defineProperty(plain, FIELD_LINES, { value: positions });
-  Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
-  return { data: plain, blocks };
-}
-function isBlankOrComment(line) {
-  const text = line.trimStart();
-  return text === "" || text.startsWith("#");
-}
-function topLevelHint(line) {
-  const text = line.trim();
-  if (/^\s/.test(line)) {
-    if (/^-(\s|$)/.test(text)) {
-      return "Indent every item of a list the same amount, directly under its key, such as themes: then   - loyalty";
-    }
-    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
-      return "Nested fields are not supported. Write a list of key: value items, such as relationships: then   - character: sera-voss";
-    }
-    return "Write a value that runs over several lines as a block scalar, such as summary: | then the text on indented lines";
-  }
-  if (/^-(\s|$)/.test(text)) {
-    return "Put list items under a key, such as characters: then - sera-voss";
-  }
-  return "Write each field as key: value, with a key of letters, digits, - and _, such as title: The Bell";
-}
-function splitComment(text) {
-  const value = trimSpaces(text);
-  let close = -1;
-  if (value[0] === '"' || value[0] === "'") {
-    close = quoteEnd(value, 0);
-  } else if (value[0] === "[") {
-    close = flowListEnd(value);
-  }
-  const rest = value.slice(close + 1);
-  if (close >= 0 && (rest === "" || /^[ \t]+#/.test(rest))) {
-    return { value: value.slice(0, close + 1), comment: rest };
-  }
-  const hash = /[ \t]#/.exec(text);
-  if (!hash) {
-    return { value, comment: "" };
-  }
-  let start = hash.index;
-  while (start > 0 && isSpace(text[start - 1])) {
-    start -= 1;
-  }
-  return { value: trimSpaces(text.slice(0, start)), comment: text.slice(start) };
-}
-function isSpace(char) {
-  return char === " " || char === "\t";
-}
-function trimSpaces(text) {
-  let start = 0;
-  let end = text.length;
-  while (start < end && isSpace(text[start])) {
-    start += 1;
-  }
-  while (end > start && isSpace(text[end - 1])) {
-    end -= 1;
-  }
-  return text.slice(start, end);
-}
-function quoteEnd(text, start) {
-  const quote = text[start];
-  for (let at = start + 1;at < text.length; at += 1) {
-    if (quote === '"' && text[at] === "\\") {
-      at += 1;
-    } else if (text[at] === quote) {
-      if (quote === "'" && text[at + 1] === "'") {
-        at += 1;
-      } else {
-        return at;
-      }
-    }
-  }
-  return -1;
-}
-function flowListEnd(text) {
-  let entryStart = true;
-  for (let at = 1;at < text.length; at += 1) {
-    const char = text[at];
-    if (char === "]") {
-      return at;
-    }
-    if (char === "#" && isSpace(text[at - 1])) {
-      return -1;
-    }
-    if (char === ",") {
-      entryStart = true;
-      continue;
-    }
-    if (isSpace(char)) {
-      continue;
-    }
-    if (entryStart && (char === '"' || char === "'")) {
-      at = quoteEnd(text, at);
-      if (at < 0) {
-        return -1;
-      }
-    }
-    entryStart = false;
-  }
-  return -1;
-}
-function foldLines(lines) {
-  let out = "";
-  let previous = null;
-  let blanks = 0;
-  for (const line of lines) {
-    if (line === "") {
-      blanks += 1;
-      continue;
-    }
-    const indented = isSpace(line[0]);
-    if (previous === null) {
-      out += `
-`.repeat(blanks);
-    } else if (previous === "text" && !indented) {
-      out += blanks === 0 ? " " : `
-`.repeat(blanks);
-    } else {
-      out += `
-`.repeat(blanks + 1);
-    }
-    out += line;
-    previous = indented ? "indented" : "text";
-    blanks = 0;
-  }
-  return out;
-}
-function toPlainObject(value) {
-  if (Array.isArray(value)) {
-    return value.map(toPlainObject);
-  }
-  if (value !== null && typeof value === "object") {
-    const out = {};
-    for (const [key, entry] of Object.entries(value)) {
-      if (key === "__proto__") {
-        Object.defineProperty(out, key, {
-          value: toPlainObject(entry),
-          enumerable: true,
-          configurable: true,
-          writable: true
-        });
-      } else {
-        out[key] = toPlainObject(entry);
-      }
-    }
-    return out;
-  }
-  return value;
-}
-function parseScalar(value) {
-  const trimmed = trimSpaces(value);
-  if (/^(?:~|null|Null|NULL)$/.test(trimmed)) {
-    return "";
-  }
-  if (/^(?:true|True|TRUE)$/.test(trimmed)) {
-    return true;
-  }
-  if (/^(?:false|False|FALSE)$/.test(trimmed)) {
-    return false;
-  }
-  if (/^-?\d+$/.test(trimmed)) {
-    return Number.parseInt(trimmed, 10);
-  }
-  if (/^-?\d+\.\d+$/.test(trimmed)) {
-    return Number.parseFloat(trimmed);
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return trimmed.slice(1, -1);
-    }
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'");
-  }
-  return trimmed;
-}
-function formatScalar(value) {
-  if (Array.isArray(value)) {
-    return flowList(value, formatFlowEntry);
-  }
-  if (typeof value === "number") {
-    return formatNumber(value);
-  }
-  if (typeof value === "boolean") {
-    return String(value);
-  }
-  if (value === null || value === undefined) {
-    return "";
-  }
-  const text = String(value);
-  if (needsQuotes(text)) {
-    return quote(text);
-  }
-  return text;
-}
-function formatNumber(value) {
-  const match = /^(-?)(\d)(?:\.(\d+))?e([-+]\d+)$/.exec(String(value));
-  if (!match) {
-    return String(value);
-  }
-  const [, sign, lead, rest = "", exponent] = match;
-  const digits = `${lead}${rest}`;
-  const shift = Number(exponent);
-  return shift > 0 ? `${sign}${digits}${"0".repeat(shift + 1 - digits.length)}` : `${sign}0.${"0".repeat(-shift - 1)}${digits}`;
-}
-function quote(text) {
-  return JSON.stringify(text).replace(UNESCAPED_PATTERN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-function formatFlowEntry(value) {
-  if (Array.isArray(value) || isPlainObject(value)) {
-    throw new Error("Cannot stringify a list or mapping inside a nested list");
-  }
-  const text = formatScalar(value);
-  return text === "" || typeof value === "string" && /[,[\]{}]/.test(text) && !text.startsWith('"') ? quote(String(value ?? "")) : text;
-}
-function needsQuotes(text) {
-  return text === "" || /^\s|\s$/.test(text) || /[:#"'\u0000-\u001f]/.test(text) || text.search(UNESCAPED_PATTERN) >= 0 || /^[-?,[\]{}&*!|>%@`]/.test(text) || /^(true|false|null|yes|no|on|off|~)$/i.test(text) || /^[-+]?(\d[\d_]*(\.[\d_]*)?|\.\d[\d_]*)([eE][-+]?\d+)?$/.test(text) || /^[-+]?0[xob][0-9a-f_]+$/i.test(text) || /^[-+]?\.(inf|nan)$/i.test(text);
-}
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-function withoutLeadingFrontmatter(text) {
-  const match = FRONTMATTER_BLOCK_PATTERN.exec(text);
-  if (!match) {
-    return text;
-  }
-  const lines = match[1].split(/\r?\n/);
-  const hasKey = lines.some((line) => {
-    const key = line.replace(/^ +/, "");
-    return /^[^\s#-]/.test(key) && YAML_LINE_PATTERN.test(key);
-  });
-  if (lines[0].trim() === "" || !hasKey || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
-    return text;
-  }
-  return text.slice(match[0].length);
-}
-var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, UNQUOTED_VALUES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
-var init_frontmatter = __esm(() => {
-  init_exit_codes();
-  FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-  FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
-  FIELD_LINES = Symbol("fieldLines");
-  UNQUOTED_VALUES = Symbol("unquotedValues");
-  SCALAR_TEXT = Symbol("scalarText");
-  FRONTMATTER_PARTS_PATTERN = /^((?:\uFEFF)?---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))?(---[ \t]*(?:\r?\n|$))/;
-  KEY_PATTERN = /^([A-Za-z0-9_-]+):([^\r]*)$/;
-  ITEM_KEY_PATTERN = /^([A-Za-z0-9_-]+):([ \t][^\r]*)?$/;
-  LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
-  BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
-  UNESCAPED_PATTERN = /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g;
-  FRONTMATTER_BLOCK_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
-  YAML_LINE_PATTERN = /^(?:\s*$|\s*#|\s*-\s|\s*-$|\s+\S|(?:[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*|"[^"\n]*"|'[^'\n]*')[ \t]*:(?:\s|$))/u;
-});
-
-// src/calendar.js
-function isName(value) {
-  return typeof value === "string" && CALENDAR_NAME.test(value);
-}
-function isCount(value) {
-  return Number.isSafeInteger(value) && value >= 1;
-}
-function isDayLength(value) {
-  return isCount(value) && value <= MAX_HOURS_PER_DAY;
-}
-function dayHours(calendar) {
-  return calendar?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY;
-}
-function dayLengthKnown(calendar) {
-  return calendar?.hoursPerDay !== null;
-}
-function hasDayLength(entry) {
-  return entry !== null && typeof entry === "object" && entry["hours-per-day"] !== undefined;
-}
-function invalidDayLength(entries, hoursPerDay) {
-  const given = entries.filter(hasDayLength).length;
-  if (given === 0) {
-    return DEFAULT_HOURS_PER_DAY;
-  }
-  return given === 1 ? hoursPerDay : null;
-}
-function ordinalSuffix(day) {
-  const tens = day % 100;
-  if (tens >= 11 && tens <= 13) {
-    return "th";
-  }
-  return ["th", "st", "nd", "rd"][day % 10] ?? "th";
-}
-function fold(value) {
-  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
-}
-function plainName(value) {
-  return String(value).trim().replace(/\s+/g, " ");
-}
-function parseCalendar(value) {
-  if (value === undefined) {
-    return { calendar: null, problems: [] };
-  }
-  const problems = [];
-  if (!Array.isArray(value)) {
-    return { calendar: { invalid: true, hoursPerDay: invalidDayLength([value], null) }, problems: ["must be a list of month, era, weekdays, and hours-per-day entries"] };
-  }
-  const months = [];
-  const eras = [];
-  let weekdays = null;
-  let firstWeekday = 0;
-  let hoursPerDay = null;
-  value.forEach((entry, index) => {
-    const at = `entry ${index + 1}`;
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      problems.push(`${at} must be a month, era, weekdays, or hours-per-day entry, such as - month: Thaw then days: 30`);
-      return;
-    }
-    const before = problems.length;
-    for (const key of ["month", "era", "abbrev"]) {
-      if (entry[key] !== undefined && !isName(entry[key])) {
-        problems.push(`${at} ${key} must be a name that does not start with a digit and has no comma, got ${entry[key]}`);
-      }
-    }
-    for (const key of ["days", "years"]) {
-      if (entry[key] !== undefined && !isCount(entry[key])) {
-        problems.push(`${at} ${key} must be a whole number 1 or more, got ${entry[key]}`);
-      }
-    }
-    if (entry["hours-per-day"] !== undefined && !isDayLength(entry["hours-per-day"])) {
-      problems.push(`${at} hours-per-day must be a whole number from 1 to ${MAX_HOURS_PER_DAY}, got ${entry["hours-per-day"]}`);
-    }
-    if (entry.direction !== undefined && !ERA_DIRECTIONS.includes(entry.direction)) {
-      problems.push(`${at} direction must be forward or backward, got ${entry.direction}`);
-    }
-    if (entry.weekdays !== undefined && (!Array.isArray(entry.weekdays) || !entry.weekdays.every(isName))) {
-      problems.push(`${at} weekdays must be a list of names that do not start with a digit and have no comma, such as [Hearthday, Stoneday]`);
-    }
-    if (entry["first-weekday"] !== undefined && typeof entry["first-weekday"] !== "string") {
-      problems.push(`${at} first-weekday must be text, got ${entry["first-weekday"]}`);
-    }
-    if (entry.month !== undefined && entry.days === undefined) {
-      problems.push(`${at} month ${entry.month} needs days, such as days: 30`);
-    }
-    const kinds = KINDS.filter((kind) => entry[kind] !== undefined);
-    if (kinds.length !== 1) {
-      problems.push(`${at} must name exactly one of month, era, weekdays, or hours-per-day${kinds.length > 1 ? `, not ${kinds.join(" and ")}` : ""}`);
-      return;
-    }
-    if (problems.length > before) {
-      return;
-    }
-    if (kinds[0] === "month") {
-      months.push({ name: plainName(entry.month), days: entry.days });
-    } else if (kinds[0] === "era") {
-      eras.push({
-        name: plainName(entry.era),
-        abbrev: entry.abbrev === undefined ? "" : plainName(entry.abbrev),
-        backward: entry.direction === "backward",
-        years: entry.years ?? null
-      });
-    } else if (kinds[0] === "hours-per-day") {
-      if (hoursPerDay !== null) {
-        problems.push(`${at} repeats hours-per-day; give it once`);
-      } else {
-        hoursPerDay = entry["hours-per-day"];
-      }
-    } else if (weekdays !== null) {
-      problems.push(`${at} repeats weekdays; list them all in one entry`);
-    } else if (entry.weekdays.length === 0) {
-      problems.push(`${at} weekdays needs at least one name`);
-    } else {
-      weekdays = entry.weekdays.map(plainName);
-      if (entry["first-weekday"] !== undefined) {
-        firstWeekday = weekdays.findIndex((name) => fold(name) === fold(entry["first-weekday"]));
-        if (firstWeekday < 0) {
-          problems.push(`${at} first-weekday must be one of the weekdays (${weekdays.join(", ")}), got ${entry["first-weekday"]}`);
-        }
-      }
-    }
-  });
-  if (!value.some((entry) => entry !== null && typeof entry === "object" && entry.month !== undefined)) {
-    problems.push("needs at least one month entry, such as - month: Thaw then days: 30");
-  }
-  repeated(months.map((month) => month.name), "month", problems);
-  repeated(weekdays ?? [], "weekday", problems);
-  repeated(eras.flatMap((era) => [era.name, era.abbrev].filter(Boolean)), "era name or abbrev", problems);
-  eras.forEach((era, index) => {
-    if (era.backward && index > 0) {
-      problems.push(`era ${era.name} counts backward, but only the first era may`);
-    }
-    if (!era.backward && era.years === null && index < eras.length - 1) {
-      problems.push(`era ${era.name} needs years, the number of years it lasts, since another era follows it`);
-    }
-  });
-  if (problems.length > 0) {
-    return { calendar: { invalid: true, hoursPerDay: invalidDayLength(value, hoursPerDay) }, problems };
-  }
-  let start = 1;
-  for (const era of eras) {
-    if (!era.backward) {
-      era.start = start;
-      start += era.years ?? 0;
-    }
-  }
-  let offset = 0;
-  for (const month of months) {
-    month.offset = offset;
-    offset += month.days;
-  }
-  return {
-    calendar: { invalid: false, months, yearDays: offset, weekdays: weekdays ?? [], firstWeekday, eras, hoursPerDay: hoursPerDay ?? DEFAULT_HOURS_PER_DAY },
-    problems: []
-  };
-}
-function repeated(names, what, problems) {
-  const seen = new Set;
-  for (const name of names) {
-    if (seen.has(fold(name))) {
-      problems.push(`${what} ${name} appears more than once`);
-    }
-    seen.add(fold(name));
-  }
-}
-function leadingName(text, names) {
-  const lower = text.toLowerCase();
-  const offset = (length) => {
-    let index = 0;
-    let lowered = 0;
-    for (const letter of text) {
-      if (lowered >= length) {
-        break;
-      }
-      lowered += letter.toLowerCase().length;
-      index += letter.length;
-    }
-    return index;
-  };
-  const sorted = [...names].sort((left, right) => right.length - left.length);
-  for (const name of sorted) {
-    const key = name.toLowerCase();
-    if (lower.startsWith(key) && (lower.length === key.length || lower[key.length] === " " || lower[key.length] === ",")) {
-      return { name, rest: text.slice(offset(key.length)).replace(/^,?\s*/, "") };
-    }
-  }
-  return null;
-}
-function calendarShaped(value, calendar) {
-  const text = plainName(value);
-  return /^\d/.test(text) || calendar.weekdays.length > 0 && leadingName(text, calendar.weekdays) !== null;
-}
-function parseCalendarDate(value, calendar) {
-  const original = String(value).trim();
-  let text = plainName(value);
-  let stated = null;
-  if (calendar.weekdays.length > 0) {
-    const weekday = leadingName(text, calendar.weekdays);
-    if (weekday) {
-      stated = weekday.name;
-      text = weekday.rest;
-    }
-  }
-  let day;
-  let month;
-  let rest;
-  const numeric = /^(\d+)-(\d{1,2})-(\d{1,2})(?: (.+))?$/.exec(text);
-  if (numeric) {
-    const index = Number(numeric[2]);
-    if (index < 1 || index > calendar.months.length) {
-      return { problem: `month ${numeric[2]} is not one of the calendar's ${calendar.months.length} months` };
-    }
-    month = calendar.months[index - 1];
-    day = Number(numeric[3]);
-    rest = `${numeric[1]}${numeric[4] === undefined ? "" : ` ${numeric[4]}`}`;
-  } else {
-    const named = /^(\d+)(st|nd|rd|th)? (.+)$/i.exec(text);
-    if (!named) {
-      return { problem: "write it as day, month, and year, such as 3 Thaw 301 AE or 301-02-03 AE" };
-    }
-    day = Number(named[1]);
-    if (named[2] !== undefined && named[2].toLowerCase() !== ordinalSuffix(day)) {
-      return { problem: `write ${named[1]}${ordinalSuffix(day)}, not ${named[1]}${named[2]}` };
-    }
-    const names = calendar.months.map((entry) => entry.name);
-    const readings = [named[3], .../^of /i.test(named[3]) ? [named[3].slice(3)] : []].map((candidate) => leadingName(candidate, names)).filter(Boolean);
-    const found = readings.find((reading) => /^\d/.test(reading.rest)) ?? readings[0];
-    if (!found) {
-      return { problem: `it names no calendar month (${names.join(", ")})` };
-    }
-    month = calendar.months.find((entry) => entry.name === found.name);
-    rest = found.rest;
-  }
-  const yearMatch = /^(\d+)(?: (.+))?$/.exec(rest);
-  if (!yearMatch) {
-    return { problem: "the month must be followed by a year, such as 3 Thaw 301 AE" };
-  }
-  if (day < 1 || day > month.days) {
-    return { problem: `${month.name} has ${month.days} days, not ${day}` };
-  }
-  const year = Number(yearMatch[1]);
-  if (year < 1) {
-    return { problem: "years start at 1" };
-  }
-  const absolute = absoluteYear(year, yearMatch[2], calendar);
-  if (absolute.problem) {
-    return absolute;
-  }
-  const days = (absolute.year - 1) * calendar.yearDays + month.offset + day - 1;
-  if (!Number.isSafeInteger(days)) {
-    return { problem: "the year is too far from year 1 to count its days" };
-  }
-  if (stated !== null) {
-    const actual = calendar.weekdays[mod(days + calendar.firstWeekday, calendar.weekdays.length)];
-    if (actual !== stated) {
-      return { problem: `that day is a ${actual}, not a ${stated}` };
-    }
-  }
-  return { text: original, days };
-}
-function parseCalendarYear(value, calendar) {
-  const original = String(value).trim();
-  const match = /^(\d+)(?: (.+))?$/.exec(plainName(value));
-  if (!match) {
-    return { problem: "write a year alone as a number with an optional era, such as 301 AE" };
-  }
-  const year = Number(match[1]);
-  if (year < 1) {
-    return { problem: "years start at 1" };
-  }
-  const absolute = absoluteYear(year, match[2], calendar);
-  if (absolute.problem) {
-    return absolute;
-  }
-  const first = (absolute.year - 1) * calendar.yearDays;
-  const last = first + calendar.yearDays - 1;
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) {
-    return { problem: "the year is too far from year 1 to count its days" };
-  }
-  return { text: original, first, last };
-}
-function calendarYearDay(days, calendar) {
-  const index = Math.floor(days / calendar.yearDays);
-  return { year: index + 1, day: days - index * calendar.yearDays };
-}
-function absoluteYear(year, eraText, calendar) {
-  if (calendar.eras.length === 0) {
-    return eraText === undefined ? { year } : { problem: `the calendar has no eras, so ${eraText} is not one` };
-  }
-  const era = eraText === undefined ? calendar.eras[calendar.eras.length - 1] : calendar.eras.find((entry) => fold(entry.name) === fold(eraText) || entry.abbrev !== "" && fold(entry.abbrev) === fold(eraText));
-  if (!era) {
-    return { problem: `${eraText} is not one of the calendar's eras (${calendar.eras.map((entry) => entry.abbrev || entry.name).join(", ")})` };
-  }
-  if (era.years !== null && year > era.years) {
-    return { problem: `${era.name} lasts ${era.years} years, not ${year}` };
-  }
-  return { year: era.backward ? 1 - year : era.start + year - 1 };
-}
-function mod(value, divisor) {
-  return (value % divisor + divisor) % divisor;
-}
-var CALENDAR_NAME, KINDS, ERA_DIRECTIONS, DEFAULT_HOURS_PER_DAY = 24, MAX_HOURS_PER_DAY = 100;
-var init_calendar = __esm(() => {
-  CALENDAR_NAME = /^\s*[^\s\d,][^,]*$/u;
-  KINDS = ["month", "era", "weekdays", "hours-per-day"];
-  ERA_DIRECTIONS = ["forward", "backward"];
-});
-
-// src/frontmatter-keys.js
-function nearMissKeys(key, known) {
-  if (known.includes(key) || EVERY_KEY.has(key)) {
-    return [];
-  }
-  const normalized = key.trim().toLowerCase().replace(/[\s_]+/g, "-");
-  const squashed = normalized.replace(/-/g, "");
-  const exact = known.filter((candidate) => normalized === candidate || squashed === candidate.replace(/-/g, "") || PREFIX_KEYS.has(candidate) && normalized.startsWith(`${candidate}-`));
-  if (exact.length > 0 || EVERY_KEY.has(normalized) || normalized.length < 4) {
-    return exact;
-  }
-  let best = [];
-  let bestDistance = Infinity;
-  for (const candidate of known) {
-    const limit = candidate.length < 4 ? 0 : candidate.length < 6 || candidate[0] !== normalized[0] ? 1 : 2;
-    if (limit === 0 || Math.abs(candidate.length - normalized.length) > limit) {
-      continue;
-    }
-    const distance = typoDistance(normalized, candidate);
-    if (distance > limit || distance > bestDistance) {
-      continue;
-    }
-    if (distance < bestDistance) {
-      best = [];
-      bestDistance = distance;
-    }
-    best.push(candidate);
-  }
-  return best;
-}
-function typoDistance(a, b) {
-  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1;j <= b.length; j += 1) {
-    rows[0][j] = j;
-  }
-  for (let i = 1;i <= a.length; i += 1) {
-    for (let j = 1;j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
-      }
-    }
-  }
-  return rows[a.length][b.length];
-}
-var FRONTMATTER_KEYS, STATE_KINDS, EVERY_KEY, PREFIX_KEYS;
-var init_frontmatter_keys = __esm(() => {
-  FRONTMATTER_KEYS = {
-    story: ["title", "schema-version", "series", "series-title", "book-number", "follows", "precedes", "translation-of", "stories", "genre", "sub-genre", "setting-era", "status", "themes", "pov", "tense", "premise", "counter-premise", "author", "surname", "short-title", "contact", "season-goal", "target-words", "target-characters", "count-unit", "language", "isbn", "publisher", "publication-date", "description", "keywords", "subjects", "copyright", "ifid", "cover-alt", "ai-disclosure", "chapter-label", "writing-mode", "chapter-numerals", "contents-label", "labels", "authors", "editor", "form", "draft-mode", "cover", "deadline", "daily-target-words", "daily-target-characters", "writing-days", "release-every", "release-start", "release-warn-days", "calendar", "distance-unit", "map-scale", "travel-modes", "revision-passes", "build-style", "cli-defaults", "severity", "queries", "checks"],
-    character: ["pronunciation", "id", "name", "role", "status", "born", "died-in", "revived-in", "aliases", "relationships", "locations", "tags", "arc", "arc-type", "lie", "truth", "ghost-wound", "voice-words", "voice-avoid", "progressions"],
-    location: ["pronunciation", "id", "name", "type", "region", "population", "controlled-by", "notable-characters", "tags", "status", "setting", "routes", "coordinates", "distances", "progressions"],
-    system: ["id", "name", "type", "prevalence", "pronunciation"],
-    faction: ["pronunciation", "id", "name", "type", "status", "members", "locations", "tags", "progressions"],
-    artifact: ["pronunciation", "id", "name", "type", "status", "owner", "location", "tags"],
-    arc: ["id", "name", "type", "status", "characters", "themes", "acts", "mice-threads"],
-    chapter: ["id", "title", "number", "numbered", "verse", "author", "status", "pov", "word-count", "target-words", "character-count", "target-characters", "arcs-advanced", "characters", "mentions", "locations", "mode", "date", "time", "strand", "episode-question", "hook", "beat", "release-date", "time-skip", "revision-passes", "source-hash", "collected-from", "collected-hash", "author-note", "choices"],
-    scene: ["id", "title", "chapter", "scene", "status", "pov", "location", "characters", "mentions", "arcs-advanced", "state-changes", "date", "time", "travel-hours", "travel-mode", "sequel", "outcome", "dilemma", "flashback-to", "setting"],
-    question: ["id", "title", "status", "introduced", "resolved", "characters"],
-    promise: ["id", "title", "status", "planted", "payoff", "arcs", "characters"],
-    clue: ["id", "title", "status", "planted", "payoff", "significance-delayed", "red-herring", "arcs", "characters"],
-    term: ["pronunciation", "id", "term", "category", "aliases"],
-    research: ["id", "title", "status", "sources", "used-in", "accuracy", "confidence", "method", "risk", "reviewed-by"],
-    matter: ["id", "title", "placement", "order", "heading", "permission", "rights-holder", "credit"],
-    continuity: ["type", "story", "current-chapter", "character-state", "object-state", "knowledge-state"],
-    styleSheet: ["type", "dialect", "preferred", "watch-words", "allow-words", "replace-words", "add-words", "samples"],
-    progressLog: ["type", "sessions"],
-    characterState: ["character", "location", "physical", "emotional", "knowledge"],
-    objectState: ["artifact", "owner", "location", "status", "since"],
-    knowledgeState: ["character", "knows", "fact", "learned-in"]
-  };
-  STATE_KINDS = new Set(["characterState", "objectState", "knowledgeState"]);
-  EVERY_KEY = new Set(Object.entries(FRONTMATTER_KEYS).filter(([kind]) => !STATE_KINDS.has(kind)).flatMap(([, keys]) => keys));
-  PREFIX_KEYS = new Set(["since", "learned-in", "died-in"]);
-});
-
 // src/entities.js
 function namedReference(name) {
   if (named === undefined) {
@@ -10190,7 +8959,7 @@ function matchingText(text, pack = languagePack()) {
   const composed = composedText(text);
   return casesDotlessI(pack) ? { ...composed, text: lowerCase(composed.text, pack) } : composed;
 }
-function formatNumber2(value, pack = languagePack()) {
+function formatNumber(value, pack = languagePack()) {
   if (!NUMBER_FORMATS.has(pack.locale)) {
     NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat(pack.locale, { numberingSystem: "latn", maximumFractionDigits: 0 }));
   }
@@ -10216,6 +8985,313 @@ var init_locale = __esm(() => {
   NUMBER_FORMATS = new Map;
   COUNT_LABELS = Object.freeze(["approximate-words", "approximate-characters"]);
   PLURAL_CATEGORIES = new Set(["zero", "one", "two", "few", "many", "other"]);
+});
+
+// src/calendar.js
+function isName(value) {
+  return typeof value === "string" && CALENDAR_NAME.test(value);
+}
+function isCount(value) {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+function isDayLength(value) {
+  return isCount(value) && value <= MAX_HOURS_PER_DAY;
+}
+function dayHours(calendar) {
+  return calendar?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY;
+}
+function dayLengthKnown(calendar) {
+  return calendar?.hoursPerDay !== null;
+}
+function hasDayLength(entry) {
+  return entry !== null && typeof entry === "object" && entry["hours-per-day"] !== undefined;
+}
+function invalidDayLength(entries, hoursPerDay) {
+  const given = entries.filter(hasDayLength).length;
+  if (given === 0) {
+    return DEFAULT_HOURS_PER_DAY;
+  }
+  return given === 1 ? hoursPerDay : null;
+}
+function ordinalSuffix(day) {
+  const tens = day % 100;
+  if (tens >= 11 && tens <= 13) {
+    return "th";
+  }
+  return ["th", "st", "nd", "rd"][day % 10] ?? "th";
+}
+function fold(value) {
+  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
+}
+function plainName(value) {
+  return String(value).trim().replace(/\s+/g, " ");
+}
+function parseCalendar(value) {
+  if (value === undefined) {
+    return { calendar: null, problems: [] };
+  }
+  const problems = [];
+  if (!Array.isArray(value)) {
+    return { calendar: { invalid: true, hoursPerDay: invalidDayLength([value], null) }, problems: ["must be a list of month, era, weekdays, and hours-per-day entries"] };
+  }
+  const months = [];
+  const eras = [];
+  let weekdays = null;
+  let firstWeekday = 0;
+  let hoursPerDay = null;
+  value.forEach((entry, index) => {
+    const at = `entry ${index + 1}`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`${at} must be a month, era, weekdays, or hours-per-day entry, such as - month: Thaw then days: 30`);
+      return;
+    }
+    const before = problems.length;
+    for (const key of ["month", "era", "abbrev"]) {
+      if (entry[key] !== undefined && !isName(entry[key])) {
+        problems.push(`${at} ${key} must be a name that does not start with a digit and has no comma, got ${entry[key]}`);
+      }
+    }
+    for (const key of ["days", "years"]) {
+      if (entry[key] !== undefined && !isCount(entry[key])) {
+        problems.push(`${at} ${key} must be a whole number 1 or more, got ${entry[key]}`);
+      }
+    }
+    if (entry["hours-per-day"] !== undefined && !isDayLength(entry["hours-per-day"])) {
+      problems.push(`${at} hours-per-day must be a whole number from 1 to ${MAX_HOURS_PER_DAY}, got ${entry["hours-per-day"]}`);
+    }
+    if (entry.direction !== undefined && !ERA_DIRECTIONS.includes(entry.direction)) {
+      problems.push(`${at} direction must be forward or backward, got ${entry.direction}`);
+    }
+    if (entry.weekdays !== undefined && (!Array.isArray(entry.weekdays) || !entry.weekdays.every(isName))) {
+      problems.push(`${at} weekdays must be a list of names that do not start with a digit and have no comma, such as [Hearthday, Stoneday]`);
+    }
+    if (entry["first-weekday"] !== undefined && typeof entry["first-weekday"] !== "string") {
+      problems.push(`${at} first-weekday must be text, got ${entry["first-weekday"]}`);
+    }
+    if (entry.month !== undefined && entry.days === undefined) {
+      problems.push(`${at} month ${entry.month} needs days, such as days: 30`);
+    }
+    const kinds = KINDS.filter((kind) => entry[kind] !== undefined);
+    if (kinds.length !== 1) {
+      problems.push(`${at} must name exactly one of month, era, weekdays, or hours-per-day${kinds.length > 1 ? `, not ${kinds.join(" and ")}` : ""}`);
+      return;
+    }
+    if (problems.length > before) {
+      return;
+    }
+    if (kinds[0] === "month") {
+      months.push({ name: plainName(entry.month), days: entry.days });
+    } else if (kinds[0] === "era") {
+      eras.push({
+        name: plainName(entry.era),
+        abbrev: entry.abbrev === undefined ? "" : plainName(entry.abbrev),
+        backward: entry.direction === "backward",
+        years: entry.years ?? null
+      });
+    } else if (kinds[0] === "hours-per-day") {
+      if (hoursPerDay !== null) {
+        problems.push(`${at} repeats hours-per-day; give it once`);
+      } else {
+        hoursPerDay = entry["hours-per-day"];
+      }
+    } else if (weekdays !== null) {
+      problems.push(`${at} repeats weekdays; list them all in one entry`);
+    } else if (entry.weekdays.length === 0) {
+      problems.push(`${at} weekdays needs at least one name`);
+    } else {
+      weekdays = entry.weekdays.map(plainName);
+      if (entry["first-weekday"] !== undefined) {
+        firstWeekday = weekdays.findIndex((name) => fold(name) === fold(entry["first-weekday"]));
+        if (firstWeekday < 0) {
+          problems.push(`${at} first-weekday must be one of the weekdays (${weekdays.join(", ")}), got ${entry["first-weekday"]}`);
+        }
+      }
+    }
+  });
+  if (!value.some((entry) => entry !== null && typeof entry === "object" && entry.month !== undefined)) {
+    problems.push("needs at least one month entry, such as - month: Thaw then days: 30");
+  }
+  repeated(months.map((month) => month.name), "month", problems);
+  repeated(weekdays ?? [], "weekday", problems);
+  repeated(eras.flatMap((era) => [era.name, era.abbrev].filter(Boolean)), "era name or abbrev", problems);
+  eras.forEach((era, index) => {
+    if (era.backward && index > 0) {
+      problems.push(`era ${era.name} counts backward, but only the first era may`);
+    }
+    if (!era.backward && era.years === null && index < eras.length - 1) {
+      problems.push(`era ${era.name} needs years, the number of years it lasts, since another era follows it`);
+    }
+  });
+  if (problems.length > 0) {
+    return { calendar: { invalid: true, hoursPerDay: invalidDayLength(value, hoursPerDay) }, problems };
+  }
+  let start = 1;
+  for (const era of eras) {
+    if (!era.backward) {
+      era.start = start;
+      start += era.years ?? 0;
+    }
+  }
+  let offset = 0;
+  for (const month of months) {
+    month.offset = offset;
+    offset += month.days;
+  }
+  return {
+    calendar: { invalid: false, months, yearDays: offset, weekdays: weekdays ?? [], firstWeekday, eras, hoursPerDay: hoursPerDay ?? DEFAULT_HOURS_PER_DAY },
+    problems: []
+  };
+}
+function repeated(names, what, problems) {
+  const seen = new Set;
+  for (const name of names) {
+    if (seen.has(fold(name))) {
+      problems.push(`${what} ${name} appears more than once`);
+    }
+    seen.add(fold(name));
+  }
+}
+function leadingName(text, names) {
+  const lower = text.toLowerCase();
+  const offset = (length) => {
+    let index = 0;
+    let lowered = 0;
+    for (const letter of text) {
+      if (lowered >= length) {
+        break;
+      }
+      lowered += letter.toLowerCase().length;
+      index += letter.length;
+    }
+    return index;
+  };
+  const sorted = [...names].sort((left, right) => right.length - left.length);
+  for (const name of sorted) {
+    const key = name.toLowerCase();
+    if (lower.startsWith(key) && (lower.length === key.length || lower[key.length] === " " || lower[key.length] === ",")) {
+      return { name, rest: text.slice(offset(key.length)).replace(/^,?\s*/, "") };
+    }
+  }
+  return null;
+}
+function calendarShaped(value, calendar) {
+  const text = plainName(value);
+  return /^\d/.test(text) || calendar.weekdays.length > 0 && leadingName(text, calendar.weekdays) !== null;
+}
+function parseCalendarDate(value, calendar) {
+  const original = String(value).trim();
+  let text = plainName(value);
+  let stated = null;
+  if (calendar.weekdays.length > 0) {
+    const weekday = leadingName(text, calendar.weekdays);
+    if (weekday) {
+      stated = weekday.name;
+      text = weekday.rest;
+    }
+  }
+  let day;
+  let month;
+  let rest;
+  const numeric = /^(\d+)-(\d{1,2})-(\d{1,2})(?: (.+))?$/.exec(text);
+  if (numeric) {
+    const index = Number(numeric[2]);
+    if (index < 1 || index > calendar.months.length) {
+      return { problem: `month ${numeric[2]} is not one of the calendar's ${calendar.months.length} months` };
+    }
+    month = calendar.months[index - 1];
+    day = Number(numeric[3]);
+    rest = `${numeric[1]}${numeric[4] === undefined ? "" : ` ${numeric[4]}`}`;
+  } else {
+    const named = /^(\d+)(st|nd|rd|th)? (.+)$/i.exec(text);
+    if (!named) {
+      return { problem: "write it as day, month, and year, such as 3 Thaw 301 AE or 301-02-03 AE" };
+    }
+    day = Number(named[1]);
+    if (named[2] !== undefined && named[2].toLowerCase() !== ordinalSuffix(day)) {
+      return { problem: `write ${named[1]}${ordinalSuffix(day)}, not ${named[1]}${named[2]}` };
+    }
+    const names = calendar.months.map((entry) => entry.name);
+    const readings = [named[3], .../^of /i.test(named[3]) ? [named[3].slice(3)] : []].map((candidate) => leadingName(candidate, names)).filter(Boolean);
+    const found = readings.find((reading) => /^\d/.test(reading.rest)) ?? readings[0];
+    if (!found) {
+      return { problem: `it names no calendar month (${names.join(", ")})` };
+    }
+    month = calendar.months.find((entry) => entry.name === found.name);
+    rest = found.rest;
+  }
+  const yearMatch = /^(\d+)(?: (.+))?$/.exec(rest);
+  if (!yearMatch) {
+    return { problem: "the month must be followed by a year, such as 3 Thaw 301 AE" };
+  }
+  if (day < 1 || day > month.days) {
+    return { problem: `${month.name} has ${month.days} days, not ${day}` };
+  }
+  const year = Number(yearMatch[1]);
+  if (year < 1) {
+    return { problem: "years start at 1" };
+  }
+  const absolute = absoluteYear(year, yearMatch[2], calendar);
+  if (absolute.problem) {
+    return absolute;
+  }
+  const days = (absolute.year - 1) * calendar.yearDays + month.offset + day - 1;
+  if (!Number.isSafeInteger(days)) {
+    return { problem: "the year is too far from year 1 to count its days" };
+  }
+  if (stated !== null) {
+    const actual = calendar.weekdays[mod(days + calendar.firstWeekday, calendar.weekdays.length)];
+    if (actual !== stated) {
+      return { problem: `that day is a ${actual}, not a ${stated}` };
+    }
+  }
+  return { text: original, days };
+}
+function parseCalendarYear(value, calendar) {
+  const original = String(value).trim();
+  const match = /^(\d+)(?: (.+))?$/.exec(plainName(value));
+  if (!match) {
+    return { problem: "write a year alone as a number with an optional era, such as 301 AE" };
+  }
+  const year = Number(match[1]);
+  if (year < 1) {
+    return { problem: "years start at 1" };
+  }
+  const absolute = absoluteYear(year, match[2], calendar);
+  if (absolute.problem) {
+    return absolute;
+  }
+  const first = (absolute.year - 1) * calendar.yearDays;
+  const last = first + calendar.yearDays - 1;
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) {
+    return { problem: "the year is too far from year 1 to count its days" };
+  }
+  return { text: original, first, last };
+}
+function calendarYearDay(days, calendar) {
+  const index = Math.floor(days / calendar.yearDays);
+  return { year: index + 1, day: days - index * calendar.yearDays };
+}
+function absoluteYear(year, eraText, calendar) {
+  if (calendar.eras.length === 0) {
+    return eraText === undefined ? { year } : { problem: `the calendar has no eras, so ${eraText} is not one` };
+  }
+  const era = eraText === undefined ? calendar.eras[calendar.eras.length - 1] : calendar.eras.find((entry) => fold(entry.name) === fold(eraText) || entry.abbrev !== "" && fold(entry.abbrev) === fold(eraText));
+  if (!era) {
+    return { problem: `${eraText} is not one of the calendar's eras (${calendar.eras.map((entry) => entry.abbrev || entry.name).join(", ")})` };
+  }
+  if (era.years !== null && year > era.years) {
+    return { problem: `${era.name} lasts ${era.years} years, not ${year}` };
+  }
+  return { year: era.backward ? 1 - year : era.start + year - 1 };
+}
+function mod(value, divisor) {
+  return (value % divisor + divisor) % divisor;
+}
+var CALENDAR_NAME, KINDS, ERA_DIRECTIONS, DEFAULT_HOURS_PER_DAY = 24, MAX_HOURS_PER_DAY = 100;
+var init_calendar = __esm(() => {
+  CALENDAR_NAME = /^\s*[^\s\d,][^,]*$/u;
+  KINDS = ["month", "era", "weekdays", "hours-per-day"];
+  ERA_DIRECTIONS = ["forward", "backward"];
 });
 
 // src/ages.js
@@ -10316,153 +9392,6 @@ var init_ages = __esm(() => {
   init_calendar();
 });
 
-// src/progressions.js
-function progressionEntry(item) {
-  if (!item || typeof item !== "object" || Array.isArray(item)) {
-    return null;
-  }
-  const from = idText(item.from);
-  const field = typeof item.field === "string" ? item.field : "";
-  if (from === "" || field === "" || item.value === undefined || item.value === null) {
-    return null;
-  }
-  return { from, field, value: item.value };
-}
-function setOwn(target, key, value) {
-  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
-}
-function chapterPosition(chronology, id) {
-  return chronology.numbers.has(id) ? chronology.numbers.get(id) : plannedChapterNumber(id);
-}
-function happensAfter(chronology, later, earlier) {
-  if (chronology.numbers.has(later) && chronology.numbers.has(earlier)) {
-    return chronology.after(later, earlier);
-  }
-  const laterPosition = chapterPosition(chronology, later);
-  const earlierPosition = chapterPosition(chronology, earlier);
-  if (chronology.branching || Number.isNaN(laterPosition) || Number.isNaN(earlierPosition)) {
-    return laterPosition > earlierPosition;
-  }
-  return chronology.compare(later, earlier) > 0;
-}
-function happensAtOrBefore(chronology, earlier, later) {
-  if (chronology.numbers.has(later) && chronology.numbers.has(earlier) && chronology.atOrBefore) {
-    return chronology.atOrBefore(earlier, later);
-  }
-  return !happensAfter(chronology, earlier, later);
-}
-function sortProgressions(list, chronology) {
-  const known = [];
-  const unknown = [];
-  for (const item of list) {
-    const from = item && typeof item === "object" && !Array.isArray(item) ? idText(item.from) : "";
-    (Number.isNaN(chapterPosition(chronology, from)) ? unknown : known).push({ item, from });
-  }
-  known.sort((left, right) => chronology.compare(left.from, right.from));
-  return [...known, ...unknown].map((entry) => entry.item);
-}
-function entityStateAt(data, atChapterId, chronology) {
-  if (Number.isNaN(chapterPosition(chronology, atChapterId))) {
-    throw usageError(`Unknown chapter ${atChapterId}`);
-  }
-  const state = {};
-  for (const [key, value] of Object.entries(data ?? {})) {
-    if (key !== "progressions") {
-      setOwn(state, key, value);
-    }
-  }
-  const entries = (Array.isArray(data?.progressions) ? data.progressions : []).map(progressionEntry).filter((entry) => entry !== null && !Number.isNaN(chapterPosition(chronology, entry.from)) && happensAtOrBefore(chronology, entry.from, atChapterId));
-  entries.sort((left, right) => chronology.compare(left.from, right.from));
-  const changes = [];
-  for (const entry of entries) {
-    changes.push({ field: entry.field, value: entry.value, from: entry.from, previous: Object.hasOwn(state, entry.field) ? state[entry.field] : undefined });
-    setOwn(state, entry.field, entry.value);
-  }
-  return { state, changes };
-}
-function validateProgressions(data, label, rules, chronology, errors) {
-  if (data.progressions === undefined) {
-    return;
-  }
-  if (!Array.isArray(data.progressions)) {
-    errors.push(err("field-not-list", `${label} frontmatter field progressions must be a list`, label));
-    return;
-  }
-  const seen = new Map;
-  let latest = null;
-  for (const [index, item] of data.progressions.entries()) {
-    const entryLabel = `${label} progressions[${index}]`;
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      errors.push(err("entry-not-mapping", `${entryLabel} must be a mapping with from, field, and value`, label));
-      continue;
-    }
-    const from = idText(item.from);
-    if (from === "") {
-      errors.push(err("missing-field", `${entryLabel} is missing from (the chapter the change takes effect)`, label));
-    }
-    const field = item.field;
-    let fieldOk = false;
-    if (typeof field !== "string" || field.trim() === "") {
-      errors.push(err("missing-field", `${entryLabel} is missing field`, label));
-    } else if (field !== kebabCase(field)) {
-      errors.push(err("id-not-kebab", `${entryLabel} field ${field} must be kebab-case`, label));
-    } else if (RESERVED_FIELDS.has(field) || rules.fixed?.has(field)) {
-      errors.push(err("progression-fixed-field", `${entryLabel} cannot change ${field}${field === "died-in" || field === "revived-in" ? "; set it on the character and story continuity reads it by chapter" : field === "born" ? "; a birth date stays the same, and story context works out the age at each chapter" : ""}`, label));
-    } else if (rules.lists.has(field)) {
-      errors.push(err("progression-list-field", `${entryLabel} cannot change ${field}, which is a list; a progression holds a single value`, label));
-    } else {
-      fieldOk = true;
-    }
-    const value = item.value;
-    if (value === undefined || value === null) {
-      errors.push(err("missing-field", `${entryLabel} is missing value`, label));
-    } else if (typeof value === "object") {
-      errors.push(err("field-not-scalar", `${entryLabel} value must be a single value, not a list or mapping`, label));
-    } else if (fieldOk && rules.enums.has(field) && !rules.enums.get(field).has(value)) {
-      errors.push(err("unsupported-value", `${entryLabel} ${field} has unsupported value ${value}`, label));
-    }
-    if (from !== "" && fieldOk) {
-      const key = `${from}\x00${field}`;
-      if (seen.has(key)) {
-        errors.push(err("progression-duplicate", `${entryLabel} repeats ${field} from ${from} (progressions[${seen.get(key)}])`, label));
-      } else {
-        seen.set(key, index);
-      }
-    }
-    if (Number.isNaN(chapterPosition(chronology, from))) {
-      continue;
-    }
-    if (latest && happensAfter(chronology.linear ?? chronology, latest.from, from)) {
-      errors.push(err("progression-out-of-order", `${entryLabel} from ${from} comes before progressions[${latest.index}] from ${latest.from} in the story; list progressions in story order`, label));
-      continue;
-    }
-    latest = { from, index };
-  }
-}
-function formatStateChanges(changes, atChapterId) {
-  if (changes.length === 0) {
-    return "";
-  }
-  const lines = [`State at ${atChapterId}:`];
-  for (const change of changes) {
-    const previous = change.previous === undefined ? "" : `, was ${change.previous}`;
-    lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
-  }
-  return `${lines.join(`
-`)}
-`;
-}
-var PROGRESSION_KINDS, RESERVED_FIELDS;
-var init_progressions = __esm(() => {
-  init_chronology();
-  init_continuity();
-  init_exit_codes();
-  init_findings();
-  init_markdown();
-  PROGRESSION_KINDS = ["character", "location", "faction"];
-  RESERVED_FIELDS = new Set(["progressions", "id", "died-in", "revived-in"]);
-});
-
 // src/deaths.js
 function statusProgressions(character) {
   if (!STATUS_PROGRESSIONS.has(character)) {
@@ -10497,14 +9426,34 @@ function progressionDeathAt(character, chapterId, chronology) {
   }
   return { from };
 }
+function branchDeathFrom(character, chapterId, chronology) {
+  const statuses = new Map;
+  for (const { field, from, value } of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
+    if (field === "status" && (!character.diedIn || happensAfter(chronology, from, character.revivedIn))) {
+      statuses.set(from, idText(value));
+    }
+  }
+  const deaths = !character.diedIn && character.status === "deceased" ? [""] : [];
+  const recoveries = [];
+  for (const [from, status] of statuses) {
+    if (status === "deceased")
+      deaths.push(from);
+    else
+      recoveries.push(from);
+  }
+  return deaths.find((from) => stillOnPath(chronology, from, chapterId, recoveries)) ?? null;
+}
 function progressionDeathFrom(character, chapterId, chronology) {
+  const revived = character.revivedIn;
+  if (character.diedIn && (revived === "" || !chronology.numbers.has(chapterId) || statusProgressions(character).length === 0 || !happensAfter(chronology, revived, character.diedIn))) {
+    return null;
+  }
+  if (chronology.branching && chronology.placed(chapterId) && statusProgressions(character).length > 0) {
+    return branchDeathFrom(character, chapterId, chronology);
+  }
   if (!character.diedIn) {
     const { status, deadFrom } = progressionStatusAt(character, chapterId, chronology);
     return status === "deceased" ? deadFrom : null;
-  }
-  const revived = character.revivedIn;
-  if (revived === "" || !chronology.numbers.has(chapterId) || statusProgressions(character).length === 0 || !happensAfter(chronology, revived, character.diedIn)) {
-    return null;
   }
   let status = "alive";
   let deadFrom = "";
@@ -10564,10 +9513,859 @@ function revivedBy(lifeline, chapterId, bookChronology) {
 }
 var STATUS_PROGRESSIONS;
 var init_deaths = __esm(() => {
+  init_branch_state();
   init_chronology();
   init_continuity();
   init_progressions();
   STATUS_PROGRESSIONS = new WeakMap;
+});
+
+// src/frontmatter.js
+function parseFrontmatter(markdown, filePath = "markdown") {
+  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
+  if (!match) {
+    if (FRONTMATTER_OPENING_PATTERN.test(markdown)) {
+      throw projectError(`${filePath} has unclosed YAML frontmatter: add a line holding only --- after the last field`);
+    }
+    throw projectError(`${filePath} is missing YAML frontmatter`);
+  }
+  const [whole, , raw = "", separator] = match;
+  return {
+    data: parseYamlBlocks(yamlSource(raw, separator)).data,
+    body: markdown.slice(whole.length),
+    raw
+  };
+}
+function scalarText(data, key) {
+  return data?.[SCALAR_TEXT]?.[key];
+}
+function fieldLine(data, key, itemIndex = -1) {
+  const source = data?.[FIELD_LINES]?.[key];
+  return source?.items?.[itemIndex] ?? source?.line;
+}
+function unquotedValues(data) {
+  return data?.[UNQUOTED_VALUES] ?? [];
+}
+function stringifyFrontmatter(data) {
+  const lines = ["---"];
+  for (const [key, value] of Object.entries(data)) {
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        lines.push(`${key}: []`);
+        continue;
+      }
+      lines.push(`${key}:`);
+      for (const item of value) {
+        lines.push(...stringifyItem(key, item));
+      }
+    } else {
+      lines.push(`${key}: ${formatScalar(value)}`);
+    }
+  }
+  lines.push("---", "", "");
+  return lines.join(`
+`);
+}
+function replaceFrontmatter(markdown, data, bodyOverride) {
+  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
+  if (!match) {
+    throw new Error("Cannot replace missing YAML frontmatter");
+  }
+  const [whole, opening, raw = "", separator, closingLine] = match;
+  const eol = opening.endsWith(`\r
+`) ? `\r
+` : `
+`;
+  const closing = `${separator ?? eol}${closingLine}`;
+  const crlfClose = closing.startsWith("\r");
+  const { data: original, blocks } = parseYamlBlocks(yamlSource(raw, separator));
+  const generatedEnd = eol === `\r
+` ? "\r" : "";
+  const lines = [];
+  const written = new Set;
+  for (const block of blocks) {
+    if (block.key === undefined) {
+      lines.push(block.line);
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(data, block.key)) {
+      continue;
+    }
+    written.add(block.key);
+    const value = data[block.key];
+    if (isDeepEqual(original[block.key], value)) {
+      lines.push(...block.lines);
+    } else {
+      lines.push(...stringifyEntry(block.key, value, block, generatedEnd));
+    }
+  }
+  for (const [key, value] of Object.entries(data)) {
+    if (!written.has(key)) {
+      lines.push(...stringifyEntry(key, value, undefined, generatedEnd));
+    }
+  }
+  const rest = bodyOverride === undefined ? markdown.slice(whole.length) : String(bodyOverride);
+  if (lines.length === 0) {
+    return `${opening}${separator ?? ""}${closingLine}${rest}`;
+  }
+  let body = lines.join(`
+`);
+  if (crlfClose && body.endsWith("\r")) {
+    body = body.slice(0, -1);
+  }
+  return `${opening}${body}${closing}${rest}`;
+}
+function yamlSource(raw, separator) {
+  return raw !== "" && separator === `\r
+` ? `${raw}\r` : raw;
+}
+function stringifyEntry(key, value, original = {}, lineEnd = "") {
+  if (!Array.isArray(value) || value.length === 0 || original.flow && !value.some(isNested)) {
+    return [`${key}: ${inlineText(value, original)}${lineEnd}`];
+  }
+  const originalItems = original.items ?? [];
+  const indent = original.indent ?? "  ";
+  const lines = [`${key}:${original.comment ?? ""}${lineEnd}`, ...original.leading ?? []];
+  const take = unusedByValue(originalItems);
+  const reused = new Set;
+  const matches = value.map((item) => {
+    const reuse = take(item);
+    if (reuse) {
+      reused.add(reuse);
+    }
+    return reuse;
+  });
+  value.forEach((item, index) => {
+    if (matches[index]) {
+      lines.push(...matches[index].before, ...matches[index].lines);
+      return;
+    }
+    const positional = originalItems[index];
+    let replaced;
+    if (isPlainObject(item)) {
+      const namedPass = key === "revision-passes" && typeof item.pass === "string";
+      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && (namedPass ? candidate.value.pass === item.pass : sameKeys(candidate.value, item)));
+    }
+    if (!replaced && !reused.has(positional))
+      replaced = positional;
+    if (replaced) {
+      reused.add(replaced);
+      lines.push(...replaced.before);
+    }
+    lines.push(...stringifyItem(key, item, indent, replaced, lineEnd));
+  });
+  return lines;
+}
+function inlineText(value, source = {}) {
+  const text = source.flow && Array.isArray(value) ? flowText(value, source.flow) : formatScalar(value);
+  return `${text}${source.comment ?? ""}`;
+}
+function flowText(value, entries) {
+  const take = unusedByValue(entries);
+  return flowList(value, (item) => take(item)?.text ?? formatFlowEntry(item));
+}
+function flowList(value, textOf) {
+  const texts = value.map(textOf);
+  if (/^TODO\b/i.test(texts[0] ?? "")) {
+    texts[0] = quote(String(value[0]));
+  }
+  return `[${texts.join(", ")}]`;
+}
+function unusedByValue(entries) {
+  const queues = new Map;
+  for (const entry of entries) {
+    const entryKey = valueKey(entry.value);
+    if (!queues.has(entryKey)) {
+      queues.set(entryKey, { entries: [], next: 0 });
+    }
+    queues.get(entryKey).entries.push(entry);
+  }
+  return (value) => {
+    const queue = queues.get(valueKey(value));
+    const entry = queue?.entries[queue.next];
+    if (entry && isDeepEqual(entry.value, value)) {
+      queue.next += 1;
+      return entry;
+    }
+    return;
+  };
+}
+function isNested(value) {
+  return Array.isArray(value) || isPlainObject(value);
+}
+function sameKeys(left, right) {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length && leftKeys.every((childKey, index) => childKey === rightKeys[index]);
+}
+function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
+  if (!isPlainObject(item)) {
+    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
+  }
+  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
+  let keys = Object.keys(item);
+  if (keys.length === 0) {
+    throw new Error("Cannot stringify empty mapping in " + key);
+  }
+  if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
+    keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
+  }
+  let trailing = [];
+  for (const [key, source] of keyed) {
+    if (!Object.hasOwn(item, key)) {
+      trailing.push(...source.before);
+    } else if (trailing.length) {
+      keyed.set(key, { ...source, before: trailing.concat(source.before) });
+      trailing = [];
+    }
+  }
+  const width = original.keyLines ? original.childIndent : indent.length + 2;
+  const first = indent + "-" + " ".repeat(width - indent.length - 1);
+  const rest = " ".repeat(width);
+  const lines = [];
+  keys.forEach((childKey, index) => {
+    const childValue = item[childKey];
+    const source = keyed.get(childKey);
+    const prefix = index === 0 ? first : rest;
+    const gap = source?.before ?? [];
+    const moveGap = index === 0 && gap.length > 0;
+    if (!moveGap)
+      lines.push(...gap);
+    const next = keys[index + 1];
+    const safeBlock = !source?.block || !moveGap && (source.nextKey === next || next !== undefined && !keyed.has(next) && !source.block.includes("+"));
+    if (source && safeBlock && isDeepEqual(original.value[childKey], childValue)) {
+      lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
+    } else {
+      lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
+    }
+    if (moveGap)
+      lines.push(...gap);
+  });
+  lines.push(...trailing);
+  return lines;
+}
+function valueKey(value) {
+  return JSON.stringify(value) ?? String(value);
+}
+function isDeepEqual(left, right) {
+  if (left === right) {
+    return true;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((entry, index) => isDeepEqual(entry, right[index]));
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index] && isDeepEqual(left[key], right[key]));
+  }
+  return false;
+}
+function frontmatterValues(lines) {
+  const entries = [];
+  const record = (key, index, parsed, item, listKey) => {
+    if (parsed.header) {
+      const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
+      if (column >= 0) {
+        entries.push({ key, listKey, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
+      }
+      return;
+    }
+    const line = lines[index];
+    let from = line.indexOf(item ? "-" : ":") + 1;
+    for (const { value, text } of parsed.flow ?? [parsed]) {
+      if (text === undefined) {
+        continue;
+      }
+      const column = line.indexOf(text, from);
+      from = column + text.length;
+      const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
+      entries.push({ key, listKey, value, line: index + 1, start: column + quote, end: from - quote });
+    }
+  };
+  try {
+    parseYamlBlocks(lines.join(`
+`), record);
+  } catch {
+    return [];
+  }
+  return entries;
+}
+function parseYamlBlocks(source, record) {
+  const rawLines = source === "" ? [] : source.split(`
+`);
+  const lines = rawLines.map((line) => line.replace(/\r$/, ""));
+  const data = Object.create(null);
+  const texts = Object.create(null);
+  const positions = Object.create(null);
+  const unquoted = [];
+  const blocks = [];
+  const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
+    const number = index + 2;
+    const error = projectError(`${problem} (line ${number}). ${hint}`);
+    error.frontmatterLine = { number, hint };
+    throw error;
+  };
+  const strayReturn = lines.findIndex((line) => line.includes("\r"));
+  if (strayReturn >= 0) {
+    fail(strayReturn, 'Remove it, or write it as \\r inside a double-quoted value, such as note: "a\\rb"', "Unsupported line break: a carriage return with no line feed after it");
+  }
+  const nextContent = (index) => {
+    let next = index;
+    while (next < lines.length && isBlankOrComment(lines[next])) {
+      next += 1;
+    }
+    return next;
+  };
+  const inlineValue = (text, index) => {
+    const { value, comment } = splitComment(text);
+    if (value === "") {
+      return { empty: true, comment };
+    }
+    const first = value[0];
+    if (first === "|" || first === ">") {
+      const header = BLOCK_HEADER_PATTERN.exec(value);
+      if (!header) {
+        fail(index, `Quote a value that starts with ${first}, such as epigraph: "${first} text", or put ${first} alone after the colon and the text on indented lines below`);
+      }
+      return { header, comment };
+    }
+    if (first === "[" && !/^\[TODO\b/i.test(value)) {
+      const entries = parseFlowList(value, index);
+      return { value: entries.map((entry) => entry.value), flow: entries.length > 0 ? entries : undefined, comment };
+    }
+    if (first === "{") {
+      fail(index, 'Flow mappings are not supported. Quote the value, such as type: "{family}", or write a list of key: value items, such as relationships: then   - character: sera-voss on the next line');
+    }
+    if (first === "&" || first === "*" || first === "!") {
+      fail(index, `Anchors, aliases, and tags are not supported. Quote the value, such as note: ${JSON.stringify(value)}`);
+    }
+    if (first === "'") {
+      const close = quoteEnd(value, 0);
+      if (close !== value.length - 1) {
+        const hint = close < 0 ? "Add a closing ' at the end of the value. For several lines, use a block scalar, such as summary: | then the text on indented lines" : "Double an apostrophe inside the value, such as title: 'Ember''s End', or move the closing quote to the end";
+        fail(index, `${hint}. For a leading apostrophe, use double quotes, such as title: "'Tis the Season"`, close < 0 ? "Unclosed quoted value" : "Text after closing quote");
+      }
+    }
+    if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
+      fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
+    }
+    if (first !== '"' && first !== "'" && first !== "[") {
+      if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+        unquoted.push({ line: index + 2, value });
+      }
+    }
+    return { value: parseScalar(value), text: value, comment };
+  };
+  const parseFlowList = (value, index) => {
+    if (!value.endsWith("]")) {
+      fail(index, 'Close the list with ], such as characters: [sera-voss, kael-voss], or quote a value that starts with [, such as note: "[sic] text"');
+    }
+    const end = value.length - 1;
+    const items = [];
+    let at = 1;
+    for (;; ) {
+      while (at < end && isSpace(value[at])) {
+        at += 1;
+      }
+      if (at >= end) {
+        break;
+      }
+      let item;
+      if (value[at] === '"' || value[at] === "'") {
+        const close = quoteEnd(value, at);
+        if (close < 0 || close >= end) {
+          fail(index, 'Close each quoted entry, such as characters: ["Sera Voss", kael-voss]');
+        }
+        item = value.slice(at, close + 1);
+        at = close + 1;
+        while (at < end && isSpace(value[at])) {
+          at += 1;
+        }
+        if (at < end && value[at] !== ",") {
+          fail(index, 'Separate list entries with commas, such as characters: ["Sera Voss", kael-voss]');
+        }
+      } else {
+        let stop = at;
+        while (stop < end && value[stop] !== ",") {
+          stop += 1;
+        }
+        item = trimSpaces(value.slice(at, stop));
+        at = stop;
+        if (item === "") {
+          fail(index, "Remove the empty entry between two commas, such as characters: [sera-voss, kael-voss]");
+        }
+        if (/[[\]{}]/.test(item)) {
+          fail(index, 'Lists inside lists are not supported. Quote an entry that holds brackets or braces, such as tags: ["[draft]", final]');
+        }
+        if (/:([ \t]|$)/.test(item)) {
+          fail(index, 'Flow mappings are not supported. Quote an entry that holds a colon, such as tags: ["note: draft"]');
+        }
+        if (/^[?%@`#|>]|^-[ \t]/.test(item) || item === "-" && isSpace(value[stop - 1])) {
+          unquoted.push({ line: index + 2, value: item });
+        }
+        if (/^[&*!]/.test(item)) {
+          fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
+        }
+      }
+      items.push({ value: parseScalar(item), text: item });
+      if (value[at] === ",") {
+        at += 1;
+      }
+    }
+    return items;
+  };
+  const blockScalar = (header, index, parentIndent) => {
+    const [, style, chompBefore, digitAfter, digitBefore, chompAfter] = header;
+    const chomp = chompBefore ?? chompAfter ?? "";
+    const digit = digitAfter ?? digitBefore;
+    let blockIndent = digit ? parentIndent + Number(digit) : null;
+    const text = [];
+    let end = index + 1;
+    let scan = index + 1;
+    for (;scan < lines.length; scan += 1) {
+      const line = lines[scan];
+      if (line.trim() === "") {
+        text.push("");
+        continue;
+      }
+      const indent = /^ */.exec(line)[0].length;
+      if (indent <= parentIndent) {
+        break;
+      }
+      if (blockIndent === null) {
+        blockIndent = indent;
+      }
+      if (indent < blockIndent) {
+        fail(scan, "Indent every line of a block scalar at least as far as its first line");
+      }
+      text.push(line.slice(blockIndent));
+      end = scan + 1;
+    }
+    const body = text.slice(0, end - index - 1);
+    if (body.length === 0) {
+      return { value: chomp === "+" ? `
+`.repeat(text.length) : "", end };
+    }
+    const joined = style === "|" ? body.join(`
+`) : foldLines(body);
+    const trailing = chomp === "-" ? "" : chomp === "+" ? `
+`.repeat(1 + text.length - body.length) : `
+`;
+    return { value: joined + trailing, end };
+  };
+  const readValue = (target, key, text, index, indent, listKey, plainItem = false) => {
+    const parsed = inlineValue(text, index);
+    const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
+    if (parsed.header) {
+      const block = blockScalar(parsed.header, index, indent);
+      target[key] = block.value;
+      record?.(key, index, { header: parsed.header, value: block.value }, plainItem, listKey);
+      source.block = parsed.header[0];
+      source.end = block.end;
+    } else {
+      target[key] = parsed.empty ? "" : parsed.value;
+      record?.(key, index, parsed, plainItem, listKey);
+    }
+    return source;
+  };
+  const nestedHint = (line) => {
+    const text = line.trim();
+    if (/^-(\s|$)/.test(text)) {
+      return "Lists inside lists are not supported. Give each entry its own item, such as   - sera-voss, or write a flow list, such as   - [sera-voss, kael-voss]";
+    }
+    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
+      return "Line up every key of a list item under its first key, such as   - character: sera-voss then     type: sibling. Deeper nesting is not supported";
+    }
+    return "Write a value that runs over several lines as a block scalar, such as   - | then the text on lines indented past the dash";
+  };
+  const parseList = (start, indent, listKey) => {
+    const items = [];
+    const sources = [];
+    let index = start;
+    let gap = start;
+    while (index < lines.length) {
+      if (isBlankOrComment(lines[index])) {
+        const next = nextContent(index);
+        const following = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
+        if (following && following[1].length === indent) {
+          index = next;
+          continue;
+        }
+        break;
+      }
+      const match = LIST_ITEM_PATTERN.exec(lines[index]);
+      if (!match || match[1].length !== indent) {
+        if (/^ */.exec(lines[index])[0].length > indent) {
+          fail(index, nestedHint(lines[index]));
+        }
+        break;
+      }
+      const itemStart = index;
+      if (listKey === "characters") {
+        positions[listKey].items.push(index + 2);
+      }
+      const before = rawLines.slice(gap, itemStart);
+      const rest = match[2] ?? "";
+      const itemText = trimSpaces(rest);
+      const childIndent = indent + 1 + /^[ \t]*/.exec(rest)[0].length;
+      const objectMatch = ITEM_KEY_PATTERN.exec(itemText);
+      if (!objectMatch) {
+        if (/^-([ \t]|$)/.test(itemText)) {
+          fail(index, nestedHint(itemText));
+        }
+        const holder = Object.create(null);
+        const { end, comment, flow } = readValue(holder, listKey, rest, index, indent, listKey, true);
+        index = end;
+        items.push(holder[listKey]);
+        sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
+        gap = index;
+        continue;
+      }
+      const item = Object.create(null);
+      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent, listKey);
+      index = end;
+      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
+      const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
+      while (index < lines.length) {
+        const next = nextContent(index);
+        const child = next < lines.length ? childPattern.exec(lines[next]) : null;
+        if (!child) {
+          break;
+        }
+        if (Object.prototype.hasOwnProperty.call(item, child[1])) {
+          fail(next, "Remove or rename one of the two keys in this list item", `Duplicate frontmatter key: ${child[1]}`);
+        }
+        const keyGap = index;
+        const source = readValue(item, child[1], child[2], next, childIndent, listKey);
+        index = source.end;
+        keyLines.at(-1).nextKey = child[1];
+        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
+      }
+      items.push(item);
+      sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, keyLines });
+      gap = index;
+    }
+    return { items, sources, nextIndex: index };
+  };
+  for (let index = 0;index < lines.length; ) {
+    const line = lines[index];
+    if (isBlankOrComment(line)) {
+      blocks.push({ line: rawLines[index] });
+      index += 1;
+      continue;
+    }
+    const pair = KEY_PATTERN.exec(line);
+    if (!pair) {
+      fail(index, topLevelHint(line));
+    }
+    const [, key, after] = pair;
+    if (Object.prototype.hasOwnProperty.call(data, key)) {
+      fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
+    }
+    if (key === "characters" || key === "pov" || key === "died-in" || key === "time") {
+      positions[key] = { line: index + 2, items: [] };
+    }
+    const parsed = inlineValue(after, index);
+    const { comment } = parsed;
+    if (parsed.header) {
+      const block = blockScalar(parsed.header, index, 0);
+      data[key] = block.value;
+      record?.(key, index, { header: parsed.header, value: block.value });
+      blocks.push({ key, lines: rawLines.slice(index, block.end), items: [], comment });
+      index = block.end;
+      continue;
+    }
+    if (!parsed.empty) {
+      data[key] = parsed.value;
+      record?.(key, index, parsed);
+      if (parsed.text !== undefined) {
+        texts[key] = parsed.text;
+      }
+      blocks.push({ key, lines: [rawLines[index]], items: [], comment, flow: parsed.flow });
+      index += 1;
+      continue;
+    }
+    const next = nextContent(index + 1);
+    const first = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
+    if (!first) {
+      data[key] = "";
+      blocks.push({ key, lines: [rawLines[index]], items: [], comment });
+      index += 1;
+      continue;
+    }
+    const list = parseList(index + 1, first[1].length, key);
+    data[key] = list.items;
+    const leading = list.sources[0].before;
+    list.sources[0].before = [];
+    blocks.push({
+      key,
+      lines: rawLines.slice(index, list.nextIndex),
+      indent: first[1],
+      leading,
+      comment,
+      items: list.items.map((item, itemIndex) => ({ value: toPlainObject(item), ...list.sources[itemIndex] }))
+    });
+    index = list.nextIndex;
+  }
+  const plain = toPlainObject(data);
+  if (unquoted.length)
+    Object.defineProperty(plain, UNQUOTED_VALUES, { value: unquoted });
+  Object.defineProperty(plain, FIELD_LINES, { value: positions });
+  Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
+  return { data: plain, blocks };
+}
+function isBlankOrComment(line) {
+  const text = line.trimStart();
+  return text === "" || text.startsWith("#");
+}
+function topLevelHint(line) {
+  const text = line.trim();
+  if (/^\s/.test(line)) {
+    if (/^-(\s|$)/.test(text)) {
+      return "Indent every item of a list the same amount, directly under its key, such as themes: then   - loyalty";
+    }
+    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
+      return "Nested fields are not supported. Write a list of key: value items, such as relationships: then   - character: sera-voss";
+    }
+    return "Write a value that runs over several lines as a block scalar, such as summary: | then the text on indented lines";
+  }
+  if (/^-(\s|$)/.test(text)) {
+    return "Put list items under a key, such as characters: then - sera-voss";
+  }
+  return "Write each field as key: value, with a key of letters, digits, - and _, such as title: The Bell";
+}
+function splitComment(text) {
+  const value = trimSpaces(text);
+  let close = -1;
+  if (value[0] === '"' || value[0] === "'") {
+    close = quoteEnd(value, 0);
+  } else if (value[0] === "[") {
+    close = flowListEnd(value);
+  }
+  const rest = value.slice(close + 1);
+  if (close >= 0 && (rest === "" || /^[ \t]+#/.test(rest))) {
+    return { value: value.slice(0, close + 1), comment: rest };
+  }
+  const hash = /[ \t]#/.exec(text);
+  if (!hash) {
+    return { value, comment: "" };
+  }
+  let start = hash.index;
+  while (start > 0 && isSpace(text[start - 1])) {
+    start -= 1;
+  }
+  return { value: trimSpaces(text.slice(0, start)), comment: text.slice(start) };
+}
+function isSpace(char) {
+  return char === " " || char === "\t";
+}
+function trimSpaces(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isSpace(text[start])) {
+    start += 1;
+  }
+  while (end > start && isSpace(text[end - 1])) {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+function quoteEnd(text, start) {
+  const quote = text[start];
+  for (let at = start + 1;at < text.length; at += 1) {
+    if (quote === '"' && text[at] === "\\") {
+      at += 1;
+    } else if (text[at] === quote) {
+      if (quote === "'" && text[at + 1] === "'") {
+        at += 1;
+      } else {
+        return at;
+      }
+    }
+  }
+  return -1;
+}
+function flowListEnd(text) {
+  let entryStart = true;
+  for (let at = 1;at < text.length; at += 1) {
+    const char = text[at];
+    if (char === "]") {
+      return at;
+    }
+    if (char === "#" && isSpace(text[at - 1])) {
+      return -1;
+    }
+    if (char === ",") {
+      entryStart = true;
+      continue;
+    }
+    if (isSpace(char)) {
+      continue;
+    }
+    if (entryStart && (char === '"' || char === "'")) {
+      at = quoteEnd(text, at);
+      if (at < 0) {
+        return -1;
+      }
+    }
+    entryStart = false;
+  }
+  return -1;
+}
+function foldLines(lines) {
+  let out = "";
+  let previous = null;
+  let blanks = 0;
+  for (const line of lines) {
+    if (line === "") {
+      blanks += 1;
+      continue;
+    }
+    const indented = isSpace(line[0]);
+    if (previous === null) {
+      out += `
+`.repeat(blanks);
+    } else if (previous === "text" && !indented) {
+      out += blanks === 0 ? " " : `
+`.repeat(blanks);
+    } else {
+      out += `
+`.repeat(blanks + 1);
+    }
+    out += line;
+    previous = indented ? "indented" : "text";
+    blanks = 0;
+  }
+  return out;
+}
+function toPlainObject(value) {
+  if (Array.isArray(value)) {
+    return value.map(toPlainObject);
+  }
+  if (value !== null && typeof value === "object") {
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === "__proto__") {
+        Object.defineProperty(out, key, {
+          value: toPlainObject(entry),
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      } else {
+        out[key] = toPlainObject(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+function parseScalar(value) {
+  const trimmed = trimSpaces(value);
+  if (/^(?:~|null|Null|NULL)$/.test(trimmed)) {
+    return "";
+  }
+  if (/^(?:true|True|TRUE)$/.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:false|False|FALSE)$/.test(trimmed)) {
+    return false;
+  }
+  if (/^-?\d+$/.test(trimmed)) {
+    return Number.parseInt(trimmed, 10);
+  }
+  if (/^-?\d+\.\d+$/.test(trimmed)) {
+    return Number.parseFloat(trimmed);
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+function formatScalar(value) {
+  if (Array.isArray(value)) {
+    return flowList(value, formatFlowEntry);
+  }
+  if (typeof value === "number") {
+    return formatNumber2(value);
+  }
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+  if (value === null || value === undefined) {
+    return "";
+  }
+  const text = String(value);
+  if (needsQuotes(text)) {
+    return quote(text);
+  }
+  return text;
+}
+function formatNumber2(value) {
+  const match = /^(-?)(\d)(?:\.(\d+))?e([-+]\d+)$/.exec(String(value));
+  if (!match) {
+    return String(value);
+  }
+  const [, sign, lead, rest = "", exponent] = match;
+  const digits = `${lead}${rest}`;
+  const shift = Number(exponent);
+  return shift > 0 ? `${sign}${digits}${"0".repeat(shift + 1 - digits.length)}` : `${sign}0.${"0".repeat(-shift - 1)}${digits}`;
+}
+function quote(text) {
+  return JSON.stringify(text).replace(UNESCAPED_PATTERN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+function formatFlowEntry(value) {
+  if (Array.isArray(value) || isPlainObject(value)) {
+    throw new Error("Cannot stringify a list or mapping inside a nested list");
+  }
+  const text = formatScalar(value);
+  return text === "" || typeof value === "string" && /[,[\]{}]/.test(text) && !text.startsWith('"') ? quote(String(value ?? "")) : text;
+}
+function needsQuotes(text) {
+  return text === "" || /^\s|\s$/.test(text) || /[:#"'\u0000-\u001f]/.test(text) || text.search(UNESCAPED_PATTERN) >= 0 || /^[-?,[\]{}&*!|>%@`]/.test(text) || /^(true|false|null|yes|no|on|off|~)$/i.test(text) || /^[-+]?(\d[\d_]*(\.[\d_]*)?|\.\d[\d_]*)([eE][-+]?\d+)?$/.test(text) || /^[-+]?0[xob][0-9a-f_]+$/i.test(text) || /^[-+]?\.(inf|nan)$/i.test(text);
+}
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function withoutLeadingFrontmatter(text) {
+  const match = FRONTMATTER_BLOCK_PATTERN.exec(text);
+  if (!match) {
+    return text;
+  }
+  const lines = match[1].split(/\r?\n/);
+  const hasKey = lines.some((line) => {
+    const key = line.replace(/^ +/, "");
+    return /^[^\s#-]/.test(key) && YAML_LINE_PATTERN.test(key);
+  });
+  if (lines[0].trim() === "" || !hasKey || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
+    return text;
+  }
+  return text.slice(match[0].length);
+}
+var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, UNQUOTED_VALUES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
+var init_frontmatter = __esm(() => {
+  init_exit_codes();
+  FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+  FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
+  FIELD_LINES = Symbol("fieldLines");
+  UNQUOTED_VALUES = Symbol("unquotedValues");
+  SCALAR_TEXT = Symbol("scalarText");
+  FRONTMATTER_PARTS_PATTERN = /^((?:\uFEFF)?---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))?(---[ \t]*(?:\r?\n|$))/;
+  KEY_PATTERN = /^([A-Za-z0-9_-]+):([^\r]*)$/;
+  ITEM_KEY_PATTERN = /^([A-Za-z0-9_-]+):([ \t][^\r]*)?$/;
+  LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
+  BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
+  UNESCAPED_PATTERN = /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g;
+  FRONTMATTER_BLOCK_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+  YAML_LINE_PATTERN = /^(?:\s*$|\s*#|\s*-\s|\s*-$|\s+\S|(?:[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*|"[^"\n]*"|'[^'\n]*')[ \t]*:(?:\s|$))/u;
 });
 
 // src/series.js
@@ -13821,6 +13619,253 @@ var init_markdown = __esm(() => {
   DEFINITION_INDENT = /^(?:[ \t]*>)* {0,3}\[/;
   NO_LABELS = new Set;
   NEXT_SECTION = /^ {0,3}##(?:[ \t]|\r?$)/m;
+});
+
+// src/progressions.js
+function progressionEntry(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    return null;
+  }
+  const from = idText(item.from);
+  const field = typeof item.field === "string" ? item.field : "";
+  if (from === "" || field === "" || item.value === undefined || item.value === null) {
+    return null;
+  }
+  return { from, field, value: item.value };
+}
+function setOwn(target, key, value) {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+function chapterPosition(chronology, id) {
+  return chronology.numbers.has(id) ? chronology.numbers.get(id) : plannedChapterNumber(id);
+}
+function happensAfter(chronology, later, earlier) {
+  if (chronology.numbers.has(later) && chronology.numbers.has(earlier)) {
+    return chronology.after(later, earlier);
+  }
+  const laterPosition = chapterPosition(chronology, later);
+  const earlierPosition = chapterPosition(chronology, earlier);
+  if (chronology.branching || Number.isNaN(laterPosition) || Number.isNaN(earlierPosition)) {
+    return laterPosition > earlierPosition;
+  }
+  return chronology.compare(later, earlier) > 0;
+}
+function happensAtOrBefore(chronology, earlier, later) {
+  if (chronology.numbers.has(later) && chronology.numbers.has(earlier) && chronology.atOrBefore) {
+    return chronology.atOrBefore(earlier, later);
+  }
+  return !happensAfter(chronology, earlier, later);
+}
+function sortProgressions(list, chronology) {
+  const known = [];
+  const unknown = [];
+  for (const item of list) {
+    const from = item && typeof item === "object" && !Array.isArray(item) ? idText(item.from) : "";
+    (Number.isNaN(chapterPosition(chronology, from)) ? unknown : known).push({ item, from });
+  }
+  known.sort((left, right) => chronology.compare(left.from, right.from));
+  return [...known, ...unknown].map((entry) => entry.item);
+}
+function entityStateAt(data, atChapterId, chronology) {
+  if (Number.isNaN(chapterPosition(chronology, atChapterId))) {
+    throw usageError(`Unknown chapter ${atChapterId}`);
+  }
+  const state = {};
+  for (const [key, value] of Object.entries(data ?? {})) {
+    if (key !== "progressions") {
+      setOwn(state, key, value);
+    }
+  }
+  const entries = (Array.isArray(data?.progressions) ? data.progressions : []).map(progressionEntry).filter((entry) => entry !== null && !Number.isNaN(chapterPosition(chronology, entry.from)) && happensAtOrBefore(chronology, entry.from, atChapterId));
+  entries.sort((left, right) => chronology.compare(left.from, right.from));
+  const changes = [];
+  for (const entry of entries) {
+    changes.push({ field: entry.field, value: entry.value, from: entry.from, previous: Object.hasOwn(state, entry.field) ? state[entry.field] : undefined });
+    setOwn(state, entry.field, entry.value);
+  }
+  return { state, changes };
+}
+function validateProgressions(data, label, rules, chronology, errors) {
+  if (data.progressions === undefined) {
+    return;
+  }
+  if (!Array.isArray(data.progressions)) {
+    errors.push(err("field-not-list", `${label} frontmatter field progressions must be a list`, label));
+    return;
+  }
+  const seen = new Map;
+  let latest = null;
+  for (const [index, item] of data.progressions.entries()) {
+    const entryLabel = `${label} progressions[${index}]`;
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      errors.push(err("entry-not-mapping", `${entryLabel} must be a mapping with from, field, and value`, label));
+      continue;
+    }
+    const from = idText(item.from);
+    if (from === "") {
+      errors.push(err("missing-field", `${entryLabel} is missing from (the chapter the change takes effect)`, label));
+    }
+    const field = item.field;
+    let fieldOk = false;
+    if (typeof field !== "string" || field.trim() === "") {
+      errors.push(err("missing-field", `${entryLabel} is missing field`, label));
+    } else if (field !== kebabCase(field)) {
+      errors.push(err("id-not-kebab", `${entryLabel} field ${field} must be kebab-case`, label));
+    } else if (RESERVED_FIELDS.has(field) || rules.fixed?.has(field)) {
+      errors.push(err("progression-fixed-field", `${entryLabel} cannot change ${field}${field === "died-in" || field === "revived-in" ? "; set it on the character and story continuity reads it by chapter" : field === "born" ? "; a birth date stays the same, and story context works out the age at each chapter" : ""}`, label));
+    } else if (rules.lists.has(field)) {
+      errors.push(err("progression-list-field", `${entryLabel} cannot change ${field}, which is a list; a progression holds a single value`, label));
+    } else {
+      fieldOk = true;
+    }
+    const value = item.value;
+    if (value === undefined || value === null) {
+      errors.push(err("missing-field", `${entryLabel} is missing value`, label));
+    } else if (typeof value === "object") {
+      errors.push(err("field-not-scalar", `${entryLabel} value must be a single value, not a list or mapping`, label));
+    } else if (fieldOk && rules.enums.has(field) && !rules.enums.get(field).has(value)) {
+      errors.push(err("unsupported-value", `${entryLabel} ${field} has unsupported value ${value}`, label));
+    }
+    if (from !== "" && fieldOk) {
+      const key = `${from}\x00${field}`;
+      if (seen.has(key)) {
+        errors.push(err("progression-duplicate", `${entryLabel} repeats ${field} from ${from} (progressions[${seen.get(key)}])`, label));
+      } else {
+        seen.set(key, index);
+      }
+    }
+    if (Number.isNaN(chapterPosition(chronology, from))) {
+      continue;
+    }
+    if (latest && happensAfter(chronology.linear ?? chronology, latest.from, from)) {
+      errors.push(err("progression-out-of-order", `${entryLabel} from ${from} comes before progressions[${latest.index}] from ${latest.from} in the story; list progressions in story order`, label));
+      continue;
+    }
+    latest = { from, index };
+  }
+}
+function formatStateChanges(changes, atChapterId) {
+  if (changes.length === 0) {
+    return "";
+  }
+  const lines = [`State at ${atChapterId}:`];
+  for (const change of changes) {
+    const previous = change.previous === undefined ? "" : `, was ${change.previous}`;
+    lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
+  }
+  return `${lines.join(`
+`)}
+`;
+}
+var PROGRESSION_KINDS, RESERVED_FIELDS;
+var init_progressions = __esm(() => {
+  init_chronology();
+  init_continuity();
+  init_exit_codes();
+  init_findings();
+  init_markdown();
+  PROGRESSION_KINDS = ["character", "location", "faction"];
+  RESERVED_FIELDS = new Set(["progressions", "id", "died-in", "revived-in"]);
+});
+
+// src/branch-state.js
+function stillOnPath(chronology, since, chapter, recoveries) {
+  const blocked = new Set;
+  for (const id of recoveries) {
+    if (since && !happensAfter(chronology, id, since))
+      continue;
+    if (id === chapter)
+      return false;
+    if (!happensAfter(chronology, chapter, id))
+      continue;
+    if (!chronology.placed(id))
+      return false;
+    blocked.add(id);
+  }
+  if (!blocked.size)
+    return true;
+  if (since && !chronology.placed(since) || !chronology.placed(chapter))
+    return false;
+  return chronology.deadOnPath(chapter, since, blocked);
+}
+var init_branch_state = __esm(() => {
+  init_progressions();
+});
+
+// src/frontmatter-keys.js
+function nearMissKeys(key, known) {
+  if (known.includes(key) || EVERY_KEY.has(key)) {
+    return [];
+  }
+  const normalized = key.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const squashed = normalized.replace(/-/g, "");
+  const exact = known.filter((candidate) => normalized === candidate || squashed === candidate.replace(/-/g, "") || PREFIX_KEYS.has(candidate) && normalized.startsWith(`${candidate}-`));
+  if (exact.length > 0 || EVERY_KEY.has(normalized) || normalized.length < 4) {
+    return exact;
+  }
+  let best = [];
+  let bestDistance = Infinity;
+  for (const candidate of known) {
+    const limit = candidate.length < 4 ? 0 : candidate.length < 6 || candidate[0] !== normalized[0] ? 1 : 2;
+    if (limit === 0 || Math.abs(candidate.length - normalized.length) > limit) {
+      continue;
+    }
+    const distance = typoDistance(normalized, candidate);
+    if (distance > limit || distance > bestDistance) {
+      continue;
+    }
+    if (distance < bestDistance) {
+      best = [];
+      bestDistance = distance;
+    }
+    best.push(candidate);
+  }
+  return best;
+}
+function typoDistance(a, b) {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1;j <= b.length; j += 1) {
+    rows[0][j] = j;
+  }
+  for (let i = 1;i <= a.length; i += 1) {
+    for (let j = 1;j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return rows[a.length][b.length];
+}
+var FRONTMATTER_KEYS, STATE_KINDS, EVERY_KEY, PREFIX_KEYS;
+var init_frontmatter_keys = __esm(() => {
+  FRONTMATTER_KEYS = {
+    story: ["title", "schema-version", "series", "series-title", "book-number", "follows", "precedes", "translation-of", "stories", "genre", "sub-genre", "setting-era", "status", "themes", "pov", "tense", "premise", "counter-premise", "author", "surname", "short-title", "contact", "season-goal", "target-words", "target-characters", "count-unit", "language", "isbn", "publisher", "publication-date", "description", "keywords", "subjects", "copyright", "ifid", "cover-alt", "ai-disclosure", "chapter-label", "writing-mode", "chapter-numerals", "contents-label", "labels", "authors", "editor", "form", "draft-mode", "cover", "deadline", "daily-target-words", "daily-target-characters", "writing-days", "release-every", "release-start", "release-warn-days", "calendar", "distance-unit", "map-scale", "travel-modes", "revision-passes", "build-style", "cli-defaults", "severity", "queries", "checks"],
+    character: ["pronunciation", "id", "name", "role", "status", "born", "died-in", "revived-in", "aliases", "relationships", "locations", "tags", "arc", "arc-type", "lie", "truth", "ghost-wound", "voice-words", "voice-avoid", "progressions"],
+    location: ["pronunciation", "id", "name", "type", "region", "population", "controlled-by", "notable-characters", "tags", "status", "setting", "routes", "coordinates", "distances", "progressions"],
+    system: ["id", "name", "type", "prevalence", "pronunciation"],
+    faction: ["pronunciation", "id", "name", "type", "status", "members", "locations", "tags", "progressions"],
+    artifact: ["pronunciation", "id", "name", "type", "status", "owner", "location", "tags"],
+    arc: ["id", "name", "type", "status", "characters", "themes", "acts", "mice-threads"],
+    chapter: ["id", "title", "number", "numbered", "verse", "author", "status", "pov", "word-count", "target-words", "character-count", "target-characters", "arcs-advanced", "characters", "mentions", "locations", "mode", "date", "time", "strand", "episode-question", "hook", "beat", "release-date", "time-skip", "revision-passes", "source-hash", "collected-from", "collected-hash", "author-note", "choices"],
+    scene: ["id", "title", "chapter", "scene", "status", "pov", "location", "characters", "mentions", "arcs-advanced", "state-changes", "date", "time", "travel-hours", "travel-mode", "sequel", "outcome", "dilemma", "flashback-to", "setting"],
+    question: ["id", "title", "status", "introduced", "resolved", "characters"],
+    promise: ["id", "title", "status", "planted", "payoff", "arcs", "characters"],
+    clue: ["id", "title", "status", "planted", "payoff", "significance-delayed", "red-herring", "arcs", "characters"],
+    term: ["pronunciation", "id", "term", "category", "aliases"],
+    research: ["id", "title", "status", "sources", "used-in", "accuracy", "confidence", "method", "risk", "reviewed-by"],
+    matter: ["id", "title", "placement", "order", "heading", "permission", "rights-holder", "credit"],
+    continuity: ["type", "story", "current-chapter", "character-state", "object-state", "knowledge-state"],
+    styleSheet: ["type", "dialect", "preferred", "watch-words", "allow-words", "replace-words", "add-words", "samples"],
+    progressLog: ["type", "sessions"],
+    characterState: ["character", "location", "physical", "emotional", "knowledge"],
+    objectState: ["artifact", "owner", "location", "status", "since"],
+    knowledgeState: ["character", "knows", "fact", "learned-in"]
+  };
+  STATE_KINDS = new Set(["characterState", "objectState", "knowledgeState"]);
+  EVERY_KEY = new Set(Object.entries(FRONTMATTER_KEYS).filter(([kind]) => !STATE_KINDS.has(kind)).flatMap(([, keys]) => keys));
+  PREFIX_KEYS = new Set(["since", "learned-in", "died-in"]);
 });
 
 // src/exemptions.js
@@ -17121,7 +17166,7 @@ function shunnLength(meta) {
   const characters = meta.characters !== undefined;
   const count = shunnRounded(characters ? meta.characters : meta.words);
   const key = pluralLabelKey(meta.labels, characters ? "approximate-characters" : "approximate-words", count, pack);
-  return fillLabel(meta.labels, key, { [characters ? "characters" : "words"]: formatNumber2(count, pack) });
+  return fillLabel(meta.labels, key, { [characters ? "characters" : "words"]: formatNumber(count, pack) });
 }
 function shunnByline(meta) {
   const lines = [];
@@ -20561,8 +20606,8 @@ function chapterOf(record) {
 }
 function checkPropCustody(project, context, errors) {
   const { after } = context.chronology;
-  for (const { artifact, since, beforeStory, until } of goneWindows(project, context)) {
-    const inWindow = (chapterId) => context.chapterNumbers.has(chapterId) && (beforeStory || after(chapterId, since)) && (until === "" || after(until, chapterId));
+  for (const { artifact, since, beforeStory, until, recoveries, reported } of goneWindows(project, context)) {
+    const inWindow = (chapterId) => context.chapterNumbers.has(chapterId) && (!since || after(chapterId, since)) && (recoveries ? stillOnPath(context.chronology, since, chapterId, recoveries) : until === "" || after(until, chapterId));
     const namedAs = (record) => {
       if (record.mentions.includes(artifact)) {
         return "mentions";
@@ -20570,24 +20615,24 @@ function checkPropCustody(project, context, errors) {
       return record.characters.includes(artifact) ? "lists" : null;
     };
     for (const scene of project.scenes) {
-      if (!inWindow(scene.chapter)) {
+      const named = beforeStory ? null : namedAs(scene);
+      const used = scene.stateChanges.some((change) => stateChangeTargets(change, artifact));
+      if (!named && !used || reported?.has(scene) || !inWindow(scene.chapter)) {
         continue;
       }
+      reported?.add(scene);
       const sceneLabel = relative2(project, scene.file);
-      if (scene.stateChanges.some((change) => stateChangeTargets(change, artifact))) {
+      if (used) {
         errors.push(err("gone-artifact-used", `${sceneLabel} uses ${artifact}, destroyed/lost ${beforeStory ? "before the story" : `since ${since}`}`, sceneLabel, chapterOf(scene)));
       }
-      const named = beforeStory ? null : namedAs(scene);
       if (named) {
         errors.push(err("gone-artifact-mentioned", `${sceneLabel} ${named} ${artifact}, destroyed/lost since ${since}`, sceneLabel, chapterOf(scene)));
       }
     }
     for (const chapter of project.chapters) {
-      if (beforeStory || !inWindow(chapter.id)) {
-        continue;
-      }
-      const named = namedAs(chapter);
-      if (named) {
+      const named = beforeStory ? null : namedAs(chapter);
+      if (named && !reported?.has(chapter) && inWindow(chapter.id)) {
+        reported?.add(chapter);
         errors.push(err("gone-artifact-mentioned", `${relative2(project, chapter.file)} ${named} ${artifact}, destroyed/lost since ${since}`, relative2(project, chapter.file), chapter.id));
       }
     }
@@ -20596,7 +20641,7 @@ function checkPropCustody(project, context, errors) {
 function artifactsGoneSince(project, chapterId) {
   const chronology = chapterChronology(project);
   const windows = goneWindows(project, { chronology, chapterNumbers: chronology.numbers });
-  return new Set(windows.filter(({ since }) => since === chapterId).map(({ artifact }) => artifact));
+  return new Set(windows.filter(({ since, beforeStory }) => !beforeStory && since === chapterId).map(({ artifact }) => artifact));
 }
 function goneWindows(project, context) {
   const histories = new Map;
@@ -20617,6 +20662,18 @@ function goneWindows(project, context) {
   const windows = [];
   for (const [artifact, history] of histories) {
     history.sort((left, right) => (right.since === "") - (left.since === "") || (left.since === "" ? 0 : context.chronology.compare(left.since, right.since)));
+    if (context.chronology.branching) {
+      const reported = new Set;
+      const recoveries = history.filter((entry) => !entry.gone && entry.since).map((entry) => entry.since);
+      const carried = history.find((entry) => entry.gone && !entry.since);
+      for (const { gone, since, destroyed } of history) {
+        if (!gone)
+          continue;
+        const beforeStory = !since || Boolean(carried && (carried.destroyed || !recoveries.some((id) => context.chronology.after(since, id))));
+        windows.push({ artifact, since, beforeStory, recoveries: destroyed ? [] : recoveries, reported });
+      }
+      continue;
+    }
     let open = null;
     for (const entry of history) {
       if (entry.gone && open === null) {
@@ -21135,6 +21192,7 @@ function parseClockTime(value, dayLength = DEFAULT_HOURS_PER_DAY) {
 }
 var CHEKHOV_CHAPTER_GAP = 3, QUESTION_CHAPTER_GAP = 12, TIME_RANKS, TIME_RANGES, DATE_SHAPE;
 var init_continuity = __esm(() => {
+  init_branch_state();
   init_frontmatter();
   init_calendar();
   init_exemptions();
@@ -21240,12 +21298,11 @@ function pathChronology(linear, passages) {
     if (order === 0) {
       return false;
     }
-    const laterDays = days.get(later);
-    const earlierDays = days.get(earlier);
-    if (laterDays !== undefined && earlierDays !== undefined && laterDays !== earlierDays) {
-      return laterDays > earlierDays;
+    const readLater = order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
+    if (readLater) {
+      return !days.has(later) || days.get(later) >= earliest.get(earlier);
     }
-    return order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
+    return days.has(earlier) && storyDays.get(later) > days.get(earlier);
   };
   const readAfter = (later, earlier) => {
     if (!placed(later) || !placed(earlier)) {
@@ -21254,54 +21311,145 @@ function pathChronology(linear, passages) {
     const order = pathOrder(later, earlier);
     return order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
   };
+  const { storyDays, earliest, changeDays, groups, parents } = pathDates(start, links, numbers, days);
   const rank = new Map;
   const ids = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
-  const incoming = new Map(ids.map((id) => [id, 0]));
+  const groupOf = (id) => groups.get(id)?.[0] ?? id;
+  const roots = ids.filter((id) => groupOf(id) === id);
+  const incoming = new Map(roots.map((id) => [id, 0]));
+  const outgoing = new Map(roots.map((id) => [id, new Set]));
   for (const id of ids) {
-    for (const to of new Set(links.get(id) ?? [])) {
-      if (to !== id && incoming.has(to)) {
+    const from = groupOf(id);
+    for (const target of links.get(id)) {
+      if (!placed(id) && placed(target)) {
+        continue;
+      }
+      const to = groupOf(target);
+      if (to !== from && !outgoing.get(from).has(to)) {
+        outgoing.get(from).add(to);
         incoming.set(to, incoming.get(to) + 1);
       }
     }
   }
   while (rank.size < ids.length) {
-    const left = ids.filter((id) => !rank.has(id));
-    const next = left.find((id) => id === start && !rank.size) ?? left.find((id) => incoming.get(id) === 0) ?? left[0];
-    rank.set(next, rank.size);
-    for (const to of new Set(links.get(next) ?? [])) {
-      if (to !== next && incoming.has(to)) {
-        incoming.set(to, incoming.get(to) - 1);
-      }
+    const next = rank.size === 0 ? groupOf(start) : roots.find((id) => !rank.has(id) && incoming.get(id) === 0) ?? roots.find((id) => !rank.has(id));
+    for (const id of groups.get(next) ?? [next]) {
+      rank.set(id, rank.size);
+    }
+    for (const to of outgoing.get(next)) {
+      incoming.set(to, incoming.get(to) - 1);
     }
   }
-  const { compare, order } = storyOrder([...rank.keys()], numbers, days);
-  const changeDays = new Map(days);
-  const changeDay = (chapter) => {
-    let day = changeDays.get(chapter);
-    if (day === undefined) {
-      day = -Infinity;
-      for (const [id, date] of days) {
-        if (date > day && placed(id) && reaches(id, chapter)) {
-          day = date;
-        }
-      }
-      changeDays.set(chapter, day);
-    }
-    return day;
-  };
+  const { compare, order } = storyOrder([...rank.keys()], numbers, storyDays);
   const objectEntryAfter = (left, right) => {
     if (!placed(left) || !placed(right) || left === right || pathOrder(left, right) === 0) {
       return after(left, right);
     }
-    const leftDay = changeDay(left);
-    const rightDay = changeDay(right);
+    const leftDay = changeDays.get(left);
+    const rightDay = changeDays.get(right);
     return leftDay === rightDay ? after(left, right) : leftDay > rightDay;
+  };
+  let previousBlocked;
+  let viable;
+  const canFinishWithout = (last, blocked) => {
+    if (previousBlocked?.size === blocked.size && [...blocked].every((id) => previousBlocked.has(id))) {
+      return viable.has(last);
+    }
+    previousBlocked = new Set(blocked);
+    const blockedGroups = new Set([...blocked].map(groupOf));
+    viable = new Set(roots.filter((id) => placed(id) && !outgoing.get(id).size && !blockedGroups.has(id)));
+    for (const id of viable) {
+      for (const parent of parents.get(id) ?? []) {
+        if (!blocked.has(parent)) {
+          viable.add(parent);
+        }
+      }
+    }
+    return viable.has(last);
+  };
+  const deadOnPath = (chapter, died, recoveries) => {
+    const deathFirst = died !== "" && readAfter(chapter, died);
+    const first = deathFirst ? died : chapter;
+    const last = deathFirst ? chapter : died || chapter;
+    const future = new Set([...recoveries].filter((id) => readAfter(id, last)));
+    const unavoidable = future.size > 0 && !canFinishWithout(last, future);
+    if ((!died || !after(died, chapter)) && ![...recoveries].some((id) => after(id, chapter))) {
+      if (future.size === recoveries.size) {
+        return !unavoidable;
+      }
+      return !unavoidable && !recoveries.has(start) && (first === start || reach(start, recoveries).has(first)) && (first === last || reach(first, recoveries).has(last));
+    }
+    const date = days.get(chapter);
+    if (unavoidable && date !== undefined) {
+      return false;
+    }
+    let cutoff = Infinity;
+    if (date === undefined) {
+      if (unavoidable) {
+        const blocked = new Set;
+        for (const id of [...future].sort((a, b) => days.get(a) - days.get(b))) {
+          blocked.add(id);
+          if (blocked.size === future.size || !canFinishWithout(last, blocked)) {
+            cutoff = days.get(id);
+            break;
+          }
+        }
+      }
+      for (const id of recoveries) {
+        if (!future.has(id) && readAfter(id, chapter) && !reach(chapter, id).has(died)) {
+          cutoff = Math.min(cutoff, days.get(id) ?? Infinity);
+        }
+      }
+    }
+    const seen = Array.from({ length: 8 }, () => new Set);
+    const pending = [[start, false, false, false]];
+    while (pending.length) {
+      const [id, visited, pastDeath, pastRevival] = pending.pop();
+      const required = visited ? last : first;
+      if (rank.get(id) > rank.get(required) && groups.get(id) !== groups.get(required)) {
+        continue;
+      }
+      const day = days.get(id);
+      const beyondDeath = pastDeath || day > (date ?? days.get(died));
+      const beyondRevival = pastRevival || day > (date ?? cutoff);
+      const passed = visited || id === first;
+      const key = Number(passed) + 2 * Number(beyondDeath) + 4 * Number(beyondRevival);
+      if (seen[key].has(id)) {
+        continue;
+      }
+      seen[key].add(id);
+      if (date !== undefined) {
+        const before = (readFirst, beyond) => day === undefined ? readFirst && !beyond : day < date || day === date && readFirst;
+        if (id === died && !before(deathFirst, beyondDeath) || recoveries.has(id) && before(readAfter(chapter, id), beyondRevival)) {
+          continue;
+        }
+      } else {
+        if (recoveries.has(id) && readAfter(chapter, id)) {
+          continue;
+        }
+        if (id === chapter) {
+          if (died && !deathFirst && !beyondDeath) {
+            continue;
+          }
+          if (beyondRevival) {
+            continue;
+          }
+        }
+      }
+      if (id === last && passed) {
+        return true;
+      }
+      for (const to of links.get(id)) {
+        pending.push([to, passed, beyondDeath, beyondRevival]);
+      }
+    }
+    return false;
   };
   const latestOnPath = (chapter, to, others) => {
     if (!placed(chapter) || !placed(to)) {
       return !others.some((id) => linear.after(id, chapter));
     }
-    const day = changeDay(chapter);
+    const day = changeDays.get(chapter);
     const blocked = new Set(others.filter((id) => !days.has(id) || days.get(id) >= day));
     if (chapter !== to && blocked.size && !reach(chapter, blocked).has(to)) {
       return false;
@@ -21344,10 +21492,110 @@ function pathChronology(linear, passages) {
     readBy: (earlier, later) => numbers.has(earlier) && numbers.has(later) && (earlier === later || readAfter(later, earlier)),
     readAfter: (later, earlier) => numbers.has(later) && numbers.has(earlier) && readAfter(later, earlier),
     placed,
-    reachesAvoiding: (from, to, avoid) => reach(from, avoid).has(to),
+    deadOnPath,
     latestOnPath,
     objectEntryAfter
   };
+}
+function pathDates(start, links, numbers, days) {
+  const parents = new Map;
+  const finished = [];
+  const pending = [{ id: start }];
+  const seen = new Set;
+  while (pending.length) {
+    const { id, done } = pending.pop();
+    if (done) {
+      finished.push(id);
+    } else if (!seen.has(id)) {
+      seen.add(id);
+      pending.push({ id, done: true });
+      for (const to of links.get(id)) {
+        if (!parents.has(to)) {
+          parents.set(to, []);
+        }
+        parents.get(to).push(id);
+        pending.push({ id: to });
+      }
+    }
+  }
+  const storyDays = new Map(days);
+  const changeDays = new Map(days);
+  const latest = new Map;
+  const earliest = new Map;
+  const groups = new Map;
+  for (const root of finished.reverse()) {
+    if (!seen.has(root)) {
+      continue;
+    }
+    const group = [];
+    let day = -Infinity;
+    let first = Infinity;
+    const stack = [root];
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.delete(id)) {
+        group.push(id);
+        groups.set(id, group);
+        first = Math.min(first, earliest.get(id) ?? Infinity);
+        day = Math.max(day, latest.get(id) ?? -Infinity);
+        for (const parent of parents.get(id) ?? []) {
+          stack.push(parent);
+        }
+      }
+    }
+    let exitDays;
+    if (group.length > 1) {
+      exitDays = new Map;
+      const byDay = new Map;
+      for (const id of group) {
+        const date = days.get(id) ?? -Infinity;
+        if (!byDay.has(date)) {
+          byDay.set(date, []);
+        }
+        if (id === start || earliest.has(id)) {
+          const arrival = Math.max(date, earliest.get(id) ?? -Infinity);
+          if (!byDay.has(arrival)) {
+            byDay.set(arrival, []);
+          }
+          byDay.get(arrival).push(id);
+        }
+      }
+      for (const date of [...byDay.keys()].sort((a, b) => a - b)) {
+        for (const id of byDay.get(date)) {
+          if (exitDays.has(id)) {
+            continue;
+          }
+          exitDays.set(id, date);
+          for (const to of links.get(id)) {
+            if (groups.get(to) === group) {
+              byDay.get(Math.max(date, days.get(to) ?? -Infinity)).push(to);
+            }
+          }
+        }
+      }
+    }
+    group.sort((a, b) => numbers.get(a) - numbers.get(b));
+    if (first === Infinity) {
+      first = -Infinity;
+    }
+    for (const id of group) {
+      earliest.set(id, days.get(id) ?? first);
+      first = Math.max(first, earliest.get(id));
+      storyDays.set(id, days.get(id) ?? day);
+      day = Math.max(day, storyDays.get(id));
+    }
+    for (const id of group) {
+      changeDays.set(id, days.get(id) ?? day);
+      for (const to of links.get(id)) {
+        if (groups.get(to) === group) {
+          continue;
+        }
+        earliest.set(to, Math.min(earliest.get(to) ?? Infinity, exitDays?.get(id) ?? first));
+        latest.set(to, Math.max(latest.get(to) ?? -Infinity, day));
+      }
+    }
+  }
+  return { storyDays, earliest, changeDays, groups, parents };
 }
 function chronologyFrom(numbers, days) {
   const reading = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
@@ -21475,10 +21723,7 @@ function deathWindow(character, chronology, options = {}) {
       if (!chronology.branching || revived === "" || ![chapterId, died, revived].every(chronology.placed)) {
         return revived === "" || chronology.after(revived, chapterId);
       }
-      if (chapterId === revived) {
-        return false;
-      }
-      return !chronology.after(chapterId, revived) || chronology.reachesAvoiding(died, chapterId, revived);
+      return chapterId !== revived && (!chronology.after(chapterId, revived) || chronology.deadOnPath(chapterId, died, new Set([revived])));
     }
   };
 }
