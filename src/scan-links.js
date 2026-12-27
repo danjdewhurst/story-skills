@@ -123,8 +123,11 @@ export const LINK_NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
 // Consume escapes in pairs so an escaped quote stays in the title and
 // a doubled backslash leaves the next quote free to close it. Even a
 // backslash before a line break must respect the blank-line rule.
-const titleText = (close) => String.raw`(?:\\[^\n]|[^${close}\\\n]|\\?${LINK_NEXT_LINE}){0,1000}`;
-export const LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+function linkTitle(repeat) {
+  const titleText = (close) => String.raw`(?:\\[^\n]|[^${close}\\\n]|\\?${LINK_NEXT_LINE})${repeat}`;
+  return String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+}
+export const LINK_TITLE = linkTitle("{0,1000}");
 
 // A reference label can wrap, and its destination may start on the next
 // line. Only a title may follow it, so "[Day 1]: chapter-01 opens here"
@@ -170,7 +173,7 @@ export function extractMarkdownLinkTargets(body) {
   const bracketed = /<[^<>\n]*>/y;
   // Inline titles have no length limit. Stop at the next unescaped
   // delimiter of the same kind so failed candidates cannot rescan a suffix.
-  const trailingTitle = /(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))\s*\)/y;
+  const trailingTitle = new RegExp(linkTitle("*") + String.raw`[ \t]*(?:\r?\n[ \t]*)?\)`, "my");
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
     if (ch === "]" && body[i + 1] === "(") {

@@ -153,6 +153,11 @@ describe("link and URL scans", () => {
       .toEqual(["notes (draft).md", "a (b.md", "b(c).md", "ok.md"]);
     const long = "x".repeat(10001);
     expect(extractMarkdownLinkTargets(`[a](one.md "${long})") [b](two.md (${long}))`)).toEqual(["one.md", "two.md"]);
+    for (const gap of ["\n\n", "\\\n\n", "\r\n \t\r\n"]) {
+      expect(extractMarkdownLinkTargets(`[a](https://example.org "${long}${gap}[b](missing.md)")`)).toEqual(["missing.md"]);
+    }
+    expect(extractMarkdownLinkTargets(`[a](one.md "${long}\nsecond line")`)).toEqual(["one.md"]);
+    expectLinearTime(extractMarkdownLinkTargets, (n) => `[a](a.md "${"x".repeat(n)}\n\n[b](b.md)")`);
     expectLinearTime(extractMarkdownLinkTargets, (n) => "](".repeat(n / 2));
     expectLinearTime(extractMarkdownLinkTargets, (n) => `[a](a${" ".repeat(n)}b)`);
   });
