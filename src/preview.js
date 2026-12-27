@@ -52,9 +52,13 @@ export function previewChanges(root, run) {
     // remaining route from each physical parent to the requested name.
     const routes = new Set();
     if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
-      for (let folder = path.dirname(requested); isPathInside(projectRoot, folder); folder = path.dirname(folder)) {
+      // A skipped folder copies just one route. Prefer the caller's
+      // spelling, then resolve parent links from the outside in.
+      routes.add(alias);
+      let folder = projectRoot;
+      for (const part of path.relative(projectRoot, path.dirname(requested)).split(path.sep)) {
+        folder = path.join(folder, part);
         routes.add(path.join(mirror(realPath(folder)), path.relative(folder, requested)));
-        if (folder === projectRoot || folder === path.dirname(folder)) break;
       }
     }
     // The editor keys unsaved buffers by the path it opened.
