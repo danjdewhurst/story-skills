@@ -751,9 +751,15 @@ describe("#225 an outline without its divider", () => {
     for (const quote of ["", "> "]) {
       const code = ["```text", "Station log", "```"].map((line) => quote + line).join("\n");
       const prose = `Visible prose.\n\n${code}`;
-      const body = `## Outline\n- Beat <!-- private\n-->${prose}`;
-      expect(chapterProse(body)).toBe(prose);
-      expect(body.slice(proseStart(body, maskMarkup(body)))).toBe(prose);
+      for (const closing of ["-->", "  note -->", "more\n  note -->"]) {
+        const body = `## Outline\n- Beat <!-- private\n${closing}${prose}`;
+        expect(chapterProse(body)).toBe(prose);
+        expect(body.slice(proseStart(body, maskMarkup(body)))).toBe(prose);
+        const root = newProject();
+        writeChapter(root, body);
+        expect(computeWordCounts(root).total).toBe(4);
+        expect(build(root, "html")).toContain("Visible prose.");
+      }
     }
   });
 
