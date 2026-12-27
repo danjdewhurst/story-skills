@@ -365,6 +365,12 @@ test("a straight quote can close speech before a name or open quoted prose", () 
   expect(plan.review).toHaveLength(1);
 });
 
+test("a speech opener can be on an earlier line of the same paragraph", () => {
+  const text = 'She picked a rose. "Please\nwait," Rose said.';
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.next).toBe(text.replace("Rose said", "Lily said") + "\n");
+});
+
 test("an opening quote touching a comma before a wrap protects ordinary words", () => {
   const text = 'She picked a rose. Tom said,"\nRose petals."';
   const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");

@@ -197,8 +197,21 @@ function wordUse(text) {
   };
 }
 
+function startsBlock(text, newline, end) {
+  const previous = text.slice(text.lastIndexOf("\n", newline - 1) + 1, newline).trimEnd();
+  const prefix = text.slice(newline + 1, end);
+  const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
+  return !content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content)
+    || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix);
+}
+
 function hasSpeechOpener(text, end, quote) {
-  for (let i = end - 1; i >= 0 && text[i] !== "\n"; i -= 1) {
+  for (let i = end - 1; i >= 0; i -= 1) {
+    if (text[i] === "\n") {
+      if (startsBlock(text, i, end)) return false;
+      end = i;
+      continue;
+    }
     if (text[i] !== quote) continue;
     if (quote === "'" && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
     return (i === 0 || /[\s,:—–(>]/u.test(text[i - 1])) && /\S/u.test(text[i + 1]);
@@ -218,11 +231,7 @@ function opensSentence(text, start, pack) {
         return true;
       }
       wrapped = true;
-      const previous = text.slice(text.lastIndexOf("\n", index - 1) + 1, index).trimEnd();
-      const prefix = text.slice(index + 1, start);
-      const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
-      if (!content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content)
-        || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix)) {
+      if (startsBlock(text, index, start)) {
         return true;
       }
     } else if (openers.includes(mark)) {
