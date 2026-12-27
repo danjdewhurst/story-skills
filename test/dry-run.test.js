@@ -528,10 +528,11 @@ describe("--dry-run", () => {
     expect(snapshot(sibling)).toEqual(siblingBefore);
   });
 
-  test.each([false, true])("a symlinked book keeps its alias for generated ids and Markdown links (nested: %j)", (nested) => {
+  test.each(["sibling", "hidden", "external"])("a symlinked book keeps its alias for generated ids and Markdown links (%s)", (route) => {
     const book = fs.realpathSync(castBook());
-    const desk = nested ? path.join(book, ".aliases") : makeTempDir();
-    if (nested) fs.mkdirSync(desk);
+    const desk = route === "sibling" ? makeTempDir() : path.join(book, ".aliases");
+    if (route === "hidden") fs.mkdirSync(desk);
+    if (route === "external") fs.symlinkSync(fs.realpathSync(makeTempDir()), desk, "junction");
     const alias = path.join(desk, "desk-book");
     fs.symlinkSync(book, alias, "junction");
     fs.writeFileSync(path.join(desk, "notes.md"), "Notes");
