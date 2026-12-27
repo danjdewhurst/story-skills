@@ -2724,7 +2724,7 @@ Every scan skips dot-folders, so `validate`, `links`, `continuity`, `check`, `re
 
 When you select a snapshot, an exact ID takes priority over a name. If several names match, the command lists their IDs and stops. Use one of those IDs to select the draft. If neither an ID nor a name matches, the command tries the ID derived from your input.
 
-If replacement stops between the two folder renames, the snapshot name can be missing. Run `story snapshot --list` to find the hidden work folder. After the command stops, look inside it for `old/`. This is the previous copy. Older versions kept that copy in `.<id>.story-<pid>.backup/`. Move any current snapshot aside before moving the previous copy to `.snapshots/<id>/`. Check it with `story snapshot --restore <id> --dry-run` before deleting leftover files. The work folder’s `new/` can be incomplete.
+If replacement stops between the two folder renames, the snapshot name can be missing. Run `story snapshot --list` to find the hidden work folder. After the command stops, look inside it for `old/`. This can contain the previous copy. Older versions kept that copy in `.<id>.story-<pid>.backup/`. A backup can be incomplete. Verify its files against the manifest before using it. Keep any current snapshot safe. Recover only a verified copy to `.snapshots/<id>/`. Check it with `story snapshot --restore <id> --dry-run` before deleting leftover files. The work folder’s `new/` can be incomplete.
 
 On systems with Unix permissions, `rename` and `move` keep the source file’s permissions at its new path. A restore uses the snapshot copy’s permissions when recreating a missing file. An existing file keeps its current permissions.
 
