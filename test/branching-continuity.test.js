@@ -757,6 +757,21 @@ state-changes:
     expect(codes(checkProjectContinuity(again), "state-duplicate-fact")).toHaveLength(1);
   });
 
+  test("object drift ignores sibling entries in either file order (#1067)", () => {
+    const two = "  - artifact: brass-key\n    owner: mara-finn\n    since: chapter-02\n";
+    const three = "  - artifact: brass-key\n    owner: jonas-reed\n    since: chapter-03\n";
+    for (const entries of [two + three, three + two, three]) {
+      const root = diamond();
+      brassKey(root);
+      scene(root, 2, "  - target: brass-key\n    owner: mara-finn");
+      scene(root, 3, "  - target: brass-key\n    owner: jonas-reed");
+      setState(root, 2, { "object-state": entries });
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "state-object-drift")).toEqual([]);
+      expect(codes(result, "object-not-recorded")).toHaveLength(entries === three ? 1 : 0);
+    }
+  });
+
   test("an earlier-dated reunion cannot overwrite a later change on every path", () => {
     const root = diamond();
     brassKey(root);

@@ -366,6 +366,23 @@ describe("series validation and reporting", () => {
     expect(validateAgainstSchema(envelope, JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8")))).toEqual([]);
   });
 
+  test("numeric character ids match across books with or without quotes (#1069)", () => {
+    const one = bareBook(makeTempDir(), "One");
+    const two = bareSequel(one, "Two");
+    character(one, "47", "name: Unit 47\nrole: supporting\nstatus: deceased");
+    for (const [root, id] of [[one, '"47"'], [two, "47"]]) {
+      writeMarkdown(path.join(root, "continuity", "state.md"), [
+        "type: continuity-state", "story: unit", "current-chapter: 1", "knowledge-state:",
+        `  - character: ${id}`, "    knows: The vault code", "    fact: vault-code", "    learned-in: chapter-01"
+      ].join("\n"), "# State\n");
+    }
+    const report = seriesReport(two);
+    expect(report.shared).toContainEqual({ label: "Facts", ids: ["vault-code"] });
+    const errors = messages(report.errors).join("\n");
+    expect(errors).toContain("has 47 learn vault-code");
+    expect(errors).toContain("has 47 learn something");
+  });
+
   test("flags facts a later book learns that an earlier book already knows", () => {
     const cwd = makeTempDir();
     const origins = bareBook(cwd, "Origins");
@@ -963,6 +980,39 @@ describe("#246 destroyed artifacts and dead characters in later books", () => {
     const errors = messages(seriesReport(root).errors).join("\n");
     expect(errors).toContain("scenes/chapter-01-scene-01.md uses blackened-crown, which was destroyed in earlier book The Last Ember");
     expect(errors).toContain("knowledge-state[0] has lord-maren learn something in chapter-01, but lord-maren died in earlier book The Last Ember");
+  });
+
+  test("an active artifact returns for this book and later books (#1156)", () => {
+    const one = bareBook(makeTempDir(), "One");
+    const two = bareSequel(one, "Two");
+    const three = bareSequel(two, "Three");
+    const crown = (root, status) => writeMarkdown(path.join(root, "worldbuilding", "artifacts", "crown.md"),
+      `name: Crown\ntype: relic\nstatus: ${status}`, "# Crown\n");
+    crown(one, "destroyed");
+    crown(two, "active");
+    for (const root of [two, three]) {
+      writeMarkdown(path.join(root, "scenes", "chapter-01-scene-01.md"),
+        "title: Coronation\nchapter: chapter-01\nscene: 1\nstate-changes:\n  - target: crown\n    change: Worn by the queen", "# Coronation\n");
+    }
+    const report = seriesReport(three);
+    expect(report.errors).toEqual([]);
+    expect(report.warnings.map((warning) => warning.code)).toContain("canon-destroyed-status");
+    crown(two, "unknown");
+    expect(seriesReport(three).errors.filter((error) => error.code === "canon-destroyed-artifact-used")).toHaveLength(2);
+  });
+
+  test("an active artifact in an independent prequel does not undo its destruction", () => {
+    const cwd = makeTempDir();
+    const east = bareBook(cwd, "East", { precedes: ["../finale"] });
+    const west = bareBook(cwd, "West", { precedes: ["../finale"] });
+    const finale = bareBook(cwd, "Finale", { follows: ["../east", "../west"] });
+    for (const [root, status] of [[east, "destroyed"], [west, "active"]]) {
+      writeMarkdown(path.join(root, "worldbuilding", "artifacts", "crown.md"),
+        `name: Crown\ntype: relic\nstatus: ${status}`, "# Crown\n");
+    }
+    writeMarkdown(path.join(finale, "scenes", "chapter-01-scene-01.md"),
+      "title: Coronation\nchapter: chapter-01\nscene: 1\nstate-changes:\n  - target: crown\n    change: Worn by the queen", "# Coronation\n");
+    expect(messages(seriesReport(finale).errors).join("\n")).toContain("destroyed in earlier book East");
   });
 
   test("a dead character may narrate a later book as a ghost listed in mentions", () => {

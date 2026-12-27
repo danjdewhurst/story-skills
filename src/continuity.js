@@ -988,7 +988,7 @@ function checkStateAgainstStory(project, context, warnings) {
   for (const sets of byField.values()) {
     const values = [...new Set(sets.map((set) => set.value))];
     // With no object-state entry, object-not-recorded is the finding.
-    const entry = latestObjectEntry(data, sets[0].artifact, context, byPath);
+    const entry = latestObjectEntry(data, sets[0].artifact, context, byPath ? tracked : null);
     const since = idText(entry?.since);
     // A newer entry settles a change. Even when paths agree, retain a
     // change the entry does not supersede, if there is one.
@@ -1032,7 +1032,7 @@ export function normalizeKnowledge(value) {
 // The object-state entry with the latest `since` in story time for an
 // artifact (no `since`, or a missing chapter, counts as before the story;
 // ties go to the later entry in the file).
-function latestObjectEntry(data, artifactId, context, byPath = false) {
+function latestObjectEntry(data, artifactId, context, tracked = null) {
   const { after, objectEntryAfter } = context.chronology;
   const history = [];
   let latest = null;
@@ -1042,8 +1042,10 @@ function latestObjectEntry(data, artifactId, context, byPath = false) {
       continue;
     }
     const since = context.chapterNumbers.has(idText(entry.since)) ? idText(entry.since) : "";
-    if (byPath) {
-      history.push({ entry, since });
+    if (tracked) {
+      if (!since || tracked(since)) {
+        history.push({ entry, since });
+      }
     } else if (latest === null || compareSince(since, latestSince, after) >= 0) {
       latest = entry;
       latestSince = since;

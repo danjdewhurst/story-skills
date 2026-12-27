@@ -439,7 +439,7 @@ function checkSharedCanon({ order, later }, errors, warnings) {
     checkCanonNames(book, earlierBooks, warnings);
     checkCanonBirths(book, earlierBooks, warnings, reachable);
     checkCanonDeaths(book, earlierBooks, errors);
-    checkDestroyedArtifacts(book, earlierBooks, errors, warnings);
+    checkDestroyedArtifacts(book, earlierBooks, errors, warnings, reachable);
     checkKnownFacts(book, earlierBooks, errors);
   }
 }
@@ -604,20 +604,42 @@ function bookLifelines(book) {
   return LIFELINES.get(book.project);
 }
 
-function checkDestroyedArtifacts(book, earlierBooks, errors, warnings) {
-  const destroyed = firstMatching(earlierBooks, "artifacts", (artifact) => artifact.status === "destroyed");
+function checkDestroyedArtifacts(book, earlierBooks, errors, warnings, reachable) {
+  // A return can clear only destructions in books it follows. Two
+  // independent prequels may both lead to this book.
+  const destroyed = new Map();
+  for (const earlier of earlierBooks) {
+    for (const { id, status } of earlier.project.artifacts) {
+      if (status === "destroyed") {
+        if (!destroyed.has(id)) {
+          destroyed.set(id, []);
+        }
+        destroyed.get(id).push(earlier);
+      } else if (status === "active" && destroyed.has(id)) {
+        const remaining = destroyed.get(id).filter((source) => !reachable.get(source.key).has(earlier.key));
+        if (remaining.length) {
+          destroyed.set(id, remaining);
+        } else {
+          destroyed.delete(id);
+        }
+      }
+    }
+  }
   for (const artifact of book.project.artifacts) {
-    const earlier = destroyed.get(artifact.id);
+    const earlier = destroyed.get(artifact.id)?.[0];
     if (earlier && artifact.status !== "destroyed") {
       warnings.push(warn("canon-destroyed-status", `${bookFile(book, artifact.file)} has status ${artifact.status || "unset"}, but ${artifact.id} was destroyed in earlier book ${earlier.title}`, bookFile(book, artifact.file)));
+    }
+    if (artifact.status === "active") {
+      destroyed.delete(artifact.id);
     }
   }
   // A scene that changes a destroyed artifact's state uses it on the page.
   // Mentions stay allowed, since characters remember it.
   for (const scene of book.project.scenes) {
-    for (const [id, earlier] of destroyed) {
+    for (const [id, [earlier]] of destroyed) {
       if (scene.stateChanges.some((change) => change && typeof change === "object" && String(change.target ?? "") === id)) {
-        errors.push(err("canon-destroyed-artifact-used", `${bookFile(book, scene.file)} uses ${id}, which was destroyed in earlier book ${earlier.title}; account for its return or remove the state change`, bookFile(book, scene.file)));
+        errors.push(err("canon-destroyed-artifact-used", `${bookFile(book, scene.file)} uses ${id}, which was destroyed in earlier book ${earlier.title}; set status: active in its artifact file if it returns, or remove the state change`, bookFile(book, scene.file)));
       }
     }
   }
@@ -648,42 +670,20 @@ function knowledgeEntries(book) {
   const continuity = book.project.continuity;
   const entries = continuity && Array.isArray(continuity.data["knowledge-state"]) ? continuity.data["knowledge-state"] : [];
   const file = path.join(book.root, "continuity", "state.md");
-  return entries.flatMap((entry, index) => entry && typeof entry === "object" && typeof entry.character === "string"
-    ? [{ index, file, character: entry.character, learnedIn: entry["learned-in"] ? String(entry["learned-in"]) : "" }]
-    : []);
+  return entries.flatMap((entry, index) => {
+    const character = idText(entry?.character);
+    return character ? [{
+      index, file, character,
+      fact: String(entry.fact ?? ""),
+      learnedIn: entry["learned-in"] ? String(entry["learned-in"]) : ""
+    }] : [];
+  });
 }
 
 function knowledgeFacts(book) {
-  const continuity = book.project.continuity;
-  const entries = continuity && Array.isArray(continuity.data["knowledge-state"]) ? continuity.data["knowledge-state"] : [];
-  const file = path.join(book.root, "continuity", "state.md");
-  const facts = [];
-  entries.forEach((entry, index) => {
-    const fact = entry && typeof entry === "object" ? String(entry.fact ?? "") : "";
-    if (fact !== "" && typeof entry.character === "string") {
-      facts.push({
-        index,
-        file,
-        character: entry.character,
-        fact,
-        key: `${entry.character}\u0000${fact}`,
-        learnedIn: entry["learned-in"] ? String(entry["learned-in"]) : ""
-      });
-    }
-  });
-  return facts;
-}
-
-function firstMatching(books, key, predicate) {
-  const matches = new Map();
-  for (const book of books) {
-    for (const entity of book.project[key]) {
-      if (!matches.has(entity.id) && predicate(entity)) {
-        matches.set(entity.id, book);
-      }
-    }
-  }
-  return matches;
+  return knowledgeEntries(book).filter((entry) => entry.fact !== "").map((entry) => ({
+    ...entry, key: `${entry.character}\u0000${entry.fact}`
+  }));
 }
 
 function sharedCanon(books) {
