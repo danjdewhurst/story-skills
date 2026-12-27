@@ -200,6 +200,27 @@ describe("locale-aware reports and builds", () => {
     expect(text).toContain("Etwa 1.200 Wörter");
   });
 
+  test.skipIf(!NODE_ON_PATH)("missing locale data does not change Shunn counts or narration order", () => {
+    const root = project("la");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Unus\nnumber: 1\nstatus: draft", "## Chapter Text\n\n" + "Arma virumque cano Troiae qui primus.\n\n".repeat(250));
+    const build = (locale, format) => {
+      const out = locale + ".md";
+      const run = spawnSync("node", [path.join(repoRoot, "bin/story.js"), "build", root, "--format", format, "--out", out], {
+        env: { ...process.env, LC_ALL: locale + ".UTF-8" }, encoding: "utf8"
+      });
+      expect(run.status).toBe(0);
+      return fs.readFileSync(path.join(root, out));
+    };
+    expect(build("de_DE", "shunn")).toEqual(build("en_US", "shunn"));
+    project("eu", "Liburua", root);
+    for (const name of ["Zorn", "Åsa"]) {
+      writeMarkdown(path.join(root, "characters", name + ".md"), `name: ${name}\nrole: minor\nstatus: alive\npronunciation: X`, `# ${name}\n`);
+    }
+    const narration = build("sv_SE", "narration");
+    expect(narration.toString()).toContain("| Åsa | X |");
+    expect(narration).toEqual(build("en_US", "narration"));
+  });
+
   // Collation can differ between ICU versions, so the bundled fallback under
   // Node must give the same text as Bun for these cases, and for the
   // paragraph and scene breaks of a Japanese chapter (#551, #599).

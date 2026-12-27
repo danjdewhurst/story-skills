@@ -1,12 +1,12 @@
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { composedText } from "./unicode.js";
+import { composedText, nfc } from "./unicode.js";
 import { UNSPACED_LETTERS } from "./words.js";
 import { importFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter, stringifyFrontmatter, withoutLeadingFrontmatter } from "./frontmatter.js";
-import { checkList, checkSet, isLanguageTag, languagePack, projectLanguage } from "./languages/index.js";
+import { checkList, checkSet, isLanguageTag, languagePack, projectLanguage, spanishJoiner } from "./languages/index.js";
 import { compareText, lowerCase } from "./languages/locale.js";
 import { withStyleLists } from "./languages/style.js";
 import { chapterHeading, characterCount, commentRanges, escapeRegExp, fencedLineIndexes, isSceneBreakLine, maskMarkup, proseStart, scanComments, sectionHeadingPattern, splitFences, titleCaseSlug, trimSourceSpace, wordCount } from "./markdown.js";
@@ -441,8 +441,8 @@ export function extractNameCandidates(prose, pack = languagePack()) {
   const determined = new Map();
   const named = new Set();
   const nounRule = rules.determiners !== null;
-  const speaks = (index, end) => (rules.speechBefore !== null && rules.speechBefore.test(prose.slice(Math.max(0, index - 40), index)))
-    || (rules.speechAfter !== null && rules.speechAfter.test(prose.slice(end, end + 40)));
+  const speaks = (index, end) => (rules.speechBefore !== null && rules.speechBefore.test(nfc(prose.slice(Math.max(0, index - 40), index))))
+    || (rules.speechAfter !== null && rules.speechAfter.test(nfc(prose.slice(end, end + 40))));
 
   for (const match of prose.matchAll(NAME_RUN_PATTERN)) {
     const words = match[0].replace(/\s+/g, " ").split(" ");
@@ -938,7 +938,8 @@ function bylineReader(labels, rules) {
   const space = (text) => (/\s/.test(text) ? "\\s+" : "\\s*");
   return {
     pattern: word === "" || after === null || after.trim() !== "" ? null : new RegExp(`^${escapeRegExp(word)}[\\s:]+(.+)$`, "iu"),
-    joiner: joiner === undefined ? null : new RegExp(`${space(joiner[0])}${escapeRegExp(joiner.trim())}${space(joiner.at(-1))}`, "iu"),
+    joiner: spanishJoiner(labels) ? /\s+(?:y|e(?=\s+h?[ií]))\s+/iu
+      : joiner === undefined ? null : new RegExp(`${space(joiner[0])}${escapeRegExp(joiner.trim())}${space(joiner.at(-1))}`, "iu"),
     stopwords: rules.candidateStopwords
   };
 }

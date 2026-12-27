@@ -54,7 +54,13 @@ export const LANGUAGE_ALIASES = {
   ara: "ar", chi: "zh", zho: "zh", deu: "de", ger: "de", eng: "en", spa: "es", fra: "fr", fre: "fr",
   fas: "fa", per: "fa", heb: "he", hin: "hi", ita: "it", jpn: "ja", kor: "ko", nld: "nl", dut: "nl", pol: "pl", por: "pt", rus: "ru",
   swe: "sv", tha: "th", tur: "tr", ukr: "uk",
-  dan: "da", fin: "fi", div: "dv", kur: "ku", pus: "ps", snd: "sd", uig: "ug", urd: "ur", yid: "yi"
+  dan: "da", fin: "fi", div: "dv", kur: "ku", pus: "ps", snd: "sd", uig: "ug", urd: "ur", yid: "yi",
+  amh: "am", asm: "as", aze: "az", bak: "ba", bel: "be", ben: "bn", bod: "bo", tib: "bo", bul: "bg", chv: "cv",
+  dzo: "dz", ell: "el", gre: "el", guj: "gu", hun: "hu", hye: "hy", arm: "hy", ind: "id", jav: "jv",
+  kan: "kn", kas: "ks", kat: "ka", geo: "ka", kaz: "kk", khm: "km", kir: "ky", lao: "lo", mal: "ml",
+  mar: "mr", mkd: "mk", mac: "mk", mon: "mn", mya: "my", bur: "my", nep: "ne", ori: "or", oss: "os",
+  pan: "pa", ron: "ro", rum: "ro", san: "sa", sin: "si", srp: "sr", tam: "ta", tat: "tt", tel: "te",
+  tgk: "tg", tir: "ti", uzb: "uz"
 };
 
 // Grandfathered tags with a modern form, in lower case, as [tag, macrolanguage].
@@ -171,7 +177,7 @@ const RESOLVED = new Map();
 // Languages that write the family name first (浅野 千尋, Szabó Magda), by
 // pack key: Chinese (every Chinese language layers zh), Japanese, Korean, and
 // Hungarian, which has no pack of its own. See familyNameFirst below.
-const FAMILY_NAME_FIRST = new Set(["zh", "ja", "ko", "hu"]);
+export const FAMILY_NAME_FIRST = new Set(["zh", "ja", "ko", "hu"]);
 
 // The pack for a language tag: the base pack, then the packs for the
 // macrolanguage (zh for zh-yue) and each prefix of the lookup tag (fr, then
@@ -295,6 +301,14 @@ export function fillLabel(labels, key, values = {}, escape = (text) => text) {
   return `${text}${escape(template.slice(last))}`;
 }
 
+// Spanish y becomes e before an i sound (Inés, Hilda), except when
+// unaccented i starts a diphthong (Hierro). Import reads both forms.
+export function spanishJoiner(labels) {
+  return labels?.and === es.labels.and;
+}
+
+const I_SOUND = /^h?(?:í|i(?![aeiouáéóú]))/iu;
+
 // Names joined pair by pair with the `and` label: "A and B and C". An `and`
 // label that leaves out {a} or {b} would drop a name, so names are then
 // joined with a comma instead: a byline never loses an author. Only the
@@ -306,5 +320,8 @@ export function joinNames(names, labels) {
   const filled = new Set();
   const template = String(labels?.and ?? en.labels.and).replace(/\{([ab])\}/g, (placeholder, key) => (filled.has(key) ? "" : (filled.add(key), placeholder)));
   const joiner = { and: filled.size === 2 ? template : "{a}, {b}" };
-  return names.length === 0 ? "" : names.reduce((joined, name) => fillLabel(joiner, "and", { a: joined, b: name }));
+  return names.length === 0 ? "" : names.reduce((joined, name) => {
+    const useE = spanishJoiner(labels) && I_SOUND.test(name.normalize("NFC"));
+    return fillLabel(useE ? { and: "{a} e {b}" } : joiner, "and", { a: joined, b: name });
+  });
 }

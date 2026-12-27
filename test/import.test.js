@@ -937,6 +937,11 @@ describe("import chapter authors", () => {
     // The by-line is not prose, so it does not count toward the length.
     expect(forms[0].read().chapters[0].words).toBe(4);
   });
+  const spanish = manuscripts({ bylines: true, language: "es" })("# Mar\n\n*por Ana García e Inés López y Luz Pérez*\n\nLas olas.\n");
+  test("--bylines reads both Spanish conjunctions", () => {
+    expect(authors(spanish())).toEqual([["Ana García", "Inés López", "Luz Pérez"]]);
+  });
+
   const named = ["J. R. R. Tolkien", "Martin Luther King Jr.", "Ludwig van Beethoven", "Ursula K. Le Guin", "Anna-Maria O’Brien", "Gabriel García Márquez"]
     .map((name) => [name, bylined(`# Story\n\nBy ${name}\n\nIt began.\n`)]);
   test("--bylines reads names with initials, particles, apostrophes, and hyphens", () => {

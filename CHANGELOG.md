@@ -98,6 +98,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story names` no longer treats a shared initial as a given-name clash. ([#1112](https://github.com/danjdewhurst/story-skills/issues/1112))
 - `story prose` skips cut characters in similar-name warnings. ([#1113](https://github.com/danjdewhurst/story-skills/issues/1113))
 - `story prose` excludes adjacent link definitions from word counts. ([#1114](https://github.com/danjdewhurst/story-skills/issues/1114))
+- `story prose` and `story voices` recognise filter words, initials and dialogue tags when accents are stored separately. ([#1118](https://github.com/danjdewhurst/story-skills/issues/1118))
 - `story prose` counts Chinese and Japanese filter words in narration and uses the longest match when entries overlap. ([#1161](https://github.com/danjdewhurst/story-skills/issues/1161))
 - Formatted numbers such as `10,000` and `10:30` no longer appear as prose echoes or signature words in prose baselines and dialogue. ([#1111](https://github.com/danjdewhurst/story-skills/issues/1111))
 - `story similarity` uses the book’s language for both texts, so Turkish `Işıklar` matches `ışıklar`. ([#1164](https://github.com/danjdewhurst/story-skills/issues/1164))
@@ -192,13 +193,16 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story submissions` now reports malformed tracker frontmatter even when the file starts with a byte order mark. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
 - Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
+- Spanish credits now read `Ana García e Inés López`, and French editor and contributor credits use a colon before names. ([#1122](https://github.com/danjdewhurst/story-skills/issues/1122))
 - Print title pages now centre author and editor credits under the title. ([#1035](https://github.com/danjdewhurst/story-skills/issues/1035))
 - Print interiors now centre scene breaks in front and back matter. ([#1037](https://github.com/danjdewhurst/story-skills/issues/1037))
 - WeasyPrint now sets the opening line beside the drop cap so readers can see the first words. ([#1036](https://github.com/danjdewhurst/story-skills/issues/1036))
   - With `drop-caps: true` (including the elegant preset), target `span.drop-cap` in print CSS. The default raised initial still uses `::first-letter`. Print keeps `p.first` on chapter and scene openings and adds `.after-break` after a scene break.
 - An illustration at the start of a chapter now preserves the first paragraph’s initial and indentation in EPUB, HTML and print builds. ([#1029](https://github.com/danjdewhurst/story-skills/issues/1029))
+- Three-letter language codes such as `kas`, `ell` and `ben` now select the same text direction, fonts and chapter numerals as their two-letter forms. ([#1119](https://github.com/danjdewhurst/story-skills/issues/1119))
 - Vertical EPUB, HTML and print builds now scale portrait and landscape illustrations to fit the page. ([#1026](https://github.com/danjdewhurst/story-skills/issues/1026))
 - Vertical print books now leave space between columns for bylines, footnotes, figures and matter paragraphs. ([#1039](https://github.com/danjdewhurst/story-skills/issues/1039))
+- Shunn word counts and narration pronunciation guides no longer vary with the machine’s locale when language data is missing. ([#1120](https://github.com/danjdewhurst/story-skills/issues/1120))
 - `story build --format shunn --pdf` now ignores `build-style`, so a missing stylesheet no longer blocks a submission. ([#1038](https://github.com/danjdewhurst/story-skills/issues/1038))
 - The PDF guides now explain that Chrome omits chapter titles from running heads. ([#1040](https://github.com/danjdewhurst/story-skills/issues/1040))
 - HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.

@@ -6,7 +6,7 @@ import { givenName } from "./names.js";
 import { plural } from "./plural.js";
 import { EXCLAMATION_MARKS, QUESTION_MARKS, anyOf, charClass, punctuation } from "./punctuation.js";
 import { splitSentences } from "./sentences.js";
-import { nfc } from "./unicode.js";
+import { composedText, nfc } from "./unicode.js";
 import { SPACED_LETTER, UNSPACED_LETTER, isNumberWord, wholeWords, wordMatcher } from "./words.js";
 
 // Dialogue voice fingerprints for `story voices`. Speech is attributed only
@@ -177,7 +177,9 @@ export function buildVoices(project, chapters) {
         lines.get(speaker).push(...texts.map((text) => ({ chapter: chapter.id, text })));
       }
     };
-    for (const paragraph of chapter.paragraphs) {
+    // These passes share the same text and report counts, not source offsets.
+    for (const source of chapter.paragraphs) {
+      const paragraph = nfc(source);
       const continues = (pending.length > 0 || chainSpeaker !== null) && rules.opensWithQuote.test(paragraph);
       if (!continues) {
         credit(null, pending);
@@ -405,7 +407,22 @@ const LETTER = /[\p{L}\p{N}]/u;
 // for a closer resumes where the last one stopped, so the scan stays close
 // to linear however many quotes never close.
 export function quoteMatches(paragraph, pack = languagePack()) {
-  const rules = voiceRules(pack);
+  const view = composedText(paragraph);
+  const matches = findQuotes(view.text, voiceRules(pack));
+  if (view.text === paragraph) {
+    return matches;
+  }
+  // Speech excludes the marks and can stop before an internal dialogue tag.
+  // Restore both the outer span and the trimmed speech as written.
+  return matches.map((match) => {
+    const [start, end] = view.original(match.start, match.end);
+    const from = view.text.indexOf(match.text, match.start);
+    const text = paragraph.slice(...view.original(from, from + match.text.length));
+    return { start, end, text };
+  });
+}
+
+function findQuotes(paragraph, rules) {
   const matches = [];
   const next = new Map();
   const find = (key, from) => {

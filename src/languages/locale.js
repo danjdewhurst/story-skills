@@ -4,7 +4,8 @@ import { languagePack } from "./index.js";
 // Locale-aware text for a language pack: the order names and words are
 // listed in, upper and lower case, and numbers a reader sees. Each passes
 // `pack.locale` to Intl, so Swedish lists Ö after Z and Turkish upper-cases
-// i as İ. In English each gives what the plain methods do.
+// i as İ. When Intl lacks a locale, use English for sorting, numbers and
+// plurals so the machine's default locale cannot change a build.
 
 const COMPARERS = new Map();
 
@@ -15,7 +16,7 @@ const COMPARERS = new Map();
 // every language.
 export function compareText(pack = languagePack()) {
   if (!COMPARERS.has(pack.locale)) {
-    const collator = new Intl.Collator(pack.locale);
+    const collator = new Intl.Collator([pack.locale, "en"]);
     COMPARERS.set(pack.locale, (left, right) => collator.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0));
   }
   return COMPARERS.get(pack.locale);
@@ -67,7 +68,7 @@ const NUMBER_FORMATS = new Map();
 // Author-facing reports keep their own fixed format.
 export function formatNumber(value, pack = languagePack()) {
   if (!NUMBER_FORMATS.has(pack.locale)) {
-    NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat(pack.locale, { numberingSystem: "latn", maximumFractionDigits: 0 }));
+    NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat([pack.locale, "en"], { numberingSystem: "latn", maximumFractionDigits: 0 }));
   }
   return NUMBER_FORMATS.get(pack.locale).format(value);
 }
@@ -78,7 +79,7 @@ export function formatNumber(value, pack = languagePack()) {
 // says 1 word as the one form (Около 1 слова) and every other count with
 // the base key, which holds the genitive plural.
 export function pluralLabelKey(labels, key, count, pack = languagePack()) {
-  const form = `${key}-${new Intl.PluralRules(pack.locale).select(count)}`;
+  const form = `${key}-${new Intl.PluralRules([pack.locale, "en"]).select(count)}`;
   return labels?.[form] !== undefined ? form : key;
 }
 

@@ -2,6 +2,7 @@ import { checkList, checkSet, languagePack } from "./languages/index.js";
 import { lowerCase } from "./languages/locale.js";
 import { escapeRegExp } from "./markdown.js";
 import { SENTENCE_OPENERS, anyOf, charClass, punctuation } from "./punctuation.js";
+import { composedText } from "./unicode.js";
 
 // One sentence splitter for synopsis, prose, and voices, so `Dr. Hale`, the
 // `U.S. Navy`, and a stammer (`I… I don't know`) never end a sentence.
@@ -194,10 +195,14 @@ export function endsSentence(text, pack = languagePack()) {
 // start in lower case. `pack` is the story's language pack, English by
 // default.
 export function splitSentences(text, { capitalStart = true, pack = languagePack() } = {}) {
-  const normalized = String(text).replace(/\s+/g, " ").trim();
-  if (normalized === "") {
+  const source = String(text).replace(/\s+/g, " ").trim();
+  if (source === "") {
     return [];
   }
+  // Match initials and abbreviations in NFC, but return the original spelling.
+  const view = composedText(source);
+  const normalized = view.text;
+  const sentence = (start, end) => source.slice(...view.original(start, end)).trim();
   const rules = sentenceRules(pack);
   const quoteOpen = openQuotes(normalized, rules);
   const sentences = [];
@@ -209,7 +214,7 @@ export function splitSentences(text, { capitalStart = true, pack = languagePack(
       if (end > stop && QUOTATIVE.test(normalized.slice(end, end + 2))) {
         continue;
       }
-      sentences.push(normalized.slice(start, end).trim());
+      sentences.push(sentence(start, end));
       start = end;
       continue;
     }
@@ -231,10 +236,10 @@ export function splitSentences(text, { capitalStart = true, pack = languagePack(
     if (abbreviation || stammer) {
       continue;
     }
-    sentences.push(normalized.slice(start, end).trim());
+    sentences.push(sentence(start, end));
     start = end;
   }
-  const tail = normalized.slice(start).trim();
+  const tail = sentence(start, normalized.length);
   if (tail !== "") {
     sentences.push(rules.finished.test(tail) ? tail : `${tail}.`);
   }
