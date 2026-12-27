@@ -13793,6 +13793,14 @@ function outlineEnd(body, masked, start, ranges) {
     offset += lines[index].length + 1;
     const text = lines[index].replace(/\r$/, "");
     const source = written[index].replace(/\r$/, "");
+    if (previous === "item" && source.includes("-->")) {
+      ranges ??= scanMarkup(body).ranges;
+      while (ranges[cursor]?.end <= lineStart)
+        cursor += 1;
+      const range = ranges[cursor];
+      if (range?.kind === "comment" && range.start < lineStart)
+        previous = "blank";
+    }
     if (text.trim() === "") {
       if (source.includes("```")) {
         ranges ??= scanMarkup(body).ranges;
