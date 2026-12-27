@@ -321,6 +321,22 @@ describe("review fixes", () => {
     expect(messages(checkProjectContinuity(root).errors)).toEqual([]);
   });
 
+  test("overlapping sightings use the available time in each route direction (#1058)", () => {
+    const root = maraProject();
+    writeLocation(root, "fort", "routes:\n  - to: harbour\n    hours: 2");
+    writeLocation(root, "harbour", "routes:\n  - to: fort\n    hours: 14");
+    maraScene(root, 1, "fort", "2024-05-01", "12:00");
+    maraScene(root, 2, "harbour", "2024-05-01", "");
+    expect(messages(continuity(root).errors)).toEqual([]);
+
+    writeLocation(root, "fort", "routes:\n  - to: harbour\n    hours: 20");
+    writeLocation(root, "harbour", "routes:\n  - to: fort\n    hours: 12");
+    maraScene(root, 1, "fort", "2024-05-01", "10:00");
+    expect(messages(continuity(root).errors)).toEqual([
+      "scenes/chapter-01-scene-01.md puts mara at fort at most 10h after scenes/chapter-01-scene-02.md at harbour, but the fastest route takes 12h"
+    ]);
+  });
+
   test("travel checks compare every earlier sighting and read scene times at their widest", () => {
     const root = maraProject();
     writeMarkdown(path.join(root, "worldbuilding", "locations", "x.md"), "name: X\ntype: town\nroutes:\n  - to: y\n    hours: 10\n  - to: z\n    hours: 30", "# X\n");

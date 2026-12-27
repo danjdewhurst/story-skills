@@ -599,6 +599,29 @@ describe("timeline and the clock", () => {
     ]);
   });
 
+  test("two earlier scenes within the same chapter still run backward", () => {
+    const root = baseProject(1);
+    for (const [index, hour] of ["15", "16", "09", "10"].entries()) {
+      writeBaseScene(root, 1, index + 1, `date: 2024-05-01\ntime: "${hour}:00"`);
+    }
+    expect(messages(continuity(root).warnings)).toEqual([
+      "scenes/chapter-01-scene-03.md timestamp runs backward",
+      "scenes/chapter-01-scene-04.md timestamp runs backward"
+    ]);
+  });
+
+  test("travel checks resume after a flash-forward chapter with two scenes (#1059)", () => {
+    const root = baseProject(4);
+    writeBaseScene(root, 1, 1, 'date: 2034-06-01\ntime: "09:00"');
+    writeBaseScene(root, 1, 2, 'date: 2034-06-01\ntime: "18:00"');
+    writeBaseScene(root, 2, 1, 'date: 2024-01-02\ntime: "09:00"');
+    writeBaseScene(root, 3, 1, 'date: 2024-01-03\ntime: "09:00"');
+    writeBaseScene(root, 4, 1, 'date: 2024-01-04\ntime: "09:00"\ntravel-hours: 100');
+    const { warnings, errors } = continuity(root);
+    expect(messages(warnings)).toEqual(["scenes/chapter-02-scene-01.md timestamp runs backward"]);
+    expect(messages(errors)).toEqual(["scenes/chapter-04-scene-01.md allows only 24h for travel of 100h"]);
+  });
+
   test("a flash-forward prologue gives one warning and later chapters are still checked (#156)", () => {
     const root = baseProject(5);
     writeBaseChapter(root, 1, "date: 2034-01-01");

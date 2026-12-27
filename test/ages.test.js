@@ -188,6 +188,23 @@ characters: []
     expect(codes(checkProjectContinuity(root).errors)).not.toContain("appears-before-birth");
   });
 
+  test("undated scenes inherit the chapter date for births except in flashbacks (#1061)", () => {
+    const root = book(makeTempDir(), "Kitchen", {
+      count: 2,
+      characters: { kid: "born: 1995-01-01" },
+      chapters: { 1: "date: 1990-01-01\nmentions: [kid]", 2: "date: 1991-01-01\ncharacters: [kid]" }
+    });
+    scene(root, "chapter-01", 1, "characters: [kid]");
+    scene(root, "chapter-01", 2, "characters: [kid]\nflashback-to: chapter-02");
+    // The later scene allows the chapter cast, but the undated scene still precedes the birth.
+    scene(root, "chapter-02", 1, "pov: kid");
+    scene(root, "chapter-02", 2, "date: 1996-01-01\ncharacters: [kid]");
+    expect(birthErrors(root).map((finding) => finding.message)).toEqual([
+      "scenes/chapter-01-scene-01.md lists kid, who is born 1995-01-01, in a scene dated 1990-01-01; move them to mentions or fix the dates",
+      "scenes/chapter-02-scene-01.md lists kid, who is born 1995-01-01, in a scene dated 1991-01-01; move them to mentions or fix the dates"
+    ]);
+  });
+
   test("a flashback scene does not date its chapter, and an undated scene leaves an undated chapter unchecked", () => {
     const root = book(makeTempDir(), "Flashbacks", {
       count: 4,

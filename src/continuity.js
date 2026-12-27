@@ -212,6 +212,13 @@ function checkBirths(project, context, errors) {
   for (const chapter of project.chapters) {
     const own = parseStoryDate(String(chapter.date ?? ""), calendar);
     const told = scenes.filter(({ scene }) => idText(scene.chapter) === chapter.id && !scene.flashbackTo);
+    if (own) {
+      for (const entry of told) {
+        if (!entry.scene.date) {
+          entry.inherited = own;
+        }
+      }
+    }
     if (!own && told.some(({ day }) => !day)) {
       continue;
     }
@@ -231,13 +238,20 @@ function checkBirths(project, context, errors) {
     if (death && bornAfter(born, death.days)) {
       errors.push(err("born-after-death", `${label} is born ${born.text}, after dying in ${character.diedIn} (${death.text}); fix born or the chapter's date`, label));
     }
+    const reportedChapters = new Set();
     for (const chapter of project.chapters) {
       const day = latest.get(chapter.id);
       if (day && castIncludes(chapter, character.id) && bornAfter(born, day.days)) {
+        reportedChapters.add(chapter.id);
         errors.push(err("appears-before-birth", `${relative(project, chapter.file)} lists ${character.id}, who is born ${born.text}, in a chapter dated ${day.text}; move them to mentions or fix the dates`, relative(project, chapter.file), chapter.id));
       }
     }
-    for (const { scene, day } of scenes) {
+    for (const { scene, day: explicit, inherited } of scenes) {
+      // An inherited date adds no evidence if the entire chapter is too early.
+      const day = explicit ?? inherited;
+      if (inherited && reportedChapters.has(scene.chapter)) {
+        continue;
+      }
       if (day && castIncludes(scene, character.id) && bornAfter(born, day.days)) {
         errors.push(err("appears-before-birth", `${relative(project, scene.file)} lists ${character.id}, who is born ${born.text}, in a scene dated ${day.text}; move them to mentions or fix the dates`, relative(project, scene.file), chapterOf(scene)));
       }
@@ -1360,6 +1374,7 @@ export function readingUnits(project) {
 function checkClockOrder(stamps, errors, warnings) {
   let reference = null;
   let preceding = null;
+  let precedingChapter = null;
   let candidate = null;
   for (const current of stamps) {
     if (reference === null) {
@@ -1370,17 +1385,24 @@ function checkClockOrder(stamps, errors, warnings) {
       checkTravelHours(current, reference, errors);
       const next = advanceClock(reference, current);
       if (next !== reference) {
+        if (next.chapter !== reference.chapter) {
+          precedingChapter = reference;
+        }
         preceding = reference;
         reference = next;
       }
       candidate = null;
       continue;
     }
+    // A whole chapter can be a flash-forward. Within that chapter keep
+    // comparing against the preceding scene to catch isolated reversals.
+    const before = candidate?.chapter === reference.chapter ? preceding : precedingChapter;
     if (candidate && !current.flashback && !runsBackward(current, candidate)
-      && (preceding === null || !runsBackward(candidate, preceding))) {
+      && (before === null || !runsBackward(candidate, before))) {
       checkTravelHours(current, candidate, errors);
       preceding = candidate;
       reference = advanceClock(candidate, current);
+      precedingChapter = reference.chapter === candidate.chapter ? before : candidate;
       candidate = null;
       continue;
     }
@@ -1566,20 +1588,22 @@ function checkStrandRoutes(characterId, list, errors, graph, distance, longestRo
       if (from === to) {
         continue;
       }
-      // Overlapping windows (an untimed day and a time on it) could fall in
-      // either order, so the gap is the larger of the two readings.
-      const elapsed = Math.max(forwardGap, (previous.latest - current.earliest) / 60);
       const needed = graph.has(from) && graph.has(to) ? distance(from, to) : undefined;
-      if (needed === undefined && elapsed === 0 && previous.exact && current.exact) {
+      if (needed === undefined && forwardGap === 0 && previous.exact && current.exact) {
         errors.push(err("route-same-time", `${current.label} puts ${characterId} at ${to} at the same time as ${previous.label} at ${from}`, current.label, chapterOf(current.scene)));
         break;
       }
       // Route legs are decimal hours, so their float sum can overshoot an
       // exact fit (0.1h + 0.2h against 18 minutes) by a rounding error.
-      if (needed !== undefined && elapsed < needed - 1e-9) {
+      if (needed !== undefined && forwardGap < needed - 1e-9) {
+        // Overlapping windows can also fit a journey in the other direction.
+        const reverseGap = (previous.latest - current.earliest) / 60;
+        if (reverseGap > 0 && reverseGap >= distance(to, from) - 1e-9) {
+          continue;
+        }
         // Round the gap down and the route up so a near miss (10.98h
         // against 11h) never reads as equal.
-        const gap = previous.exact && current.exact ? formatHours(elapsed, Math.floor) : `at most ${formatHours(elapsed, Math.floor)}`;
+        const gap = previous.exact && current.exact ? formatHours(forwardGap, Math.floor) : `at most ${formatHours(forwardGap, Math.floor)}`;
         errors.push(err("route-too-fast", `${current.label} puts ${characterId} at ${to} ${gap} after ${previous.label} at ${from}, but the fastest route takes ${formatHours(needed, Math.ceil)}`, current.label, chapterOf(current.scene)));
         break;
       }

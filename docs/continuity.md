@@ -199,7 +199,7 @@ died-in: chapter-02
 
 A character's [`born`](project-format.md#birth-dates-and-ages) date is checked against dated chapters and scenes and against their family. Each check reports only what is certain. A birth known only by its year falls on the first day of that year at the earliest and the last day at the latest. Without `born`, or without dated chapters, there are no birth findings.
 
-- **Before the birth.** A chapter or scene that lists the character as `pov` or in `characters` must not be dated before they are born. A chapter counts from its latest date, its own `date` or a scene's, so a character born partway through a chapter may be in its cast. A flashback scene (one with `flashback-to`) does not date its chapter. An undated scene in a chapter with its own `date` happens on that date. A chapter with no `date` of its own and an undated scene is not checked, since that scene may come after the birth. A dated scene counts from its own date, flashbacks too. Put a parent's memory of a child not yet born in `mentions`.
+- **Before the birth.** A chapter or scene that lists the character as `pov` or in `characters` must not be dated before they are born. A chapter counts from its latest date, its own `date` or a scene's, so a character born partway through a chapter may be in its cast. A flashback scene (one with `flashback-to`) does not date its chapter. An undated scene inherits its chapter’s own `date` unless it has `flashback-to`. The checker reports the scene even if the chapter only mentions the character. If the chapter already reports the same early appearance, the checker skips the duplicate. A chapter with no `date` of its own and an undated scene is not checked, since that scene may come after the birth. A dated scene counts from its own date, flashbacks too. Put a parent's memory of a child not yet born in `mentions`.
 - **After the death.** `born` must not come after the latest date of the character's `died-in` chapter, read as above.
 - **Parents.** A `parent` relationship on a character names their child, and `child` names their parent. A parent must be born before their child. There is no minimum gap, since the right one depends on the world.
 
@@ -469,7 +469,7 @@ A book with a [custom calendar](project-format.md#custom-calendars) in `story.md
 The checker walks the same units as [`story timeline`](#story-timeline), in reading order: each chapter's scenes by scene number, or the chapter itself when it has no scene records. A chapter's `date` and `time` apply only when it stands in for its scenes this way. It keeps a reference point, the earliest moment the story can have reached so far. For each dated unit:
 
 - A unit whose latest reading is still before the reference is a **backward timestamp** warning: an earlier date, or the same date with a time that cannot fall after it (`10:20` then `morning` is fine, since morning runs to 11:59; `evening` then `dawn` is not). A unit that runs backward (a flashback, or a misdated unit) does not become the reference, so the units after it are still checked against the main line.
-- If the reference itself was out of place (a flash-forward prologue that the following units all fall before), the first unit after it is reported and the story continues from there, so one outlier gives one warning.
+- If the reference itself was out of place (a flash-forward prologue that the following units all fall before), the first unit after it is reported and the story continues from there, so one outlier gives one warning. A flash-forward chapter with several timed scenes counts as one outlier.
 - An untimed unit on the reference's day could happen at any time that day: it is never backward against that day, and the reference keeps its known time. Likewise a named time that could start before the reference's time leaves the reference in place.
 - If the scene has `travel-hours` and both it and the reference have a time, the hours between them, at their widest reading, must be at least `travel-hours`, or it is an error.
 
@@ -543,6 +543,8 @@ Scene times are read generously, so only journeys that are impossible on any rea
 | none | Any time that day |
 
 The spans are for a 24-hour day. Under a calendar's [`hours-per-day`](project-format.md#hours-per-day), each covers the same share of the day (multiply by `hours-per-day / 24`: `night` is 25:00 to 29:59 on a 30-hour day), and a scene with no time runs to the day's last minute.
+
+When scene times overlap, the checker tries both orders. It compares the time available in each order with the fastest route in that direction. Either order can make the journey possible.
 
 Scenes without a valid `date` or without a `location` are left out. The route check runs alongside the `travel-hours` check and does not replace it.
 
