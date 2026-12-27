@@ -151,6 +151,7 @@ describe("link and URL scans", () => {
       .toEqual(["one.md", "two.md", "three.md", "Bad Name.md"]);
     expect(extractMarkdownLinkTargets(`[Notes](notes (draft).md) [a](<a (b.md>) [b](b(c).md (Title)) [bad](oops( [ok](ok.md)`))
       .toEqual(["notes (draft).md", "a (b.md", "b(c).md", "ok.md"]);
+    expect(extractMarkdownLinkTargets(`[a](one.md "title"\r)`)).toEqual(["one.md"]);
     const long = "x".repeat(10001);
     expect(extractMarkdownLinkTargets(`[a](one.md "${long})") [b](two.md (${long}))`)).toEqual(["one.md", "two.md"]);
     for (const gap of ["\n\n", "\\\n\n", "\r\n \t\r\n"]) {
