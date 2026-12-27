@@ -307,6 +307,9 @@ describe("--dry-run", () => {
     fs.symlinkSync(book, path.join(outside, "current"), "junction");
     fs.symlinkSync(outside, path.join(book, "links"), "junction");
     const alias = path.join(book, "links", "current");
+    const story = path.join(book, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
+    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
     const { changes } = previewChanges(alias, (copy) => createEntity(copy, { kind: "character", name: "Ada Quill" }));
     expect(changes).toContainEqual({ action: "create", path: "characters/ada-quill.md" });
     expect(fs.existsSync(path.join(book, "characters", "ada-quill.md"))).toBe(false);
