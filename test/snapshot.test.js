@@ -333,11 +333,12 @@ describe("story snapshot", () => {
     const rename = fs.renameSync;
     for (const rollbackFails of [false, true]) {
       const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
-        if (to === target && (rollbackFails || path.basename(from) === "new")) throw new Error("rename failed");
+        if (to === target && path.basename(from) === "new") throw new Error("publish failed");
+        if (to === target && rollbackFails) throw new Error("rollback failed");
         return rename(from, to);
       });
       try {
-        expect(() => snapshotProject(root, { name: "draft", force: true })).toThrow(rollbackFails ? "Cannot put snapshot draft back" : "rename failed");
+        expect(() => snapshotProject(root, { name: "draft", force: true })).toThrow(rollbackFails ? /publish failed.*Cannot put snapshot draft back.*rollback failed.*\/old/ : "publish failed");
       } finally {
         spy.mockRestore();
       }
@@ -372,6 +373,25 @@ describe("story snapshot", () => {
       expect(treeSnapshot(root)).toEqual(before);
     }
     expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
+  });
+
+  test.each([false, true])("an interrupted swap blocks display-name lookup with a second draft: %j", (duplicate) => {
+    const { cwd, root } = small();
+    snapshotProject(root, { name: "Draft One" });
+    if (duplicate) snapshotProject(root, { name: "Draft One", id: "other" });
+    const folder = path.join(root, ".snapshots");
+    const work = fs.mkdtempSync(path.join(folder, ".draft-one.story-"));
+    writeChapter(root, 1, "Keep this.");
+    expect(planRestore(root, "draft-one").writes.length).toBeGreaterThan(0);
+    fs.renameSync(path.join(folder, "draft-one"), path.join(work, "old"));
+    const before = treeSnapshot(root);
+    for (const args of [["snapshot", "--restore"], ["compare", "--snapshot"]]) {
+      const result = invoke(cwd, [...args, "Draft One", "--path", root]);
+      expect(result.code).toBe(4);
+      expect(result.err).toContain(path.basename(work) + "/old");
+      expect(treeSnapshot(root)).toEqual(before);
+    }
+    if (duplicate) expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
   });
 
   test("a failed lookup of a former directory stops publication", () => {

@@ -36160,7 +36160,7 @@ function replaceSnapshot(project, target, id, options) {
   const staged = path38.join(work, "new");
   const backup = path38.join(work, "old");
   const warnings = [];
-  let keepBackup = false;
+  let publishError;
   try {
     const manifest = writeSnapshot(project, staged, id, options);
     assertSafeProjectDirectory(target, project.root);
@@ -36179,26 +36179,25 @@ function replaceSnapshot(project, target, id, options) {
       fs23.chmodSync(copy, fs23.statSync(directory).mode & 511);
     }
     fs23.renameSync(target, backup);
-    keepBackup = true;
     try {
       fs23.renameSync(staged, target);
     } catch (error) {
+      publishError = error;
       fs23.renameSync(backup, target);
-      keepBackup = false;
+      publishError = undefined;
       throw error;
     }
-    keepBackup = false;
     syncFolder(folder);
     recordReplacement(staged, target, previous);
     return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: true, warnings };
   } catch (error) {
     forgetChanges(staged);
-    if (keepBackup) {
-      throw refusedError(`Cannot put snapshot ${id} back (${error.message}). Move ${projectPath(project.root, backup)} back to ${SNAPSHOTS_DIR}/${id} when the destination is free`);
+    if (publishError) {
+      throw refusedError(`Cannot publish snapshot ${id} (${publishError.message}). Cannot put snapshot ${id} back (${error.message}). Move ${projectPath(project.root, backup)} back to ${SNAPSHOTS_DIR}/${id} when the destination is free`);
     }
     throw error;
   } finally {
-    if (!keepBackup) {
+    if (!publishError) {
       try {
         fs23.rmSync(work, { recursive: true, force: true });
       } catch {
@@ -36328,14 +36327,15 @@ function existingSnapshot(root, value, { withHash = false } = {}) {
   } catch {}
   let found = snapshots.find((snapshot) => snapshot.id === text);
   if (!found) {
-    const interrupted = warnings.find((warning) => warning.file.startsWith(`${SNAPSHOTS_DIR}/.${text}.story-`));
+    const byId = snapshots.find((snapshot) => snapshot.id === derived);
+    const interrupted = warnings.find((warning) => warning.file.startsWith(`${SNAPSHOTS_DIR}/.${text}.story-`) || !byId && derived !== null && warning.file.startsWith(`${SNAPSHOTS_DIR}/.${derived}.story-`));
     if (interrupted)
       throw refusedError(interrupted.message);
     const named = snapshots.filter((snapshot) => snapshot.name === text);
     if (named.length > 1) {
       throw usageError(`Several snapshots are named ${text}: choose an id from ${named.map((snapshot) => snapshot.id).join(", ")}`);
     }
-    found = named[0] ?? snapshots.find((snapshot) => snapshot.id === derived);
+    found = named[0] ?? byId;
   }
   if (found === undefined) {
     const list = snapshots.length === 0 ? "this project has none yet (story snapshot <name> takes one)" : `story snapshot --list shows them: ${snapshots.map((snapshot) => snapshot.id).join(", ")}`;

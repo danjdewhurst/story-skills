@@ -23,6 +23,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 - Series and collection checks count a book once when its folder accepts different letter cases or Unicode spellings. ([#1092](https://github.com/danjdewhurst/story-skills/issues/1092))
 - `story snapshot --force` finishes the new copy before replacing the old one, and `--list` shows where to recover an interrupted replacement. ([#1093](https://github.com/danjdewhurst/story-skills/issues/1093))
+  - Restore and compare refuse to substitute another draft when the requested snapshot ID is missing during replacement. If rollback fails, the error reports both failures and the backup path.
 - Private files stay private when `story rename`, `story move` or `story snapshot --restore` creates them at a new or missing path. ([#1094](https://github.com/danjdewhurst/story-skills/issues/1094))
 - Word import, notes and apply now keep prose and tracked changes when a document uses a different XML prefix or the default Word namespace.
 - In branching books, flashbacks and flash-forwards now respect when characters die, return and learn facts. ([#1055](https://github.com/danjdewhurst/story-skills/issues/1055), [#1064](https://github.com/danjdewhurst/story-skills/issues/1064))
