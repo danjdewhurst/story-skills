@@ -210,7 +210,10 @@ function inScratch(target, run, prepare, requested = target) {
         // A relative link leaving a synthetic alias parent needs the real
         // folder hierarchy. Keep local links relative within the alias.
         const destination = path.resolve(path.dirname(source), text);
-        return real(path.resolve(path.dirname(copy), text)) === destination ? text : mirror(destination);
+        if (real(path.resolve(path.dirname(copy), text)) === destination) return text;
+        // Let the filesystem check every component, including missing/..
+        // and intermediate links. A failed lookup leaves the target unstaged.
+        return mirror(fs.realpathSync.native(source));
       };
       copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
     }
