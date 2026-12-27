@@ -140,6 +140,25 @@ describe("path-sensitive continuity", () => {
     });
   }
 
+  test("overlapping losses report both the use and the mention once", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 4, { links: [5] });
+    chapter(root, 5);
+    scene(root, 5, "  - target: brass-key\n    owner: mara-finn\nmentions: [brass-key]");
+    setState(root, 5, { "object-state": `  - artifact: brass-key
+    status: lost
+  - artifact: brass-key
+    status: active
+    since: chapter-02
+  - artifact: brass-key
+    status: destroyed
+    since: chapter-04` });
+    const result = checkProjectContinuity(root);
+    expect(codes(result, "gone-artifact-used")).toHaveLength(1);
+    expect(codes(result, "gone-artifact-mentioned")).toHaveLength(1);
+  });
+
   for (const recovered of [false, true]) {
     test(`a second loss after a pre-story loss starts a window only after recovery (recovered: ${recovered})`, () => {
       const root = diamond();

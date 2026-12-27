@@ -1158,24 +1158,25 @@ function checkPropCustody(project, context, errors) {
       return record.characters.includes(artifact) ? "lists" : null;
     };
     for (const scene of project.scenes) {
-      const named = beforeStory ? null : namedAs(scene);
-      const used = scene.stateChanges.some((change) => stateChangeTargets(change, artifact));
-      if ((!named && !used) || reported?.has(scene) || !inWindow(scene.chapter)) {
+      const named = beforeStory || reported?.mentions.has(scene) ? null : namedAs(scene);
+      const used = !reported?.uses.has(scene) && scene.stateChanges.some((change) => stateChangeTargets(change, artifact));
+      if ((!named && !used) || !inWindow(scene.chapter)) {
         continue;
       }
-      reported?.add(scene);
       const sceneLabel = relative(project, scene.file);
       if (used) {
+        reported?.uses.add(scene);
         errors.push(err("gone-artifact-used", `${sceneLabel} uses ${artifact}, destroyed/lost ${beforeStory ? "before the story" : `since ${since}`}`, sceneLabel, chapterOf(scene)));
       }
       if (named) {
+        reported?.mentions.add(scene);
         errors.push(err("gone-artifact-mentioned", `${sceneLabel} ${named} ${artifact}, destroyed/lost since ${since}`, sceneLabel, chapterOf(scene)));
       }
     }
     for (const chapter of project.chapters) {
       const named = beforeStory ? null : namedAs(chapter);
-      if (named && !reported?.has(chapter) && inWindow(chapter.id)) {
-        reported?.add(chapter);
+      if (named && !reported?.mentions.has(chapter) && inWindow(chapter.id)) {
+        reported?.mentions.add(chapter);
         errors.push(err("gone-artifact-mentioned", `${relative(project, chapter.file)} ${named} ${artifact}, destroyed/lost since ${since}`, relative(project, chapter.file), chapter.id));
       }
     }
@@ -1219,7 +1220,7 @@ function goneWindows(project, context) {
     if (context.chronology.branching) {
       // Sibling losses can overlap at a join. Share the records already
       // checked for this artifact so each reference is reported once.
-      const reported = new Set();
+      const reported = { uses: new Set(), mentions: new Set() };
       const recoveries = history.filter((entry) => !entry.gone && entry.since).map((entry) => entry.since);
       const carried = history.find((entry) => entry.gone && !entry.since);
       for (const { gone, since, destroyed } of history) {
