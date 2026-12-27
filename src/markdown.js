@@ -337,7 +337,7 @@ export function dialogueParagraphs(prose) {
 // is a block of its own, though builds run its text into the paragraph
 // around it. A blank line may hold block quote markers. Each line is read
 // once.
-function inlineBlocks(source, separateHeadings = true) {
+export function inlineBlocks(source, separateHeadings = true) {
   const blocks = [];
   let open = null;
   for (let lineStart = 0; lineStart <= source.length;) {

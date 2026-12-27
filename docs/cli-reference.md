@@ -1329,7 +1329,7 @@ story compare [path] (--ref <git-ref> | --against <path> | --snapshot <name>) [-
 
 Compares the current chapters with an earlier draft and reports word changes per chapter, chapters added and removed, and the share of each changed chapter's paragraphs that are unchanged. With `--anchor`, it instead finds where paragraphs a reader cited in an earlier review copy are now. You must give exactly one source for the earlier draft.
 
-Use `story compare . --snapshot sent --diff` to see the old (`-`) and new (`+`) text with paragraph numbers on each side. The comparison ignores rewrapping. Moves can appear as removals and additions. For frequently repeated lines the comparison considers nearby matches to bound memory use. JSON adds `edits` to each chapter. Each edit has `from` and `to` with a one-based `paragraph` and `text`. A missing side is null. Use `--anchor` separately.
+Use `story compare . --snapshot sent --diff` to see the old (`-`) and new (`+`) text with paragraph numbers on each side. The comparison ignores soft wrapping in prose, including Chinese and Japanese. In verse, line breaks count and each stanza has one paragraph number. Quoted paragraphs count separately. Footnote definitions are excluded from the comparison. Moves can appear as removals and additions. For frequently repeated lines the comparison considers nearby matches to bound memory use. JSON adds `edits` to each chapter. Each edit has `from` and `to` with a one-based `paragraph` and `text`. A missing side is null. Use `--anchor` separately.
 
 | Option | Effect |
 |---|---|
@@ -1952,7 +1952,7 @@ Compares a translated edition with the source project that `translation-of` in i
 - chapters whose number of prose paragraphs differs from the source chapter, as warnings. A translated chapter with no prose yet is not counted.
 - source chapters that changed since they were translated, as warnings, when the translated chapter records a `source-hash`. A chapter without one is not checked.
 
-A `source-hash` is the first 12 hex digits of a SHA-256 of the source chapter's title and prose paragraphs, as [`compare`](#compare) reads them. So a change to the outline, an HTML comment, or the line wrapping inside a paragraph does not count. `--record` writes the current `source-hash` of each source chapter into the translated chapter with the same id. `--chapter <id>` writes only that chapter's. `--record` holds the [project lock](#where-commands-write), and `--dry-run` with it lists the chapters it would change and prints `Would record` in place of `Recorded`. `cli-defaults` cannot set `--record` or `--chapter`, which belong to one run. The source project is only read.
+A `source-hash` is the first 12 hex digits of a SHA-256 of the source chapter's title and prose paragraphs, as [`compare`](#compare) reads them. So a change to the outline, an HTML comment, or soft wrapping inside a prose paragraph does not count. Verse line breaks count. The hash also includes footnote definitions. `--record` writes the current `source-hash` of each source chapter into the translated chapter with the same id. `--chapter <id>` writes only that chapter's. `--record` holds the [project lock](#where-commands-write), and `--dry-run` with it lists the chapters it would change and prints `Would record` in place of `Recorded`. `cli-defaults` cannot set `--record` or `--chapter`, which belong to one run. The source project is only read.
 
 | Option | Effect |
 |---|---|
@@ -4100,6 +4100,7 @@ An error means the project is broken or a check failed, so it cannot be turned d
 | Code | Level | Reported when |
 |---|---|---|
 | `story-missing-at-ref` | warning | `story.md` does not exist at the `--ref` compared against. |
+| `invalid-frontmatter-at-ref` | warning | `compare --ref` ignored malformed frontmatter between opening and closing delimiters in the earlier draft. |
 
 ### Codes: notes
 

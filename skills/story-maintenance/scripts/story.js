@@ -1827,6 +1827,7 @@ var init_findings = __esm(() => {
     "submission-overdue": "warning",
     "submission-date-in-future": "warning",
     "story-missing-at-ref": "warning",
+    "invalid-frontmatter-at-ref": "warning",
     "similarity-shared-passage": "warning",
     "similarity-no-reference-text": "warning",
     "derived-ifid": "warning",
@@ -23711,8 +23712,32 @@ function paragraphEdits(before, after) {
   }
   return edits;
 }
-function proseParagraphs(prose) {
-  return separateSceneBreaks(withoutFencedCode(String(prose))).split(/\r?\n\s*\r?\n/).map((paragraph) => paragraph.replace(/\s+/g, " ").trim()).filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
+function proseParagraphs(prose, verse = false) {
+  const source = withoutFencedCode(String(prose));
+  const marker = /^(?:[ \t]*>[ \t]?)+/;
+  const paragraphs = [];
+  for (const [start, end] of inlineBlocks(source, false)) {
+    const block = source.slice(start, end);
+    const quoted = marker.test(block);
+    const lines = block.split(/\r?\n/).map((line) => {
+      const text = quoted ? line.replace(marker, "") : line;
+      const drop = verse && escaped(text, text.length);
+      return (drop ? text.slice(0, -1) : text).replace(/\s+/g, " ").trim();
+    });
+    const paragraph = lines.map((line, index) => {
+      if (index === 0)
+        return line;
+      if (verse)
+        return `
+` + line;
+      const previous = lines[index - 1];
+      const space = isHeadingLine(previous) || isHeadingLine(line) ? " " : softBreak(previous, line);
+      return space + line;
+    }).join("");
+    if (paragraph && !isSceneBreakLine(paragraph))
+      paragraphs.push(quoted ? "> " + paragraph : paragraph);
+  }
+  return paragraphs;
 }
 function pairChapters(previous, current) {
   const candidates = [];
@@ -23772,6 +23797,12 @@ function keptParagraphs(oldParagraphs, newParagraphs) {
   }
   return kept;
 }
+function formatEdit(sign, { paragraph, text }) {
+  const prefix = `  ${sign} p${paragraph}: `;
+  return prefix + text.replaceAll(`
+`, `
+` + " ".repeat(prefix.length));
+}
 function formatComparison(comparison, label) {
   const added = comparison.chapters.filter((chapter) => chapter.status === "added").length;
   const removed = comparison.chapters.filter((chapter) => chapter.status === "removed").length;
@@ -23798,9 +23829,9 @@ function formatComparison(comparison, label) {
     }
     for (const { from, to } of chapter.edits ?? []) {
       if (from)
-        lines.push(`  - p${from.paragraph}: ${from.text}`);
+        lines.push(formatEdit("-", from));
       if (to)
-        lines.push(`  + p${to.paragraph}: ${to.text}`);
+        lines.push(formatEdit("+", to));
     }
   }
   return `${lines.join(`
@@ -31850,8 +31881,8 @@ function buildTranslation(root, scan, options = {}) {
   const chapters = paired.map((own) => {
     const original = sourceChapters.get(own.id);
     const markdown = readMarkdown(own.file, project.root);
-    const ownParagraphs = proseParagraphs(chapterProse(markdown.body));
-    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body));
+    const ownParagraphs = proseParagraphs(chapterProse(markdown.body), own.verse);
+    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body), original.verse);
     const recorded = recordedHash(markdown.data);
     return {
       own,
@@ -39407,7 +39438,7 @@ function compareProject(root, options = {}) {
       throw usageError("--diff cannot be combined with --anchor", ["diff", "anchor"]);
     return mapProjectLabels(project, anchors, { ...options, other });
   }
-  const current = project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
+  const current = project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root), chapter.verse));
   const warnings = [];
   let previous;
   let label;
@@ -39420,7 +39451,7 @@ function compareProject(root, options = {}) {
       if (scanned.fileErrors.length > 0) {
         throw projectError(`Cannot read ${other.label ?? other.root}: ${scanned.fileErrors[0].message}`);
       }
-      return scanned.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, scanned.root)));
+      return scanned.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, scanned.root), chapter.verse));
     });
     label = other.label ?? other.root;
   }
@@ -39489,30 +39520,40 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
     fs27.rmSync(dir, { recursive: true, force: true });
   }
 }
-function comparableChapter(id, markdown) {
+function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
   return {
     id,
     title: String(markdown.data.title ?? titleCaseSlug(id)),
     words: wordCount(prose),
-    paragraphs: proseParagraphs(prose)
+    paragraphs: proseParagraphs(splitFootnotes(prose).text, verse)
   };
 }
 function chaptersAtGitRef(root, ref, warnings) {
   const { git, commit } = gitAtRef(root, ref);
-  if (!hasStoryAtRef(git, commit)) {
+  const story = markdownAtRef(git, commit, "story.md").find((entry) => entry.name === "story.md");
+  if (!story) {
     warnings.push(warn("story-missing-at-ref", `story.md does not exist at git ref ${ref}: the project may not have existed then`, "story.md"));
   }
   const chapters = markdownAtRef(git, commit, "chapters/").filter((entry) => path41.posix.dirname(entry.name) === "chapters").map((entry) => ({ ...entry, name: path41.posix.basename(entry.name) })).filter((entry) => CHAPTER_FILENAME_PATTERN.test(entry.name)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  const contents = catBlobs(root, chapters.map((entry) => entry.hash), ref, "compare --ref");
-  return chapters.map(({ name }, index) => {
-    const id = path41.basename(name, ".md");
-    const raw = contents[index].toString("utf8");
+  const hashes = chapters.map((entry) => entry.hash);
+  if (story)
+    hashes.push(story.hash);
+  const contents = catBlobs(root, hashes, ref, "compare --ref");
+  function historicalMarkdown(file, raw) {
+    if (!FRONTMATTER_PATTERN.test(raw))
+      return { data: {}, body: raw };
     try {
-      return comparableChapter(id, parseFrontmatter(raw, name));
-    } catch {
-      return comparableChapter(id, { data: {}, body: raw });
+      return parseFrontmatter(raw, file);
+    } catch (error) {
+      warnings.push(warn("invalid-frontmatter-at-ref", `${file} at git ref ${ref} has invalid frontmatter, ignored for comparison: ${error.message}`, file));
+      return { data: {}, body: raw.replace(FRONTMATTER_PATTERN, "") };
     }
+  }
+  const settings = story ? historicalMarkdown("story.md", contents.pop().toString("utf8")).data : {};
+  return chapters.map(({ name }, index) => {
+    const markdown = historicalMarkdown(`chapters/${name}`, contents[index].toString("utf8"));
+    return comparableChapter(path41.basename(name, ".md"), markdown, isVerseChapter(settings, markdown.data));
   });
 }
 function similarityReport(root, options = {}) {
@@ -39793,12 +39834,12 @@ function projectPasses(root, change = {}) {
   const document = chapter ? readMarkdown(target, project.root) : project.story;
   const report = (data, summary) => {
     if (chapter) {
-      const passes = chapterPasses(document, data);
+      const passes = chapterPasses(document, data, chapter.verse);
       return { ...summary, passes, file, chapter: chapter.id, chapters: [{ id: chapter.id, passes }] };
     }
     const chapters = project.chapters.filter((item) => item.frontmatter?.["revision-passes"]).map((item) => {
       const doc = readMarkdown(item.file, project.root);
-      return { id: item.id, passes: chapterPasses(doc, doc.data) };
+      return { id: item.id, passes: chapterPasses(doc, doc.data, item.verse) };
     });
     return { ...summary, passes: readPasses(data), ...chapters.length ? { chapters } : {} };
   };
@@ -39826,7 +39867,7 @@ function projectPasses(root, change = {}) {
       if (entry.pass === change.start)
         delete entry["reviewed-hash"];
       if (entry.pass === change.done)
-        entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document);
+        entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document, chapter.verse);
     }
   }
   const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }), Boolean(chapter));
@@ -39837,14 +39878,14 @@ function projectPasses(root, change = {}) {
   }
   return report({ "revision-passes": next }, { changed, notes });
 }
-function chapterPasses(document, data) {
+function chapterPasses(document, data, verse) {
   let hash;
   const reviewed = new Map(asArray(data["revision-passes"]).map((row) => [row?.pass, row?.["reviewed-hash"]]));
   return readPasses(data).map((entry) => {
     const saved = reviewed.get(entry.pass);
     if (entry.status !== "done" || !saved)
       return entry;
-    const actual = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : hash ??= revisionHash(document);
+    const actual = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : hash ??= revisionHash(document, verse);
     return saved !== actual ? { ...entry, status: "stale" } : entry;
   });
 }
@@ -39852,8 +39893,8 @@ function proseReviewHash(document) {
   return sourceHash(document.data.title, [trimBlankLines(chapterProse(document.body).replace(/\r\n?/g, `
 `))]);
 }
-function revisionHash(document) {
-  return sourceHash(String(document.data.title ?? ""), proseParagraphs(chapterProse(document.body)));
+function revisionHash(document, verse) {
+  return sourceHash(String(document.data.title ?? ""), proseParagraphs(chapterProse(document.body), verse));
 }
 function namesReport(root, candidates) {
   const list = asArray(candidates).map((name) => String(name).trim()).filter(Boolean);
@@ -40070,6 +40111,7 @@ var init_story = __esm(() => {
   init_passes();
   init_pacing();
   init_compare();
+  init_forms();
   init_git();
   init_similarity();
   init_snapshots();
@@ -42577,7 +42619,7 @@ function imageHead(entry, content) {
   return isPointer(current) ? content.subarray(0, IMAGE_SIGNATURE_BYTES) : SIGNATURES[path45.extname(entry.name).toLowerCase()];
 }
 function comparableChapters(project) {
-  return project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
+  return project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root), chapter.verse));
 }
 function movedChapters(previous, current) {
   const planned = (chapter) => chapter.paragraphs.length === 0;

@@ -396,6 +396,16 @@ describe("story translation", () => {
     expect(codes(translationReport(translation).warnings)).toEqual(["translation-source-changed"]);
   });
 
+  testRule("#1125 wrapping Japanese prose does not invalidate a recorded translation", () => {
+    const { source, translation } = editions();
+    const file = chapterFile(source, "chapter-01");
+    const text = fs.readFileSync(file, "utf8").replace("Mara lit the lamp.", "山へ行く。\n月が出る。");
+    fs.writeFileSync(file, text);
+    expect(invoke(translation, ["translation", "--record"]).code).toBe(0);
+    fs.writeFileSync(file, text.replace("山へ行く。\n月", "山へ\n行く。月"));
+    expect(translationReport(translation).warnings).toEqual([]);
+  });
+
   testRule("the hash ignores the outline, comments, and line wrapping, but not the title", () => {
     const { source, translation } = editions();
     expect(invoke(translation, ["translation", "--record"]).code).toBe(0);

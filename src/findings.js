@@ -370,6 +370,7 @@ export const FINDING_CODES = {
   "submission-date-in-future": "warning",
   // story compare
   "story-missing-at-ref": "warning",
+  "invalid-frontmatter-at-ref": "warning",
   // story similarity
   "similarity-shared-passage": "warning",
   "similarity-no-reference-text": "warning",

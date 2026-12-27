@@ -294,8 +294,8 @@ export function buildTranslation(root, scan, options = {}) {
   const chapters = paired.map((own) => {
     const original = sourceChapters.get(own.id);
     const markdown = readMarkdown(own.file, project.root);
-    const ownParagraphs = proseParagraphs(chapterProse(markdown.body));
-    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body));
+    const ownParagraphs = proseParagraphs(chapterProse(markdown.body), own.verse);
+    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body), original.verse);
     const recorded = recordedHash(markdown.data);
     return {
       own,

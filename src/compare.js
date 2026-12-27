@@ -1,4 +1,4 @@
-import { isSceneBreakLine, separateSceneBreaks, splitWords, withoutFencedCode } from "./markdown.js";
+import { escaped, inlineBlocks, isHeadingLine, isSceneBreakLine, softBreak, splitWords, withoutFencedCode } from "./markdown.js";
 import { openingWords } from "./html.js";
 import { formatPercent } from "./progress.js";
 
@@ -104,14 +104,30 @@ export function paragraphEdits(before, after) {
   return edits;
 }
 
-// Prose paragraphs without code between closed fences or scene-break lines,
-// which are not prose that can match. A scene-break line ends a paragraph
-// even with no blank line around it, as in builds.
-export function proseParagraphs(prose) {
-  return separateSceneBreaks(withoutFencedCode(String(prose)))
-    .split(/\r?\n\s*\r?\n/)
-    .map((paragraph) => paragraph.replace(/\s+/g, " ").trim())
-    .filter((paragraph) => paragraph !== "" && !isSceneBreakLine(paragraph));
+// Use the build's block boundaries, retaining the Markdown in the diff.
+// Quoted continuations need no second marker when joined to the first line.
+export function proseParagraphs(prose, verse = false) {
+  const source = withoutFencedCode(String(prose));
+  const marker = /^(?:[ \t]*>[ \t]?)+/;
+  const paragraphs = [];
+  for (const [start, end] of inlineBlocks(source, false)) {
+    const block = source.slice(start, end);
+    const quoted = marker.test(block);
+    const lines = block.split(/\r?\n/).map((line) => {
+      const text = quoted ? line.replace(marker, "") : line;
+      const drop = verse && escaped(text, text.length);
+      return (drop ? text.slice(0, -1) : text).replace(/\s+/g, " ").trim();
+    });
+    const paragraph = lines.map((line, index) => {
+      if (index === 0) return line;
+      if (verse) return "\n" + line;
+      const previous = lines[index - 1];
+      const space = isHeadingLine(previous) || isHeadingLine(line) ? " " : softBreak(previous, line);
+      return space + line;
+    }).join("");
+    if (paragraph && !isSceneBreakLine(paragraph)) paragraphs.push(quoted ? "> " + paragraph : paragraph);
+  }
+  return paragraphs;
 }
 
 // Pairs old chapters with current ones. The closest content matches go first,
@@ -183,6 +199,11 @@ function keptParagraphs(oldParagraphs, newParagraphs) {
   return kept;
 }
 
+function formatEdit(sign, { paragraph, text }) {
+  const prefix = `  ${sign} p${paragraph}: `;
+  return prefix + text.replaceAll("\n", "\n" + " ".repeat(prefix.length));
+}
+
 export function formatComparison(comparison, label) {
   const added = comparison.chapters.filter((chapter) => chapter.status === "added").length;
   const removed = comparison.chapters.filter((chapter) => chapter.status === "removed").length;
@@ -208,8 +229,8 @@ export function formatComparison(comparison, label) {
       lines.push(`- ${name}: ${formatNumber(chapter.before)} -> ${formatNumber(chapter.after)} words (${signed(chapter.after - chapter.before)}), ${formatPercent(chapter.unchanged * 100, 0)}% of paragraphs unchanged`);
     }
     for (const { from, to } of chapter.edits ?? []) {
-      if (from) lines.push(`  - p${from.paragraph}: ${from.text}`);
-      if (to) lines.push(`  + p${to.paragraph}: ${to.text}`);
+      if (from) lines.push(formatEdit("-", from));
+      if (to) lines.push(formatEdit("+", to));
     }
   }
   return `${lines.join("\n")}\n`;

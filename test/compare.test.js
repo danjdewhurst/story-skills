@@ -100,6 +100,39 @@ describe("story compare", () => {
     expect(invoke(repo, ["compare", root, "--ref", "-x"]).err).toContain("Unsupported git ref: -x");
   });
 
+  test("#1131 a malformed closed header at a ref is reported and excluded from prose", () => {
+    const text = "The bell rang twice.\n\nNobody came.";
+    const root = write(makeTempDir(), book({ 1: text }));
+    commit(root, { ...book(), "chapters/chapter-01.md": "---\ntitle: One\nstatus draft\n---\n\n" + text });
+    const result = invoke(root, ["compare", "--ref", "HEAD", "--diff"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("Words: 6 then, 6 now");
+    expect(result.out).toContain("unchanged (6 words)");
+    expect(result.err).toContain("chapters/chapter-01.md at git ref HEAD");
+    expect(result.err).toContain("[invalid-frontmatter-at-ref]");
+  });
+
+  test("#1155 #1125 compare keeps verse lines and ignores soft wrapping in prose", () => {
+    const before = "Boats swing round\non their ropes.";
+    const after = "Boats swing\nround on their ropes.";
+    const files = (text, japanese) => book({
+      1: text,
+      2: [text, "Prose", "verse: false\n"],
+      3: [japanese, "Moon", "verse: false\n"]
+    }, "form: poetry-collection\n");
+    const old = files(before, "山へ行く。\n月が出る。");
+    const root = write(makeTempDir(), files(after, "山へ\n行く。月が出る。"));
+    commit(root, old);
+    write(root, within("before", old));
+    for (const options of [{ ref: "HEAD" }, { against: path.join(root, "before") }]) {
+      const { chapters } = compareProject(root, { ...options, diff: true });
+      expect(chapters.map((item) => item.status)).toEqual(["changed", "unchanged", "unchanged"]);
+      expect(chapters[0].edits).toEqual([{ from: { paragraph: 1, text: before }, to: { paragraph: 1, text: after } }]);
+    }
+    expect(proseParagraphs("明\n月")).toEqual(["明月"]);
+    expect(proseParagraphs("明 月")).toEqual(["明 月"]);
+  });
+
   test("a project at the top of its repository is compared, with a warning when the ref has no story.md", () => {
     const root = write(makeTempDir(), book({ 1: "One.", 2: "Two." }));
     const { "story.md": story, ...chapters } = book({ 1: "One." });
