@@ -298,6 +298,8 @@ test("repeated dialogue aligns around deletions, insertions and moved chapters",
 });
 
 test("word limits preserve used notes and complete blocks without dangling scene breaks", () => {
+  expect(samplePrefix("# Part One[^p]\n\nThe bell rang.\n\nNobody came.\n\n[^p]: Part note.", 5))
+    .toBe("# Part One[^p]\n\nThe bell rang.\n\n[^p]: Part note.");
   expect(samplePrefix("He left.[^1]\n\n* * *\n\nShe stayed.[^2]\n\n[^1]: A note.\n[^2]: Omit.", 2))
     .toBe("He left.[^1]\n\n[^1]: A note.");
   expect(samplePrefix("Start.\n\n```\none\n\ntwo three\n```\n\nEnd.", 2)).toBe("Start.");

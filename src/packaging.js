@@ -11,8 +11,7 @@ import { cssString, DROP_CAP_RULE, escapeHtml, headingRule, imageRules, withBloc
 import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
 import { fillLabel, languagePack } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
-import { characterReference } from "./entities.js";
-import { autolinkEnd, breaksParagraph, characterCount, codeSpanCloser, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, FOOTNOTE_MARKER, IMAGE_AT, IMAGE_START, IMAGE_TOKEN, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
+import { breaksParagraph, characterCount, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, IMAGE_START, IMAGE_TOKEN, inlineRuns, LINE_BREAK, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
 import { creditLines, publishingMeta } from "./publishing.js";
 import { typesetting, writtenTag } from "./typesetting.js";
 
@@ -238,7 +237,10 @@ function epubAccessibilityMeta(hasCover, labels, hasImages = false, described = 
   const visual = hasCover || hasImages;
   const alternative = (hasCover && !hasImages) || (hasImages && described);
   const features = ["tableOfContents", "readingOrder", "structuralNavigation", ...(alternative ? ["alternativeText"] : [])];
-  const summary = xmlEscape(fillLabel(labels, hasImages && described ? "accessibility-summary-images" : hasCover ? "accessibility-summary-cover" : "accessibility-summary"));
+  const summaryKey = hasImages
+    ? (described ? "accessibility-summary-images" : "accessibility-summary-unlabeled-images")
+    : (hasCover ? "accessibility-summary-cover" : "accessibility-summary");
+  const summary = xmlEscape(fillLabel(labels, summaryKey));
   return [
     `<meta property="schema:accessMode">textual</meta>`,
     ...(visual ? [`<meta property="schema:accessMode">visual</meta>`] : []),
@@ -595,6 +597,7 @@ function docxScript(meta) {
     bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
     italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
     sizeCs: complex,
+    shunnFont: `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"${type.script === "Arab" || type.script === "Hebr" ? ' w:cs="Courier New"' : ""}/>`,
     // The eastAsia hint sets quotation marks and other shared punctuation in
     // the East Asian font.
     fonts: `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia=${font(eastAsia)} w:cs=${font(cs)}${eastAsian ? ` w:hint="eastAsia"` : ""}/>`,
@@ -715,7 +718,6 @@ function docxStyles(script, { figure = false, footnotes = false } = {}) {
 // for a market that reads blind) has no names in it: shunnMeta leaves out
 // the author, editor, contact lines, and surname, and the chapter bylines
 // go too.
-const SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`;
 const SHUNN_SIZE = `<w:sz w:val="24"/>`;
 const SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`;
 
@@ -723,7 +725,7 @@ const SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`;
 // keep the order the WordprocessingML schema gives them: font, bold,
 // italic, size, then direction.
 function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
-  return `<w:rPr>${SHUNN_FONT}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
+  return `<w:rPr>${script.shunnFont}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
 }
 
 // Mark each raised digit separately so Word can split or join runs. Double
@@ -1194,208 +1196,6 @@ function paragraphXml(script, text, style = "", runs = [{ text }], media = null,
   return `<w:p>${styleXml}${lead}${runXml.join("")}</w:p>`;
 }
 
-// Markdown emphasis: **bold** / __bold__, *italic* / _italic_, and both
-// nested (***both***, *a **b** c*), following the CommonMark delimiter rules:
-// a run opens when it is left-flanking and closes when right-flanking, an
-// underscore inside a word is literal, and a backslash escapes punctuation.
-// A character reference (`&mdash;`, `&#8212;`) is the character it names,
-// and an autolink (`<https://example.com>`) its address, both as plain text,
-// so `&#42;` is never emphasis. Code from a fence (`code`) is printed as
-// written, with none of this read in it. Returns runs of { text, strong, em }.
-function inlineRuns(text, code = false, images = [], notes = null) {
-  if (code) {
-    return [{ text, strong: false, em: false }];
-  }
-  const nodes = [];
-  const closeSpan = codeSpanCloser(text);
-  let buffer = "";
-  const flushBuffer = () => {
-    if (buffer !== "") {
-      nodes.push({ text: buffer });
-      buffer = "";
-    }
-  };
-  const isSpace = (char) => char === undefined || char === LINE_BREAK || /\s/u.test(char);
-  const isPunct = (char) => char !== undefined && /[\p{P}\p{S}]/u.test(char);
-  for (let index = 0; index < text.length;) {
-    const char = text[index];
-    if (char === "\\" && /[!-/:-@[-`{-~]/.test(text[index + 1] ?? "")) {
-      buffer += text[index + 1];
-      index += 2;
-      continue;
-    }
-    if (char === "`") {
-      // A code span is literal: no emphasis inside, and no backticks shown.
-      let run = 0;
-      while (text[index + run] === "`") {
-        run += 1;
-      }
-      const end = closeSpan(index, run);
-      if (end === -1) {
-        buffer += "`".repeat(run);
-        index += run;
-      } else {
-        // One space comes off each end of a span that is not all spaces.
-        // Plain string tests: a regex for this backtracks quadratically on a
-        // long span.
-        const code = text.slice(index + run, end - run).replace(IMAGE_TOKEN, "");
-        buffer += code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code) ? code.slice(1, -1) : code;
-        index = end;
-      }
-      continue;
-    }
-    // A footnote marker whose note `notes` defines is a run of its own.
-    if (char === "[" && text[index + 1] === "^" && notes !== null && notes.size > 0) {
-      FOOTNOTE_MARKER.lastIndex = index;
-      const marker = FOOTNOTE_MARKER.exec(text);
-      if (marker !== null && notes.has(footnoteLabel(marker[1]))) {
-        flushBuffer();
-        nodes.push({ note: footnoteLabel(marker[1]) });
-        index += marker[0].length;
-        continue;
-      }
-    }
-    // An image a build places (see markdownParagraphs) is a run of its
-    // own. Its mark is always whole: markdownParagraphs makes each one and
-    // turns a typed mark character into U+FFFD.
-    if (char === IMAGE_START) {
-      IMAGE_AT.lastIndex = index;
-      const image = IMAGE_AT.exec(text);
-      flushBuffer();
-      nodes.push({ image: images[Number(image[1])] });
-      index += image[0].length;
-      continue;
-    }
-    const reference = char === "&" ? characterReference(text, index) : null;
-    if (reference !== null) {
-      buffer += reference.value;
-      index += reference.length;
-      continue;
-    }
-    const autolink = char === "<" ? autolinkEnd(text, index) : -1;
-    if (autolink !== -1) {
-      buffer += text.slice(index + 1, autolink - 1);
-      index = autolink;
-      continue;
-    }
-    if (char !== "*" && char !== "_") {
-      buffer += char;
-      index += 1;
-      continue;
-    }
-    let end = index;
-    while (text[end] === char) {
-      end += 1;
-    }
-    flushBuffer();
-    // Delimiters flank Unicode code points, including supplementary symbols.
-    const width = text.codePointAt(index - 2) > 0xffff ? 2 : 1;
-    const before = index === 0 ? undefined : text.slice(index - width, index);
-    const after = end === text.length ? undefined : String.fromCodePoint(text.codePointAt(end));
-    const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
-    const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
-    nodes.push({
-      delimiter: char,
-      count: end - index,
-      original: end - index,
-      open: char === "*" ? left : left && (!right || isPunct(before)),
-      close: char === "*" ? right : right && (!left || isPunct(after)),
-      strong: 0,
-      em: 0
-    });
-    index = end;
-  }
-  if (buffer !== "") {
-    nodes.push({ text: buffer });
-  }
-
-  // The CommonMark delimiter stack: openers wait on `stack`; a closer pairs
-  // with the nearest usable opener and drops every delimiter between them.
-  // `bottom` remembers, per kind of closer, how far down a search already
-  // failed, so unmatched delimiters are not rescanned. Emphasis depth is
-  // recorded as +1/-1 marks and summed once, so each pair costs O(1).
-  const stack = [];
-  const bottom = new Map();
-  const depth = { strong: new Array(nodes.length + 1).fill(0), em: new Array(nodes.length + 1).fill(0) };
-  for (const [closeIndex, closer] of nodes.entries()) {
-    if (!closer.delimiter) {
-      continue;
-    }
-    const key = `${closer.delimiter}${closer.open ? 1 : 0}${closer.original % 3}`;
-    while (closer.close && closer.count > 0) {
-      const floor = bottom.get(key) ?? 0;
-      let position = stack.length - 1;
-      while (position >= floor && !canPairEmphasis(nodes[stack[position]], closer)) {
-        position -= 1;
-      }
-      if (position < floor) {
-        bottom.set(key, stack.length);
-        break;
-      }
-      const openIndex = stack[position];
-      const opener = nodes[openIndex];
-      const used = opener.count >= 2 && closer.count >= 2 ? 2 : 1;
-      opener.count -= used;
-      closer.count -= used;
-      const marks = depth[used === 2 ? "strong" : "em"];
-      marks[openIndex + 1] += 1;
-      marks[closeIndex] -= 1;
-      // Delimiters between the pair can no longer pair outward.
-      stack.length = opener.count > 0 ? position + 1 : position;
-      for (const [other, value] of bottom) {
-        if (value > stack.length) {
-          bottom.set(other, stack.length);
-        }
-      }
-    }
-    if (closer.open && closer.count > 0) {
-      stack.push(closeIndex);
-    }
-  }
-  let strongDepth = 0;
-  let emDepth = 0;
-  for (const [index, node] of nodes.entries()) {
-    strongDepth += depth.strong[index];
-    emDepth += depth.em[index];
-    node.strong = strongDepth;
-    node.em = emDepth;
-  }
-
-  const runs = [];
-  for (const node of nodes) {
-    const strong = (node.strong ?? 0) > 0;
-    const em = (node.em ?? 0) > 0;
-    if (node.image !== undefined) {
-      runs.push({ text: "", strong, em, image: node.image });
-      continue;
-    }
-    if (node.note !== undefined) {
-      runs.push({ text: "", strong, em, note: node.note });
-      continue;
-    }
-    const value = node.delimiter ? node.delimiter.repeat(node.count) : node.text;
-    if (value === "") {
-      continue;
-    }
-    const previous = runs[runs.length - 1];
-    if (previous && previous.image === undefined && previous.note === undefined && previous.strong === strong && previous.em === em) {
-      previous.text += value;
-    } else {
-      runs.push({ text: value, strong, em });
-    }
-  }
-  return runs;
-}
-
-// Openers on the stack can open and have characters left, so only the
-// delimiter and CommonMark's rule of three decide: in *foo**bar* the **
-// cannot close the *.
-function canPairEmphasis(opener, closer) {
-  const both = opener.close || closer.open;
-  const ruleOfThree = both && (opener.original + closer.original) % 3 === 0 && !(opener.original % 3 === 0 && closer.original % 3 === 0);
-  return opener.delimiter === closer.delimiter && !ruleOfThree;
-}
-
 // Drops a trailing Pandoc attribute block (`{#arrival .unnumbered}`) and
 // closing hashes (`## Title ##`).
 export function cleanHeadingText(text) {
@@ -1435,11 +1235,7 @@ function runMarkup(run, escape, lineBreak, media = {}) {
   return markup;
 }
 
-// A hard line break inside a paragraph (a backslash or two spaces at a line
-// end), carried through inlineRuns as one character and written as each
-// format's break: <br> in HTML, <br/> in EPUB, <w:br/> in DOCX. Verse,
-// lyrics, and letter sign-offs keep their lines.
-export const LINE_BREAK = "\uE001";
+export { LINE_BREAK };
 
 // The body as paragraphs: { sceneBreak: true } for a thematic break (three
 // or more of the same marker, optionally spaced), otherwise

@@ -66,6 +66,7 @@ export default {
     "accessibility-summary": "Buch, das nur aus Text besteht, mit navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
     "accessibility-summary-cover": "Buch mit Text und beschriebenem Coverbild, navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
     "accessibility-summary-images": "Buch mit Text und beschriebenen Bildern, navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
+    "accessibility-summary-unlabeled-images": "Buch mit Text und Bildern, navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
     "review-title": "{title}: Leseexemplar",
     "review-intro": "Leseexemplar.",
     "review-intro-build": "Leseexemplar, Fassung {build}.",

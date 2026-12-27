@@ -21,6 +21,7 @@ export default {
     "accessibility-summary": "Gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan, yalnızca metinden oluşan kitap.",
     "accessibility-summary-cover": "Açıklamalı kapak görseli, gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan metin tabanlı kitap.",
     "accessibility-summary-images": "Açıklamalı görseller, gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan metin tabanlı kitap.",
+    "accessibility-summary-unlabeled-images": "Görseller, gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan metin tabanlı kitap.",
     "review-title": "{title}: okuma nüshası",
     "review-intro": "Okuma nüshası.",
     "review-intro-build": "Okuma nüshası, sürüm {build}.",

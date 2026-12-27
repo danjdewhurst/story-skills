@@ -344,7 +344,11 @@ describe("script-aware typesetting", () => {
 
     const shunn = archive(root, "docx", { shunn: true, out: "dist/shunn.docx" })["word/document.xml"];
     expect(shunn).toContain('<w:p><w:pPr><w:bidi/><w:spacing w:line="480" w:lineRule="auto"/>');
-    expect(shunn).toContain('<w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:b/><w:bCs/><w:sz w:val="24"/><w:rtl/></w:rPr>');
+    expect(shunn).toContain('<w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/><w:b/><w:bCs/><w:sz w:val="24"/><w:rtl/></w:rPr>');
+    for (const language of ["he", "hi", "th"]) {
+      const xml = archive(book(language), "docx", { shunn: true })["word/document.xml"];
+      expect(xml.includes('w:cs="Courier New"')).toBe(language === "he");
+    }
     // Every run, the chapter heading's page break too, is right to left.
     expect(shunn).toContain('<w:r><w:rPr><w:rtl/></w:rPr><w:br w:type="page"/></w:r>');
     expect(shunn.match(/<w:r>/g).length).toBe(shunn.match(/<w:rtl\/><\/w:rPr>/g).length);

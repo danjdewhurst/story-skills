@@ -44,6 +44,7 @@ export default {
     "accessibility-summary": "テキストのみの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
     "accessibility-summary-cover": "説明付きの表紙画像があるテキストの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
     "accessibility-summary-images": "説明付きの画像があるテキストの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
+    "accessibility-summary-unlabeled-images": "画像があるテキストの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
     "review-title": "{title}（レビュー用原稿）",
     "review-intro": "レビュー用の原稿です。",
     "review-intro-build": "レビュー用の原稿です（ビルド {build}）。",

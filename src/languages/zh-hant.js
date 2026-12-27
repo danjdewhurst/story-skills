@@ -21,6 +21,7 @@ const labels = {
   "accessibility-summary": "純文字圖書，包含可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
   "accessibility-summary-cover": "文字圖書，包含附描述的封面圖片、可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
   "accessibility-summary-images": "文字圖書，包含附描述的圖片、可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
+  "accessibility-summary-unlabeled-images": "文字圖書，包含圖片、可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
   "review-title": "{title}（審閱本）",
   "review-intro": "審閱本。",
   "review-intro-build": "審閱本，版本 {build}。",

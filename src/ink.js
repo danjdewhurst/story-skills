@@ -55,8 +55,9 @@ function inkLine(line) {
 // quote markers off its lines. Lines in a code fence stay as written.
 function inkParagraphs(body) {
   const lines = body.split(/\r?\n/);
-  const code = fencedLineIndexes(lines);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)));
+  const openings = new Set();
+  const code = fencedLineIndexes(lines, openings);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)), openings);
   const paragraphs = [];
   let open = null;
   for (const [index, written] of lines.entries()) {
@@ -66,18 +67,19 @@ function inkParagraphs(body) {
       open = null;
       continue;
     }
-    if (!code.has(index) && breaksParagraph(line)) {
+    const literal = code.has(index) || quotedCode.has(index);
+    if (!literal && breaksParagraph(line)) {
       paragraphs.push({ quote: false, lines: [{ line }] });
       open = null;
       continue;
     }
     // An unmarked line below a quoted one goes on with the quote; a code
-    // fence ends it.
-    if (open === null || (marker && !open.quote) || (code.has(index) && open.quote)) {
-      open = { quote: marker !== null, lines: [] };
+    // fence starts and ends a paragraph even beside unquoted prose.
+    if (open === null || (marker && !open.quote) || open.literal !== literal || openings.has(index)) {
+      open = { quote: marker !== null, literal, lines: [] };
       paragraphs.push(open);
     }
-    open.lines.push({ line, literal: code.has(index) || quotedCode.has(index) });
+    open.lines.push({ line, literal });
   }
   return paragraphs;
 }
