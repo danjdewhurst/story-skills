@@ -199,6 +199,17 @@ describe("names in prose against chapter frontmatter", () => {
     ]);
   });
 
+  test("a name after closing speech counts even when the line wraps", () => {
+    const root = mentionsProject();
+    const unlisted = () => checkProjectContinuity(root).warnings.filter((warning) => warning.code === "named-not-listed");
+    for (const gap of [" ", "\n"]) {
+      chapter(root, 1, "", `She picked a rose. "Wait,"${gap}Rose said.`);
+      expect(unlisted()).toHaveLength(1);
+      chapter(root, 1, "", `She picked a rose. Tom said, "${gap}Rose petals."`);
+      expect(unlisted()).toEqual([]);
+    }
+  });
+
   test("a name of two words opening a sentence still counts, and a chapter gone since the scan is skipped", () => {
     const root = mentionsProject();
     chapter(root, 1, "", "She cut a rose.\n\nEdran Vale came in.");

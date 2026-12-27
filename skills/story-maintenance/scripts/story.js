@@ -11613,7 +11613,7 @@ function wordMatcher(text, cased = null) {
   const view = cased ?? composedText(source);
   const searched = view.text;
   let boundaries = null;
-  return (pattern, { first = false, name } = {}) => {
+  return (pattern, { first = false, name, accept } = {}) => {
     const spans = [];
     pattern.lastIndex = 0;
     let match;
@@ -11630,7 +11630,7 @@ function wordMatcher(text, cased = null) {
       if (edges.length > 0) {
         boundaries ??= unspacedBoundaries(source);
       }
-      if (edges.every(([from, to]) => boundaries.has(from) || boundaries.has(to))) {
+      if (edges.every(([from, to]) => boundaries.has(from) || boundaries.has(to)) && (!accept || accept(span[0], span[1]))) {
         spans.push(span);
         if (first) {
           break;
@@ -19492,18 +19492,19 @@ function chapterText(project, chapter) {
 function findMentions(text, names) {
   const find = wordMatcher(text);
   const spans = new Map;
-  for (const entry of names) {
-    for (const [start, end] of find(entry.pattern, { name: entry.name })) {
-      const written = text.slice(start, end);
-      if (written.includes(">") && written.includes(`
+  const sameBlock = (start, end) => {
+    const written = text.slice(start, end);
+    if (!written.includes(">") || !written.includes(`
 `)) {
-        const depth = quoteDepth(text.slice(text.lastIndexOf(`
+      return true;
+    }
+    const depth = quoteDepth(text.slice(text.lastIndexOf(`
 `, start - 1) + 1, start));
-        if (written.split(`
-`).slice(1).some((line) => quoteDepth(line) > depth)) {
-          continue;
-        }
-      }
+    return written.split(`
+`).slice(1).every((line) => quoteDepth(line) <= depth);
+  };
+  for (const entry of names) {
+    for (const [start, end] of find(entry.pattern, { name: entry.name, accept: sameBlock })) {
       const key = `${start}:${end}`;
       const span = spans.get(key) ?? { start, end, entities: [] };
       if (!span.entities.some((entity) => entity.kind === entry.kind && entity.id === entry.id)) {
@@ -19543,7 +19544,7 @@ function wordUse(text) {
   };
 }
 function opensSentence(text, start, pack) {
-  const { openers, closers } = punctuation(pack);
+  const { openers, closers, spacedEnds, fullWidthEnds } = punctuation(pack);
   let quoted = false;
   let wrapped = false;
   for (let index = start - 1;index >= 0; index -= 1) {
@@ -19562,9 +19563,12 @@ function opensSentence(text, start, pack) {
         return true;
       }
     } else if (openers.includes(mark)) {
-      quoted = true;
+      const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1]);
+      if (!closesSpeech) {
+        quoted = true;
+      }
     } else if (!closers.includes(mark) && !/[\s"'“”‘’«»„()[\]*_>#—–-]/u.test(mark)) {
-      return SENTENCE_OPENERS.includes(mark) || ".!?…".includes(mark) || quoted && ",:".includes(mark);
+      return SENTENCE_OPENERS.includes(mark) || spacedEnds.includes(mark) || fullWidthEnds.includes(mark) || quoted && ",:".includes(mark);
     }
   }
   return true;

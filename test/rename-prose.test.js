@@ -357,3 +357,26 @@ test("sentence starts include the first word and a paragraph after a standalone 
   expect(plan.review).toHaveLength(2);
   expect(plan.edits).toEqual([]);
 });
+
+test("a straight quote can close speech before a name or open quoted prose", () => {
+  const text = 'She picked a rose. "Wait," Rose said. Tom said, "Rose petals."';
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.next).toBe(text.replace("Rose said", "Lily said") + "\n");
+  expect(plan.review).toHaveLength(1);
+});
+
+test("sentence endings from the language pack protect ordinary words across soft wraps", () => {
+  const text = "She picked a rose。\nRose petals fell。Rose petals fell۔ Rose petals fell۔\nRose petals fell.";
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.edits).toEqual([]);
+  expect(plan.review).toHaveLength(4);
+});
+
+test("a rejected match across blocks can overlap a name inside the quote", () => {
+  const root = emptyProject();
+  location(root, "bora-bora", "name: Bora Bora");
+  const file = chapter(root, 1, "Bora\n> Bora Bora");
+  expect(invoke(root, ["mentions", "location", "bora-bora"]).out).toContain("1 mention of location");
+  expect(invoke(root, ["rename", "location", "bora-bora", "Port Kestrel", "--prose"]).code).toBe(0);
+  expect(prose(file)).toBe("Bora\n> Port Kestrel\n");
+});

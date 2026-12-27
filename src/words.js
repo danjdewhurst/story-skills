@@ -218,7 +218,8 @@ export function filterMatcher(words) {
 // letters of an unspaced script fall between two of its words, so a Chinese
 // or Japanese phrase matches at any character and a Thai one only at the
 // segmenter's word boundaries. Matches do not overlap; with `first`, only
-// the first is returned. Patterns run on `text` in NFC (composedText), or
+// the first is returned. An optional accept(start, end) can reject a span
+// without consuming it. Patterns run on `text` in NFC (composedText), or
 // on `cased`, `text` as matchingText gives it, so they must be in NFC too;
 // their spans map back to `text` as written. The boundaries
 // are found once, the first time an edge needs them, so one finder serves
@@ -228,7 +229,7 @@ export function wordMatcher(text, cased = null) {
   const view = cased ?? composedText(source);
   const searched = view.text;
   let boundaries = null;
-  return (pattern, { first = false, name } = {}) => {
+  return (pattern, { first = false, name, accept } = {}) => {
     const spans = [];
     pattern.lastIndex = 0;
     let match;
@@ -248,14 +249,14 @@ export function wordMatcher(text, cased = null) {
       if (edges.length > 0) {
         boundaries ??= unspacedBoundaries(source);
       }
-      if (edges.every(([from, to]) => boundaries.has(from) || boundaries.has(to))) {
+      if (edges.every(([from, to]) => boundaries.has(from) || boundaries.has(to)) && (!accept || accept(span[0], span[1]))) {
         spans.push(span);
         if (first) {
           break;
         }
         pattern.lastIndex = end > match.index ? end : nextCharacter(searched, match.index);
       } else {
-        // A match cut off mid-word may overlap a whole one further on.
+        // A rejected match may overlap a valid one further on.
         pattern.lastIndex = nextCharacter(searched, match.index);
       }
     }
