@@ -362,10 +362,16 @@ function storyContent(story, ownAuthors, cwd) {
   // A collection by one writer credits them once, on its title page.
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
   const hashOf = (text) => contentHash(JSON.stringify([title, authors, text]));
-  // `hashes` also holds the hash 0.29.0 and earlier wrote, which joined the
-  // chapters without renaming footnotes, so a story collected by one and
-  // renamed since is still known.
-  return { title, authors, prose, verseModes, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
+  const hash = hashOf(prose);
+  // For folder renames, also recognize collections made before footnote
+  // separation (0.29.0 and earlier) and before we kept ideographic indents.
+  // Older versions trimmed each chapter before dropping empty parts.
+  const hashes = [hash, hashOf(texts.join(CHAPTER_JOIN))];
+  if (texts.some((text) => text.trim() !== text)) {
+    const trimmed = texts.map((text) => text.trim()).filter(Boolean);
+    hashes.push(hashOf(trimmed.join(CHAPTER_JOIN)), hashOf(separateFootnotes(trimmed, 0).join(CHAPTER_JOIN)));
+  }
+  return { title, authors, prose, verseModes, hash, hashes };
 }
 
 // Chapters in number order, then by id, compared by code point so the order

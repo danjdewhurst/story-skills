@@ -824,6 +824,19 @@ describe("#1092 book identity follows the filesystem's spelling", () => {
 });
 
 describe("#235 a backlink through a symlink counts as the same book", () => {
+  test.skipIf(!SYMLINKS_SUPPORTED)("checks and suggests backlinks relative to the real target book", () => {
+    const books = path.join(makeTempDir(), "books");
+    const one = bareBook(books, "One", { precedes: ["../two"] });
+    const two = bareBook(books, "Two", { follows: ["../links/one"] });
+    fs.mkdirSync(path.join(books, "links"));
+    fs.symlinkSync(one, path.join(books, "links", "one"), "dir");
+    expect(messages(validateLinks(two).errors)).toEqual([]);
+    setStory(one, { precedes: undefined });
+    expect(messages(validateLinks(two).errors)).toEqual([
+      "story.md follows ../links/one is missing backlink: add ../two to its precedes"
+    ]);
+  });
+
   test("links passes whichever path names the book", () => {
     const cwd = emberSeries();
     fs.renameSync(path.join(cwd, "the-last-ember"), path.join(cwd, "book-one"));

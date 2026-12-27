@@ -217,7 +217,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - `story collect` keeps poems’ line breaks and line counts and warns when one verse setting cannot match every source chapter. ([#1123](https://github.com/danjdewhurst/story-skills/issues/1123))
 - `story links`, `story check` and `story collect` find sibling projects when you open a book through a symlink in another folder. ([#1124](https://github.com/danjdewhurst/story-skills/issues/1124))
+  - Series checks resolve backlinks and suggest repairs relative to the linked book’s real folder.
 - `story collect` keeps the opening ideographic indent of each chapter it joins. ([#1157](https://github.com/danjdewhurst/story-skills/issues/1157))
+  - Renaming a story folder before the first updated collect also keeps chapter metadata such as status and point of view.
 - `story collect` preserves Windows line endings in chapters with a byte order mark or trailing whitespace on the opening fence. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
 - Submission reminders skip commented tables and use the agent or market name even after an extra column. ([#1253](https://github.com/danjdewhurst/story-skills/pull/1253))
 - Lists, saved queries and project checks match `id` filters against the file id. ([#1253](https://github.com/danjdewhurst/story-skills/pull/1253))

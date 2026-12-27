@@ -136,6 +136,29 @@ describe("story collect (#885)", () => {
     expect(run(collection).out).toContain("no story changed");
   });
 
+  for (const secondLabel of [1, 2]) {
+    test(`renaming a story collected before indent preservation keeps metadata (second footnote [^${secondLabel}])`, () => {
+      const { parent, salt, collection } = collectedShelf();
+      chapter(salt, 1, "Morning", "　朝。[^1]\n\n[^1]: One.");
+      chapter(salt, 2, "Evening", "　夜。[^1]\n\n[^1]: Two.");
+      // Older versions trimmed each part before joining, with or without footnote separation.
+      const prose = `朝。[^1]\n\n[^1]: One.\n\n* * *\n\n夜。[^${secondLabel}]\n\n[^${secondLabel}]: Two.`;
+      const hash = contentHash(JSON.stringify(["Salt", ["Ben Other"], prose]));
+      fs.writeFileSync(path.join(collection, "chapters", "chapter-02.md"), readChapter(collection, 2)
+        .replace("status: draft", "status: final").replace('pov: ""', "pov: ruth")
+        .replace("Ruth raked the salt.\n\n* * *\n\nThe pans were dry.", prose)
+        .replace(/collected-hash: .*/, `collected-hash: ${hash}`));
+      fs.renameSync(salt, path.join(parent, "salt-works"));
+      setStories(collection, ["../low-tide", "../salt-works"]);
+      const result = run(collection);
+      expect(result.code, result.err).toBe(0);
+      const updated = readChapter(collection, 2);
+      expect(parseFrontmatter(updated).data).toMatchObject({ status: "final", pov: "ruth", "collected-from": "../salt-works" });
+      expect(updated).toEndWith("　朝。[^1]\n\n[^1]: One.\n\n* * *\n\n　夜。[^2]\n\n[^2]: Two.\n");
+      expect(run(collection).out).toContain("no story changed");
+    });
+  }
+
   test.skipIf(!SYMLINKS_SUPPORTED)("resolves stories and previous chapters beside the real collection (#1124)", () => {
     const { parent, salt, collection } = collectedShelf();
     const shortcut = path.join(parent, "links", "book");
