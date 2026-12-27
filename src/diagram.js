@@ -316,10 +316,10 @@ const MERMAID_KEYWORDS = new Set([
 ]);
 
 // Mermaid ids cannot safely contain hyphens next to arrows, so ids use
-// underscores; labels carry the readable names.
+// underscores. Double underscores cannot occur in a kebab-case id.
 function nodeId(id) {
   const safe = String(id).replace(/[^A-Za-z0-9]/g, "_");
-  return MERMAID_KEYWORDS.has(safe.toLowerCase()) ? `${safe}_node` : safe;
+  return MERMAID_KEYWORDS.has(safe.toLowerCase()) ? `${safe}__node` : safe;
 }
 
 // Kebab-case ids never contain "--", so the double underscore keeps arc

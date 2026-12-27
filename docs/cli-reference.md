@@ -2523,7 +2523,7 @@ Mentions checked: 0 errors, 0 warnings, 0 dismissed
 story diagram <kind> [--out <file>] [--dry-run] [--json] [--path <project>]
 ```
 
-Prints [Mermaid](https://mermaid.js.org/) diagram source generated from frontmatter. The source is plain text, so it diffs cleanly and renders on GitHub and in most markdown editors. Regenerate it whenever the bible changes rather than editing it. Node ids are entity ids with hyphens turned into underscores; an id that is a Mermaid keyword, such as `end` or `graph`, gets `_node` appended.
+Prints [Mermaid](https://mermaid.js.org/) diagram source generated from frontmatter. The source is plain text, so it diffs cleanly and renders on GitHub and in most markdown editors. Regenerate it whenever the bible changes rather than editing it. Node ids are entity ids with hyphens turned into underscores; an id that is a Mermaid keyword, such as `end` or `graph`, gets `__node` appended.
 
 | Kind | What it draws | Reads |
 |---|---|---|

@@ -35709,7 +35709,7 @@ function byId(left, right) {
 }
 function nodeId(id) {
   const safe = String(id).replace(/[^A-Za-z0-9]/g, "_");
-  return MERMAID_KEYWORDS.has(safe.toLowerCase()) ? `${safe}_node` : safe;
+  return MERMAID_KEYWORDS.has(safe.toLowerCase()) ? `${safe}__node` : safe;
 }
 function arcNodeId(id) {
   return `arc__${String(id).replace(/[^A-Za-z0-9]/g, "_")}`;

@@ -1310,7 +1310,7 @@ flowchart LR
   class clue__unrevealed open
 ```
 
-Node ids replace hyphens with underscores, because Mermaid cannot always parse hyphens next to arrows; the labels carry the readable names. An id that is a Mermaid keyword, such as `end`, `graph`, `subgraph`, `style`, `class`, or `click`, gets `_node` appended, so a location called `end` becomes `end_node`. In the timeline, colons in times and titles become `∶`, because Mermaid's timeline syntax splits on colons.
+Node ids replace hyphens with underscores, because Mermaid cannot always parse hyphens next to arrows; the labels carry the readable names. An id that is a Mermaid keyword, such as `end`, `graph`, `subgraph`, `style`, `class`, or `click`, gets `__node` appended, so a location called `end` becomes `end__node`. In the timeline, colons in times and titles become `∶`, because Mermaid's timeline syntax splits on colons.
 
 To paste a diagram into a markdown file, wrap it in a fenced block with the language `mermaid`. To save it instead, pass `--out`:
 

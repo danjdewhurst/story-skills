@@ -525,12 +525,15 @@ describe("reports and views", () => {
     writeCharacter(root, "gus", "Gus", "alive", []);
     for (const name of names) {
       writeCharacter(root, name.toLowerCase(), name, "alive", [["gus", "friend"]]);
+      writeCharacter(root, name.toLowerCase() + "-node", name + " Node", "alive", [["gus", "friend"]]);
     }
     const { text, edges } = diagramProject(root, { kind: "relationships" });
     for (const name of names) {
       const id = name.toLowerCase();
-      expect(text).toContain(`${id}_node["${name}"]`);
+      expect(text).toContain(`${id}__node["${name}"]`);
+      expect(text).toContain(`${id}_node["${name} Node"]`);
       expect(text).toContain(`${id}_node -.-|"friend"| gus`);
+      expect(text).toContain(`${id}__node -.-|"friend"| gus`);
       expect(edges.some((edge) => edge.from === id)).toBe(true);
     }
   });
