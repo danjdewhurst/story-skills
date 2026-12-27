@@ -239,10 +239,49 @@ describe("review placement", () => {
     expect(commentedNotes(book, (text) => text.includes("Chapter 1: One")).map((note) => note.label)).toEqual(["ch01"]);
   });
 
+  test("a Shunn chapter can move on the evidence of its footnoted prose alone", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: Chapter 1\nnumber: 1\nstatus: draft\nauthor: Jane Marlow",
+        "## Chapter Text\n\nThe lamp went dark.[^1]\n\nSilence.\n\n[^1]: The last lamp.");
+    });
+    expect(book.xml).toContain("Jane Marlow");
+    expect(story(book.root, "move", "chapter", "chapter-01", "--number", "2").code).toBe(0);
+    writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), "title: Chapter 1\nnumber: 1\nstatus: draft", "## Chapter Text\n\nHe left.\n\nSilence.");
+    expect(commentedNotes(book, (text) => /^(Chapter|Silence)/.test(text)).map((note) => note.label)).toEqual(["ch02", "ch02-p2"]);
+  });
+
+  test("Shunn prose can repeat a chapter title without starting a section", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "story.md"), 'title: Test Book\nschema-version: 2\nlabels:\n  - chapter-heading: "{title}"');
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: Silence\nnumber: 1\nstatus: draft",
+        "## Chapter Text\n\nSilence\n\nThen the bell rang.");
+    });
+    expect(commentedNotes(book, (text) => text === "Silence").map((note) => note.label)).toEqual(["ch01", "ch01-p1"]);
+  });
+
+  test("Shunn endnotes cannot take the key of a back-matter page called Notes", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThe lamp.[^1]\n\n[^1]: The last lamp.");
+      writeMarkdown(path.join(root, "matter/notes.md"), "title: Notes\nplacement: back\norder: 1", "The last lamp.");
+    });
+    expect(commentedNotes(book, (text) => text === "Notes" || text.includes("last lamp")).map((note) => [note.section, note.label]))
+      .toEqual([["Chapter 1: One", null], ["Chapter 1: One", null]]);
+  });
+
+  test("a page break before a centred Shunn scene break leaves the section intact", () => {
+    const book = draftBook(opening + "\n***\n\nThey left.\n", ["--shunn"]);
+    const scene = book.paragraphs.find((line) => line.includes("* * *"));
+    const last = book.paragraphs.find((line) => line.includes("They left."));
+    const file = returned(book, (xml) => xml.replace(scene, scene.replace("</w:pPr>", "</w:pPr>" + page))
+      .replace(last, commentOn(last, "1")), { comments: comment("1", "Here") });
+    expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p2", section: "Chapter 1: One" });
+  });
+
   for (const [named, shunn] of [[true, false], [false, false], [true, true], [false, true]]) {
     test(`renumbered ${shunn ? "Shunn" : "styled"} chapters with ${named ? "named" : "number-only"} headings keep repeated lines`, () => {
       const draft = opening + "\nSilence.\n\n# Chapter 2: Two\n\nThe lamp went dark over the bay.\n\nSilence.\n";
-      const book = draftBook(named ? draft : draft.replace(/: (One|Two)/g, ""), shunn ? ["--shunn"] : []);
+      const unnamed = "# Chapter 1\n\nThe boat came in at dawn.\n\nSilence.\n\n# Chapter 2\n\nThe lamp went dark over the bay.\n\nSilence.\n";
+      const book = draftBook(named ? draft : unnamed, shunn ? ["--shunn"] : []);
       for (const number of [2, 1]) {
         expect(story(book.root, "move", "chapter", `chapter-0${number}`, "--number", String(number + 1)).code).toBe(0);
       }

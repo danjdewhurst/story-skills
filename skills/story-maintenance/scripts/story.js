@@ -42495,7 +42495,7 @@ function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   const { review, shown, project } = readReturnedFile(file, { cwd, command: "notes", root });
   const book = htmlBook(manuscriptParts(project, "place notes", { includePending: true, warnLeftOut: false }));
   const shortForm = ["short-story", "flash"].includes(project.story.data.form);
-  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, shortForm }, shown);
+  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, shortForm, notesHeading: fillLabel(book.labels, "footnotes") }, shown);
 }
 function readReturnedFile(file, { cwd, command, root }) {
   const filePath = path47.resolve(cwd, file);
@@ -42985,10 +42985,9 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
   }
   const sent = new Map;
   for (const original of originals) {
-    if (!original.members.some((index) => paragraphs[index].segments.some((segment) => segment.raised)))
+    if (!original.numbered)
       continue;
-    const [printed] = textOf(paragraphs, original.members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
-    const current = numbered.get(printed.replace(/\s+/g, " ").trim());
+    const current = numbered.get(original.numbered);
     if (current)
       sent.set(current.label, sent.has(current.label) ? null : { original, key: current.key });
   }
@@ -43005,10 +43004,10 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
     entry.similarity = 1;
   }
 }
-function assignSections(originals, labels, titles, headed) {
+function assignSections(originals, labels, titles, headed, styled) {
   const owners = new Map;
-  for (const { key, text } of labels) {
-    const line = displayText(text);
+  for (const { key, text, numbered } of labels) {
+    const line = displayText(styled ? text : numbered ?? shunnComparisonText(text));
     owners.set(line, owners.has(line) && owners.get(line) !== key ? null : key);
   }
   for (let start = 0;start < originals.length; ) {
@@ -43022,7 +43021,7 @@ function assignSections(originals, labels, titles, headed) {
       if (!line.labelled)
         continue;
       first ??= end - 1;
-      const owner = owners.get(line.text);
+      const owner = owners.get(styled ? line.text : line.numbered ?? shunnComparisonText(line.text));
       if (owner !== null)
         distinctive += 1;
       if (headed.has(owner))
@@ -43051,31 +43050,47 @@ function assignSections(originals, labels, titles, headed) {
     start = end;
   }
 }
-function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
-  const titles = partTitles(parts);
-  const headed = new Set(parts.filter((part) => part.heading !== false).map((part) => part.key));
+function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false, notesHeading }, file) {
+  const sections = styled ? parts : parts.filter((part) => part.kind === "chapter" || part.kind === undefined);
+  const titles = partTitles(sections);
+  const headed = new Set(sections.filter((part) => part.heading !== false).map((part) => part.key));
   const opensPage = ({ pageBreak, segments }) => pageBreak && segments[0]?.state !== "inserted" && segments[0]?.state !== TRANSIENT;
   const paged = !styled && !shortForm && paragraphs.some(opensPage);
+  const bylines = new Set(sections.filter((part) => part.byline).map((part) => displayText(part.byline)));
   let inBook = !paged;
+  let inNotes = false;
   const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
     const lead = paragraphs[members.find(shown) ?? members.at(-1)];
     const startsPage = paged && members.some((index) => opensPage(paragraphs[index]));
     inBook ||= startsPage;
-    const named = inBook && text !== "" && titles.has(text);
-    const heading = styled ? lead.level > 0 : !shortForm && (named || startsPage && lead.centered === true);
-    const titlePage = lead.style === "Title" || lead.style === "Credit";
     const separator = lead.style === "SceneBreak" || !styled && text === (shortForm ? "#" : "* * *");
-    const labelled = !heading && !titlePage && !separator && lead.style !== "Byline" && text !== "";
-    return { members, text, heading, titlePage, labelled };
+    const centered = paged && lead.centered === true;
+    const byline = lead.style === "Byline" || centered && !startsPage && bylines.has(text);
+    const notesStart = centered && inBook && !startsPage && !byline && text === notesHeading;
+    const named = inBook && text !== "" && titles.has(text);
+    const shunnHeading = paged ? centered && (startsPage || named) : named;
+    const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
+    if (heading)
+      inNotes = false;
+    else if (notesStart)
+      inNotes = true;
+    const titlePage = lead.style === "Title" || lead.style === "Credit";
+    const labelled = !heading && !titlePage && !separator && !byline && !inNotes && text !== "";
+    let numbered;
+    if (!styled && members.some((index) => paragraphs[index].segments.some((segment) => segment.raised))) {
+      const [printed] = textOf(paragraphs, members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
+      numbered = printed.replace(/\s+/g, " ").trim();
+    }
+    return { members, text, heading, titlePage, labelled, numbered };
   });
   if (paged || !styled && shortForm) {
     const first = originals.findIndex((original) => shortForm ? original.text === "" : original.heading);
     for (let index = 0;index < first; index += 1)
       originals[index].labelled = false;
   }
-  assignSections(originals, labels, titles, headed);
+  assignSections(originals, labels, titles, headed, styled);
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
   const anchorOf = (index) => originals[index].labelled ? index : originals[index].anchor;
   const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => originals[index].labelled);
@@ -43365,6 +43380,7 @@ var init_notes = __esm(() => {
   init_files();
   init_findings();
   init_html();
+  init_languages();
   init_packaging();
   init_scan();
   MAX_NOTES_FILE_BYTES = 64 * 1024 * 1024;
