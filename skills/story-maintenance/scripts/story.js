@@ -14537,10 +14537,17 @@ function nameWords(name) {
   }
   return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER2.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
 }
+function isTitleWord(word, pack) {
+  const titles = checkSet(pack, "titleWords");
+  if (!titles) {
+    return false;
+  }
+  const key = lowerCase(word, pack).replace(/’/g, "'");
+  return titles.has(key) || titles.has(key.replace(/[.']/g, "")) || pack.code === "fr" && key.startsWith("l'") && titles.has(key.slice(2).replace(/\./g, ""));
+}
 function givenName(name, pack = languagePack()) {
-  const titles = checkSet(pack, "titleWords") ?? NO_WORDS;
   const words = nameWords(name);
-  const index = words.findIndex((word) => !titles.has(lowerCase(word, pack).replace(/[.’']/g, "")));
+  const index = words.findIndex((word) => !isTitleWord(word, pack));
   return index === -1 ? "" : words[index];
 }
 function isInitial(word) {
@@ -14659,7 +14666,7 @@ function formatNames(report) {
 `)}
 `;
 }
-var MAJOR_ROLES, NO_WORDS, UNSPACED_LETTER2, NAME_DOT, EDGE_PUNCTUATION;
+var MAJOR_ROLES, UNSPACED_LETTER2, NAME_DOT, EDGE_PUNCTUATION;
 var init_names = __esm(() => {
   init_findings();
   init_languages();
@@ -14668,10 +14675,54 @@ var init_names = __esm(() => {
   init_unicode();
   init_words();
   MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
-  NO_WORDS = new Set;
   UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
   NAME_DOT = /[・·()（）[\]［］【】「」『』]/u;
   EDGE_PUNCTUATION = /^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu;
+});
+
+// src/punctuation.js
+function punctuation(pack = languagePack()) {
+  if (!CACHE.has(pack)) {
+    CACHE.set(pack, buildPunctuation(pack));
+  }
+  return CACHE.get(pack);
+}
+function buildPunctuation(pack) {
+  const pairs = (pack.quotes ?? []).map(([open, close]) => ({
+    open,
+    close,
+    kind: APOSTROPHES.has(close) ? "single" : open === close ? "straight" : "explicit"
+  }));
+  const byOpener = new Map;
+  for (const pair of pairs) {
+    byOpener.set(pair.open, [...byOpener.get(pair.open) ?? [], pair]);
+  }
+  const ends = pack.sentenceEnd ?? [];
+  return {
+    pairs,
+    byOpener,
+    openers: unique(pairs.map((pair) => pair.open)),
+    closers: unique(pairs.map((pair) => pair.close)),
+    spacedEnds: unique(ends.filter((mark) => !FULL_WIDTH.test(mark))),
+    fullWidthEnds: unique(ends.filter((mark) => FULL_WIDTH.test(mark))),
+    dashes: pack.dialogueDash ? unique([...[].concat(pack.dialogueDash), QUOTATION_DASH]) : ""
+  };
+}
+function unique(marks) {
+  return [...new Set(marks.join(""))].join("");
+}
+function charClass(marks) {
+  return marks.replace(/[\\\]\[^-]/g, "\\$&");
+}
+function anyOf(marks) {
+  return marks === "" ? "(?!)" : `[${charClass(marks)}]`;
+}
+var SENTENCE_OPENERS = "¿¡", QUESTION_MARKS = "?？؟", EXCLAMATION_MARKS = "!！", QUOTATION_DASH = "―", FULL_WIDTH, APOSTROPHES, CACHE;
+var init_punctuation = __esm(() => {
+  init_languages();
+  FULL_WIDTH = /^[　-〿＀-￯]$/u;
+  APOSTROPHES = new Set(["'", "’"]);
+  CACHE = new WeakMap;
 });
 
 // src/geography.js
@@ -14926,17 +14977,17 @@ function withStyleLists(pack, styleData) {
     cleared.add(key);
     if (part !== undefined) {
       const current = fresh && part === "words" ? { joiners: checks.numberWords?.joiners ?? [] } : { ...checks.numberWords };
-      checks.numberWords = { ...current, [part]: unique([...fresh ? [] : current[part] ?? [], ...written]) };
+      checks.numberWords = { ...current, [part]: unique2([...fresh ? [] : current[part] ?? [], ...written]) };
     } else if (list === "dialectPairs") {
       const pairs = written.map((pair) => pair.split("/").map((word) => word.trim())).filter((pair) => pair.length === 2 && pair.every((word) => word !== ""));
       checks.dialectPairs = [...fresh ? [] : checks.dialectPairs ?? [], ...pairs];
     } else {
-      checks[list] = unique([...fresh ? [] : checks[list] ?? [], ...written]);
+      checks[list] = unique2([...fresh ? [] : checks[list] ?? [], ...written]);
     }
   }
   return deepFreeze({ ...pack, checks });
 }
-function unique(words) {
+function unique2(words) {
   return [...new Set(words)];
 }
 var STYLE_LISTS, STYLE_LIST_FIELDS;
@@ -19373,7 +19424,6 @@ var init_scan = __esm(() => {
 // src/mentions.js
 function mentionNames(project) {
   const pack = project.pack ?? languagePack();
-  const titles = checkSet(pack, "titleWords");
   const seen = new Set;
   const names = [];
   const add = (kind, id, name) => {
@@ -19389,7 +19439,7 @@ function mentionNames(project) {
     }
     const name = nfc(entry.name);
     add(entry.kind, entry.id, name);
-    add(entry.kind, entry.id, withoutTitles(name, titles, pack));
+    add(entry.kind, entry.id, withoutTitles(name, pack));
   }
   return names;
 }
@@ -19397,10 +19447,14 @@ function proseGivenName(name, pack) {
   const given = givenName(name, pack);
   return given === "" || isInitial(given) ? "" : given;
 }
-function withoutTitles(name, titles, pack) {
+function withoutTitles(name, pack) {
   const words = name.split(/\s+/);
-  const first = words.findIndex((word) => !titles?.has(lowerCase(word, pack).replace(/[.’']/g, "")));
-  return titles && first > 0 ? words.slice(first).join(" ") : name;
+  const first = words.findIndex((word) => !isTitleWord(word, pack));
+  return first > 0 ? words.slice(first).join(" ") : name;
+}
+function quoteDepth(line) {
+  const prefix = line.match(/^(?:[ \t]*>)+/u);
+  return prefix ? prefix[0].split(">").length - 1 : 0;
 }
 function namePattern(name, pack) {
   const words = name.split(/\s+/);
@@ -19416,7 +19470,7 @@ function namePattern(name, pack) {
     const variants = words.length > 1 ? [first, upper, lower] : first === lower ? [first, upper] : [first];
     const unique = [...new Set(variants)].map(escapeRegExp);
     return `${unique.length === 1 ? unique[0] : `(?:${unique.join("|")})`}${rest}`;
-  }).join("(?:[^\\S\\n]+|[^\\S\\n]*\\n[^\\S\\n]*)");
+  }).join(NAME_GAP.source);
   return new RegExp(body, "gu");
 }
 function chapterText(project, chapter) {
@@ -19440,6 +19494,16 @@ function findMentions(text, names) {
   const spans = new Map;
   for (const entry of names) {
     for (const [start, end] of find(entry.pattern, { name: entry.name })) {
+      const written = text.slice(start, end);
+      if (written.includes(">") && written.includes(`
+`)) {
+        const depth = quoteDepth(text.slice(text.lastIndexOf(`
+`, start - 1) + 1, start));
+        if (written.split(`
+`).slice(1).some((line) => quoteDepth(line) > depth)) {
+          continue;
+        }
+      }
       const key = `${start}:${end}`;
       const span = spans.get(key) ?? { start, end, entities: [] };
       if (!span.entities.some((entity) => entity.kind === entry.kind && entity.id === entry.id)) {
@@ -19466,7 +19530,7 @@ function ambiguousMention(text, mention, pack, uses = wordUse(text)) {
   }
   const written = nfc(mention.text);
   const lower = lowerCase(written, pack);
-  return lower !== written && opensSentence(text, mention.start) && uses(lower);
+  return lower !== written && opensSentence(text, mention.start, pack) && uses(lower);
 }
 function wordUse(text) {
   const find = wordMatcher(text);
@@ -19478,13 +19542,32 @@ function wordUse(text) {
     return known.get(word);
   };
 }
-function opensSentence(text, start) {
-  const before = text.slice(Math.max(0, start - 200), start).replace(/[ \t"'“”‘’«»„()[\]*_>#—–-]+$/u, "");
-  if (before === "" || before.endsWith(`
-`)) {
-    return true;
+function opensSentence(text, start, pack) {
+  const { openers, closers } = punctuation(pack);
+  let quoted = false;
+  let wrapped = false;
+  for (let index = start - 1;index >= 0; index -= 1) {
+    const mark = text[index];
+    if (mark === `
+`) {
+      if (wrapped) {
+        return true;
+      }
+      wrapped = true;
+      const previous = text.slice(text.lastIndexOf(`
+`, index - 1) + 1, index).trimEnd();
+      const prefix = text.slice(index + 1, start);
+      const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
+      if (!content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content) || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix)) {
+        return true;
+      }
+    } else if (openers.includes(mark)) {
+      quoted = true;
+    } else if (!closers.includes(mark) && !/[\s"'“”‘’«»„()[\]*_>#—–-]/u.test(mark)) {
+      return SENTENCE_OPENERS.includes(mark) || ".!?…".includes(mark) || quoted && ",:".includes(mark);
+    }
   }
-  return /[.!?…]$/u.test(before.trimEnd());
+  return true;
 }
 function locateMentions(chapterProse, mentions) {
   const { raw, offset } = chapterProse;
@@ -19600,8 +19683,11 @@ function entityMentions(project, kind, id) {
   }
   return { names: own.map((entry) => entry.name), chapters, matches };
 }
+function inlineName(text) {
+  return text.replace(/\n(?:[ \t]*>)+/gu, " ").replace(/\s+/gu, " ");
+}
 function formatMentions(report) {
-  const lines = report.matches.map((match) => `${match.file}:${match.line}:${match.column}: ${match.text.replace(/\s+/gu, " ")}: ${match.excerpt}`);
+  const lines = report.matches.map((match) => `${match.file}:${match.line}:${match.column}: ${inlineName(match.text)}: ${match.excerpt}`);
   const heading = `${report.kind} ${report.id} (${report.names.join(", ")})`;
   if (report.matches.length === 0) {
     lines.push(`No mentions of ${heading} in chapter prose`);
@@ -19620,13 +19706,13 @@ function formatMentions(report) {
 `)}
 `;
 }
-function renameForms(project, kind, id, newName, pack, titles) {
+function renameForms(project, kind, id, newName, pack) {
   const [collection, field] = RENAME_COLLECTIONS[kind];
   const entity = project[collection].find((entry) => entry.id === id);
   const oldName = nfc(String(entity?.[field] ?? "").trim());
   const target = String(newName).trim();
-  const oldBare = withoutTitles(oldName, titles, pack);
-  const targetBare = withoutTitles(target, titles, pack);
+  const oldBare = withoutTitles(oldName, pack);
+  const targetBare = withoutTitles(target, pack);
   const forms = [[oldName, oldBare === oldName ? targetBare : target], [oldBare, targetBare]];
   const given = kind === "character" ? proseGivenName(oldName, pack) : "";
   if (given !== "") {
@@ -19651,8 +19737,7 @@ function renameClash(forms, names, kind, id, pack) {
 }
 function proseRenames(project, kind, id, newName) {
   const pack = project.pack ?? languagePack();
-  const titles = checkSet(pack, "titleWords");
-  const forms = renameForms(project, kind, id, newName, pack, titles);
+  const forms = renameForms(project, kind, id, newName, pack);
   const names = mentionNames(project);
   const clash = renameClash(forms, names, kind, id, pack);
   if (clash) {
@@ -19681,7 +19766,7 @@ function proseRenames(project, kind, id, newName) {
         result.aliases += 1;
         return;
       }
-      const replacement = renamedText(written, form.from, form.to, pack, titles);
+      const replacement = renamedText(written, form.from, form.to, pack);
       if (replacement === mention.text) {
         return;
       }
@@ -19706,13 +19791,13 @@ function uncertainRename(text, mention, form, pack, uses, calendar) {
   const [first] = Array.from(form.from);
   return form.part && !/\s/u.test(mention.text) && calendar.has(lowerCase(nfc(mention.text), pack)) || first !== lowerCase(first, pack) && ambiguousMention(text, mention, pack, uses);
 }
-function renamedText(written, from, to, pack, titles) {
-  const gaps = written.split(NAME_GAP).filter((part, index) => index % 2 === 1);
+function renamedText(written, from, to, pack) {
+  const gaps = written.match(NAME_GAP) ?? [];
   const words = to.split(/\s+/u);
   let text = words.map((word, index) => index === 0 ? word : `${gaps[index - 1] ?? " "}${word}`).join("");
   const [first] = Array.from(written);
   const [named] = Array.from(from);
-  const opensWithTitle = (name) => Boolean(titles?.has(lowerCase(name.split(/\s+/u)[0], pack).replace(/[.’']/g, "")));
+  const opensWithTitle = (name) => isTitleWord(name.split(/\s+/u)[0], pack);
   if (first !== named && opensWithTitle(from) === opensWithTitle(to)) {
     const [lead] = Array.from(text);
     const cased = first === upperCase(first, pack) ? upperCase(lead, pack) : lowerCase(lead, pack);
@@ -19720,7 +19805,7 @@ function renamedText(written, from, to, pack, titles) {
   }
   return text;
 }
-var MENTION_KINDS, BLANKED = "\x00", EXCERPT_RADIUS = 60, RENAME_COLLECTIONS, NAME_GAP;
+var MENTION_KINDS, BLANKED = "\x00", NAME_GAP, EXCERPT_RADIUS = 60, RENAME_COLLECTIONS;
 var init_mentions = __esm(() => {
   init_findings();
   init_files();
@@ -19728,10 +19813,12 @@ var init_mentions = __esm(() => {
   init_locale();
   init_markdown();
   init_names();
+  init_punctuation();
   init_scan();
   init_unicode();
   init_words();
   MENTION_KINDS = ["character", "location", "faction", "artifact", "system", "term"];
+  NAME_GAP = /(?:[^\S\n]*\n[^\S\n]*(?:>[^\S\n]*)*|[^\S\n]+)/gu;
   RENAME_COLLECTIONS = {
     character: ["characters", "name"],
     location: ["locations", "name"],
@@ -19740,7 +19827,6 @@ var init_mentions = __esm(() => {
     system: ["systems", "name"],
     term: ["glossaryTerms", "term"]
   };
-  NAME_GAP = /([^\S\n]*\n[^\S\n]*|[^\S\n]+)/u;
 });
 
 // src/continuity.js
@@ -24284,51 +24370,6 @@ var init_pdf = __esm(() => {
   ENGINE_NAMES = PDF_ENGINES.map((engine) => engine.name);
   ENGINE_ALIASES = { pagedjs: "pagedjs-cli", "paged.js": "pagedjs-cli" };
   ENGINE_TIMEOUT_MS = 10 * 60 * 1000;
-});
-
-// src/punctuation.js
-function punctuation(pack = languagePack()) {
-  if (!CACHE.has(pack)) {
-    CACHE.set(pack, buildPunctuation(pack));
-  }
-  return CACHE.get(pack);
-}
-function buildPunctuation(pack) {
-  const pairs = (pack.quotes ?? []).map(([open, close]) => ({
-    open,
-    close,
-    kind: APOSTROPHES.has(close) ? "single" : open === close ? "straight" : "explicit"
-  }));
-  const byOpener = new Map;
-  for (const pair of pairs) {
-    byOpener.set(pair.open, [...byOpener.get(pair.open) ?? [], pair]);
-  }
-  const ends = pack.sentenceEnd ?? [];
-  return {
-    pairs,
-    byOpener,
-    openers: unique2(pairs.map((pair) => pair.open)),
-    closers: unique2(pairs.map((pair) => pair.close)),
-    spacedEnds: unique2(ends.filter((mark) => !FULL_WIDTH.test(mark))),
-    fullWidthEnds: unique2(ends.filter((mark) => FULL_WIDTH.test(mark))),
-    dashes: pack.dialogueDash ? unique2([...[].concat(pack.dialogueDash), QUOTATION_DASH]) : ""
-  };
-}
-function unique2(marks) {
-  return [...new Set(marks.join(""))].join("");
-}
-function charClass(marks) {
-  return marks.replace(/[\\\]\[^-]/g, "\\$&");
-}
-function anyOf(marks) {
-  return marks === "" ? "(?!)" : `[${charClass(marks)}]`;
-}
-var SENTENCE_OPENERS = "¿¡", QUESTION_MARKS = "?？؟", EXCLAMATION_MARKS = "!！", QUOTATION_DASH = "―", FULL_WIDTH, APOSTROPHES, CACHE;
-var init_punctuation = __esm(() => {
-  init_languages();
-  FULL_WIDTH = /^[　-〿＀-￯]$/u;
-  APOSTROPHES = new Set(["'", "’"]);
-  CACHE = new WeakMap;
 });
 
 // src/sentences.js
@@ -46587,7 +46628,7 @@ function formatProseRenames(result) {
   }
   const { edits, aliases, review } = result.prose;
   const plural = (count, word, words = `${word}s`) => `${count} ${count === 1 ? word : words}`;
-  const lines = edits.map((edit) => `${edit.file}:${edit.line}:${edit.column}: ${edit.from.replace(/\s+/gu, " ")} → ${edit.to.replace(/\s+/gu, " ")}${edit.endLine > edit.line ? ` (wraps to line ${edit.endLine})` : ""}
+  const lines = edits.map((edit) => `${edit.file}:${edit.line}:${edit.column}: ${inlineName(edit.from)} → ${inlineName(edit.to)}${edit.endLine > edit.line ? ` (wraps to line ${edit.endLine})` : ""}
 `);
   const files = new Set(edits.map((edit) => edit.file)).size;
   const summary = edits.length === 0 ? "No names to rename in chapter prose" : `Renamed ${plural(edits.length, "name")} in ${plural(files, "chapter")}`;

@@ -208,3 +208,14 @@ test("#1112 initials can warn but only whole names and real given names clash", 
   expect(invoke(root, ["names", "J. R. Dunn"]).code).toBe(1);
   expect(invoke(root, ["names", "김"]).code).toBe(1);
 });
+
+test("French elided titles leave the speaker's name for voices, mentions and names (#1163)", () => {
+  const { root } = createStoryProject({ cwd: makeTempDir("story-faria-"), title: "Le fort", language: "fr" });
+  writeMarkdown(path.join(root, "characters", "faria.md"), "name: L’abbé Faria\nrole: minor\nstatus: alive", "# Faria\n");
+  writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Un\nnumber: 1\nstatus: draft", "## Chapter Text\n\nFaria se leva. « Restez », demanda Faria.\n");
+  expect(invoke(root, ["mentions", "character", "faria"]).out).toContain("2 mentions");
+  expect(voicesReport(root).profiles).toMatchObject([{ id: "faria", lines: 1 }]);
+  expect(invoke(root, ["names", "l'abbé Pierre"]).code).toBe(0);
+  writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\nreplace-words:\n  - title-words: l'abbé", "# Style\n");
+  expect(invoke(root, ["mentions", "character", "faria"]).out).toContain("2 mentions");
+});
