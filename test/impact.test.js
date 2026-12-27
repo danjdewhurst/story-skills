@@ -413,7 +413,7 @@ test("impact carries state drift with the scene that caused it", () => {
   expect(envelope.data.carried).toContainEqual(expect.objectContaining({ code: "state-object-drift", chapter: "chapter-05" }));
 });
 
-test("impact leaves a mismatched scene's clock warning unchanged", () => {
+test("impact tracks a mismatched scene by the chapter it actually moves with", () => {
   const root = copyBook();
   edit(root, "scenes/chapter-04-scene-01.md", "status: draft", "status: draft\ndate: 2020-01-20");
   writeMarkdown(path.join(root, "scenes/chapter-01-scene-02.md"), "title: Memory\nchapter: chapter-04\nscene: 2\nstatus: draft\ndate: 2020-01-12");
@@ -421,6 +421,13 @@ test("impact leaves a mismatched scene's clock warning unchanged", () => {
   expect(invoke(root, ["check"]).err).toContain("clock-backward");
   const { envelope } = invokeJson(root, ["impact", "remove", "character", "mara"]);
   expect(envelope.diagnostics.map((entry) => entry.code)).not.toContain("clock-backward");
+
+  const stays = invokeJson(root, ["impact", "move", "chapter", "chapter-01", "--number", "9"]);
+  expect(stays.envelope.diagnostics.map((entry) => entry.code)).not.toContain("filename-number-mismatch");
+  expect(stays.code).toBe(0);
+  const moves = invokeJson(root, ["impact", "move", "chapter", "chapter-04", "--number", "9"]);
+  expect(moves.envelope.data.cleared).toContainEqual(expect.objectContaining({ code: "filename-number-mismatch" }));
+  expect(moves.envelope.data.carried).toContainEqual(expect.objectContaining({ file: "scenes/chapter-09-scene-02.md", code: "clock-backward" }));
 });
 
 test("impact carries a short given name through a prose rename", () => {
@@ -441,4 +448,28 @@ test.skipIf(process.platform === "win32")("doctor and impact read CSS through an
   fs.symlinkSync("assets", path.join(root, "styles"));
   expect(invokeJson(root, ["impact", "remove", "character", "mara"]).envelope.data.before.errors).toBe(1);
   expect(invoke(root, ["doctor", "--fix", "--dry-run"]).out).toContain("Validate: failed (1 errors");
+});
+
+test("impact carries a missing image to its new line after a merge", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-02.md", "The town waited.", "The town waited. ![map](missing.png)");
+  edit(root, "story.md", "title: Book", "title: Book\nseverity:\n  - warning: invalid-image\n    level: error");
+  const { code, envelope } = invokeJson(root, ["impact", "merge", "chapter-01", "chapter-02"]);
+  expect(envelope.data.carried).toContainEqual(expect.objectContaining({ file: "chapters/chapter-01.md", code: "invalid-image" }));
+  expect(code).toBe(0);
+});
+
+test("impact carries a footnote when removing a cast member moves the prose up", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.[^lost]");
+  const { code, envelope } = invokeJson(root, ["impact", "remove", "character", "bo", "--strict"]);
+  expect(envelope.data.carried).toContainEqual(expect.objectContaining({ file: "chapters/chapter-01.md", code: "missing-footnote" }));
+  expect(code).toBe(0);
+});
+
+test("impact carries a footnote when moving a scene adds to the target cast", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.[^lost]");
+  const { envelope } = invokeJson(root, ["impact", "move", "scene", "chapter-04-scene-01", "--chapter", "chapter-01"]);
+  expect(envelope.data.carried).toContainEqual(expect.objectContaining({ file: "chapters/chapter-01.md", code: "missing-footnote" }));
 });

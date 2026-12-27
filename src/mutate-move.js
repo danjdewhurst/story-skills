@@ -119,6 +119,20 @@ export function moveChapter(project, oldId, options, action = "move") {
     oldFile: scene.file,
     newFile: path.join(project.root, "scenes", `${newId}-scene-${String(scene.scene).padStart(2, "0")}.md`)
   }));
+  // Impact normally infers scene moves from their filename prefix. A
+  // mismatched file follows its chapter field instead. Record both the
+  // scenes left behind and the destinations that this move actually uses.
+  const moved = options.tracking?.moved;
+  if (moved) {
+    for (const scene of project.scenes) {
+      if (scene.chapter !== oldId && scene.id.startsWith(`${oldId}-scene-`) && !moved.has(scene.id)) {
+        moved.set(scene.id, scene.id);
+      }
+    }
+    for (const [index, scene] of scenes.entries()) {
+      moved.set(scene.id, path.basename(sceneMoves[index].newFile, ".md"));
+    }
+  }
   const context = entityReferenceContext(project.root, "chapter", oldId);
   // Links to the chapter's scene files follow the scenes too.
   const sceneContexts = scenes.map((scene) => ({ context: entityReferenceContext(project.root, "scene", scene.id), newId: `${newId}-scene-${String(scene.scene).padStart(2, "0")}` }));

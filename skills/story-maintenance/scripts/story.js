@@ -35160,6 +35160,17 @@ function moveChapter(project, oldId, options, action = "move") {
     oldFile: scene.file,
     newFile: path34.join(project.root, "scenes", `${newId}-scene-${String(scene.scene).padStart(2, "0")}.md`)
   }));
+  const moved = options.tracking?.moved;
+  if (moved) {
+    for (const scene of project.scenes) {
+      if (scene.chapter !== oldId && scene.id.startsWith(`${oldId}-scene-`) && !moved.has(scene.id)) {
+        moved.set(scene.id, scene.id);
+      }
+    }
+    for (const [index, scene] of scenes.entries()) {
+      moved.set(scene.id, path34.basename(sceneMoves[index].newFile, ".md"));
+    }
+  }
   const context = entityReferenceContext(project.root, "chapter", oldId);
   const sceneContexts = scenes.map((scene) => ({ context: entityReferenceContext(project.root, "scene", scene.id), newId: `${newId}-scene-${String(scene.scene).padStart(2, "0")}` }));
   const plan = planReferenceRewrites(project.root, context, new Map([[chapter.file, renumbered]]), idRenamer(oldId, newId), (body, file) => renameIdTokens(project.root, file, sceneContexts.reduce((text, entry) => renameLinkTargets(project.root, file, text, entry.context, entry.newId), renameLinkTargets(project.root, file, body, context, newId)), oldId, newId));
@@ -35381,7 +35392,7 @@ function followingRun(project, number) {
 }
 function shiftChapters(root, run, step, warnings, action, tracking) {
   for (const chapter of step > 0 ? [...run].reverse() : run) {
-    const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step) }, action);
+    const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step), tracking }, action);
     tracking?.moved.set(result.oldId, result.id);
     warnings.push(...result.warnings);
   }
@@ -43223,7 +43234,7 @@ function impactIdentifier(outcome, { moved }) {
   }
   return (finding, earlier) => {
     let file = finding.file ?? "";
-    const message = outcome.newId ? withoutLineNumbers(finding) : withoutReferenceHint(finding);
+    const message = withoutLineNumbers(finding);
     let text = chapters ? withChapterNumbers(finding.code, message) : message;
     if (earlier && rename) {
       file = file.replace(rename, outcome.id);
@@ -48626,7 +48637,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
           chapter: parsed.options.chapter,
           scene: parsed.options.scene
         };
-        return (projectRoot) => moveEntity(projectRoot, options);
+        return (projectRoot, tracking) => moveEntity(projectRoot, { ...options, tracking });
       },
       run(context) {
         return runWrite(context, "move", this.change(context), (result) => `Moved ${result.kind} ${result.oldId} to ${result.id}: ${result.file}${result.moved > 1 ? ` (with ${result.moved - 1} ${result.moved === 2 ? "scene" : "scenes"})` : ""}

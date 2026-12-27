@@ -173,7 +173,7 @@ export function followingRun(project, number) {
 // no number is ever taken twice. `action` is the command, split or merge.
 export function shiftChapters(root, run, step, warnings, action, tracking) {
   for (const chapter of step > 0 ? [...run].reverse() : run) {
-    const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step) }, action);
+    const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step), tracking }, action);
     tracking?.moved.set(result.oldId, result.id);
     warnings.push(...result.warnings);
   }
