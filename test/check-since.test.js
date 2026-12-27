@@ -641,3 +641,26 @@ test("since leaves a missing chapter link in another book alone", () => {
   expect(invoke(root, ["check"]).err).toContain("links to missing file ../../ember/chapters/chapter-03.md");
   expect(since(root).err).not.toContain("links to missing file");
 });
+
+test.skipIf(process.platform === "win32")("since reads CSS through an internal directory symlink", () => {
+  const root = book({ "story.md": story("build-style:\n  - css: styles/book.css\n"), "assets/book.css": "</style>" });
+  fs.symlinkSync("assets", path.join(root, "styles"));
+  commit(root);
+  // The ref must follow its own directory link, even after it changes.
+  fs.unlinkSync(path.join(root, "styles"));
+  write(root, { "other/book.css": "</style>" });
+  fs.symlinkSync("other", path.join(root, "styles"));
+  expect(invoke(root, ["check"]).err).toContain("must not contain </style");
+  expect(since(root).err).not.toContain("build-style");
+});
+
+test("since keeps an example chapter id when its number moves", () => {
+  const root = book({
+    [chapterFile(3)]: chapterText(3, "Three", "", "The tide turns."),
+    "continuity/exemptions.md": "---\nexemptions:\n  - code: clock-backward\n    chapter: Chapter 1\n    reason: Past events\n---\n"
+  });
+  commit(root);
+  expect(invoke(root, ["move", "chapter", "chapter-03", "--number", "4"]).code).toBe(0);
+  expect(invoke(root, ["check"]).err).toContain("such as chapter-03");
+  expect(since(root).err).not.toContain("such as chapter-03");
+});

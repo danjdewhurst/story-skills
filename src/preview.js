@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MAX_READ_BYTES, MAX_UNDO_LINE_BYTES, RENAME_MARKER, UNDO_LOG, forEachLine, isPathInside, lstatIfExists, nearestExistingAncestor, readFileBytes, readFilePrefix, readTextFile, recordChanges } from "./files.js";
+import { MAX_READ_BYTES, MAX_UNDO_LINE_BYTES, RENAME_MARKER, UNDO_LOG, fileIdentity, forEachLine, isPathInside, lstatIfExists, nearestExistingAncestor, readFileBytes, readFilePrefix, readTextFile, recordChanges } from "./files.js";
 import { usageError } from "./exit-codes.js";
 import { LOCK_FILE, TAKEOVER_FILE, lockedByAnother } from "./lock.js";
 import { IMAGE_SIGNATURE_BYTES, MATTER_DIR, MAX_SCAN_DEPTH, MAX_SCAN_FILES, PATH_CONTROL_CHARACTERS, SKIPPED_SCAN_DIRECTORIES, existingStoryData, existingStyleData, extractMarkdownLinkTargets, requireStoryFile } from "./scan.js";
@@ -462,7 +462,9 @@ function copyProject(source, target, roots, depth = 0) {
       // target exists would otherwise be a file link, and unusable.
       fs.symlinkSync(linkTarget(fs.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
-      copyRegularFile(from, to, IMAGE_EXTENSIONS.test(entry.name) || (Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover), from === roots.css);
+      const image = IMAGE_EXTENSIONS.test(entry.name) || (Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover);
+      const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
+      copyRegularFile(from, to, image, stylesheet);
     }
     // A FIFO, socket, or device is never read by a command, so it is not
     // copied (reading a FIFO would block).
@@ -558,11 +560,12 @@ export function stylesheetOf(root, data = existingStoryData(root)) {
 // The cover uses its lowercase real path, as coverImage resolves it.
 function previewAssets(root) {
   const data = existingStoryData(root);
+  const css = stylesheetOf(root, data);
   const cover = data?.cover;
   const text = typeof cover === "string" ? cover.trim() : "";
   return {
     cover: text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath(path.resolve(root, text)).toLowerCase(),
-    css: stylesheetOf(root, data)
+    css: css && lookUp(css)?.isFile() ? fileIdentity(css) : null
   };
 }
 

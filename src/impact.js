@@ -5,14 +5,14 @@
 // its lock is not taken, and the change, its undo log, and its reindex are
 // all written in the copy.
 import { readTextFile, writeFile } from "./files.js";
-import { unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
+import { unmatched, withChapterNumbers } from "./finding-ids.js";
+import { withoutLineNumbers } from "./finding-locations.js";
 import { warn, withoutReferenceHint } from "./findings.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { usageError } from "./exit-codes.js";
 import { escapeRegExp } from "./markdown.js";
 import { chapterChronology } from "./chronology.js";
 import { idText } from "./continuity.js";
-import { sceneChapterFromFile } from "./scan-fields.js";
 import { sortProgressions } from "./progressions.js";
 import { reindexProject } from "./mutate-maintenance.js";
 import { existingChapter } from "./mutate-restructure.js";
@@ -49,11 +49,18 @@ export function projectImpact(root, change, { overridesAt, strict = false }) {
     // chapter in the very file whose old finding moved to the next one.
     const was = taggedFindings(before, severity).map((finding) => identify(finding, true));
     const now = taggedFindings(after, severity).map((finding) => identify(finding, false));
-    const remaining = unmatched(now, was, tracking.moved, (old, current) => {
+    const carry = (old, current) => {
       if (findingKey(old.finding) !== findingKey(current.finding)) {
         carried[severity].push(current.finding);
       }
-    });
+    };
+    let remaining = unmatched(now, was, tracking.moved, carry);
+    // Either half can contain a finding from the split chapter. Try the
+    // second only after the first has claimed its unchanged findings.
+    if (outcome.newId && outcome.renumbered !== undefined) {
+      const second = new Map(tracking.moved).set(outcome.id, outcome.newId);
+      remaining = unmatched(remaining.current, remaining.earlier, second, carry);
+    }
     added[severity] = remaining.current.map((entry) => entry.finding);
     cleared[severity] = remaining.earlier.map((entry) => entry.finding);
   }
@@ -85,7 +92,7 @@ function findingKey(finding) {
 
 // Apply each move once, only to the old findings. Split and merge record
 // the chapters and individual scenes they moved during the simulation.
-function impactIdentifier(outcome, { moved, name }) {
+function impactIdentifier(outcome, { moved }) {
   const chapters = outcome.renumbered !== undefined || (outcome.kind === "chapter" && outcome.moved);
   let rename;
   if (outcome.mergedId) {
@@ -100,23 +107,21 @@ function impactIdentifier(outcome, { moved, name }) {
   }
   return (finding, earlier) => {
     let file = finding.file ?? "";
-    let chapter = finding.chapter ?? "";
-    const message = withoutReferenceHint(finding);
+    const message = outcome.newId ? withoutLineNumbers(finding) : withoutReferenceHint(finding);
     let text = chapters ? withChapterNumbers(finding.code, message) : message;
-    if (earlier) {
-      if (rename) {
-        file = file.replace(rename, outcome.id);
-        text = text.replace(rename, outcome.id);
-      }
-      if (name && finding.code === "named-not-listed") {
-        text = text.replace(`("${name.from}")`, () => `("${name.to}")`);
-      }
-      if (chapter) {
-        chapter = sceneChapterFromFile(withCurrentIds(file, moved)) || withCurrentIds(chapter, moved);
-      }
+    if (earlier && rename) {
+      file = file.replace(rename, outcome.id);
+      text = text.replace(rename, outcome.id);
     }
-    const code = [finding.check, finding.code, chapter].join("\n");
-    return { finding, code, file, texts: rename || name ? [text, message] : [text], tally: 1 };
+    // The quoted prose may be a given name or another short form. There
+    // is only one such warning per character and chapter.
+    if (outcome.prose && finding.code === "named-not-listed") {
+      text = text.replace(/ \(".*"\) but does not list/s, " but does not list");
+    }
+    // A state finding's chapter can follow the scene named in its message
+    // even while its file stays continuity/state.md.
+    const code = [finding.check, finding.code].join("\n");
+    return { finding, code, file, texts: rename ? [text, message] : [text], tally: 1 };
   };
 }
 

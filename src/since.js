@@ -8,7 +8,7 @@ import path from "node:path";
 import { pairChapters } from "./compare.js";
 import { findingOverrides, readCliConfig } from "./config.js";
 import { projectError, usageError, withFlags } from "./exit-codes.js";
-import { MAX_READ_BYTES, isPathInside, lstatIfExists, nearestExistingAncestor, readFilePrefix } from "./files.js";
+import { MAX_READ_BYTES, fileIdentity, isPathInside, lstatIfExists, nearestExistingAncestor, readFilePrefix } from "./files.js";
 import { unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
 import { withoutLineNumbers } from "./finding-locations.js";
 import { outputText, withoutReferenceHint } from "./findings.js";
@@ -185,7 +185,14 @@ function versionAt(projectRoot, ref) {
   return {
     base,
     version: {
-      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf, root: copyOf(base) }),
+      writeFiles(copyOf) {
+        const root = copyOf(base);
+        const resolveCss = (css) => {
+          const target = follow(base, path.relative(root, path.dirname(css)));
+          return target && isPathInside(base, target) ? copyOf(path.join(target, path.basename(css))) : null;
+        };
+        writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf, root, resolveCss });
+      },
       writeSymlinks(copyOf, isInside) {
         // Every folder first, and then no folder or symlink through one that
         // leads out of the scratch folder, as a linked book's may.
@@ -219,10 +226,10 @@ function versionAt(projectRoot, ref) {
   };
 }
 
-// Writes what a check reads of each file to its `copy`: markdown whole, the
+// Writes what a check reads of each file to its `copy`: markdown and the configured CSS whole, the
 // first bytes of an image, and only the size of any other file or of one
 // over the read limit.
-function writeFiles(files, { read, sizesOf, root }) {
+function writeFiles(files, { read, sizesOf, root, resolveCss }) {
   const sizes = sizesOf(files);
   const bytes = files.reduce((total, entry, index) => total + (entry.name.endsWith(".md") && sizes[index] <= MAX_READ_BYTES ? sizes[index] : 0), 0);
   if (files.length > MAX_VERSION_FILES || bytes > MAX_VERSION_BYTES) {
@@ -258,9 +265,12 @@ function writeFiles(files, { read, sizesOf, root }) {
   flush();
   // Resolve the setting from the old story.md. Only read a blob already
   // listed in the tree, before any symlinks are installed.
-  const css = stylesheetOf(root);
-  if (css) {
-    const index = files.findIndex((entry) => entry.copy === css);
+  const configured = stylesheetOf(root);
+  const css = configured && resolveCss(configured);
+  if (css && lookUp(css)?.isFile()) {
+    const identity = fileIdentity(css);
+    const lower = css.toLowerCase();
+    const index = files.findIndex(({ copy }) => copy === css || (copy.toLowerCase() === lower && fileIdentity(copy) === identity));
     if (index >= 0 && sizes[index] <= MAX_READ_BYTES) {
       whereAllowed(() => fs.writeFileSync(css, read([files[index]])[0]));
     }

@@ -118,9 +118,6 @@ function renameNow(root, options) {
 
   const markdown = readMarkdown(oldFile, project.root);
 
-  if (options.tracking && prose) {
-    options.tracking.name = { from: markdown.data[config.titleField], to: name };
-  }
   const data = { ...markdown.data, [config.titleField]: name };
   const retitled = retitleHeading(replaceFrontmatter(markdown.rawMarkdown, data), markdown.data[config.titleField], name);
   if (newFile === oldFile) {
