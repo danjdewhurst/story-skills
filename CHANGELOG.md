@@ -106,6 +106,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
 - `story notes` and `story compare --anchor` keep repeated lines in order when earlier chapters grow or the review copy includes extra title lines or scene breaks. ([#1049](https://github.com/danjdewhurst/story-skills/issues/1049))
+  - When a chapter shrinks, repeated lines stay in order within it even if many copies appear in later chapters.
 - `story notes` uses distinctive paragraphs to keep heading and repeated-line comments with a renumbered chapter. ([#1050](https://github.com/danjdewhurst/story-skills/issues/1050))
   - Shunn reviews use footnoted prose to identify a chapter and exclude generated notes and bylines.
   - One moved line in a rewritten chapter no longer overrides its matching heading.

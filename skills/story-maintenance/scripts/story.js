@@ -23530,32 +23530,79 @@ function mapLabels(previous, current, labels) {
   });
 }
 function exactPairs(previous, current, positions) {
-  const byText = new Map;
-  current.forEach((entry, index) => {
-    const text = normalise(entry.text);
-    if (byText.has(text)) {
-      byText.get(text).push(index);
-    } else {
-      byText.set(text, [index]);
-    }
-  });
-  const pairs = [];
-  previous.forEach((entry, oldIndex) => {
-    for (const newIndex of nearest(byText.get(normalise(entry.text)) ?? [], positions[oldIndex])) {
-      const sameKey = current[newIndex].key === entry.key;
-      pairs.push({ oldIndex, newIndex, sameKey, distance: Math.abs(newIndex - (sameKey ? positions[oldIndex] : oldIndex)) });
-    }
-  });
-  pairs.sort((left, right) => right.sameKey - left.sameKey || left.distance - right.distance || left.oldIndex - right.oldIndex);
   const matched = new Map;
   const taken = new Set;
+  for (const local of [true, false]) {
+    const parts = new Map;
+    current.forEach(({ key, text }, index) => {
+      if (taken.has(index))
+        return;
+      const part = local ? key : null;
+      if (!parts.has(part))
+        parts.set(part, new Map);
+      const groups = parts.get(part);
+      const value = normalise(text);
+      if (!groups.has(value))
+        groups.set(value, { old: [], now: [] });
+      groups.get(value).now.push(index);
+    });
+    previous.forEach(({ key, text }, index) => {
+      if (matched.has(index))
+        return;
+      parts.get(local ? key : null)?.get(normalise(text))?.old.push(index);
+    });
+    for (const groups of parts.values()) {
+      for (const { old, now } of groups.values()) {
+        if (!old.length)
+          continue;
+        if (local && old.length === now.length) {
+          old.forEach((index, i) => {
+            matched.set(index, now[i]);
+            taken.add(now[i]);
+          });
+        } else {
+          pairNearest(old, now, matched, taken, local ? positions : undefined);
+        }
+      }
+    }
+    if (matched.size === Math.min(previous.length, current.length))
+      break;
+  }
+  return matched;
+}
+function pairNearest(old, now, matched, taken, positions) {
+  const pairs = [];
+  for (const oldIndex of old) {
+    const position = positions ? positions[oldIndex] : oldIndex;
+    for (const newIndex of nearest(now, position)) {
+      pairs.push({ oldIndex, newIndex, distance: Math.abs(newIndex - position) });
+    }
+  }
+  pairs.sort((left, right) => left.distance - right.distance || left.oldIndex - right.oldIndex);
   for (const { oldIndex, newIndex } of pairs) {
     if (!matched.has(oldIndex) && !taken.has(newIndex)) {
       matched.set(oldIndex, newIndex);
       taken.add(newIndex);
     }
   }
-  return matched;
+  if (positions) {
+    const remaining = now.filter((index) => !taken.has(index));
+    let used = 0;
+    for (const index of old) {
+      if (used === remaining.length)
+        break;
+      if (!matched.has(index)) {
+        matched.set(index, remaining[used]);
+        taken.add(remaining[used++]);
+      }
+    }
+    const survivors = now.filter((index) => taken.has(index));
+    let next = 0;
+    for (const index of old) {
+      if (matched.has(index))
+        matched.set(index, survivors[next++]);
+    }
+  }
 }
 function nearest(indexes, index) {
   if (indexes.length <= MAX_EXACT_CANDIDATES) {
