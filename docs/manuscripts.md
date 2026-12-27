@@ -236,7 +236,9 @@ story import draft.docx --title "The Salt Road"
 - A table of contents, an index, the placeholder text of an empty content control (such as `Click here to enter text.`), and hidden text are left out, and so are ruby (furigana) readings, which keep their base text.
 - Tracked changes are read as if every change were accepted. Comments, footnotes and endnotes, images, equations, text in text boxes, list numbering, ruby readings, and symbols with no plain character are left out, and table cells are read as plain paragraphs. For each of these, import warns with the `docx-content-left-out` code and names the document, so accept or reject the changes, and move anything you need into the text, before you import.
 
-A folder import reads every `.docx` file in the folder as a chapter file, so move notes and synopses saved as Word documents out of the folder first. Only the document's text and styles are read, each up to 32 MB unpacked, from a file of up to 64 MB, and the text must come to no more than 5 MB as markdown, as a text source must. A password-protected, damaged, or ZIP64 document is refused, and so is one with two zip entries of the same name.
+A folder import reads every `.docx` file in the folder as a chapter file, so move notes and synopses saved as Word documents out of the folder first. Like `story notes` and `story apply`, import follows relationships inside the Word file to find the main text and styles even when their names or folders differ. It never follows external links.
+
+Import reads only the relationships, main text and styles. Each part may be up to 32 MB unpacked. The file may be up to 64 MB, and the text must come to no more than 5 MB as markdown, as a text source must. A password-protected, damaged, or ZIP64 document is refused, and so is one with two zip entries of the same name.
 
 ### Importing an OpenDocument text or an EPUB
 

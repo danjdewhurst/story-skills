@@ -856,6 +856,26 @@ describe("readReview and placeNotes", () => {
     parts: [{ key: "ch01", title: "Chapter 1", heading: true }]
   };
 
+  test("reads comments, resolution and footnotes linked from a renamed main part", () => {
+    const office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+    const bytes = zip([
+      { name: "_rels/.rels", content: `<Relationships><Relationship Type="${office}officeDocument" Target="/word/document2.xml"/></Relationships>` },
+      { ...documentXml("<w:p><w:r><w:t>Hello.</w:t></w:r></w:p>"), name: "word/document2.xml" },
+      { name: "word/_rels/document2.xml.rels", content: `<Relationships>
+        <Relationship Type="${office}comments" Target="ignored.xml" TargetMode="External"/>
+        <Relationship Type="${office}comments" Target="feedback.xml"/>
+        <Relationship Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="/threads.xml"/>
+        <Relationship Type="${office}footnotes" Target="references.xml"/>
+      </Relationships>` },
+      { name: "word/ignored.xml", content: "<!DOCTYPE comments>" },
+      { ...commentsXml('<w:comment w:id="1"><w:p w14:paraId="0000000A"><w:r><w:t>Keep.</w:t></w:r></w:p></w:comment>'), name: "word/feedback.xml" },
+      { name: "threads.xml", content: '<w15:commentsEx><w15:commentEx w15:paraId="0000000A" w15:done="1"/></w15:commentsEx>' },
+      { name: "word/references.xml", content: "<w:footnotes><w:footnote><w:p><w:r><w:t>Source.</w:t></w:r></w:p></w:footnote></w:footnotes>" }
+    ]);
+    expect(readReview(bytes).comments.get("1")).toMatchObject({ text: "Keep.", resolved: true });
+    expect(readReview(bytes, true).footnoteTexts).toEqual(["Source."]);
+  });
+
   test("reports unknown symbols and keeps known symbols in edits and comments", () => {
     const symbols = '<w:sym w:font="Symbol" w:char="F0B0"/><w16se:symEx w16se:char="1F60A"/><w:sym w:font="Unknown" w:char="F0FF"/>';
     const body = `<w:p><w:ins w:id="5" ${EDITOR}><w:r>${symbols}</w:r></w:ins></w:p>`;

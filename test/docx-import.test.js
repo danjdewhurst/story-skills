@@ -371,6 +371,27 @@ function rawZip(entries, { count, directorySize, directoryOffset, centralSignatu
 describe("docxMarkdown on hand-made zips", () => {
   const document = (body) => ({ name: "word/document.xml", content: documentXml(body) });
 
+  const root = (target, mode = "Internal") => ({
+    name: "_rels/.rels",
+    content: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${target}" TargetMode="${mode}"/></Relationships>`
+  });
+
+  test("reads a renamed main part and resolves its styles relative to that part", () => {
+    const main = { name: "text/draft.xml", content: documentXml(paragraph(run("Hello."), '<w:pStyle w:val="Zitat"/>')) };
+    const rels = { name: "text/_rels/draft.xml.rels", content: '<r:Relationships xmlns:r="http://schemas.openxmlformats.org/package/2006/relationships"><r:Relationship Id="s" Type="http://purl.oclc.org/ooxml/officeDocument/relationships/styles" Target="../format/quotes.xml"/></r:Relationships>' };
+    const styles = { name: "format/quotes.xml", content: STYLES };
+    expect(docxMarkdown(rawZip([root("text/draft.xml"), main, rels, styles])).text).toBe("> Hello.\n");
+  });
+
+  test("only reads internal main parts within the package and checks relationship XML", () => {
+    const main = { name: "draft.xml", content: documentXml(paragraph(run("Hello."))) };
+    for (const rel of [root("draft.xml", "External"), root("../draft.xml"), root("//draft.xml"), root("https://draft.xml"), root("missing.xml")]) {
+      expect(() => docxMarkdown(rawZip([rel, main]))).toThrow("no word/document.xml");
+    }
+    expect(() => docxMarkdown(rawZip([{ ...root("draft.xml"), size: MAX_DOCX_PART_BYTES + 1 }, main]))).toThrow("byte limit");
+    expect(() => docxMarkdown(rawZip([{ name: "_rels/.rels", content: "<!DOCTYPE Relationships><Relationships/>" }, main]))).toThrow("document type");
+  });
+
   test("reads a stored entry, a byte-order mark, CDATA, and text after the last tag", () => {
     const xml = `\ufeff<w:document ${W}><w:body><w:p><w:r><w:t><![CDATA[Fish & <chips>]]></w:t></w:r></w:p><!-- a comment --><?pi?></w:body></w:document>trailing`;
     expect(docxMarkdown(rawZip([{ name: "word/document.xml", content: xml }])).text).toBe("Fish & \\<chips>\n");

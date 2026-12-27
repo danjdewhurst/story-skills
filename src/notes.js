@@ -9,9 +9,7 @@
 // past recognition, or one the build does not label (the title page, a
 // byline), is reported with its chapter heading and opening words instead.
 //
-// Only the document's text is read: word/document.xml, word/comments.xml,
-// word/commentsExtended.xml (which marks replies and resolved comments),
-// and word/styles.xml (which marks headings and hidden text), each under
+// The main text, styles, comments, replies and footnotes are read under
 // docx.js's limits. Nothing is written: the editor's text is material for
 // the author and the skills to weigh, so it is printed, never applied.
 import { createHash } from "node:crypto";
@@ -20,7 +18,8 @@ import path from "node:path";
 import { wordSymbol } from "./symbol-fonts.js";
 import { manuscriptParts } from "./build.js";
 import { mapLabels } from "./compare.js";
-import { DOCUMENT_PART, DocxError, EMPTY_STYLE, STYLES_PART, isOn, outlineLevel, printable, proseText, readStyles, xmlText, xmlTokens, zipEntries } from "./docx.js";
+import { wordParts } from "./docx-parts.js";
+import { DocxError, EMPTY_STYLE, isOn, outlineLevel, printable, proseText, readStyles, xmlText, xmlTokens, zipEntries } from "./docx.js";
 import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
 import { warn } from "./findings.js";
@@ -35,8 +34,6 @@ const MAX_NOTES_FILE_BYTES = 64 * 1024 * 1024;
 // A book has some thousands of paragraphs; a document with far more is
 // refused before it can take the memory of millions.
 export const MAX_NOTES_PARAGRAPHS = 250000;
-const COMMENTS_PART = "word/comments.xml";
-const COMMENTS_EXTENDED_PART = "word/commentsExtended.xml";
 
 // How much of the commented text to quote, and how many words of context
 // to keep either side of a change in a long paragraph.
@@ -127,11 +124,10 @@ export function readReturnedFile(file, { cwd, command, root }) {
 // `styled` says whether any paragraph is a heading by its style.
 export function readReview(bytes, applying = false) {
   const entries = zipEntries(bytes);
-  const part = (name) => (entries.has(name) ? xmlText(bytes, entries.get(name)) : null);
   if (applying && entries.has("docProps/custom.xml")) {
     let sample = false;
     try {
-      for (const token of xmlTokens(part("docProps/custom.xml"))) {
+      for (const token of xmlTokens(xmlText(bytes, entries.get("docProps/custom.xml")))) {
         if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name)) sample = true;
       }
     } catch (error) {
@@ -139,15 +135,12 @@ export function readReview(bytes, applying = false) {
     }
     if (sample) throw new DocxError(SAMPLE_REFUSAL);
   }
-  const document = part(DOCUMENT_PART);
-  if (document === null) {
-    throw new DocxError(`it has no ${DOCUMENT_PART}, so it is not a Word document`);
-  }
-  const stylesXml = part(STYLES_PART);
+  const { document, related } = wordParts(bytes, entries);
+  const stylesXml = related("styles");
   const styles = stylesXml === null ? null : readStyles(stylesXml);
-  const commentsXml = part(COMMENTS_PART);
+  const commentsXml = related("comments");
   const comments = commentsXml === null ? new Map() : readComments(commentsXml, styles);
-  const extendedXml = part(COMMENTS_EXTENDED_PART);
+  const extendedXml = related("commentsExtended");
   if (extendedXml !== null) {
     threadComments(comments, extendedXml);
   }
@@ -155,7 +148,7 @@ export function readReview(bytes, applying = false) {
   if (applying && review.paragraphs.some(({ segments }) => segments.map(({ text }) => text).join("").trim() === SAMPLE_END)) {
     throw new DocxError(SAMPLE_REFUSAL);
   }
-  return { ...review, comments, styles, footnoteTexts: footnoteTexts(part("word/footnotes.xml")) };
+  return { ...review, comments, styles, footnoteTexts: footnoteTexts(related("footnotes")) };
 }
 
 // The text of each footnote in a footnotes.xml, in order, without Word's
