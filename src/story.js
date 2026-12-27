@@ -437,6 +437,13 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
   }
 }
 
+const noteOrder = new Intl.Collator("en", { numeric: true });
+
+function compareNoteLabels(left, right) {
+  // Distinct labels such as 02 and 2 must keep their order when definitions move.
+  return noteOrder.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0);
+}
+
 export function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
   const { text, notes } = splitFootnotes(prose);
@@ -444,7 +451,7 @@ export function comparableChapter(id, markdown, verse) {
   // Definitions have no review label. Keep them after the numbered prose
   // in label order, independent of where the writer put them in the file.
   const proseCount = paragraphs.length;
-  for (const key of [...notes.keys()].sort()) {
+  for (const key of [...notes.keys()].sort(compareNoteLabels)) {
     const note = notes.get(key);
     paragraphs.push(proseParagraphs(`[^${note.label}]: ${note.text}`).join(" "));
   }
