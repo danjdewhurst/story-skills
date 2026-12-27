@@ -119,22 +119,36 @@ export function exemptionEntries(root) {
   }
 }
 
-// An exemption entry with the ids of a renamed or moved `kind` entity
-// changed. A pattern changes wherever it names the id as a whole token, as
-// it quotes finding text. A file changes only when it is that entity's own
-// file (or, for a chapter, one of its scene files), so a location sharing a
-// character's id keeps its path. `chapter` changes when it names the chapter,
-// or the chapter of a scene the entry names, to its new chapter.
+// A path in a finding identifies the kind even when a bare id is ambiguous.
+// Match the whole path first so an id like "clues" cannot rename a folder.
+const ENTITY_PATH = `(${ENTITY_SCAN_DIRS.map(escapeRegExp).join("|")})/([^/\\s]+?)\\.md`;
+
 export function followExemptionEntry(entry, kind, oldId, newId) {
   const renamed = { ...entry };
+  const dir = entityConfig(kind).dir.replace(/\\/g, "/");
+  const scene = new RegExp(`^${escapeRegExp(oldId)}-scene-\\d+$`);
+  const followPath = (file, folder, id) => {
+    if ((folder === dir && id === oldId) || (kind === "chapter" && folder === "scenes" && scene.test(id))) {
+      return `${folder}/${newId}${id.slice(oldId.length)}.md`;
+    }
+    return file;
+  };
   if (typeof entry.pattern === "string") {
-    renamed.pattern = renameIdText(entry.pattern, oldId, newId);
+    const token = idTokenPattern(`${escapeRegExp(oldId)}(?:-scene-\\d+)?`);
+    const mentions = new RegExp(`${ENTITY_PATH}|${token.source}`, "gu");
+    renamed.pattern = entry.pattern.replace(mentions, (match, folder, id) => {
+      if (folder === undefined) {
+        return newId + match.slice(oldId.length);
+      }
+      return followPath(match, folder, id);
+    });
   }
   const file = typeof entry.file === "string" ? exemptionFile(entry.file) : null;
-  const dir = entityConfig(kind).dir.replace(/\\/g, "/");
-  const ownScene = kind === "chapter" && file !== null && new RegExp(`^scenes/${escapeRegExp(oldId)}-scene-\\d+\\.md$`).test(file);
-  if (file !== null && (file === `${dir}/${oldId}.md` || ownScene)) {
-    renamed.file = renameIdText(file, oldId, newId);
+  if (file?.endsWith(".md")) {
+    const followed = followPath(file, path.posix.dirname(file), path.posix.basename(file, ".md"));
+    if (followed !== file) {
+      renamed.file = followed;
+    }
   }
   if (kind === "chapter" && entry.chapter === oldId) {
     renamed.chapter = newId;

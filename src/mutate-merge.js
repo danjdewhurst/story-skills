@@ -7,7 +7,7 @@ import { linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, removeFile } from "./files.js";
-import { hidingComment, maskMarkup, proseStart } from "./markdown.js";
+import { hasOpenOutline, hidingComment, maskMarkup, proseStart } from "./markdown.js";
 import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { isBlankValue, mergeChapterPasses } from "./passes.js";
@@ -90,6 +90,13 @@ function mergeNow(root, options) {
   }
   const choices = refuseUnsafeBranching(project, "merge", [first, second], second);
 
+  for (const character of project.characters) {
+    const events = [character.diedIn, character.revivedIn];
+    if (events.includes(first.id) && events.includes(second.id)) {
+      throw refusedError(`${relative(project, character.file)} would have died-in and revived-in in the same chapter; record the revival in a later chapter before merging. Nothing was changed`);
+    }
+  }
+
   const scenes = project.scenes.filter((scene) => scene.chapter === second.id).sort((left, right) => left.scene - right.scene);
   const firstScene = nextSceneNumber(project, first.id);
   const sceneFiles = scenes.map((scene, index) => path.join(project.root, "scenes", `${first.id}-scene-${String(firstScene + index).padStart(2, "0")}.md`));
@@ -145,6 +152,7 @@ function mergeNow(root, options) {
     const chapters = current.chapters.filter((entry) => entry.id !== second.id)
       .map((entry) => entry.id === first.id ? { ...entry, date: merged.date } : entry);
     reorderProgressions(current, plan, linearChapterChronology({ ...current, chapters }));
+    warnings.push(...mergeObjectState(project.root, plan, first.id, second.id));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);
     writeReferencePlan(project.root, plan);
@@ -178,6 +186,44 @@ function mergeNow(root, options) {
     changed: [first.file].concat(reindexed.changed),
     warnings
   };
+}
+
+// Reference rewrites preserve row positions. Use the original since values
+// to distinguish the chapters even when the writer listed recovery first.
+function mergeObjectState(root, plan, first, second) {
+  const label = "continuity/state.md";
+  const file = path.join(root, label);
+  const text = plan.get(file);
+  if (!text) {
+    return [];
+  }
+  const original = parseFrontmatter(plan.originals.get(file), file).data["object-state"];
+  if (!Array.isArray(original)) {
+    return [];
+  }
+  const later = new Map();
+  original.forEach((entry, index) => {
+    if (entry?.since === second && idText(entry.artifact)) {
+      later.set(idText(entry.artifact), index);
+    }
+  });
+  const dropped = new Set();
+  const warnings = [];
+  original.forEach((entry, index) => {
+    const artifact = idText(entry?.artifact);
+    if (entry?.since !== first || !later.has(artifact)) {
+      return;
+    }
+    const destroyed = String(entry.status).trim().toLowerCase() === "destroyed";
+    dropped.add(destroyed ? later.get(artifact) : index);
+    warnings.push(warn("merge-conflicts", `${label} records ${artifact} in both chapters. Kept the object-state from ${destroyed ? first : second}${destroyed ? " because destruction is permanent" : ""} and dropped the one from ${destroyed ? second : first}`, label));
+  });
+  if (dropped.size) {
+    const data = parseFrontmatter(text, file).data;
+    data["object-state"] = data["object-state"].filter((_, index) => !dropped.has(index));
+    plan.set(file, replaceFrontmatter(text, data));
+  }
+  return warnings;
 }
 
 // After a merge, two progressions of one field can start in the kept
@@ -396,7 +442,10 @@ function mergedChapterBody(firstBody, secondBody, firstNumber, secondNumber) {
   let head = firstBody.slice(0, firstStart);
   let firstProse = firstBody.slice(firstStart);
   const secondNotes = foldedNotes(secondBody, secondMasked, secondStart);
-  if (secondNotes.text.trim() !== "") {
+  const blankLines = /^(?:[ \t]*\r?\n)*/;
+  const secondProse = secondBody.slice(secondStart).replace(blankLines, "").trimEnd();
+  const addedNotes = secondNotes.text.trim() !== "";
+  if (addedNotes) {
     const firstRange = chapterNotesRange(firstBody, firstMasked, firstStart);
     const notes = noteSections(firstBody.slice(firstRange.start, firstRange.end), firstMasked.slice(firstRange.start, firstRange.end));
     const added = noteSections(secondNotes.text, secondNotes.masked);
@@ -412,17 +461,15 @@ function mergedChapterBody(firstBody, secondBody, firstNumber, secondNumber) {
     const text = [notes.preamble.trim(), ...notes.sections.map((section) => joinNotes(section.heading, section.body))].filter((part) => part !== "").join("\n\n");
     const tail = head.slice(firstRange.end);
     head = `${head.slice(0, firstRange.start)}\n${text}${firstRange.end === firstRange.start ? "\n" : ""}${tail}`;
-    // The notes need a `## Chapter Text` heading after them to stay out of
-    // the prose.
-    if (!firstMasked.slice(0, firstStart).split("\n").some((line) => CHAPTER_TEXT_HEADING.test(line))) {
-      head = `${head.trimEnd()}\n\n## Chapter Text\n\n`;
-      firstProse = firstProse.replace(/^(?:[ \t]*\r?\n)+/, "");
-    }
   }
-  const blankLines = /^(?:[ \t]*\r?\n)*/;
+  // Even without new notes, an open outline would swallow list dialogue.
+  if ((addedNotes || (secondProse !== "" && hasOpenOutline(firstBody, firstMasked)))
+      && !firstMasked.slice(0, firstStart).split("\n").some((line) => CHAPTER_TEXT_HEADING.test(line))) {
+    head = `${head.trimEnd()}\n\n## Chapter Text\n\n`;
+    firstProse = firstProse.replace(/^(?:[ \t]*\r?\n)+/, "");
+  }
   const lead = firstProse.match(blankLines)[0] || (head === "" || head.endsWith("\n") ? "" : "\n\n");
   const firstText = firstProse.replace(blankLines, "").trimEnd();
-  const secondProse = secondBody.slice(secondStart).replace(blankLines, "").trimEnd();
   const parts = [firstText];
   if (firstText !== "" && secondProse !== "") {
     parts.push(sceneBreakLine(firstBody) ?? sceneBreakLine(secondBody) ?? "* * *");
