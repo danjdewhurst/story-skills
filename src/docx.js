@@ -5,24 +5,22 @@
 // changes, list numbering, ruby readings, a symbol with no plain character)
 // is named in a note, so the writer knows what to check.
 //
-// A .docx is a zip of XML parts. Only word/document.xml and
-// word/styles.xml are read, each under a size limit, through archive.js,
+// A .docx is a zip of XML parts. Relationships, text and styles
+// are read under a size limit per part through archive.js,
 // which refuses a document type declaration, so no entity is ever
 // expanded. rich-text.js writes the paragraphs as markdown.
+import { wordParts } from "./docx-parts.js";
 import { ArchiveError, MAX_PART_BYTES, printable, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
 import { DRAWING_RULE, LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
 import { isOrnament, wordSymbol } from "./symbol-fonts.js";
 
 // story notes, story apply, and their tests read Word documents through
 // these names.
-export { ArchiveError as DocxError, printable, xmlText, xmlTokens, zipEntries } from "./archive.js";
+export { ArchiveError as DocxError, printable, xmlText, xmlTokens, zipEntries };
 export { HARD_BREAK, paragraphMarkdown, proseText } from "./rich-text.js";
 export const MAX_DOCX_PART_BYTES = MAX_PART_BYTES;
 // A style based on a style based on ... is followed this far.
 const MAX_STYLE_DEPTH = 64;
-
-export const DOCUMENT_PART = "word/document.xml";
-export const STYLES_PART = "word/styles.xml";
 
 // Converts the bytes of a .docx to { text, notes }: markdown text, and the
 // notes about what was left out, each { code, message }. `chapterLine`
@@ -31,13 +29,10 @@ export const STYLES_PART = "word/styles.xml";
 // no title of its own. Throws a DocxError when the file is not a readable
 // .docx.
 export function docxMarkdown(bytes, { chapterLine = () => null } = {}) {
-  const entries = zipEntries(bytes, WORD);
-  const document = entries.get(DOCUMENT_PART);
-  if (document === undefined) {
-    throw new ArchiveError(`it has no ${DOCUMENT_PART}, so it is not a Word document`);
-  }
-  const styles = entries.has(STYLES_PART) ? readStyles(xmlText(bytes, entries.get(STYLES_PART))) : { paragraph: () => EMPTY_STYLE, character: () => EMPTY_STYLE };
-  return documentMarkdown(xmlText(bytes, document), styles, chapterLine);
+  const { document, related } = wordParts(bytes, zipEntries(bytes, WORD));
+  const stylesXml = related("styles");
+  const styles = stylesXml === null ? { paragraph: () => EMPTY_STYLE, character: () => EMPTY_STYLE } : readStyles(stylesXml);
+  return documentMarkdown(document, styles, chapterLine);
 }
 
 // A Word on/off property (`<w:i/>`, `<w:i w:val="0"/>`) is on unless its

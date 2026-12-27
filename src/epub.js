@@ -11,8 +11,10 @@
 // toward one limit, each path the package names is resolved inside the
 // archive (a path that climbs out of it, or a URL, is refused), and nothing
 // outside the archive is ever read. A document locked with DRM is refused.
-import { ArchiveError, HTML_ENTITIES, partReader, shown, xmlTokens, zipEntries } from "./archive.js";
+import { ArchiveError, HTML_ENTITIES, archivePath, partReader, shown, xmlTokens, zipEntries } from "./archive.js";
 import { LINE_BREAK, blockBytes, checkMarkdownSize, markdownBlocks, paragraphBlocks, proseText } from "./rich-text.js";
+
+export { archivePath } from "./archive.js";
 
 export const EPUB = Object.freeze({
   extension: ".epub",
@@ -158,41 +160,6 @@ function rootfilePath(xml) {
     return resolved;
   }
   throw new ArchiveError(`its ${CONTAINER_PART} names no package document, so it is not an EPUB`);
-}
-
-// A path the EPUB names, as the name of a zip entry, or null when it is not
-// one inside the archive: a URL, an absolute path, a backslash, or `..`
-// that climbs above the archive's root. `base` is the folder the path is
-// relative to, ending in `/` (or "" for the root). A fragment or query is
-// dropped, and percent escapes are decoded. An href with a `%` that is not
-// an escape, such as `100%.xhtml`, as some ebook tools write one, is read
-// as written, and goes through the same checks.
-export function archivePath(base, href) {
-  const bare = href.replace(/[?#][^]*$/, "");
-  let decoded;
-  try {
-    decoded = decodeURIComponent(bare);
-  } catch {
-    decoded = bare;
-  }
-  if (decoded === "" || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith("/") || decoded.includes("\\")) {
-    return null;
-  }
-  const parts = [];
-  for (const segment of `${base}${decoded}`.split("/")) {
-    if (segment === "" || segment === ".") {
-      continue;
-    }
-    if (segment === "..") {
-      if (parts.length === 0) {
-        return null;
-      }
-      parts.pop();
-      continue;
-    }
-    parts.push(segment);
-  }
-  return parts.length === 0 ? null : parts.join("/");
 }
 
 // The parts META-INF/encryption.xml says are encrypted. Its URIs are

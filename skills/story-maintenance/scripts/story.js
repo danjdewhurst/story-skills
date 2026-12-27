@@ -26657,6 +26657,33 @@ function partReader(bytes, format, limit) {
     }
   };
 }
+function archivePath(base, href) {
+  const bare = href.replace(/[?#][^]*$/, "");
+  let decoded;
+  try {
+    decoded = decodeURIComponent(bare);
+  } catch {
+    decoded = bare;
+  }
+  if (decoded === "" || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith("/") || decoded.includes("\\")) {
+    return null;
+  }
+  const parts = [];
+  for (const segment of `${base}${decoded}`.split("/")) {
+    if (segment === "" || segment === ".") {
+      continue;
+    }
+    if (segment === "..") {
+      if (parts.length === 0) {
+        return null;
+      }
+      parts.pop();
+      continue;
+    }
+    parts.push(segment);
+  }
+  return parts.length === 0 ? null : parts.join("/");
+}
 function zipEntries(bytes, format = WORD) {
   const end = findEndOfCentralDirectory(bytes, format);
   const count = bytes.readUInt16LE(end + 10);
@@ -26933,6 +26960,46 @@ var init_archive = __esm(() => {
   ]);
 });
 
+// src/docx-parts.js
+function relationships(xml, base, kinds) {
+  const targets = new Map;
+  if (xml === null)
+    return targets;
+  for (const token of xmlTokens(xml)) {
+    if (token.type !== "start" && token.type !== "empty" || !/(?:^|:)Relationship$/.test(token.name))
+      continue;
+    const { Type, Target, TargetMode = "Internal" } = token.attributes;
+    if (TargetMode !== "Internal" || !Target)
+      continue;
+    const kind = kinds.find((name) => Type === OFFICE + name || Type === STRICT + name || name === "commentsExtended" && Type === EXTENDED);
+    if (!kind || targets.has(kind))
+      continue;
+    const absolute = Target.startsWith("/");
+    targets.set(kind, archivePath(absolute ? "" : base, absolute ? Target.slice(1) : Target));
+  }
+  return targets;
+}
+function wordParts(bytes, entries) {
+  const read = (name) => entries.has(name) ? xmlText(bytes, entries.get(name)) : null;
+  const root = relationships(read("_rels/.rels"), "", ["officeDocument"]);
+  const name = root.has("officeDocument") ? root.get("officeDocument") : DOCUMENT_PART;
+  if (!entries.has(name)) {
+    throw new ArchiveError(`it has no ${DOCUMENT_PART} or readable main part, so it is not a Word document`);
+  }
+  const split = name.lastIndexOf("/") + 1;
+  const base = name.slice(0, split);
+  const rels = read(`${base}_rels/${name.slice(split)}.rels`);
+  const targets = relationships(rels, base, ["styles", "comments", "commentsExtended", "footnotes"]);
+  return {
+    document: read(name),
+    related: (kind) => read(targets.has(kind) ? targets.get(kind) : `word/${kind}.xml`)
+  };
+}
+var DOCUMENT_PART = "word/document.xml", OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/", STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships/", EXTENDED = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+var init_docx_parts = __esm(() => {
+  init_archive();
+});
+
 // src/rich-text.js
 function proseText(text) {
   return text.replace(/[\r\n]/g, " ").replace(/[\u0000-\u0008\u000b-\u001f\u007f\uE010\uE011]/g, "");
@@ -27144,13 +27211,10 @@ var init_symbol_fonts = __esm(() => {
 
 // src/docx.js
 function docxMarkdown(bytes, { chapterLine = () => null } = {}) {
-  const entries = zipEntries(bytes, WORD);
-  const document = entries.get(DOCUMENT_PART);
-  if (document === undefined) {
-    throw new ArchiveError(`it has no ${DOCUMENT_PART}, so it is not a Word document`);
-  }
-  const styles = entries.has(STYLES_PART) ? readStyles(xmlText(bytes, entries.get(STYLES_PART))) : { paragraph: () => EMPTY_STYLE, character: () => EMPTY_STYLE };
-  return documentMarkdown(xmlText(bytes, document), styles, chapterLine);
+  const { document, related } = wordParts(bytes, zipEntries(bytes, WORD));
+  const stylesXml = related("styles");
+  const styles = stylesXml === null ? { paragraph: () => EMPTY_STYLE, character: () => EMPTY_STYLE } : readStyles(stylesXml);
+  return documentMarkdown(document, styles, chapterLine);
 }
 function isOn(attributes) {
   const value = attributes["w:val"];
@@ -27500,12 +27564,12 @@ function wordParagraphBlocks(paragraph, styles, chapterLine) {
   });
   return paragraphBlocks(runs, level, style.quote, chapterLine);
 }
-var MAX_STYLE_DEPTH = 64, DOCUMENT_PART = "word/document.xml", STYLES_PART = "word/styles.xml", EMPTY_STYLE, SKIPPED, NOTE_MESSAGES, NAMED_SYMBOLS = 10, GENERATED_FIELD;
+var MAX_STYLE_DEPTH = 64, EMPTY_STYLE, SKIPPED, NOTE_MESSAGES, NAMED_SYMBOLS = 10, GENERATED_FIELD;
 var init_docx = __esm(() => {
+  init_docx_parts();
   init_archive();
   init_rich_text();
   init_symbol_fonts();
-  init_archive();
   init_rich_text();
   EMPTY_STYLE = { level: 0, quote: false, numbered: null, italic: null, bold: null, hidden: null };
   SKIPPED = new Map([
@@ -27634,33 +27698,6 @@ function rootfilePath(xml) {
     return resolved;
   }
   throw new ArchiveError(`its ${CONTAINER_PART} names no package document, so it is not an EPUB`);
-}
-function archivePath(base, href) {
-  const bare = href.replace(/[?#][^]*$/, "");
-  let decoded;
-  try {
-    decoded = decodeURIComponent(bare);
-  } catch {
-    decoded = bare;
-  }
-  if (decoded === "" || /^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith("/") || decoded.includes("\\")) {
-    return null;
-  }
-  const parts = [];
-  for (const segment of `${base}${decoded}`.split("/")) {
-    if (segment === "" || segment === ".") {
-      continue;
-    }
-    if (segment === "..") {
-      if (parts.length === 0) {
-        return null;
-      }
-      parts.pop();
-      continue;
-    }
-    parts.push(segment);
-  }
-  return parts.length === 0 ? null : parts.join("/");
 }
 function encryptedPaths(xml) {
   const paths = new Set;
@@ -27919,6 +27956,7 @@ var EPUB, CONTAINER_PART = "META-INF/container.xml", ENCRYPTION_PART = "META-INF
 var init_epub = __esm(() => {
   init_archive();
   init_rich_text();
+  init_archive();
   EPUB = Object.freeze({
     extension: ".epub",
     kind: "an EPUB",
@@ -28021,7 +28059,7 @@ function odtMarkdown(bytes, { chapterLine = () => null, maxTextBytes = Infinity 
   if (content === undefined) {
     throw new ArchiveError(`it has no ${CONTENT_PART}, so it is not an OpenDocument text`);
   }
-  const stylesEntry = entries.get(STYLES_PART2);
+  const stylesEntry = entries.get(STYLES_PART);
   parts.reserve(stylesEntry === undefined ? [content] : [content, stylesEntry]);
   const contentXml = parts.read(content);
   const styles = readStyles2([...stylesEntry === undefined ? [] : [parts.read(stylesEntry)], contentXml]);
@@ -28287,7 +28325,7 @@ function documentMarkdown2(xml, styles, chapterLine, maxTextBytes) {
     notes: [...notes].map((code) => ({ code, message: NOTE_MESSAGES3[code] }))
   };
 }
-var ODT, CONTENT_PART = "content.xml", STYLES_PART2 = "styles.xml", MANIFEST_PART = "META-INF/manifest.xml", MIMETYPE_PART = "mimetype", TEXT_MIMETYPE, MAX_ODT_TEXT_BYTES, MAX_MIMETYPE_BYTES = 256, MAX_STYLE_DEPTH2 = 64, NOTE_MESSAGES3, EMPTY_STYLE2, SKIPPED3;
+var ODT, CONTENT_PART = "content.xml", STYLES_PART = "styles.xml", MANIFEST_PART = "META-INF/manifest.xml", MIMETYPE_PART = "mimetype", TEXT_MIMETYPE, MAX_ODT_TEXT_BYTES, MAX_MIMETYPE_BYTES = 256, MAX_STYLE_DEPTH2 = 64, NOTE_MESSAGES3, EMPTY_STYLE2, SKIPPED3;
 var init_odt = __esm(() => {
   init_archive();
   init_rich_text();
@@ -43087,11 +43125,10 @@ function readReturnedFile(file, { cwd, command, root }) {
 }
 function readReview(bytes, applying = false) {
   const entries = zipEntries(bytes);
-  const part = (name) => entries.has(name) ? xmlText(bytes, entries.get(name)) : null;
   if (applying && entries.has("docProps/custom.xml")) {
     let sample = false;
     try {
-      for (const token of xmlTokens(part("docProps/custom.xml"))) {
+      for (const token of xmlTokens(xmlText(bytes, entries.get("docProps/custom.xml")))) {
         if (token.attributes?.name === "StorySkillsSample" && /(?:^|:)property$/.test(token.name))
           sample = true;
       }
@@ -43101,15 +43138,12 @@ function readReview(bytes, applying = false) {
     if (sample)
       throw new ArchiveError(SAMPLE_REFUSAL);
   }
-  const document = part(DOCUMENT_PART);
-  if (document === null) {
-    throw new ArchiveError(`it has no ${DOCUMENT_PART}, so it is not a Word document`);
-  }
-  const stylesXml = part(STYLES_PART);
+  const { document, related } = wordParts(bytes, entries);
+  const stylesXml = related("styles");
   const styles = stylesXml === null ? null : readStyles(stylesXml);
-  const commentsXml = part(COMMENTS_PART);
+  const commentsXml = related("comments");
   const comments = commentsXml === null ? new Map : readComments(commentsXml, styles);
-  const extendedXml = part(COMMENTS_EXTENDED_PART);
+  const extendedXml = related("commentsExtended");
   if (extendedXml !== null) {
     threadComments(comments, extendedXml);
   }
@@ -43117,7 +43151,7 @@ function readReview(bytes, applying = false) {
   if (applying && review.paragraphs.some(({ segments }) => segments.map(({ text }) => text).join("").trim() === SAMPLE_END)) {
     throw new ArchiveError(SAMPLE_REFUSAL);
   }
-  return { ...review, comments, styles, footnoteTexts: footnoteTexts(part("word/footnotes.xml")) };
+  return { ...review, comments, styles, footnoteTexts: footnoteTexts(related("footnotes")) };
 }
 function footnoteTexts(xml) {
   if (xml === null || xml === undefined) {
@@ -43951,11 +43985,12 @@ function contextEnd(text, index) {
 function count2(value, singular, plural = `${singular}s`) {
   return `${value} ${value === 1 ? singular : plural}`;
 }
-var SAMPLE_REFUSAL = "this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose", MAX_NOTES_FILE_BYTES, MAX_NOTES_PARAGRAPHS = 250000, COMMENTS_PART = "word/comments.xml", COMMENTS_EXTENDED_PART = "word/commentsExtended.xml", MAX_QUOTED_CHARACTERS = 300, CONTEXT_WORDS = 6, UNCHANGED_WORDS = 12, SKIPPED4, CHANGE_ELEMENTS, FORMAT_CHANGES, TRANSIENT = "transient", HIDING, LEFT_OUT;
+var SAMPLE_REFUSAL = "this is a manuscript sample. Use a full DOCX build for story apply to avoid deleting omitted prose", MAX_NOTES_FILE_BYTES, MAX_NOTES_PARAGRAPHS = 250000, MAX_QUOTED_CHARACTERS = 300, CONTEXT_WORDS = 6, UNCHANGED_WORDS = 12, SKIPPED4, CHANGE_ELEMENTS, FORMAT_CHANGES, TRANSIENT = "transient", HIDING, LEFT_OUT;
 var init_notes = __esm(() => {
   init_symbol_fonts();
   init_build();
   init_compare();
+  init_docx_parts();
   init_docx();
   init_exit_codes();
   init_files();
