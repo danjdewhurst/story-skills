@@ -107,6 +107,45 @@ test("#1187 diff numbers match the review copy across quotes and footnote defini
   }
 });
 
+test("#1187 footnote-only edits follow prose without taking a review label", () => {
+  const { first, run } = draft();
+  fs.writeFileSync(first, read(first).replace("I ran.", "I ran.[^a]\n\n[^a]: At dawn."));
+  expect(run("snapshot", "sent").code).toBe(0);
+  fs.writeFileSync(first, read(first).replace("At dawn.", "At dusk."));
+  const args = ["compare", "--snapshot", "sent"];
+  expect(run(...args).out).toContain("67% of paragraphs unchanged");
+  const diff = run(...args, "--diff").out;
+  expect(diff).toContain("- footnote [^a]: At dawn.");
+  expect(diff).toContain("+ footnote [^a]: At dusk.");
+  expect(diff).not.toContain("p3:");
+  const json = JSON.parse(run(...args, "--diff", "--json").out);
+  expect(validateAgainstSchema(json, schema)).toEqual([]);
+  expect(json.data.chapters[0].edits).toEqual([{
+    from: { paragraph: 3, text: "[^a]: At dawn." },
+    to: { paragraph: 3, text: "[^a]: At dusk." }
+  }]);
+  fs.writeFileSync(first, read(first).replace("[^a]: At dusk.", "New prose."));
+  expect(JSON.parse(run(...args, "--diff", "--json").out).data.chapters[0].edits).toEqual([
+    { from: null, to: { paragraph: 2, text: "New prose." } },
+    { from: { paragraph: 3, text: "[^a]: At dawn." }, to: null }
+  ]);
+});
+
+test("moving footnote definitions leaves their comparison order stable", () => {
+  const { first, run } = draft();
+  const original = read(first).replace("I ran.", "I ran.[^b][^a]");
+  fs.writeFileSync(first, original + "\n[^b]: Second.\n[^a]: First.\n");
+  expect(run("snapshot", "sent").code).toBe(0);
+  fs.writeFileSync(first, original + "\n[^a]: First.\n[^b]: Second.\n");
+  const args = ["compare", "--snapshot", "sent", "--diff", "--json"];
+  expect(JSON.parse(run(...args).out).data.chapters[0].status).toBe("unchanged");
+  fs.writeFileSync(first, read(first).replace("First.", "Revised."));
+  expect(JSON.parse(run(...args).out).data.chapters[0].edits).toEqual([{
+    from: { paragraph: 3, text: "[^a]: First." },
+    to: { paragraph: 3, text: "[^a]: Revised." }
+  }]);
+});
+
 test("verse line breaks invalidate a chapter review even when the words stay the same", () => {
   const { first, run } = draft();
   fs.writeFileSync(first, read(first).replace("status: draft", "status: draft\nverse: true"));

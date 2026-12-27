@@ -167,7 +167,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story diagram timeline` keeps events on the same custom-calendar day together even when their dates are written differently. ([#1062](https://github.com/danjdewhurst/story-skills/issues/1062))
 - The reference guides now explain which commands write project files, how chapter numbers and relationship backlinks work, and how to read CLI results.
 - `story compare --ref` now warns and skips malformed frontmatter with a closing delimiter instead of counting it as prose. ([#1131](https://github.com/danjdewhurst/story-skills/issues/1131))
-- `story compare --diff` now numbers quoted paragraphs separately and skips footnote definitions, as the HTML review copy does. ([#1187](https://github.com/danjdewhurst/story-skills/issues/1187))
+- `story compare --diff` now numbers quoted paragraphs separately and shows footnote edits after the prose so its numbers match the HTML review copy. ([#1187](https://github.com/danjdewhurst/story-skills/issues/1187))
 - `story compare` now shows changes to verse line breaks even when the words stay the same. ([#1155](https://github.com/danjdewhurst/story-skills/issues/1155))
 - Rewrapping Chinese or Japanese prose no longer counts as an edit in `story compare` or `story translation`. ([#1125](https://github.com/danjdewhurst/story-skills/issues/1125))
   - Existing translation and chapter review hashes for wrapped Chinese or Japanese text, verse or block quotes may show a change once. Check the text before recording the translation or review again.

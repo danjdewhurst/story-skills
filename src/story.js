@@ -439,11 +439,21 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
 
 export function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
+  const { text, notes } = splitFootnotes(prose);
+  const paragraphs = proseParagraphs(text, verse);
+  // Definitions have no review label. Keep them after the numbered prose
+  // in label order, independent of where the writer put them in the file.
+  const proseCount = paragraphs.length;
+  for (const key of [...notes.keys()].sort()) {
+    const note = notes.get(key);
+    paragraphs.push(proseParagraphs(`[^${note.label}]: ${note.text}`).join(" "));
+  }
   return {
     id,
     title: String(markdown.data.title ?? titleCaseSlug(id)),
     words: wordCount(prose),
-    paragraphs: proseParagraphs(splitFootnotes(prose).text, verse)
+    proseCount,
+    paragraphs
   };
 }
 

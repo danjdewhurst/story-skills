@@ -23645,10 +23645,12 @@ function compareChapters(previous, current, diff = false) {
     ...previous.filter((old) => !pairedOld.has(old)).map((old) => ({ id: old.id, title: old.title, status: "removed", before: old.words, after: 0, unchanged: 0 }))
   ].sort((left, right) => left.id.localeCompare(right.id, "en", { numeric: true }) || (left.status === "removed") - (right.status === "removed"));
   if (diff) {
-    const old = new Map(previous.map((chapter) => [chapter.id, chapter.paragraphs]));
-    const now = new Map(current.map((chapter) => [chapter.id, chapter.paragraphs]));
+    const old = new Map(previous.map((chapter) => [chapter.id, chapter]));
+    const now = new Map(current.map((chapter) => [chapter.id, chapter]));
     for (const chapter of chapters) {
-      chapter.edits = paragraphEdits(chapter.status === "added" ? [] : old.get(chapter.movedFrom ?? chapter.id), chapter.status === "removed" ? [] : now.get(chapter.id));
+      const before = chapter.status === "added" ? undefined : old.get(chapter.movedFrom ?? chapter.id);
+      const after = chapter.status === "removed" ? undefined : now.get(chapter.id);
+      chapter.edits = chapterEdits(before, after);
     }
   }
   const total = (list) => list.reduce((sum, chapter) => sum + chapter.words, 0);
@@ -23660,7 +23662,16 @@ function compareChapters(previous, current, diff = false) {
     afterWords: total(current)
   };
 }
-function paragraphEdits(before, after) {
+function chapterEdits(before, after) {
+  const left = before?.paragraphs ?? [];
+  const right = after?.paragraphs ?? [];
+  const a = before?.proseCount ?? left.length;
+  const b = after?.proseCount ?? right.length;
+  if (a === left.length && b === right.length)
+    return paragraphEdits(left, right);
+  return paragraphEdits(left.slice(0, a), right.slice(0, b)).concat(paragraphEdits(left.slice(a), right.slice(b), a, b));
+}
+function paragraphEdits(before, after, beforeOffset = 0, afterOffset = 0) {
   let first = 0;
   while (first < before.length && before[first] === after[first])
     first++;
@@ -23703,8 +23714,8 @@ function paragraphEdits(before, after) {
   let j = first;
   for (const stop of anchors.reverse()) {
     while (i < stop.i || j < stop.j) {
-      const from = i < stop.i ? { paragraph: i + 1, text: before[i++] } : null;
-      const to = j < stop.j ? { paragraph: j + 1, text: after[j++] } : null;
+      const from = i < stop.i ? { paragraph: beforeOffset + i + 1, text: before[i++] } : null;
+      const to = j < stop.j ? { paragraph: afterOffset + j + 1, text: after[j++] } : null;
       edits.push({ from, to });
     }
     i++;
@@ -23719,9 +23730,9 @@ function proseParagraphs(prose, verse = false) {
   for (const [start, end] of inlineBlocks(source, false)) {
     const block = source.slice(start, end);
     const quoted = marker.test(block);
-    const lines = block.split(/\r?\n/).map((line) => {
+    const lines = block.split(/\r?\n/).map((line, index, all) => {
       const text = quoted ? line.replace(marker, "") : line;
-      const drop = verse && escaped(text, text.length);
+      const drop = verse && index + 1 < all.length && escaped(text, text.length);
       return (drop ? text.slice(0, -1) : text).replace(/\s+/g, " ").trim();
     });
     const paragraph = lines.map((line, index) => {
@@ -23798,7 +23809,7 @@ function keptParagraphs(oldParagraphs, newParagraphs) {
   return kept;
 }
 function formatEdit(sign, { paragraph, text }) {
-  const prefix = `  ${sign} p${paragraph}: `;
+  const prefix = FOOTNOTE_DEFINITION.test(text) ? `  ${sign} footnote ` : `  ${sign} p${paragraph}: `;
   return prefix + text.replaceAll(`
 `, `
 ` + " ".repeat(prefix.length));
@@ -39522,11 +39533,19 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
 }
 function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
+  const { text, notes } = splitFootnotes(prose);
+  const paragraphs = proseParagraphs(text, verse);
+  const proseCount = paragraphs.length;
+  for (const key of [...notes.keys()].sort()) {
+    const note = notes.get(key);
+    paragraphs.push(proseParagraphs(`[^${note.label}]: ${note.text}`).join(" "));
+  }
   return {
     id,
     title: String(markdown.data.title ?? titleCaseSlug(id)),
     words: wordCount(prose),
-    paragraphs: proseParagraphs(splitFootnotes(prose).text, verse)
+    proseCount,
+    paragraphs
   };
 }
 function chaptersAtGitRef(root, ref, warnings) {

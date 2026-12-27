@@ -198,6 +198,10 @@ describe("compareChapters", () => {
     expect(trimmed.chapters[0]).toMatchObject({ status: "changed", unchanged: 1 });
   });
 
+  test("only a backslash between verse lines marks a hard break", () => {
+    expect(proseParagraphs("One\\\nTwo\\\n\nThree\\", true)).toEqual(["One\nTwo\\", "Three\\"]);
+  });
+
   test("a scene-break line ends a paragraph, as builds read one", () => {
     expect(proseParagraphs("He left.\n* * *\nShe came.")).toEqual(["He left.", "She came."]);
     expect(proseParagraphs("One\n    ---\ntwo.")).toEqual(["One --- two."]);

@@ -842,7 +842,7 @@ export function setextSceneBreakLines(markdownBody) {
 // (group 1), with no space or bracket in it, as a marker's, and the
 // spaces after the colon. Its label runs to the first `]`, so a test reads
 // the line once.
-const FOOTNOTE_DEFINITION = /^ *\[\^([^[\]\s]{1,999})\]:[ \t]*/;
+export const FOOTNOTE_DEFINITION = /^ *\[\^([^[\]\s]{1,999})\]:[ \t]*/;
 // A footnote marker (`[^1]`), read at one index.
 export const FOOTNOTE_MARKER = /\[\^([^[\]\s]{1,999})\]/y;
 
