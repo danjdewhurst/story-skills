@@ -213,14 +213,20 @@ function pathChronology(linear, passages) {
       if (unavoidable) {
         // Different endings may recover on different days. Stop at
         // the first day by which every continuation has recovered.
-        const blocked = new Set();
-        for (const id of [...future].sort((a, b) => days.get(a) - days.get(b))) {
-          blocked.add(id);
-          if (blocked.size === future.size || !canFinishWithout(last, blocked)) {
-            cutoff = days.get(id);
-            break;
+        // Blocking more recoveries cannot open a route. Binary search
+        // the prefixes instead of traversing the graph for every ending.
+        const sorted = [...future].sort((a, b) => days.get(a) - days.get(b));
+        let low = 0;
+        let high = sorted.length - 1;
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          if (canFinishWithout(last, new Set(sorted.slice(0, mid + 1)))) {
+            low = mid + 1;
+          } else {
+            high = mid;
           }
         }
+        cutoff = days.get(sorted[low]);
       }
       for (const id of recoveries) {
         if (!future.has(id) && readAfter(id, chapter) && !reach(chapter, id).has(died)) {

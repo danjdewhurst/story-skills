@@ -20615,24 +20615,25 @@ function checkPropCustody(project, context, errors) {
       return record.characters.includes(artifact) ? "lists" : null;
     };
     for (const scene of project.scenes) {
-      const named = beforeStory ? null : namedAs(scene);
-      const used = scene.stateChanges.some((change) => stateChangeTargets(change, artifact));
-      if (!named && !used || reported?.has(scene) || !inWindow(scene.chapter)) {
+      const named = beforeStory || reported?.mentions.has(scene) ? null : namedAs(scene);
+      const used = !reported?.uses.has(scene) && scene.stateChanges.some((change) => stateChangeTargets(change, artifact));
+      if (!named && !used || !inWindow(scene.chapter)) {
         continue;
       }
-      reported?.add(scene);
       const sceneLabel = relative2(project, scene.file);
       if (used) {
+        reported?.uses.add(scene);
         errors.push(err("gone-artifact-used", `${sceneLabel} uses ${artifact}, destroyed/lost ${beforeStory ? "before the story" : `since ${since}`}`, sceneLabel, chapterOf(scene)));
       }
       if (named) {
+        reported?.mentions.add(scene);
         errors.push(err("gone-artifact-mentioned", `${sceneLabel} ${named} ${artifact}, destroyed/lost since ${since}`, sceneLabel, chapterOf(scene)));
       }
     }
     for (const chapter of project.chapters) {
       const named = beforeStory ? null : namedAs(chapter);
-      if (named && !reported?.has(chapter) && inWindow(chapter.id)) {
-        reported?.add(chapter);
+      if (named && !reported?.mentions.has(chapter) && inWindow(chapter.id)) {
+        reported?.mentions.add(chapter);
         errors.push(err("gone-artifact-mentioned", `${relative2(project, chapter.file)} ${named} ${artifact}, destroyed/lost since ${since}`, relative2(project, chapter.file), chapter.id));
       }
     }
@@ -20663,7 +20664,7 @@ function goneWindows(project, context) {
   for (const [artifact, history] of histories) {
     history.sort((left, right) => (right.since === "") - (left.since === "") || (left.since === "" ? 0 : context.chronology.compare(left.since, right.since)));
     if (context.chronology.branching) {
-      const reported = new Set;
+      const reported = { uses: new Set, mentions: new Set };
       const recoveries = history.filter((entry) => !entry.gone && entry.since).map((entry) => entry.since);
       const carried = history.find((entry) => entry.gone && !entry.since);
       for (const { gone, since, destroyed } of history) {
@@ -21386,14 +21387,18 @@ function pathChronology(linear, passages) {
     let cutoff = Infinity;
     if (date === undefined) {
       if (unavoidable) {
-        const blocked = new Set;
-        for (const id of [...future].sort((a, b) => days.get(a) - days.get(b))) {
-          blocked.add(id);
-          if (blocked.size === future.size || !canFinishWithout(last, blocked)) {
-            cutoff = days.get(id);
-            break;
+        const sorted = [...future].sort((a, b) => days.get(a) - days.get(b));
+        let low = 0;
+        let high = sorted.length - 1;
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          if (canFinishWithout(last, new Set(sorted.slice(0, mid + 1)))) {
+            low = mid + 1;
+          } else {
+            high = mid;
           }
         }
+        cutoff = days.get(sorted[low]);
       }
       for (const id of recoveries) {
         if (!future.has(id) && readAfter(id, chapter) && !reach(chapter, id).has(died)) {
