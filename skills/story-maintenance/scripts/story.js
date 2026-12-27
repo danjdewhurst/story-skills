@@ -11757,6 +11757,10 @@ function linksAndUrls(body) {
   }
   return spans;
 }
+function linkTitle(repeat) {
+  const titleText = (close) => String.raw`(?:\\[^\n]|[^${close}\\\n]|\\?${LINK_NEXT_LINE})${repeat}`;
+  return String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+}
 function inlineLinkTargets(body) {
   const targets = [];
   let close = -1;
@@ -11778,7 +11782,7 @@ function extractMarkdownLinkTargets(body) {
   let start = -1;
   let depth = 0;
   const bracketed = /<[^<>\n]*>/y;
-  const trailingTitle = /(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))\s*\)/y;
+  const trailingTitle = new RegExp(linkTitle("*") + String.raw`[ \t]*(?:\r?\n[ \t]*)?\)`, "my");
   for (let i = 0;i < body.length; i++) {
     const ch = body[i];
     if (ch === "]" && body[i + 1] === "(") {
@@ -11827,7 +11831,7 @@ function extractMarkdownLinkTargets(body) {
   }
   return targets;
 }
-var ID_NEIGHBOUR, ID_CHARACTER, CHAPTER_OR_SCENE, LINK_OR_URL_START, SCHEME_RUN, LINK_NEXT_LINE, titleText = (close) => String.raw`(?:\\[^\n]|[^${close}\\\n]|\\?${LINK_NEXT_LINE}){0,1000}`, LINK_TITLE, DEFINITION_LABEL, DEFINITION_TARGET, LINK_DEFINITION_PATTERN;
+var ID_NEIGHBOUR, ID_CHARACTER, CHAPTER_OR_SCENE, LINK_OR_URL_START, SCHEME_RUN, LINK_NEXT_LINE, LINK_TITLE, DEFINITION_LABEL, DEFINITION_TARGET, LINK_DEFINITION_PATTERN;
 var init_scan_links = __esm(() => {
   init_words();
   ID_NEIGHBOUR = `[\\p{N}_-]|(?![${UNSPACED_LETTERS}\\p{Script=Hangul}])[\\p{L}\\p{M}]`;
@@ -11836,7 +11840,7 @@ var init_scan_links = __esm(() => {
   LINK_OR_URL_START = /[\]<]|(?<![A-Za-z0-9_])[A-Za-z]/g;
   SCHEME_RUN = /[A-Za-z0-9+.-]*/y;
   LINK_NEXT_LINE = String.raw`\n(?![ \t>]*\r?$)`;
-  LINK_TITLE = String.raw`(?:"${titleText('"')}"|'${titleText("'")}'|\(${titleText("()")}\))`;
+  LINK_TITLE = linkTitle("{0,1000}");
   DEFINITION_LABEL = String.raw`(?!\^|[ \t\r\n]*\])((?:[^[\]\\\r\n]|\\[^\r\n]|\r?\n(?![ \t]*$)){1,999})`;
   DEFINITION_TARGET = String.raw`[ \t]*(?:\r?\n[ \t]*)?(<[^<>\r\n]*>|[^\s<]\S*)`;
   LINK_DEFINITION_PATTERN = new RegExp(String.raw`^( {0,3}\[)${DEFINITION_LABEL}\]:${DEFINITION_TARGET}(?=(?:[ \t]+${LINK_TITLE})?[ \t]*$)`, "gm");
