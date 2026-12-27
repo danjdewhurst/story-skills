@@ -42735,6 +42735,8 @@ function documentParagraphs(xml, styles, comments) {
     if (inParagraphProperties && !inRunProperties) {
       if (type !== "end" && name === "w:pStyle") {
         paragraph.style = attributes["w:val"] ?? null;
+      } else if (type !== "end" && name === "w:jc") {
+        paragraph.centered = attributes["w:val"] === "center";
       } else if (type !== "end" && name === "w:outlineLvl") {
         paragraph.outline = Number.parseInt(attributes["w:val"], 10);
       }
@@ -42872,6 +42874,7 @@ function assignSections(originals, labels, titles, headed) {
     const heading = originals[start].heading ? originals[start] : null;
     const votes = new Map;
     let first;
+    let distinctive = 0;
     let end = start + 1;
     while (end < originals.length && !originals[end].heading) {
       const line = originals[end++];
@@ -42879,6 +42882,8 @@ function assignSections(originals, labels, titles, headed) {
         continue;
       first ??= end - 1;
       const owner = owners.get(line.text);
+      if (owner !== null)
+        distinctive += 1;
       if (headed.has(owner))
         votes.set(owner, (votes.get(owner) ?? 0) + 1);
     }
@@ -42891,7 +42896,11 @@ function assignSections(originals, labels, titles, headed) {
         best = null;
       most = Math.max(most, count);
     }
-    const key = heading && !heading.titlePage ? best ?? titles.get(heading.text) ?? null : null;
+    let key = null;
+    if (heading && !heading.titlePage) {
+      const title = titles.get(heading.text);
+      key = title && most * 2 <= distinctive ? title : best ?? title ?? null;
+    }
     if (heading && !heading.titlePage && !key)
       heading.anchor = first;
     for (let index = start;index < end; index += 1) {
@@ -42904,12 +42913,17 @@ function assignSections(originals, labels, titles, headed) {
 function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
   const titles = partTitles(parts);
   const headed = new Set(parts.filter((part) => part.heading !== false).map((part) => part.key));
-  const paged = !styled && paragraphs.some((paragraph) => paragraph.pageBreak);
+  const opensPage = ({ pageBreak, segments }) => pageBreak && segments[0]?.state !== "inserted" && segments[0]?.state !== TRANSIENT;
+  const paged = !styled && !shortForm && paragraphs.some(opensPage);
+  let inBook = !paged;
   const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
     const lead = paragraphs[members.find(shown) ?? members.at(-1)];
-    const heading = styled ? lead.level > 0 : paged ? lead.pageBreak : !shortForm && text !== "" && titles.has(text);
+    const startsPage = paged && members.some((index) => opensPage(paragraphs[index]));
+    inBook ||= startsPage;
+    const named = inBook && text !== "" && titles.has(text);
+    const heading = styled ? lead.level > 0 : !shortForm && (named || startsPage && lead.centered === true);
     const titlePage = lead.style === "Title" || lead.style === "Credit";
     const separator = lead.style === "SceneBreak" || !styled && text === (shortForm ? "#" : "* * *");
     const labelled = !heading && !titlePage && !separator && lead.style !== "Byline" && text !== "";

@@ -204,10 +204,45 @@ describe("review placement", () => {
     expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch02", "ch02"]);
   });
 
-  for (const named of [true, false]) {
-    test(`renumbered chapters with ${named ? "named" : "number-only"} headings keep repeated lines`, () => {
+  const page = '<w:r><w:br w:type="page"/></w:r>';
+  test("a split Shunn heading keeps the page break on the inserted paragraph", () => {
+    const book = draftBook(opening + "\n" + repeated, ["--shunn"]);
+    const heading = book.paragraphs.find((line) => line.includes("Chapter 2: Two"));
+    const inserted = `<w:p><w:pPr><w:rPr><w:ins w:id="90" ${EDITOR}/></w:rPr></w:pPr>${page}<w:ins w:id="91" ${EDITOR}><w:r><w:t>She closed the door.</w:t></w:r></w:ins></w:p>`;
+    const first = book.paragraphs.find((line) => line.includes("Chapter 1: One"));
+    const file = returned(book, (xml) => xml.replace(first, commentOn(first, "1"))
+      .replace(heading, inserted + commentOn(heading.replace(page, ""), "2")), { comments: comment("1", "First") + comment("2", "Second") });
+    expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch01", "ch02", "ch02"]);
+  });
+
+  for (const short of [false, true]) {
+    test(`page breaks in Shunn ${short ? "short fiction" : "novels"} leave prose in its own section`, () => {
+      const book = draftBook(opening + "\nThe lamp went dark.\n", ["--shunn"], (root) => {
+        if (!short) return;
+        const file = path.join(root, "story.md");
+        fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^---\n/, "---\nform: short-story\n"));
+      });
+      const first = book.paragraphs.find((line) => line.includes("The boat"));
+      const second = book.paragraphs.find((line) => line.includes("The lamp"));
+      const file = returned(book, (xml) => xml
+        .replace(first, first.replace("</w:pPr>", `</w:pPr><w:ins w:id="90" ${EDITOR}>${page}</w:ins>`))
+        .replace(second, commentOn(second.replace("</w:pPr>", "</w:pPr>" + page), "1")), { comments: comment("1", "Here") });
+      const section = short ? null : "Chapter 1: One";
+      expect(notesJson(book.dir, file).json.data.notes.map((note) => [note.label, note.section])).toEqual([["ch01-p1", section], ["ch01-p2", section]]);
+    });
+  }
+
+  test("one moved line does not take the heading of a rewritten chapter with it", () => {
+    const book = draftBook(opening + "\nThe sails filled.\n\nThey left.\n\n" + repeated, ["--shunn"]);
+    writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThe sea was calm.");
+    fs.appendFileSync(path.join(book.root, "chapters/chapter-02.md"), "\nThe sails filled.\n");
+    expect(commentedNotes(book, (text) => text.includes("Chapter 1: One")).map((note) => note.label)).toEqual(["ch01"]);
+  });
+
+  for (const [named, shunn] of [[true, false], [false, false], [true, true], [false, true]]) {
+    test(`renumbered ${shunn ? "Shunn" : "styled"} chapters with ${named ? "named" : "number-only"} headings keep repeated lines`, () => {
       const draft = opening + "\nSilence.\n\n# Chapter 2: Two\n\nThe lamp went dark over the bay.\n\nSilence.\n";
-      const book = draftBook(named ? draft : draft.replace(/: (One|Two)/g, ""));
+      const book = draftBook(named ? draft : draft.replace(/: (One|Two)/g, ""), shunn ? ["--shunn"] : []);
       for (const number of [2, 1]) {
         expect(story(book.root, "move", "chapter", `chapter-0${number}`, "--number", String(number + 1)).code).toBe(0);
       }
