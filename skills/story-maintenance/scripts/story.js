@@ -3889,6 +3889,7 @@ var init_en = __esm(() => {
       speechPronouns: ["he", "she", "they", "i", "we"],
       contractionSuffixes: ["n't", "'re", "'ll", "'ve", "'m", "'d"],
       contractedIs: ["it", "that", "let", "what", "there", "here", "where", "who", "he", "she", "how", "when", "why"],
+      droppedG: ["goin", "doin", "sayin", "comin", "lookin", "gettin", "walkin", "runnin"],
       elisions: ["em", "tis", "twas", "twill", "twould", "twere", "cause", "cos", "til", "till", "bout", "round", "n", "nuff"],
       voiceStopwords: [
         "that",
@@ -19571,7 +19572,10 @@ function hasSpeechOpener(text, end, quote, pack) {
     if (quote === "'" || quote === "’") {
       if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1]))
         continue;
-      if (/\s(?:goin|doin|sayin|comin|lookin|gettin|walkin|runnin)$/iu.test(text.slice(Math.max(0, i - 7), i)) && /\s/u.test(text[i + 1]))
+      if (/\s/u.test(text[i + 1]) && checkList(pack, "droppedG")?.some((word) => {
+        const start = i - word.length;
+        return start > 0 && /\s/u.test(text[start - 1]) && lowerCase(text.slice(start, i), pack) === word;
+      }))
         continue;
       const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack)))

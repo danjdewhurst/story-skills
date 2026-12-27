@@ -224,8 +224,10 @@ function hasSpeechOpener(text, end, quote, pack) {
       if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
       // A dropped g inside speech, as in "I'm goin' now".
       // Do not skip a closing quote on ordinary words such as 'again'.
-      if (/\s(?:goin|doin|sayin|comin|lookin|gettin|walkin|runnin)$/iu.test(text.slice(Math.max(0, i - 7), i))
-        && /\s/u.test(text[i + 1])) continue;
+      if (/\s/u.test(text[i + 1]) && checkList(pack, "droppedG")?.some((word) => {
+        const start = i - word.length;
+        return start > 0 && /\s/u.test(text[start - 1]) && lowerCase(text.slice(start, i), pack) === word;
+      })) continue;
       // An abbreviated year or an elision can look like an opening quote.
       const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack))) return false;
