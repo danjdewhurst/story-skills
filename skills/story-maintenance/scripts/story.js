@@ -19964,7 +19964,7 @@ function hasSpeechOpener(text, end, quote, pack) {
   }
   return false;
 }
-function opensSentence(text, start, pack) {
+function opensSentence(text, start, pack = languagePack()) {
   const { openers, closers, spacedEnds, fullWidthEnds } = punctuation(pack);
   let quoted = false;
   let wrapped = false;

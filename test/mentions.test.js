@@ -257,3 +257,9 @@ test("a quote after a comma without an earlier opener can start ordinary prose",
   const prefix = 'Tom said,"\n';
   expect(ambiguousMention(prefix + 'Rose petals from a rose."', { start: prefix.length, text: "Rose" })).toBe(true);
 });
+
+test("single quotes distinguish contractions inside speech from leading elisions", () => {
+  for (const [prefix, ambiguous] of [["'Don't wait,' ", false], ["'Twas late. Tom said,'\n", true]]) {
+    expect(ambiguousMention(prefix + "Rose said she picked a rose.", { start: prefix.length, text: "Rose" })).toBe(ambiguous);
+  }
+});
