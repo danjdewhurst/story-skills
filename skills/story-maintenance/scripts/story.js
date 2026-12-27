@@ -39780,7 +39780,7 @@ function storySkillsChapter(text, rules) {
   if (!heading) {
     const before = parsed.body.slice(0, boundary.index);
     const { sections } = splitByChapterHeadings(before, rules, null);
-    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null).sections.length;
+    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null).headingCount;
     if (sections.length + following > 1) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
@@ -39798,6 +39798,10 @@ function storySkillsChapter(text, rules) {
     }
   }
   const section = heading ? "## Chapter Text" : "## Outline";
+  if (own)
+    chapter.prose = [...headingNotes(own.text), prose].filter(Boolean).join(`
+
+`);
   return { ...chapter, section };
 }
 function isOwnHeading(text, title) {
@@ -39971,8 +39975,8 @@ function splitByChapterHeadings(text, rules, bylines) {
         sections.push(finishChapter(current));
       }
       current = { title, lines: part, unnumbered: unnumberedHeading(lines, index, hidden, markdown, rules) };
-      for (const note of headingNotes(line))
-        current.lines.push(note);
+      if (markdown)
+        current.lines.push(...headingNotes(line));
     } else if (markdown && underlines.has(index)) {
       continue;
     } else if (current) {
@@ -39982,9 +39986,10 @@ function splitByChapterHeadings(text, rules, bylines) {
     }
   }
   if (!current) {
-    return { sections: [], unused, markdown, authors: [] };
+    return { sections: [], headingCount: 0, unused, markdown, authors: [] };
   }
   sections.push(finishChapter(current));
+  const headingCount = sections.length;
   let opening = trimSourceSpace(stripTitleHeading(preamble.join(`
 `), rules));
   const credit = bylines === null ? null : leadingByline(opening, !markdown, bylines);
@@ -40005,7 +40010,7 @@ ${sections[0].prose}`);
   } else if (opening !== "" && !plainTitleOnly) {
     sections.unshift({ title: "Opening", prose: opening });
   }
-  return { sections, unused, markdown, authors: credit?.authors ?? [] };
+  return { sections, headingCount, unused, markdown, authors: credit?.authors ?? [] };
 }
 function unusedChapterLines(lines, hidden, titles, underlines, rules) {
   const unused = [];
