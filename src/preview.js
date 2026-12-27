@@ -48,7 +48,8 @@ export function previewChanges(root, run) {
       fs.mkdirSync(path.dirname(link), { recursive: true });
       fs.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(projectRoot) });
+    // The editor keys unsaved buffers by the path it opened.
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
