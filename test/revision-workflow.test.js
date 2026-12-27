@@ -7,7 +7,7 @@ import { xmlText, zipEntries } from "../src/docx.js";
 import { writeZip } from "../src/packaging.js";
 import { samplePrefix } from "../src/markdown.js";
 import { compareChapters, paragraphEdits } from "../src/compare.js";
-import { buildBook, createStoryProject, validateProject } from "../src/story.js";
+import { buildBook, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
 import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
@@ -111,6 +111,23 @@ test("paragraph edits keep repeated lines aligned and show both sides of a repla
   expect(json.data.chapters[1].edits[0].to).toBeNull();
   expect(run(...args, "--anchor", "ch01-p1").code).toBe(2);
   expect(paragraphEdits(["a", "b", "a"], ["a", "a"])).toEqual([{ from: { paragraph: 2, text: "b" }, to: null }]);
+});
+
+test("multiline titles stay on one heading line in exports and manuscript builds", () => {
+  const { root, first } = draft();
+  const story = path.join(root, "story.md");
+  fs.writeFileSync(story, read(story).replace(/^title: .*/m, 'title: "Tide\\nA Novel"'));
+  fs.writeFileSync(first, read(first).replace("title: One", "title: |-\n  The Bell\n  or, The Sea"));
+  writeMarkdown(path.join(root, "matter", "preface.md"), 'title: "Before\\r\\nDawn"\nplacement: front\nheading: true', "\nA note.\n");
+  for (const markdown of [read(exportManuscript(root).outFile), read(buildBook(root).outFile)]) {
+    expect(markdown).toStartWith("# Tide A Novel\n");
+    expect(markdown).toContain("# Before Dawn\n\nA note.");
+    expect(markdown).toContain("# Chapter 1: The Bell or, The Sea\n\nI ran.");
+  }
+  const shunn = read(buildBook(root, { format: "shunn" }).outFile);
+  expect(shunn).toStartWith("Tide A Novel\n");
+  expect(shunn).toContain("# Chapter 1: The Bell or, The Sea\n");
+  expect(read(buildBook(root, { format: "metadata" }).outFile)).toStartWith("# Tide A Novel: Retailer Metadata\n");
 });
 
 test("sample builds preserve chapter numbers and stop at a paragraph within the word limit", () => {
