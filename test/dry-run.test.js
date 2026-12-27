@@ -277,6 +277,16 @@ describe("--dry-run", () => {
     expect(result).toEqual([alias, "current"]);
   });
 
+  test("a nested alias can reach a hidden folder through a linked parent", () => {
+    const book = fs.realpathSync(castBook());
+    const hidden = path.join(book, ".aliases");
+    fs.mkdirSync(hidden);
+    fs.symlinkSync(book, path.join(hidden, "current"), "junction");
+    fs.symlinkSync(hidden, path.join(book, "links"), "junction");
+    const alias = path.join(book, "links", "current");
+    expect(previewChanges(alias, (copy) => copy).result).toBe(alias);
+  });
+
   test.if(process.platform === "win32" && path.parse(os.tmpdir()).root !== path.parse(process.cwd()).root)(
     "a junction on another drive preserves returned paths and external targets", () => {
       const desk = fs.mkdtempSync(path.join(process.cwd(), "story-junction-"));

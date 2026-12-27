@@ -564,13 +564,15 @@ describe("story collect (#885)", () => {
     expect(result.err).toContain("story.md stories must be a list of story project folders");
   });
 
-  test("--force --dry-run names the snapshot the real run would save, after the ones already saved, and writes nothing", () => {
+  test.each(["direct", "alias"])("--force --dry-run keeps snapshot numbering with the %s path and writes nothing", (kind) => {
     const { collection } = collectedShelf();
     const file = path.join(collection, "chapters", "chapter-01.md");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("The tide went out.", "The tide went far out."), "utf8");
     fs.mkdirSync(path.join(collection, ".snapshots", "before-collect-1"), { recursive: true });
+    const root = kind === "direct" ? collection : path.join(fs.realpathSync(collection), ".snapshots", "current");
+    if (kind === "alias") fs.symlinkSync(collection, root, "junction");
     const before = treeSnapshot(collection);
-    const json = JSON.parse(run(collection, "--force", "--dry-run", "--json").out);
+    const json = JSON.parse(run(root, "--force", "--dry-run", "--json").out);
     expect(json.ok).toBe(true);
     expect(json.data.snapshot.id).toBe("before-collect-2");
     expect(json.data.changes.map((change) => change.path)).toContain("chapters/chapter-01.md");
