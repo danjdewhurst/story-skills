@@ -167,6 +167,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`). ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
   - Builds that leave images out, and chapters whose image cannot be placed, still get the warning.
+- `story continuity` checks both route directions when scene times overlap. ([#1058](https://github.com/danjdewhurst/story-skills/issues/1058))
+- Travel checks resume after a flash-forward prologue with multiple timed scenes, with one warning when the clock goes back. ([#1059](https://github.com/danjdewhurst/story-skills/issues/1059))
+- Birth checks use the chapter date for undated scenes outside flashbacks, even when the chapter only mentions the character. ([#1061](https://github.com/danjdewhurst/story-skills/issues/1061))
 - `story check` no longer reports travel errors for a narrator who is not in the scene. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A `pov` that is also in `mentions`, such as a posthumous narrator, is left out of the route travel, same-time and `travel-too-far` checks, as it already was for the death and birth checks.
 - Editor underlines and CI annotations for a cut, dead or unborn character now point at the entry that lists them. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
