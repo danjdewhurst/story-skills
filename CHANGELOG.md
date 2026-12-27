@@ -208,6 +208,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Spaces before a final HTML comment no longer force a line break in the book. ([#967](https://github.com/danjdewhurst/story-skills/issues/967))
 - Escaping an HTML comment opener with `\<!--` now keeps the comment text in the book. ([#970](https://github.com/danjdewhurst/story-skills/issues/970))
 - Bold and italic text beside emoji now keeps its emphasis. ([#966](https://github.com/danjdewhurst/story-skills/issues/966))
+- `story export` and Markdown, Shunn and retailer metadata builds keep multiline titles on one line. ([#1048](https://github.com/danjdewhurst/story-skills/issues/1048))
 - Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
@@ -235,6 +236,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Characters from the `Symbol` font and the common ones from `Wingdings` become plain characters, such as `°`, Greek letters, arrows, and stars.
   - Outside a table, a paragraph of nothing but ornaments, such as stars or florets, becomes a scene break, so two scenes no longer run together.
   - A symbol with no plain character is left out, and the `docx-content-left-out` warning names its font and code. It names the first 10 such symbols and counts the rest.
+- A `story build --max-words` sample now keeps picture-only chapters at the end, even at the exact word limit. ([#1047](https://github.com/danjdewhurst/story-skills/issues/1047))
 - Builds that print images no longer call a chapter that holds only an image a heading-only page (`empty-chapter`). ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - This covers `story export`, the markdown, EPUB, DOCX, HTML, and print builds, and `story validate`.
   - Builds that leave images out, and chapters whose image cannot be placed, still get the warning.

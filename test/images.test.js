@@ -75,6 +75,19 @@ describe("a chapter of nothing but an image", () => {
     return root;
   };
 
+  test("a word limit keeps a final spread and drops a trailing blank chapter", () => {
+    const root = project("Bo looked up.");
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Dream\nnumber: 2\nstatus: draft", "## Chapter Text\n\n![Bo asleep](../art/moon.png)\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-03.md"), "title: Tomorrow\nnumber: 3\nstatus: draft", "## Chapter Text\n");
+    for (const maxWords of ["10000", "3"]) {
+      const sample = buildBook(root, { format: "epub", maxWords });
+      expect(sample.chapters).toBe(2);
+      const book = entries(sample.outFile);
+      expect(text(book, "OEBPS/chapter-02.xhtml")).toContain("images/figure-1.png");
+      expect(book.has("OEBPS/images/figure-1.png")).toBe(true);
+    }
+  });
+
   test("is not reported as a heading-only page by the builds that print the image", () => {
     const root = spread();
     const page = fs.readFileSync(path.join(root, "art", "page-1.png"));
