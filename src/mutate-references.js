@@ -121,15 +121,18 @@ export function exemptionEntries(root) {
 
 // A path in a finding identifies the kind even when a bare id is ambiguous.
 // Match the whole path first so an id like "clues" cannot rename a folder.
-const ENTITY_PATH = `(${ENTITY_SCAN_DIRS.map(escapeRegExp).join("|")})/([^/\\s]+?)\\.md`;
+const SEPARATOR = String.raw`[/\\]`;
+const ENTITY_DIR = ENTITY_SCAN_DIRS.map((dir) => escapeRegExp(dir).replaceAll("/", SEPARATOR)).join("|");
+const ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)\.md`;
 
 export function followExemptionEntry(entry, kind, oldId, newId) {
   const renamed = { ...entry };
   const dir = entityConfig(kind).dir.replace(/\\/g, "/");
   const scene = new RegExp(`^${escapeRegExp(oldId)}-scene-\\d+$`);
   const followPath = (file, folder, id) => {
-    if ((folder === dir && id === oldId) || (kind === "chapter" && folder === "scenes" && scene.test(id))) {
-      return `${folder}/${newId}${id.slice(oldId.length)}.md`;
+    const directory = folder.replaceAll("\\", "/");
+    if ((directory === dir && id === oldId) || (kind === "chapter" && directory === "scenes" && scene.test(id))) {
+      return `${file.slice(0, folder.length + 1)}${newId}${id.slice(oldId.length)}.md`;
     }
     return file;
   };

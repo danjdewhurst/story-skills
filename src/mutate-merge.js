@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { scenePath } from "./finding-ids.js";
 import { idText } from "./continuity.js";
-import { linearChapterChronology } from "./chronology.js";
+import { chapterChronology, linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, removeFile } from "./files.js";
@@ -122,6 +122,8 @@ function mergeNow(root, options) {
   if (firstSampled !== secondSampled) {
     warnings.push(warn("merge-conflicts", `${STYLE_SHEET_FILE} samples listed ${firstSampled ? first.id : second.id} but not ${firstSampled ? second.id : first.id}, and now lists the merged ${first.id}, with the text of both: take it out if ${firstSampled ? second.id : first.id}'s text should not be a sample`, STYLE_SHEET_FILE));
   }
+  // Moving scenes can change the dates inferred for both chapters.
+  const [earlier, later] = [first.id, second.id].sort(chapterChronology(project).compare);
   restructureWrites(project.root, () => {
     // The scenes go first, so the chapter they leave is the only file that
     // still names it by id.
@@ -155,7 +157,7 @@ function mergeNow(root, options) {
     const chapters = current.chapters.filter((entry) => entry.id !== second.id)
       .map((entry) => entry.id === first.id ? { ...entry, date: merged.date } : entry);
     reorderProgressions(current, plan, linearChapterChronology({ ...current, chapters }));
-    warnings.push(...mergeObjectState(project.root, plan, first.id, second.id));
+    warnings.push(...mergeObjectState(project.root, plan, earlier, later));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);
     writeReferencePlan(project.root, plan);
@@ -193,7 +195,7 @@ function mergeNow(root, options) {
 
 // Reference rewrites preserve row positions. Use the original since values
 // to distinguish the chapters even when the writer listed recovery first.
-function mergeObjectState(root, plan, first, second) {
+function mergeObjectState(root, plan, earlier, later) {
   const label = "continuity/state.md";
   const file = path.join(root, label);
   const text = plan.get(file);
@@ -204,22 +206,22 @@ function mergeObjectState(root, plan, first, second) {
   if (!Array.isArray(original)) {
     return [];
   }
-  const later = new Map();
+  const laterRows = new Map();
   original.forEach((entry, index) => {
-    if (entry?.since === second && idText(entry.artifact)) {
-      later.set(idText(entry.artifact), index);
+    if (entry?.since === later && idText(entry.artifact)) {
+      laterRows.set(idText(entry.artifact), index);
     }
   });
   const dropped = new Set();
   const warnings = [];
   original.forEach((entry, index) => {
     const artifact = idText(entry?.artifact);
-    if (entry?.since !== first || !later.has(artifact)) {
+    if (entry?.since !== earlier || !laterRows.has(artifact)) {
       return;
     }
     const destroyed = String(entry.status).trim().toLowerCase() === "destroyed";
-    dropped.add(destroyed ? later.get(artifact) : index);
-    warnings.push(warn("merge-conflicts", `${label} records ${artifact} in both chapters. Kept the object-state from ${destroyed ? first : second}${destroyed ? " because destruction is permanent" : ""} and dropped the one from ${destroyed ? second : first}`, label));
+    dropped.add(destroyed ? laterRows.get(artifact) : index);
+    warnings.push(warn("merge-conflicts", `${label} records ${artifact} in both chapters. Kept the object-state from ${destroyed ? earlier : later}${destroyed ? " because destruction is permanent" : ""} and dropped the one from ${destroyed ? later : earlier}`, label));
   });
   if (dropped.size) {
     const data = parseFrontmatter(text, file).data;
