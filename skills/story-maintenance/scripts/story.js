@@ -42863,12 +42863,24 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
     entry.similarity = 1;
   }
 }
-function assignSections(originals, labels, titles, headed, styled) {
+function originalParagraphs(paragraphs, labels, styled) {
   const owners = new Map;
   for (const { key, text, numbered } of labels) {
     const line = displayText(styled ? text : numbered ?? shunnComparisonText(text));
     owners.set(line, owners.has(line) && owners.get(line) !== key ? null : key);
   }
+  return groups(paragraphs, (mark) => mark === "inserted").map((members) => {
+    const text = textOf(paragraphs, members, "before")[0];
+    let numbered;
+    if (!styled && members.some((index) => paragraphs[index].segments.some((segment) => segment.raised && segment.state !== "inserted" && segment.state !== TRANSIENT && /[0-9]/.test(segment.text)))) {
+      const [printed] = textOf(paragraphs, members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
+      numbered = printed.replace(/\s+/g, " ").trim();
+    }
+    const owner = owners.get(styled ? text : numbered ?? shunnComparisonText(text));
+    return { members, text, numbered, owner };
+  });
+}
+function assignSections(originals, titles, headed) {
   for (let start = 0;start < originals.length; ) {
     const heading = originals[start].heading ? originals[start] : null;
     const votes = new Map;
@@ -42880,7 +42892,7 @@ function assignSections(originals, labels, titles, headed, styled) {
       if (!line.labelled)
         continue;
       first ??= end - 1;
-      const owner = owners.get(styled ? line.text : line.numbered ?? shunnComparisonText(line.text));
+      const owner = line.owner;
       if (owner !== null)
         distinctive += 1;
       if (headed.has(owner))
@@ -42921,8 +42933,9 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
   let afterHeading = false;
   let hasMarker = false;
   const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
-  const originals = groups(paragraphs, (mark) => mark === "inserted").map((members, position, joined) => {
-    const text = textOf(paragraphs, members, "before")[0];
+  const originals = originalParagraphs(paragraphs, labels, styled);
+  originals.forEach((original, position) => {
+    const { members, text, owner } = original;
     const lead = paragraphs[members.find(shown) ?? members.at(-1)];
     const startsPage = paged && members.some((index) => opensPage(paragraphs[index]));
     inBook ||= startsPage;
@@ -42930,12 +42943,14 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
     const centered = paged && lead.centered === true;
     const named = inBook && text !== "" && titles.has(text);
     const centeredLine = centered && inBook && !startsPage && !separator;
-    const byline = lead.style === "Byline" || centeredLine && (bylines.has(text) || afterHeading && !named);
-    const notesStart = centeredLine && !byline && (text === notesHeading || hasMarker && joined[position + 1] && /^1\.(?: |$)/.test(textOf(paragraphs, joined[position + 1], "before")[0]));
+    const byline = lead.style === "Byline" || centeredLine && (bylines.has(text) || afterHeading && !named && owner === undefined);
+    const next = originals[position + 1];
+    const notesStart = centeredLine && !byline && (text === notesHeading || hasMarker && owner === undefined && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text));
     const shunnHeading = paged ? startsPage ? centered || named : centered && named : named;
     const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
     afterHeading = heading;
-    if (heading || startsPage && !separator) {
+    const continuedNote = inNotes && /^\d+\.(?: |$)/.test(text);
+    if (heading || startsPage && !separator && !continuedNote) {
       inNotes = false;
       hasMarker = false;
     } else if (notesStart) {
@@ -42943,20 +42958,16 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
     }
     const titlePage = lead.style === "Title" || lead.style === "Credit";
     const labelled = !heading && !titlePage && !separator && !byline && !inNotes && text !== "";
-    let numbered;
-    if (!styled && members.some((index) => paragraphs[index].segments.some((segment) => segment.raised))) {
-      const [printed] = textOf(paragraphs, members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
-      numbered = printed.replace(/\s+/g, " ").trim();
+    if (original.numbered)
       hasMarker = true;
-    }
-    return { members, text, heading, titlePage, labelled, numbered };
+    Object.assign(original, { heading, titlePage, labelled });
   });
   if (paged || !styled && shortForm) {
     const first = originals.findIndex((original) => shortForm ? original.text === "" : original.heading);
     for (let index = 0;index < first; index += 1)
       originals[index].labelled = false;
   }
-  assignSections(originals, labels, titles, headed, styled);
+  assignSections(originals, titles, headed);
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
   const anchorOf = (index) => originals[index].labelled ? index : originals[index].anchor;
   const previous = originals.map((original, index) => ({ label: String(index), key: original.key, text: original.text })).filter((entry, index) => originals[index].labelled);
