@@ -266,9 +266,10 @@ describe("--dry-run", () => {
     expect(fs.existsSync(path.join(root, "characters", "ada-quill.md"))).toBe(false);
   });
 
-  test("an alias inside the book keeps its own name and story id", () => {
-    const book = castBook();
-    const alias = path.join(book, "current");
+  test.each([".", ".aliases", "dist/links"])("a book alias under %s keeps its own name and story id", (folder) => {
+    const book = fs.realpathSync(castBook());
+    const alias = path.join(book, folder, "current");
+    fs.mkdirSync(path.dirname(alias), { recursive: true });
     fs.symlinkSync(book, alias, "junction");
     const story = path.join(book, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
