@@ -3896,7 +3896,7 @@ An error means the project is broken or a check failed, so it cannot be turned d
 | `died-in-missing-chapter` | error | `died-in` names a chapter that does not exist. |
 | `revived-in-missing-chapter` | error | `revived-in` names a chapter that does not exist. |
 | `revival-before-death` | error | A character is revived no later than they die. |
-| `death-status-mismatch` | error | A character has a written `died-in` but is not `status: deceased`. |
+| `death-status-mismatch` | error | A character has a written `died-in` but has neither `status: deceased` nor `status: cut` and no drafted revival. |
 | `revival-status-mismatch` | error | A revived character is still `status: deceased`, and no status progression after the revival makes them deceased again. |
 | `posthumous-appearance` | error | A chapter or scene lists a character after a written death. A `died-in` chapter still at `outline` is planned, so later casts are allowed. |
 | `appears-before-birth` | error | A chapter or scene lists a character, and is dated before their `born` date. A chapter counts from its latest date, its own or a scene's; flashback scenes do not count, and a chapter with no date of its own and an undated scene is not checked. |
