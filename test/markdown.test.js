@@ -747,6 +747,16 @@ describe("#225 an outline without its divider", () => {
     }
   });
 
+  test("a two-line outline comment ends before visible prose and code", () => {
+    for (const quote of ["", "> "]) {
+      const code = ["```text", "Station log", "```"].map((line) => quote + line).join("\n");
+      const prose = `Visible prose.\n\n${code}`;
+      const body = `## Outline\n- Beat <!-- private\n-->${prose}`;
+      expect(chapterProse(body)).toBe(prose);
+      expect(body.slice(proseStart(body, maskMarkup(body)))).toBe(prose);
+    }
+  });
+
   test("prose starts just after a comment spanning the chapter boundary", () => {
     for (const boundary of ["## Outline\n- Beat", "## Outline\n- Beat\n---", "## Chapter Text", "# Title"]) {
       const body = `${boundary} <!--\nPrivate note\n-->Visible prose.`.replaceAll("\n", "\r\n");

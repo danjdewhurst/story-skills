@@ -2691,6 +2691,15 @@ function outlineEnd(body, masked, start, ranges) {
     offset += lines[index].length + 1;
     const text = lines[index].replace(/\r$/, "");
     const source = written[index].replace(/\r$/, "");
+    // Visible words after a multiline comment can start prose without
+    // a blank line. Treat the closing line like one after a blank, so a
+    // new bullet or divider still belongs to the outline.
+    if (previous === "item" && source.includes("-->")) {
+      ranges ??= scanMarkup(body).ranges;
+      while (ranges[cursor]?.end <= lineStart) cursor += 1;
+      const range = ranges[cursor];
+      if (range?.kind === "comment" && range.start < lineStart) previous = "blank";
+    }
     if (text.trim() === "") {
       // A closed fence is blank in the mask but starts visible prose.
       // Only an indented fence under an item belongs to the outline.
