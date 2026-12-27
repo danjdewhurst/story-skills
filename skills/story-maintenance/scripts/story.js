@@ -15033,7 +15033,7 @@ function registryHint(label) {
   }
   return REGISTRY_FILES.has(label) ? " (it is a registry: run story reindex to rebuild it)" : "";
 }
-var STORY_SCHEMA_VERSION = 2, REQUIRED_PATHS, PROJECT_DIRECTORIES, INDEX_SCHEMAS, STORY_STATUSES, STORY_TENSES, CHARACTER_ROLES, CHARACTER_STATUSES, ARC_TYPES, ARC_STATUSES, CHAPTER_STATUSES, CHARACTER_ARC_TYPES, DRAFT_MODES, SCENE_STATUSES, FACTION_TYPES, FACTION_STATUSES, ARTIFACT_TYPES, ARTIFACT_STATUSES, QUESTION_STATUSES, PROMISE_STATUSES, CLUE_STATUSES, TERM_CATEGORIES, STYLE_DIALECTS, STYLE_SHEET_FILE = "style-sheet.md", MATTER_PLACEMENTS, MATTER_PERMISSIONS, MATTER_DIR = "matter", RESEARCH_STATUSES, RESEARCH_ACCURACY, RESEARCH_CONFIDENCE, RESEARCH_METHODS, RESEARCH_RISKS, RESEARCH_DIR = "research", SETTLED_CHAPTER_STATUSES, WRITTEN_CHAPTER_STATUSES, MULTI_KIND_REFERENCE_FIELDS, REFERENCE_FIELD_KINDS, KIND_ALIASES, REGISTRY_FILES, ENTITY_SCAN_DIRS, SOURCE_ROOT_FILES, SOURCE_DIRECTORIES;
+var STORY_SCHEMA_VERSION = 2, REQUIRED_PATHS, PROJECT_DIRECTORIES, MATTER_DIR = "matter", RESEARCH_DIR = "research", INDEX_SCHEMAS, STORY_STATUSES, STORY_TENSES, CHARACTER_ROLES, CHARACTER_STATUSES, ARC_TYPES, ARC_STATUSES, CHAPTER_STATUSES, CHARACTER_ARC_TYPES, DRAFT_MODES, SCENE_STATUSES, FACTION_TYPES, FACTION_STATUSES, ARTIFACT_TYPES, ARTIFACT_STATUSES, QUESTION_STATUSES, PROMISE_STATUSES, CLUE_STATUSES, TERM_CATEGORIES, STYLE_DIALECTS, STYLE_SHEET_FILE = "style-sheet.md", MATTER_PLACEMENTS, MATTER_PERMISSIONS, RESEARCH_STATUSES, RESEARCH_ACCURACY, RESEARCH_CONFIDENCE, RESEARCH_METHODS, RESEARCH_RISKS, SETTLED_CHAPTER_STATUSES, WRITTEN_CHAPTER_STATUSES, MULTI_KIND_REFERENCE_FIELDS, REFERENCE_FIELD_KINDS, KIND_ALIASES, REGISTRY_FILES, ENTITY_SCAN_DIRS, SOURCE_ROOT_FILES, SOURCE_DIRECTORIES;
 var init_scan_schema = __esm(() => {
   init_exit_codes();
   REQUIRED_PATHS = [
@@ -15074,7 +15074,9 @@ var init_scan_schema = __esm(() => {
     ["continuity/questions/_index.md", "question-registry"],
     ["continuity/promises/_index.md", "promise-registry"],
     ["continuity/clues/_index.md", "clue-registry"],
-    ["glossary/_index.md", "glossary-registry"]
+    ["glossary/_index.md", "glossary-registry"],
+    [`${MATTER_DIR}/_index.md`, "matter-registry"],
+    [`${RESEARCH_DIR}/_index.md`, "research-registry"]
   ];
   STORY_STATUSES = new Set(["planning", "drafting", "in-progress", "revising", "complete", "abandoned"]);
   STORY_TENSES = new Set(["past", "present", "future", "mixed"]);
@@ -15168,11 +15170,7 @@ var init_scan_schema = __esm(() => {
     "research-note": "research",
     "research-notes": "research"
   };
-  REGISTRY_FILES = new Set([
-    ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
-    `${MATTER_DIR}/_index.md`,
-    `${RESEARCH_DIR}/_index.md`
-  ]);
+  REGISTRY_FILES = new Set(INDEX_SCHEMAS.map(([relativePath]) => relativePath));
   ENTITY_SCAN_DIRS = [
     "characters",
     "chapters",
@@ -29566,16 +29564,6 @@ function entryKind(entry) {
   }
   return entry.isDirectory() ? "a folder, which story never makes; it may hold files, so check them before you delete it" : "not a regular file, which story never makes; delete it";
 }
-function validateOptionalRegistry(project, directory, expectedType, errors, warnings) {
-  const indexPath = path21.join(project.root, directory, "_index.md");
-  if (fs9.existsSync(indexPath)) {
-    const label = path21.posix.join(directory, "_index.md");
-    const data = readValidationData(indexPath, project.root, label, errors, warnings);
-    if (data && data.type !== expectedType) {
-      errors.push(err("wrong-type", `${label} type must be ${expectedType}`, label));
-    }
-  }
-}
 var init_validate_files = __esm(() => {
   init_frontmatter();
   init_frontmatter_keys();
@@ -30554,7 +30542,6 @@ function validateStyleLists(data, field, label, errors, warnings) {
   }
 }
 function validateResearch(project, errors, warnings) {
-  validateOptionalRegistry(project, RESEARCH_DIR, "research-registry", errors, warnings);
   const chapterStatus = new Map(project.chapters.map((chapter) => [chapter.id, chapter.status]));
   for (const note of project.research) {
     const label = relative(project, note.file);
@@ -30594,7 +30581,6 @@ function validateResearch(project, errors, warnings) {
   }
 }
 function validateMatter(project, errors, warnings) {
-  validateOptionalRegistry(project, MATTER_DIR, "matter-registry", errors, warnings);
   for (const matter of project.matter) {
     const label = relative(project, matter.file);
     if (matter.empty) {
@@ -33449,7 +33435,7 @@ function migrateProject(root) {
 function reindexFinding({ code, file }, root) {
   if (code !== "missing-field" && code !== "unreadable-file")
     return true;
-  if (!INDEX_SCHEMAS.some(([name]) => name === file && name.endsWith("/_index.md")))
+  if (!REGISTRY_FILES.has(file) || !file.endsWith("/_index.md"))
     return false;
   if (code === "missing-field")
     return true;
@@ -33513,10 +33499,15 @@ function runRepair(root, repair, repairs) {
 function assertRepairable(root) {
   const project = scanProject(root);
   assertProjectParses(project, "fix");
-  const plotPath = path30.join(project.root, "plot", "_index.md");
-  if (fs16.existsSync(plotPath)) {
-    const label = "plot/_index.md";
-    const source = readRegistrySource(plotPath, project.root);
+  for (const label of REGISTRY_FILES) {
+    if (!label.endsWith("/_index.md"))
+      continue;
+    const file = path30.join(project.root, label);
+    if (!fs16.existsSync(file))
+      continue;
+    const source = readRegistrySource(file, project.root);
+    if (label !== "plot/_index.md" && !FRONTMATTER_OPENING_PATTERN.test(source))
+      continue;
     try {
       parseFrontmatter(source, label);
     } catch (error) {

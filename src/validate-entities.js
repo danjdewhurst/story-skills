@@ -38,13 +38,11 @@ import {
   STYLE_SHEET_FILE,
   MATTER_PLACEMENTS,
   MATTER_PERMISSIONS,
-  MATTER_DIR,
   RESEARCH_STATUSES,
   RESEARCH_ACCURACY,
   RESEARCH_CONFIDENCE,
   RESEARCH_METHODS,
   RESEARCH_RISKS,
-  RESEARCH_DIR,
   BEAT_MAX_LENGTH,
   beatText,
   SETTLED_CHAPTER_STATUSES,
@@ -68,7 +66,7 @@ import {
   validateEnum,
   requireFields
 } from "./validate-fields.js";
-import { sampleProblem, sampleDuplicate, readEntityData, validateOptionalRegistry, warnUnquotedValues } from "./validate-files.js";
+import { sampleProblem, sampleDuplicate, readEntityData, warnUnquotedValues } from "./validate-files.js";
 import { storyIdMismatch, storyIdIsFallback, unusedTargetWarnings, validateFootnotes, validateProseImages, validateReleaseDate } from "./validate-story.js";
 
 // Per kind, the fields a progression may not change because they hold lists
@@ -722,7 +720,6 @@ function validateStyleLists(data, field, label, errors, warnings) {
 }
 
 export function validateResearch(project, errors, warnings) {
-  validateOptionalRegistry(project, RESEARCH_DIR, "research-registry", errors, warnings);
   const chapterStatus = new Map(project.chapters.map((chapter) => [chapter.id, chapter.status]));
   for (const note of project.research) {
     const label = relative(project, note.file);
@@ -765,7 +762,6 @@ export function validateResearch(project, errors, warnings) {
 }
 
 export function validateMatter(project, errors, warnings) {
-  validateOptionalRegistry(project, MATTER_DIR, "matter-registry", errors, warnings);
   for (const matter of project.matter) {
     const label = relative(project, matter.file);
     if (matter.empty) {

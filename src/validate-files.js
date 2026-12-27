@@ -235,14 +235,3 @@ function entryKind(entry) {
     ? "a folder, which story never makes; it may hold files, so check them before you delete it"
     : "not a regular file, which story never makes; delete it";
 }
-
-export function validateOptionalRegistry(project, directory, expectedType, errors, warnings) {
-  const indexPath = path.join(project.root, directory, "_index.md");
-  if (fs.existsSync(indexPath)) {
-    const label = path.posix.join(directory, "_index.md");
-    const data = readValidationData(indexPath, project.root, label, errors, warnings);
-    if (data && data.type !== expectedType) {
-      errors.push(err("wrong-type", `${label} type must be ${expectedType}`, label));
-    }
-  }
-}
