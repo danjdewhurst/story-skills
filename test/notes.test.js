@@ -405,6 +405,20 @@ describe("review placement", () => {
     expect(commentedNotes(book, (text) => text === "Silence").map((note) => note.label)).toEqual(["ch01", "ch01-p1"]);
   });
 
+  test("a Shunn chapter named Notes can follow generated notes with an edited list", () => {
+    const book = draftBook(opening + "\n" + repeated, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "story.md"), 'title: Test Book\nschema-version: 2\nlabels:\n  - chapter-heading: "{title}"');
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
+        "## Chapter Text\n\nThe lamp.[^1]\n\n[^1]: The last lamp.");
+      writeMarkdown(path.join(root, "chapters/chapter-02.md"), "title: Notes\nnumber: 2\nstatus: draft",
+        "## Chapter Text\n\n1. The boat came in at dawn.\n\nThey left.");
+    });
+    const chapter = path.join(book.root, "chapters/chapter-02.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("dawn.", "dusk."));
+    expect(commentedNotes(book, (text) => text === "Notes" || text === "They left.").map((note) => note.label))
+      .toEqual([null, "ch02", "ch02-p2"]);
+  });
+
   test("Shunn endnotes cannot take the key of a back-matter page called Notes", () => {
     const book = draftBook(opening, ["--shunn"], (root) => {
       writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThe lamp.[^1]\n\n[^1]: The last lamp.");

@@ -43136,7 +43136,7 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
     const centeredLine = centered && inBook && !startsPage && !separator;
     const byline = lead.style === "Byline" || centeredLine && (bylines.has(text) || afterHeading && lead.flush && !named && owner === undefined);
     const next = originals[position + 1];
-    const notesStart = centered && inBook && !separator && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) && (text === notesHeading ? chapterMarker && (lead.flush || owner === undefined) : !startsPage && pageMarker && owner === undefined);
+    const notesStart = !inNotes && centered && inBook && !separator && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) && (text === notesHeading ? chapterMarker && (lead.flush || owner === undefined) : !startsPage && pageMarker && owner === undefined);
     const shunnHeading = paged ? startsPage ? named || centered && lead.flush && owner === undefined : centered && named : named;
     const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
     afterHeading = heading;

@@ -794,7 +794,7 @@ export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbol
     const next = originals[position + 1];
     // A marker anywhere in the chapter supports the printed label. For
     // an unknown label, require a marker since the last page break.
-    const notesStart = centered && inBook && !separator && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) &&
+    const notesStart = !inNotes && centered && inBook && !separator && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) &&
       (text === notesHeading ? chapterMarker && (lead.flush || owner === undefined) : !startsPage && pageMarker && owner === undefined);
     // An original page break plus the title identifies a realigned heading.
     // Without the break, require centring so prose can repeat the title.
