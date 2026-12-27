@@ -394,6 +394,29 @@ describe("story snapshot", () => {
     if (duplicate) expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
   });
 
+  test("an interrupted custom id cannot redirect a display name to another draft", () => {
+    const { cwd, root } = small();
+    snapshotProject(root, { name: "Draft One", id: "first" });
+    snapshotProject(root, { name: "Draft One", id: "other" });
+    snapshotProject(root, { name: "Draft Two" });
+    const folder = path.join(root, ".snapshots");
+    const work = fs.mkdtempSync(path.join(folder, ".first.story-"));
+    writeChapter(root, 1, "Keep this.");
+    expect(() => planRestore(root, "Draft One")).toThrow("Several snapshots");
+    fs.renameSync(path.join(folder, "first"), path.join(work, "old"));
+    const before = treeSnapshot(root);
+    for (const args of [["snapshot", "--restore"], ["compare", "--snapshot"]]) {
+      const result = invoke(cwd, [...args, "Draft One", "--path", root]);
+      expect(result.code).toBe(4);
+      expect(result.err).toContain(path.basename(work) + "/old");
+      expect(treeSnapshot(root)).toEqual(before);
+    }
+    expect(planRestore(root, "Draft Two").writes.length).toBeGreaterThan(0);
+    fs.writeFileSync(path.join(work, "old", "snapshot.json"), "broken");
+    expect(() => planRestore(root, "Draft One")).toThrow("may be incomplete");
+    expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
+  });
+
   test("a failed lookup of a former directory stops publication", () => {
     const { root } = small();
     const notes = path.join(root, "notes");
