@@ -13750,7 +13750,8 @@ function formatStateChanges(changes, atChapterId) {
   }
   const lines = [`State at ${atChapterId}:`];
   for (const change of changes) {
-    const previous = change.previous === undefined || change.previous === "" ? "" : `, was ${change.previous}`;
+    const blank = typeof change.previous === "string" && change.previous.trim() === "";
+    const previous = change.previous === undefined || blank ? "" : `, was ${change.previous}`;
     lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
   }
   return `${lines.join(`
