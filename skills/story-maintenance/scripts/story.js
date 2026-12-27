@@ -5218,7 +5218,7 @@ var init_fr = __esm(() => {
       "scene-break": "Changement de scène",
       footnotes: "Notes",
       "author-note": "Note d’auteur",
-      "cover-alt": "Couverture de {title}",
+      "cover-alt": "Couverture : {title}",
       "start-of-content": "Début du contenu",
       "accessibility-summary": "Livre entièrement textuel, avec une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
       "accessibility-summary-cover": "Livre textuel avec une image de couverture décrite, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
@@ -5247,7 +5247,7 @@ var init_fr = __esm(() => {
       "narration-edited-by": "Direction : {names}.",
       "narration-contributors": "Contributions : {names}.",
       "screenplay-credit": "Écrit par",
-      "screenplay-source": "D’après l’œuvre de {authors}",
+      "screenplay-source": "Œuvre originale : {authors}",
       "screenplay-source-anonymous": "D’après l’œuvre originale",
       "codex-story-bible": "Bible de l’histoire",
       "codex-index-title": "{title} : bible de l’histoire",
@@ -40880,14 +40880,15 @@ function withHint(error, hint) {
   error.hint = typeof error.hint === "string" ? `${error.hint}. ${hint}` : hint;
   return error;
 }
-function extractNameCandidates(prose, pack = languagePack()) {
+function extractNameCandidates(source, pack = languagePack()) {
+  const prose = nfc(source);
   const rules = importRules(pack);
   const stopwords = rules.candidateStopwords;
   const counts = new Map;
   const determined = new Map;
   const named = new Set;
   const nounRule = rules.determiners !== null;
-  const speaks = (index, end) => rules.speechBefore !== null && rules.speechBefore.test(nfc(prose.slice(Math.max(0, index - 40), index))) || rules.speechAfter !== null && rules.speechAfter.test(nfc(prose.slice(end, end + 40)));
+  const speaks = (index, end) => rules.speechBefore !== null && rules.speechBefore.test(prose.slice(Math.max(0, index - 40), index)) || rules.speechAfter !== null && rules.speechAfter.test(prose.slice(end, end + 40));
   for (const match of prose.matchAll(NAME_RUN_PATTERN)) {
     const words = match[0].replace(/\s+/g, " ").split(" ");
     let article = false;

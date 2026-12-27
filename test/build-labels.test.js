@@ -45,6 +45,14 @@ describe("build labels", () => {
     expect(joinNames(["Ana", "Inés"], labels)).toBe("Ana y Inés");
   });
 
+  test("French screenplay and cover labels avoid elision before vowels", () => {
+    const root = project("Été", "language: fr\nauthor: Émile Zola\ncover: cover.png\n");
+    fs.writeFileSync(path.join(root, "cover.png"), PNG_BYTES);
+    chapter(root, 1, "Un", "Bonjour.");
+    expect(build(root, "fountain")).toContain("Source: Œuvre originale : Émile Zola");
+    expect(build(root, "epub")).toContain("Couverture : Été");
+  });
+
   test("French editor and contributor credits stand alone before vowel sounds", () => {
     const root = project("Livre", "language: fr\neditor: Émile Roux\n");
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Un\nnumber: 1\nstatus: draft\nauthor: Alice Petit", "## Chapter Text\n\nBonjour.");

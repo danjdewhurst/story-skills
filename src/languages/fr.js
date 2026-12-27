@@ -73,7 +73,7 @@ export default {
     "scene-break": "Changement de scène",
     footnotes: "Notes",
     "author-note": "Note d’auteur",
-    "cover-alt": "Couverture de {title}",
+    "cover-alt": "Couverture : {title}",
     "start-of-content": "Début du contenu",
     "accessibility-summary": "Livre entièrement textuel, avec une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
     "accessibility-summary-cover": "Livre textuel avec une image de couverture décrite, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
@@ -102,7 +102,7 @@ export default {
     "narration-edited-by": "Direction : {names}.",
     "narration-contributors": "Contributions : {names}.",
     "screenplay-credit": "Écrit par",
-    "screenplay-source": "D’après l’œuvre de {authors}",
+    "screenplay-source": "Œuvre originale : {authors}",
     "screenplay-source-anonymous": "D’après l’œuvre originale",
     // The codex (`build --format codex`), the story bible site: its page
     // and section names, the kinds of entity, and the headings, table

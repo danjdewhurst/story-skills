@@ -434,15 +434,18 @@ const DISTINCTIVE_NAME = /^\p{Lu}.*\p{Lu}/u;
 // (den Peter).
 const DETERMINED_SHARE = 1 / 3;
 
-export function extractNameCandidates(prose, pack = languagePack()) {
+export function extractNameCandidates(source, pack = languagePack()) {
+  // Candidates have no source offsets. Match both names and surrounding
+  // words in the same normalization form as the style lists.
+  const prose = nfc(source);
   const rules = importRules(pack);
   const stopwords = rules.candidateStopwords;
   const counts = new Map();
   const determined = new Map();
   const named = new Set();
   const nounRule = rules.determiners !== null;
-  const speaks = (index, end) => (rules.speechBefore !== null && rules.speechBefore.test(nfc(prose.slice(Math.max(0, index - 40), index))))
-    || (rules.speechAfter !== null && rules.speechAfter.test(nfc(prose.slice(end, end + 40))));
+  const speaks = (index, end) => (rules.speechBefore !== null && rules.speechBefore.test(prose.slice(Math.max(0, index - 40), index)))
+    || (rules.speechAfter !== null && rules.speechAfter.test(prose.slice(end, end + 40)));
 
   for (const match of prose.matchAll(NAME_RUN_PATTERN)) {
     const words = match[0].replace(/\s+/g, " ").split(" ");
