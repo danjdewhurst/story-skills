@@ -983,7 +983,7 @@ export const COMMANDS = [
         name: nameWords(parsed, 3, cwd, command).join(" "),
         prose: isTruthy(parsed.options.prose)
       };
-      return (projectRoot, tracking) => renameEntity(projectRoot, { ...options, tracking });
+      return (projectRoot) => renameEntity(projectRoot, options);
     },
     run(context) {
       return runWrite(context, "rename", this.change(context),

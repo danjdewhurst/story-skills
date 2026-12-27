@@ -388,3 +388,57 @@ test("doctor and impact read the build stylesheet on the copy", () => {
     expect(result.code).toBe(1);
   }
 });
+
+test("impact follows a broken image link into the second half of a split", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.\n\n* * *\n\nOld Pike waited. ![map](missing.png)");
+  edit(root, "story.md", "title: Book", "title: Book\nseverity:\n  - warning: invalid-image\n    level: error");
+  expect(invoke(root, ["check"]).err).toContain("missing.png");
+  const { code, envelope } = invokeJson(root, ["impact", "split", "chapter-01", "--at", "1"]);
+  for (const finding of ["named-not-listed", "invalid-image"]) {
+    expect(envelope.data.carried).toContainEqual(expect.objectContaining({ file: "chapters/chapter-02.md", code: finding }));
+  }
+  expect(code).toBe(0);
+});
+
+test("impact carries state drift with the scene that caused it", () => {
+  const root = copyBook();
+  writeMarkdown(path.join(root, "worldbuilding/artifacts/ring.md"), "name: Ring\nstatus: active");
+  edit(root, "continuity/state.md", "object-state: []", "object-state:\n  - artifact: ring\n    owner: mara");
+  writeMarkdown(path.join(root, "scenes/chapter-04-scene-02.md"), "title: Return\nchapter: chapter-04\nscene: 2\nstatus: draft\nstate-changes:\n  - target: ring\n    owner: old-pike");
+  reindexProject(root);
+  expect(invoke(root, ["check"]).err).toContain("state-object-drift");
+  const { code, envelope } = invokeJson(root, ["impact", "move", "scene", "chapter-04-scene-02", "--chapter", "chapter-05", "--strict"]);
+  expect(code).toBe(0);
+  expect(envelope.data.carried).toContainEqual(expect.objectContaining({ code: "state-object-drift", chapter: "chapter-05" }));
+});
+
+test("impact leaves a mismatched scene's clock warning unchanged", () => {
+  const root = copyBook();
+  edit(root, "scenes/chapter-04-scene-01.md", "status: draft", "status: draft\ndate: 2020-01-20");
+  writeMarkdown(path.join(root, "scenes/chapter-01-scene-02.md"), "title: Memory\nchapter: chapter-04\nscene: 2\nstatus: draft\ndate: 2020-01-12");
+  reindexProject(root);
+  expect(invoke(root, ["check"]).err).toContain("clock-backward");
+  const { envelope } = invokeJson(root, ["impact", "remove", "character", "mara"]);
+  expect(envelope.diagnostics.map((entry) => entry.code)).not.toContain("clock-backward");
+});
+
+test("impact carries a short given name through a prose rename", () => {
+  const root = copyBook();
+  writeMarkdown(path.join(root, "characters/ann-vale.md"), "name: Ann Vale\nrole: supporting\nstatus: alive");
+  edit(root, "chapters/chapter-02.md", "The town waited.", "Ann waited there.");
+  reindexProject(root);
+  const { code, envelope } = invokeJson(root, ["impact", "rename", "character", "ann-vale", "Beth Vale", "--prose", "--strict"]);
+  expect(envelope.data.carried).toContainEqual(expect.objectContaining({ code: "named-not-listed", message: expect.stringContaining('"Beth"') }));
+  expect(code).toBe(0);
+});
+
+test.skipIf(process.platform === "win32")("doctor and impact read CSS through an internal directory symlink", () => {
+  const root = copyBook();
+  edit(root, "story.md", "title: Book", "title: Book\nbuild-style:\n  - css: styles/book.css");
+  fs.mkdirSync(path.join(root, "assets"));
+  fs.writeFileSync(path.join(root, "assets/book.css"), "</style>");
+  fs.symlinkSync("assets", path.join(root, "styles"));
+  expect(invokeJson(root, ["impact", "remove", "character", "mara"]).envelope.data.before.errors).toBe(1);
+  expect(invoke(root, ["doctor", "--fix", "--dry-run"]).out).toContain("Validate: failed (1 errors");
+});

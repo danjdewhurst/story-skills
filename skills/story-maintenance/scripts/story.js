@@ -33275,7 +33275,9 @@ function copyProject(source, target, roots, depth = 0) {
     } else if (entry.isSymbolicLink()) {
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
-      copyRegularFile(from, to, IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath3(from).toLowerCase() === roots.cover, from === roots.css);
+      const image = IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath3(from).toLowerCase() === roots.cover;
+      const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
+      copyRegularFile(from, to, image, stylesheet);
     }
   }
   fs14.chmodSync(target, copyMode(source, true));
@@ -33329,11 +33331,12 @@ function stylesheetOf(root, data = existingStoryData(root)) {
 }
 function previewAssets(root) {
   const data = existingStoryData(root);
+  const css = stylesheetOf(root, data);
   const cover = data?.cover;
   const text = typeof cover === "string" ? cover.trim() : "";
   return {
     cover: text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath3(path28.resolve(root, text)).toLowerCase(),
-    css: stylesheetOf(root, data)
+    css: css && lookUp(css)?.isFile() ? fileIdentity(css) : null
   };
 }
 function copyMode(source, directory) {
@@ -34859,9 +34862,6 @@ function renameNow(root, options) {
   const prose = options.prose ? planProseRename(project, kind, oldId, name) : null;
   const proseFiles = prose?.files ?? new Map;
   const markdown = readMarkdown(oldFile, project.root);
-  if (options.tracking && prose) {
-    options.tracking.name = { from: markdown.data[config.titleField], to: name };
-  }
   const data = { ...markdown.data, [config.titleField]: name };
   const retitled = retitleHeading(replaceFrontmatter(markdown.rawMarkdown, data), markdown.data[config.titleField], name);
   if (newFile === oldFile) {
@@ -43175,11 +43175,16 @@ function projectImpact(root, change, { overridesAt, strict = false }) {
   for (const severity of ["errors", "warnings"]) {
     const was = taggedFindings(before, severity).map((finding) => identify(finding, true));
     const now = taggedFindings(after, severity).map((finding) => identify(finding, false));
-    const remaining = unmatched(now, was, tracking.moved, (old, current) => {
+    const carry = (old, current) => {
       if (findingKey(old.finding) !== findingKey(current.finding)) {
         carried[severity].push(current.finding);
       }
-    });
+    };
+    let remaining = unmatched(now, was, tracking.moved, carry);
+    if (outcome.newId && outcome.renumbered !== undefined) {
+      const second = new Map(tracking.moved).set(outcome.id, outcome.newId);
+      remaining = unmatched(remaining.current, remaining.earlier, second, carry);
+    }
     added[severity] = remaining.current.map((entry) => entry.finding);
     cleared[severity] = remaining.earlier.map((entry) => entry.finding);
   }
@@ -43203,7 +43208,7 @@ function findingKey(finding) {
   return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutReferenceHint(finding)].join(`
 `);
 }
-function impactIdentifier(outcome, { moved, name }) {
+function impactIdentifier(outcome, { moved }) {
   const chapters = outcome.renumbered !== undefined || outcome.kind === "chapter" && outcome.moved;
   let rename;
   if (outcome.mergedId) {
@@ -43218,24 +43223,18 @@ function impactIdentifier(outcome, { moved, name }) {
   }
   return (finding, earlier) => {
     let file = finding.file ?? "";
-    let chapter = finding.chapter ?? "";
-    const message = withoutReferenceHint(finding);
+    const message = outcome.newId ? withoutLineNumbers(finding) : withoutReferenceHint(finding);
     let text = chapters ? withChapterNumbers(finding.code, message) : message;
-    if (earlier) {
-      if (rename) {
-        file = file.replace(rename, outcome.id);
-        text = text.replace(rename, outcome.id);
-      }
-      if (name && finding.code === "named-not-listed") {
-        text = text.replace(`("${name.from}")`, () => `("${name.to}")`);
-      }
-      if (chapter) {
-        chapter = sceneChapterFromFile(withCurrentIds(file, moved)) || withCurrentIds(chapter, moved);
-      }
+    if (earlier && rename) {
+      file = file.replace(rename, outcome.id);
+      text = text.replace(rename, outcome.id);
     }
-    const code = [finding.check, finding.code, chapter].join(`
+    if (outcome.prose && finding.code === "named-not-listed") {
+      text = text.replace(/ \(".*"\) but does not list/s, " but does not list");
+    }
+    const code = [finding.check, finding.code].join(`
 `);
-    return { finding, code, file, texts: rename || name ? [text, message] : [text], tally: 1 };
+    return { finding, code, file, texts: rename ? [text, message] : [text], tally: 1 };
   };
 }
 function counts(result) {
@@ -43288,13 +43287,13 @@ function markDeath(root, options) {
 var init_impact = __esm(() => {
   init_files();
   init_finding_ids();
+  init_finding_locations();
   init_findings();
   init_frontmatter();
   init_exit_codes();
   init_markdown();
   init_chronology();
   init_continuity();
-  init_scan_fields();
   init_progressions();
   init_mutate_maintenance();
   init_mutate_restructure();
@@ -43422,7 +43421,14 @@ function versionAt(projectRoot, ref) {
   return {
     base,
     version: {
-      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf, root: copyOf(base) }),
+      writeFiles(copyOf) {
+        const root = copyOf(base);
+        const resolveCss = (css) => {
+          const target = follow(base, path45.relative(root, path45.dirname(css)));
+          return target && isPathInside(base, target) ? copyOf(path45.join(target, path45.basename(css))) : null;
+        };
+        writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf, root, resolveCss });
+      },
       writeSymlinks(copyOf, isInside) {
         const placed = links.map(({ link, target }) => ({ copy: copyOf(link), target: copyOf(target) })).filter(({ copy }) => isInside(path45.dirname(copy)));
         for (const { copy } of placed) {
@@ -43452,7 +43458,7 @@ function versionAt(projectRoot, ref) {
     }
   };
 }
-function writeFiles(files, { read, sizesOf, root }) {
+function writeFiles(files, { read, sizesOf, root, resolveCss }) {
   const sizes = sizesOf(files);
   const bytes = files.reduce((total, entry, index) => total + (entry.name.endsWith(".md") && sizes[index] <= MAX_READ_BYTES ? sizes[index] : 0), 0);
   if (files.length > MAX_VERSION_FILES || bytes > MAX_VERSION_BYTES) {
@@ -43486,9 +43492,12 @@ function writeFiles(files, { read, sizesOf, root }) {
     waiting += size;
   });
   flush();
-  const css = stylesheetOf(root);
-  if (css) {
-    const index = files.findIndex((entry) => entry.copy === css);
+  const configured = stylesheetOf(root);
+  const css = configured && resolveCss(configured);
+  if (css && lookUp(css)?.isFile()) {
+    const identity = fileIdentity(css);
+    const lower = css.toLowerCase();
+    const index = files.findIndex(({ copy }) => copy === css || copy.toLowerCase() === lower && fileIdentity(copy) === identity);
     if (index >= 0 && sizes[index] <= MAX_READ_BYTES) {
       whereAllowed(() => fs31.writeFileSync(css, read([files[index]])[0]));
     }
@@ -48578,7 +48587,7 @@ var init_commands = __esm(() => {
           name: nameWords2(parsed, 3, cwd, command).join(" "),
           prose: isTruthy(parsed.options.prose)
         };
-        return (projectRoot, tracking) => renameEntity(projectRoot, { ...options, tracking });
+        return (projectRoot) => renameEntity(projectRoot, options);
       },
       run(context) {
         return runWrite(context, "rename", this.change(context), (result) => `${result.resumed ? "Finished an interrupted rename of" : "Renamed"} ${result.kind} ${result.oldId} to ${result.id}: ${result.file}
