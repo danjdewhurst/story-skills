@@ -12424,14 +12424,21 @@ function footnoteDefinitionLines(prose) {
   return lines;
 }
 function splitFootnotes(prose) {
-  const source = String(prose);
+  const { text, definitions } = splitFootnoteDefinitions(prose);
   const notes = new Map;
-  if (!source.includes("[^")) {
-    return { text: source, notes };
+  for (const note of definitions) {
+    const label = footnoteLabel(note.label);
+    if (!notes.has(label))
+      notes.set(label, note);
   }
-  const blocks = footnoteBlocks(source);
+  return { text, notes };
+}
+function splitFootnoteDefinitions(prose) {
+  const source = String(prose);
+  const definitions = [];
+  const blocks = source.includes("[^") ? footnoteBlocks(source) : [];
   if (blocks.length === 0) {
-    return { text: source, notes };
+    return { text: source, definitions };
   }
   const lines = source.split(`
 `);
@@ -12439,16 +12446,13 @@ function splitFootnotes(prose) {
     for (let index = block.start;index < block.end; index += 1) {
       lines[index] = "";
     }
-    const label = footnoteLabel(block.label);
-    if (!notes.has(label)) {
-      notes.set(label, { label: block.label, text: block.paragraphs.map((paragraph) => paragraph.join(`
+    definitions.push({ label: block.label, text: block.paragraphs.map((paragraph) => paragraph.join(`
 `)).join(`
 
 `) });
-    }
   }
   return { text: lines.join(`
-`), notes };
+`), definitions };
 }
 function footnoteMarkers(text) {
   const source = String(text);
@@ -39536,11 +39540,11 @@ function compareNoteLabels(left, right) {
 }
 function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
-  const { text, notes } = splitFootnotes(prose);
+  const { text, definitions } = splitFootnoteDefinitions(prose);
   const paragraphs = proseParagraphs(text, verse);
   const proseCount = paragraphs.length;
-  for (const key of [...notes.keys()].sort(compareNoteLabels)) {
-    const note = notes.get(key);
+  definitions.sort((a, b) => compareNoteLabels(footnoteLabel(a.label), footnoteLabel(b.label)));
+  for (const note of definitions) {
     paragraphs.push(proseParagraphs(`[^${note.label}]: ${note.text}`).join(" "));
   }
   return {

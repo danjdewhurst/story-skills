@@ -977,26 +977,31 @@ export function footnoteDefinitionLines(prose) {
 // apart by a blank line. A later definition of a label is left out, as
 // GitHub leaves it.
 export function splitFootnotes(prose) {
-  const source = String(prose);
+  const { text, definitions } = splitFootnoteDefinitions(prose);
   const notes = new Map();
-  if (!source.includes("[^")) {
-    return { text: source, notes };
+  for (const note of definitions) {
+    const label = footnoteLabel(note.label);
+    if (!notes.has(label)) notes.set(label, note);
   }
-  const blocks = footnoteBlocks(source);
+  return { text, notes };
+}
+
+// Comparison needs every definition in source order, including duplicates.
+export function splitFootnoteDefinitions(prose) {
+  const source = String(prose);
+  const definitions = [];
+  const blocks = source.includes("[^") ? footnoteBlocks(source) : [];
   if (blocks.length === 0) {
-    return { text: source, notes };
+    return { text: source, definitions };
   }
   const lines = source.split("\n");
   for (const block of blocks) {
     for (let index = block.start; index < block.end; index += 1) {
       lines[index] = "";
     }
-    const label = footnoteLabel(block.label);
-    if (!notes.has(label)) {
-      notes.set(label, { label: block.label, text: block.paragraphs.map((paragraph) => paragraph.join("\n")).join("\n\n") });
-    }
+    definitions.push({ label: block.label, text: block.paragraphs.map((paragraph) => paragraph.join("\n")).join("\n\n") });
   }
-  return { text: lines.join("\n"), notes };
+  return { text: lines.join("\n"), definitions };
 }
 
 // The footnote markers in `text` (`[^1]`), as { label, start, end }, read as

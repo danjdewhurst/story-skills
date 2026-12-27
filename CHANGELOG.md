@@ -27,6 +27,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A date on a separate branch no longer reverses character changes or makes a recovered artifact appear lost. ([#1056](https://github.com/danjdewhurst/story-skills/issues/1056))
 - `story continuity` now reports lost or destroyed artifacts and deaths from status progressions even when another branch records a different state. ([#1060](https://github.com/danjdewhurst/story-skills/issues/1060), [#1063](https://github.com/danjdewhurst/story-skills/issues/1063))
 
+- `story compare` now reports edits to duplicate footnote definitions. Builds still use only the first definition for each label.
 - `story lsp` now finds, completes and renames entities before their first save.
   - Completion waits for a space after a list dash. Comments, block scalar text and the narrative `pov` in `story.md` no longer count as id fields.
   - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
