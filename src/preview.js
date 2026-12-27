@@ -502,6 +502,12 @@ function copyProject(source, target, roots, depth = 0) {
         fs.symlinkSync(roots.copyRoot, alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
+      // The requested book link may go through a skipped folder. Its
+      // destination is already known, so point straight to the copy.
+      if (roots.aliases?.includes(to)) {
+        fs.symlinkSync(roots.copyRoot, to, "junction");
+        continue;
+      }
       // Typed as its target is: on Windows a folder link made before its
       // target exists would otherwise be a file link, and unusable.
       fs.symlinkSync(linkTarget(fs.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");

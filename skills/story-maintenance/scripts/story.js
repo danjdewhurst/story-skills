@@ -33307,6 +33307,10 @@ function copyProject(source, target, roots, depth = 0) {
         fs14.symlinkSync(roots.copyRoot, alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
+      if (roots.aliases?.includes(to)) {
+        fs14.symlinkSync(roots.copyRoot, to, "junction");
+        continue;
+      }
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
       const image = IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath3(from).toLowerCase() === roots.cover;
