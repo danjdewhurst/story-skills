@@ -156,7 +156,8 @@ export function proseRules(styleData, names, pack = languagePack()) {
 }
 
 export function analyzeChapter(prose, rules) {
-  const paragraphs = proseParagraphs(prose);
+  // These checks share one composed spelling and report counts, not offsets.
+  const paragraphs = proseParagraphs(prose).map(nfc);
   const text = paragraphs.join("\n\n");
   const words = splitWords(text);
   const narrationText = paragraphs.map((paragraph) => narrationOnly(paragraph, rules.pack)).join("\n\n");

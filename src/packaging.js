@@ -9,7 +9,7 @@ import { projectError } from "./exit-codes.js";
 import { imageSize, proseImageBytes } from "./scan-cover.js";
 import { cssString, DROP_CAP_RULE, escapeHtml, headingRule, imageRules, withBlockquotes } from "./html.js";
 import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
-import { fillLabel, languagePack } from "./languages/index.js";
+import { fillLabel, languagePack, spanishJoiner } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
 import { breaksParagraph, characterCount, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, IMAGE_START, IMAGE_TOKEN, inlineRuns, LINE_BREAK, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
 import { creditLines, publishingMeta } from "./publishing.js";
@@ -840,6 +840,7 @@ function headFit(text, limit, labels) {
 // so "Salt and" is "Salt".
 function withoutDangling(text, labels) {
   const joiners = new Set(["and", String(labels?.and ?? "").replace(/\{[ab]\}/g, "").trim().toLowerCase()]);
+  if (spanishJoiner(labels)) joiners.add("e");
   const dangling = /[\s,;:/&\u2013\u2014\u3001\uff0c-]+$/u;
   let rest = text.replace(dangling, "");
   let space = rest.lastIndexOf(" ");

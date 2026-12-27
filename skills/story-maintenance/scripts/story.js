@@ -5236,7 +5236,7 @@ var init_fr = __esm(() => {
       "anchor-title": "Lien vers {label}",
       by: "par",
       byline: "par {names}",
-      "edited-by": "Sous la direction de {names}",
+      "edited-by": "Direction : {names}",
       "approximate-words": "Environ {words} mots",
       "approximate-characters": "Environ {characters} caractères",
       "narration-opening": "{title}. Écrit par {authors}. Lu par {narrator}.",
@@ -5244,8 +5244,8 @@ var init_fr = __esm(() => {
       "narration-closing": "Fin. Vous venez d’écouter {title}, écrit par {authors}, lu par {narrator}.",
       "narration-closing-anonymous": "Fin. Vous venez d’écouter {title}, lu par {narrator}.",
       "narration-byline": "Écrit par {names}.",
-      "narration-edited-by": "Sous la direction de {names}.",
-      "narration-contributors": "Avec des contributions de {names}.",
+      "narration-edited-by": "Direction : {names}.",
+      "narration-contributors": "Contributions : {names}.",
       "screenplay-credit": "Écrit par",
       "screenplay-source": "D’après l’œuvre de {authors}",
       "screenplay-source-anonymous": "D’après l’œuvre originale",
@@ -8745,13 +8745,19 @@ function fillLabel(labels, key, values = {}, escape = (text) => text) {
   }
   return `${text}${escape(template.slice(last))}`;
 }
+function spanishJoiner(labels) {
+  return labels?.and === es_default.labels.and;
+}
 function joinNames(names, labels) {
   const filled = new Set;
   const template = String(labels?.and ?? en_default.labels.and).replace(/\{([ab])\}/g, (placeholder, key) => filled.has(key) ? "" : (filled.add(key), placeholder));
   const joiner = { and: filled.size === 2 ? template : "{a}, {b}" };
-  return names.length === 0 ? "" : names.reduce((joined, name) => fillLabel(joiner, "and", { a: joined, b: name }));
+  return names.length === 0 ? "" : names.reduce((joined, name) => {
+    const useE = spanishJoiner(labels) && I_SOUND.test(name.normalize("NFC"));
+    return fillLabel(useE ? { and: "{a} e {b}" } : joiner, "and", { a: joined, b: name });
+  });
 }
-var DEFAULT_LANGUAGE = "en", PACKS, TAG_PATTERN, LANGUAGE_ALIASES, GRANDFATHERED, CHINESE_SCRIPTS, REGION_SCRIPTS, RESOLVED, FAMILY_NAME_FIRST, SETS, LABEL_KEYS;
+var DEFAULT_LANGUAGE = "en", PACKS, TAG_PATTERN, LANGUAGE_ALIASES, GRANDFATHERED, CHINESE_SCRIPTS, REGION_SCRIPTS, RESOLVED, FAMILY_NAME_FIRST, SETS, LABEL_KEYS, I_SOUND;
 var init_languages = __esm(() => {
   init_ar();
   init_base();
@@ -8820,7 +8826,56 @@ var init_languages = __esm(() => {
     snd: "sd",
     uig: "ug",
     urd: "ur",
-    yid: "yi"
+    yid: "yi",
+    amh: "am",
+    asm: "as",
+    aze: "az",
+    bak: "ba",
+    bel: "be",
+    ben: "bn",
+    bod: "bo",
+    tib: "bo",
+    bul: "bg",
+    chv: "cv",
+    dzo: "dz",
+    ell: "el",
+    gre: "el",
+    guj: "gu",
+    hun: "hu",
+    hye: "hy",
+    arm: "hy",
+    ind: "id",
+    jav: "jv",
+    kan: "kn",
+    kas: "ks",
+    kat: "ka",
+    geo: "ka",
+    kaz: "kk",
+    khm: "km",
+    kir: "ky",
+    lao: "lo",
+    mal: "ml",
+    mar: "mr",
+    mkd: "mk",
+    mac: "mk",
+    mon: "mn",
+    mya: "my",
+    bur: "my",
+    nep: "ne",
+    ori: "or",
+    oss: "os",
+    pan: "pa",
+    ron: "ro",
+    rum: "ro",
+    san: "sa",
+    sin: "si",
+    srp: "sr",
+    tam: "ta",
+    tat: "tt",
+    tel: "te",
+    tgk: "tg",
+    tir: "ti",
+    uzb: "uz"
   };
   GRANDFATHERED = {
     "en-gb-oed": ["en-gb-oxendict", null],
@@ -8857,6 +8912,7 @@ var init_languages = __esm(() => {
   FAMILY_NAME_FIRST = new Set(["zh", "ja", "ko", "hu"]);
   SETS = new WeakMap;
   LABEL_KEYS = Object.freeze(Object.keys(en_default.labels));
+  I_SOUND = /^h?(?:í|i(?![aeiouáéóú]))/iu;
 });
 
 // src/unicode.js
@@ -8959,7 +9015,7 @@ var init_unicode = __esm(() => {
 // src/languages/locale.js
 function compareText(pack = languagePack()) {
   if (!COMPARERS.has(pack.locale)) {
-    const collator = new Intl.Collator(pack.locale);
+    const collator = new Intl.Collator([pack.locale, "en"]);
     COMPARERS.set(pack.locale, (left, right) => collator.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0));
   }
   return COMPARERS.get(pack.locale);
@@ -8983,12 +9039,12 @@ function matchingText(text, pack = languagePack()) {
 }
 function formatNumber(value, pack = languagePack()) {
   if (!NUMBER_FORMATS.has(pack.locale)) {
-    NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat(pack.locale, { numberingSystem: "latn", maximumFractionDigits: 0 }));
+    NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat([pack.locale, "en"], { numberingSystem: "latn", maximumFractionDigits: 0 }));
   }
   return NUMBER_FORMATS.get(pack.locale).format(value);
 }
 function pluralLabelKey(labels, key, count, pack = languagePack()) {
-  const form = `${key}-${new Intl.PluralRules(pack.locale).select(count)}`;
+  const form = `${key}-${new Intl.PluralRules([pack.locale, "en"]).select(count)}`;
   return labels?.[form] !== undefined ? form : key;
 }
 function dropCountForms(labels, key) {
@@ -15299,7 +15355,7 @@ function withStyleLists(pack, styleData) {
   for (const { replace, key, words } of changes) {
     const { list, part, cased = false, abbreviation = false } = STYLE_LISTS[key];
     const written = words.map((word) => {
-      const apostrophe = word.replace(/’/g, "'");
+      const apostrophe = nfc(word).replace(/’/g, "'");
       const straight = abbreviation ? apostrophe.replace(/\.$/, "") : apostrophe;
       return cased ? straight : lowerCase(straight, pack);
     }).filter((word) => word !== "");
@@ -15322,6 +15378,7 @@ function unique(words) {
 }
 var STYLE_LISTS, STYLE_LIST_FIELDS;
 var init_style = __esm(() => {
+  init_unicode();
   init_languages();
   init_locale();
   STYLE_LISTS = {
@@ -17525,6 +17582,8 @@ function headFit(text, limit, labels) {
 }
 function withoutDangling(text, labels) {
   const joiners = new Set(["and", String(labels?.and ?? "").replace(/\{[ab]\}/g, "").trim().toLowerCase()]);
+  if (spanishJoiner(labels))
+    joiners.add("e");
   const dangling = /[\s,;:/&\u2013\u2014\u3001\uff0c-]+$/u;
   let rest = text.replace(dangling, "");
   let space = rest.lastIndexOf(" ");
@@ -24621,10 +24680,13 @@ function openQuotes(text, rules) {
   };
 }
 function splitSentences(text, { capitalStart = true, pack = languagePack() } = {}) {
-  const normalized = String(text).replace(/\s+/g, " ").trim();
-  if (normalized === "") {
+  const source = String(text).replace(/\s+/g, " ").trim();
+  if (source === "") {
     return [];
   }
+  const view = composedText(source);
+  const normalized = view.text;
+  const sentence = (start, end) => source.slice(...view.original(start, end)).trim();
   const rules = sentenceRules(pack);
   const quoteOpen = openQuotes(normalized, rules);
   const sentences = [];
@@ -24636,7 +24698,7 @@ function splitSentences(text, { capitalStart = true, pack = languagePack() } = {
       if (end > stop && QUOTATIVE.test(normalized.slice(end, end + 2))) {
         continue;
       }
-      sentences.push(normalized.slice(start, end).trim());
+      sentences.push(sentence(start, end));
       start = end;
       continue;
     }
@@ -24652,10 +24714,10 @@ function splitSentences(text, { capitalStart = true, pack = languagePack() } = {
     if (abbreviation || stammer) {
       continue;
     }
-    sentences.push(normalized.slice(start, end).trim());
+    sentences.push(sentence(start, end));
     start = end;
   }
-  const tail = normalized.slice(start).trim();
+  const tail = sentence(start, normalized.length);
   if (tail !== "") {
     sentences.push(rules.finished.test(tail) ? tail : `${tail}.`);
   }
@@ -24679,6 +24741,7 @@ var init_sentences = __esm(() => {
   init_locale();
   init_markdown();
   init_punctuation();
+  init_unicode();
   INITIAL_RUN = /(?:^|[^\p{L}\p{N}])\p{L}\. ?\p{L}$/u;
   QUOTATIVE = new RegExp("^(?:と|って)(?:$|[、，。！？!?…―—]" + "|[言云思聞訊尋叫答返呟囁告話笑続頷怒書呼考感述繰漏応唱祈誓説念頼謝断命誘促喚呻唸泣嘆記伝教知信決願望名称認]" + "|い[うっいわえ]|おも[うっいわえ]|わら[うっいわえ]|こたえ|さけ[ぶびん]|つぶや|ささや|たずね)");
   ABBREVIATION_STOP = new RegExp(`^\\.[${CLOSING_MARKS}]*$`);
@@ -24786,7 +24849,8 @@ function buildVoices(project, chapters) {
         lines.get(speaker).push(...texts.map((text) => ({ chapter: chapter.id, text })));
       }
     };
-    for (const paragraph of chapter.paragraphs) {
+    for (const source of chapter.paragraphs) {
+      const paragraph = nfc(source);
       const continues = (pending.length > 0 || chainSpeaker !== null) && rules.opensWithQuote.test(paragraph);
       if (!continues) {
         credit(null, pending);
@@ -24948,7 +25012,19 @@ function attribute(paragraph, patterns, pack) {
   return named.size === 1 ? [...named][0] : null;
 }
 function quoteMatches(paragraph, pack = languagePack()) {
-  const rules = voiceRules(pack);
+  const view = composedText(paragraph);
+  const matches = findQuotes(view.text, voiceRules(pack));
+  if (view.text === paragraph) {
+    return matches;
+  }
+  return matches.map((match) => {
+    const [start, end] = view.original(match.start, match.end);
+    const from = view.text.indexOf(match.text, match.start);
+    const text = paragraph.slice(...view.original(from, from + match.text.length));
+    return { start, end, text };
+  });
+}
+function findQuotes(paragraph, rules) {
   const matches = [];
   const next = new Map;
   const find = (key, from) => {
@@ -25367,7 +25443,7 @@ function proseRules(styleData, names, pack = languagePack()) {
   };
 }
 function analyzeChapter(prose, rules) {
-  const paragraphs = proseParagraphs2(prose);
+  const paragraphs = proseParagraphs2(prose).map(nfc);
   const text = paragraphs.join(`
 
 `);
@@ -40804,7 +40880,7 @@ function extractNameCandidates(prose, pack = languagePack()) {
   const determined = new Map;
   const named = new Set;
   const nounRule = rules.determiners !== null;
-  const speaks = (index, end) => rules.speechBefore !== null && rules.speechBefore.test(prose.slice(Math.max(0, index - 40), index)) || rules.speechAfter !== null && rules.speechAfter.test(prose.slice(end, end + 40));
+  const speaks = (index, end) => rules.speechBefore !== null && rules.speechBefore.test(nfc(prose.slice(Math.max(0, index - 40), index))) || rules.speechAfter !== null && rules.speechAfter.test(nfc(prose.slice(end, end + 40)));
   for (const match of prose.matchAll(NAME_RUN_PATTERN)) {
     const words = match[0].replace(/\s+/g, " ").split(" ");
     let article = false;
@@ -41186,7 +41262,7 @@ function bylineReader(labels, rules) {
   const space = (text) => /\s/.test(text) ? "\\s+" : "\\s*";
   return {
     pattern: word === "" || after === null || after.trim() !== "" ? null : new RegExp(`^${escapeRegExp(word)}[\\s:]+(.+)$`, "iu"),
-    joiner: joiner === undefined ? null : new RegExp(`${space(joiner[0])}${escapeRegExp(joiner.trim())}${space(joiner.at(-1))}`, "iu"),
+    joiner: spanishJoiner(labels) ? /\s+(?:y|e(?=\s+h?[ií]))\s+/iu : joiner === undefined ? null : new RegExp(`${space(joiner[0])}${escapeRegExp(joiner.trim())}${space(joiner.at(-1))}`, "iu"),
     stopwords: rules.candidateStopwords
   };
 }

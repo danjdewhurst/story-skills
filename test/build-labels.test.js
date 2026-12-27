@@ -34,6 +34,21 @@ function build(root, format, options = {}) {
 const placeholders = (text) => [...String(text).matchAll(/\{([a-z]+)\}/g)].map((match) => match[1]).sort();
 
 describe("build labels", () => {
+  test("Spanish credits choose the conjunction for each following name", () => {
+    const names = ["Ana", "Inés", "Hilda", "Hierro", "Íñigo", "Isabel"];
+    expect(joinNames(names, languagePack("spa").labels)).toBe("Ana e Inés e Hilda y Hierro e Íñigo e Isabel");
+    expect(joinNames(names.slice(0, 2), buildLabels({ language: "es", labels: [{ and: "{a} & {b}" }] }))).toBe("Ana & Inés");
+  });
+
+  test("French editor and contributor credits stand alone before vowel sounds", () => {
+    const root = project("Livre", "language: fr\neditor: Émile Roux\n");
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Un\nnumber: 1\nstatus: draft\nauthor: Alice Petit", "## Chapter Text\n\nBonjour.");
+    expect(build(root, "html")).toContain("Direction : Émile Roux");
+    const script = build(root, "narration");
+    expect(script).toContain("Direction : Émile Roux.");
+    expect(script).toContain("Contributions : Alice Petit.");
+  });
+
   test("every translated pack has every label, with English's placeholders", () => {
     const english = languagePack("en").labels;
     expect(Object.keys(english).sort()).toEqual([...LABEL_KEYS].sort());

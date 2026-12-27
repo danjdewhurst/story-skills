@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { FAMILY_NAME_FIRST, LANGUAGE_ALIASES, languagePack } from "../src/languages/index.js";
 import { nativeNumerals } from "../src/numerals.js";
 import { textDirection } from "../src/publishing.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
@@ -146,6 +147,24 @@ describe("script-aware typesetting", () => {
     for (const tag of ["ku", "ku-TR", "az", "az-AZ", "uz", "uz-UZ", "az-Latn-IR", "ku-Latn-IQ"]) {
       expect({ tag, ...setting(tag) }).toMatchObject({ tag, script: "Latn", direction: "ltr", numerals: null, typesetting: { cased: true, rtl: false, fonts: { latin: true } } });
     }
+  });
+
+  test("three-letter codes cover the script tables and preserve name order", () => {
+    const aliases = Object.entries(LANGUAGE_ALIASES).filter(([code]) => code.length === 3);
+    const covered = new Set(aliases.map(([, primary]) => primary));
+    const regional = Object.keys(LIKELY_REGION_SCRIPTS).map((tag) => tag.split("-")[0]);
+    for (const code of [...Object.values(LIKELY_SCRIPTS).flat(), ...regional, ...FAMILY_NAME_FIRST]) {
+      if (code.length === 2) expect(covered).toContain(code);
+    }
+    for (const [code, primary] of aliases) {
+      expect(writtenTag(code)).toBe(primary);
+      expect(typesetting(code)).toEqual(typesetting(primary));
+      expect(nativeNumerals(code)).toBe(nativeNumerals(primary));
+      expect(languagePack(code).familyNameFirst).toBe(languagePack(primary).familyNameFirst);
+    }
+    expect(textDirection("kas")).toBe("rtl");
+    expect(nativeNumerals("ben")).toBe("beng");
+    for (const greek of ["ell", "gre"]) expect(languageScript(greek)).toBe("Grek");
   });
 
   test("every font stack ends in a generic family", () => {

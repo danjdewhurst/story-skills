@@ -1,3 +1,4 @@
+import { nfc } from "../unicode.js";
 import { deepFreeze } from "./index.js";
 import { lowerCase } from "./locale.js";
 
@@ -96,7 +97,7 @@ export function withStyleLists(pack, styleData) {
   for (const { replace, key, words } of changes) {
     const { list, part, cased = false, abbreviation = false } = STYLE_LISTS[key];
     const written = words.map((word) => {
-      const apostrophe = word.replace(/’/g, "'");
+      const apostrophe = nfc(word).replace(/’/g, "'");
       const straight = abbreviation ? apostrophe.replace(/\.$/, "") : apostrophe;
       return cased ? straight : lowerCase(straight, pack);
     }).filter((word) => word !== "");

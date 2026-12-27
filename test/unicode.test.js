@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { languagePack } from "../src/languages/index.js";
+import { withStyleLists } from "../src/languages/style.js";
+import { splitSentences } from "../src/sentences.js";
+import { quoteMatches } from "../src/voices.js";
 import { checkNames, nameWords } from "../src/names.js";
 import { analyzeChapter, proseRules } from "../src/prose.js";
 import { checkProjectContinuity, createStoryProject, mentionsReport, voicesReport } from "../src/story.js";
@@ -135,6 +138,21 @@ describe("names and prose in different Unicode forms", () => {
     // form is not counted.
     const named = analyzeChapter(`Na\u00efve Hale met the nai\u0308ve one.`, proseRules({ preferred: [{ use: "naive", avoid: "na\u00efve" }] }, ["Nai\u0308ve Hale"]));
     expect(named.variants.map((entry) => entry.count)).toEqual([1]);
+  });
+
+  test.each(["NFC", "NFD"])("%s style lists, initials and dialogue tags match without changing excerpts", (form) => {
+    const italian = withStyleLists(languagePack("it"), { "add-words": [{ "filter-words": "sentì".normalize(form) }] });
+    expect(analyzeChapter("Marco sentì il vento. Lei sentì freddo.", proseRules({}, [], italian)).filterWords).toEqual([{ word: "sentì", count: 2 }]);
+
+    const pack = languagePack("fr");
+    const first = "Il vit É. Zola.".normalize(form);
+    expect(splitSentences(first + " Puis rien.", { pack })).toEqual([first, "Puis rien."]);
+    const speech = "— Écoute, répondit Émile. On part.".normalize(form);
+    expect(quoteMatches(speech, pack)).toEqual([{ start: 0, end: speech.indexOf(",") + 1, text: "Écoute".normalize(form) }]);
+    const root = project("fr");
+    character(root, "emile", "Émile");
+    chapter(root, 1, "", speech);
+    expect(voicesReport(root).profiles.map(({ id, lines }) => [id, lines])).toEqual([["emile", 1]]);
   });
 
   test("voices attribute an NFD name and find voice phrases in either form", () => {
