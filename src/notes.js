@@ -530,6 +530,8 @@ function documentParagraphs(xml, styles, comments) {
     if (inParagraphProperties && !inRunProperties) {
       if (type !== "end" && name === "w:pStyle") {
         paragraph.style = attributes["w:val"] ?? null;
+      } else if (type !== "end" && name === "w:ind") {
+        paragraph.flush = attributes["w:firstLine"] === "0" && !attributes["w:left"] && !attributes["w:right"];
       } else if (type !== "end" && name === "w:jc") {
         paragraph.centered = attributes["w:val"] === "center";
       } else if (type !== "end" && name === "w:outlineLvl") {
@@ -780,19 +782,20 @@ export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbol
     const startsPage = paged && members.some((index) => opensPage(paragraphs[index]));
     inBook ||= startsPage;
     const separator = lead.style === "SceneBreak" || (!styled && text === (shortForm ? "#" : "* * *"));
-    // The author may have changed the byline or notes label since the
-    // review. Shunn centres bylines immediately below headings and prints
-    // numbered notes after a centred label in chapters with raised markers.
+    // A byline removed since review still has the flush layout printed
+    // below a heading. Centring indented prose alone does not give it one.
     const centered = paged && lead.centered === true;
     const named = inBook && text !== "" && titles.has(text);
     const centeredLine = centered && inBook && !startsPage && !separator;
-    const byline = lead.style === "Byline" || (centeredLine && (bylines.has(text) || (afterHeading && !named && owner === undefined)));
+    const byline = lead.style === "Byline" || (centeredLine && (bylines.has(text) || (afterHeading && lead.flush && !named && owner === undefined)));
     const next = originals[position + 1];
-    const notesStart = centeredLine && !byline && (text === notesHeading ||
-      (hasMarker && owner === undefined && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text)));
+    // The label alone can be prose. Look for a raised marker and the
+    // first numbered note, even when the label has changed since review.
+    const notesStart = centeredLine && !byline && hasMarker && next && /^1\.(?: |$)/.test(next.text) &&
+      (text === notesHeading || (owner === undefined && next.owner === undefined));
     // An original page break plus the title identifies a realigned heading.
     // Without the break, require centring so prose can repeat the title.
-    const shunnHeading = paged ? (startsPage ? centered || named : centered && named) : named;
+    const shunnHeading = paged ? (startsPage ? named || (centered && owner === undefined) : centered && named) : named;
     const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
     afterHeading = heading;
     const continuedNote = inNotes && /^\d+\.(?: |$)/.test(text);
