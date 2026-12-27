@@ -39983,7 +39983,7 @@ function splitByChapterHeadings(text, rules, bylines, insideChapter = false) {
     }
     return title;
   });
-  const markdown = markdownTitles.some((title) => title !== null);
+  const markdown = insideChapter || markdownTitles.some((title) => title !== null);
   const titles = markdown ? markdownTitles : lines.map((line, index) => hidden.has(index) ? null : plainChapterTitle(lines, index, rules));
   const unused = unusedChapterLines(lines, hidden, titles, underlines, rules);
   const sections = [];
