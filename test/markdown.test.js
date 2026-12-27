@@ -714,6 +714,29 @@ describe("#225 an outline without its divider", () => {
     expect(prose).toContain("Later that night.");
   });
 
+  test("a standalone fence after the outline starts prose before a heading or scene break", () => {
+    for (const next of ["# Arrival", "---", "* * *"]) {
+      const root = newProject();
+      const prose = ["> ```text", "> Station log", "> ```", "", next, "She came home."].join("\n");
+      const body = `## Outline\n- Arrival\n\n${prose}`;
+      writeChapter(root, body);
+      expect(chapterProse(body).trim()).toBe(prose);
+      expect(outlineRunsIntoProse(body)).toBe(true);
+      expect(computeWordCounts(root).total).toBe(next === "# Arrival" ? 6 : 5);
+      expect(build(root, "html")).toContain("Station log");
+    }
+  });
+
+  test("commented fences and indented list fences stay in the outline", () => {
+    const outline = ["## Outline", "- Arrival", "", "<!--", "> ```", "> Draft", "> ```", "-->", "",
+      "  > ```text", "  > Station log", "  > ```"].join("\r\n");
+    expect(chapterProse(outline).trim()).toBe("");
+    expect(chapterProse(outline + "\r\n\r\nShe came home.").trim()).toBe("She came home.");
+    expect(outlineRunsIntoProse(outline + "\r\n---\r\nShe came home.")).toBe(false);
+    const plain = "```text\r\nStation log\r\n```\r\n---\r\nShe came home.";
+    expect(chapterProse(outline + "\r\n\r\n" + plain).trim()).toBe(plain);
+  });
+
   test("the divider directly after the outline still hides the outline", () => {
     const body = "\n## Outline\n\n1. Opening beat\n   continued here\n2. Second beat\n\n---\n\nThe bell was ringing.\n\n---\n\nLater.\n";
     const prose = chapterProse(body);

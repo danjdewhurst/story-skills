@@ -1841,9 +1841,13 @@ export function hidingComment(texts, joined) {
 // without matching one written inside a comment or a fence.
 export function maskMarkup(text) {
   const source = String(text);
+  return maskMarkupRanges(source, scanMarkup(source).ranges);
+}
+
+function maskMarkupRanges(source, ranges) {
   let result = "";
   let position = 0;
-  for (const range of scanMarkup(source).ranges) {
+  for (const range of ranges) {
     result += source.slice(position, range.start) + source.slice(range.start, range.end).replace(/[^\r\n]/g, " ");
     position = range.end;
   }
@@ -2630,7 +2634,11 @@ function proseSection(markdownBody) {
 
 // The offset in a chapter body where its prose starts: after `## Chapter
 // Text`, after the outline, or after the leading heading.
-export function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
+export function proseStart(markdownBody, masked) {
+  // Keep the ranges when making the mask. Callers with an existing mask
+  // need them only if a possible fence precedes the prose.
+  const ranges = masked === undefined ? scanMarkup(markdownBody).ranges : null;
+  masked ??= maskMarkupRanges(markdownBody, ranges);
   const chapterTextMatch = sectionHeadingPattern("Chapter Text").exec(masked);
   if (chapterTextMatch) {
     return chapterTextMatch.index + chapterTextMatch[0].length;
@@ -2642,12 +2650,12 @@ export function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
     // A comment above a title is invisible, but fenced code is already
     // prose. Only check the candidate prefix when it contains backticks.
     const prefix = markdownBody.slice(0, length);
-    if (prefix.includes("```") && scanMarkup(prefix).ranges.some((range) => range.kind === "fence")) return 0;
+    if (prefix.includes("```") && (ranges ?? scanMarkup(prefix).ranges).some((range) => range.kind === "fence" && range.start < length)) return 0;
     return length;
   }
 
   const start = outlineMatch.index + outlineMatch[0].length;
-  return outlineEnd(markdownBody, masked, start).offset;
+  return outlineEnd(markdownBody, masked, start, ranges).offset;
 }
 
 // Where the outline that starts at `start` (just past its heading) ends. It
@@ -2659,13 +2667,14 @@ export function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
 // the first paragraph of prose is never taken for the divider. Indentation is
 // read from the body, not the masked text, since a masked comment turns into
 // spaces that would look like indentation.
-function outlineEnd(body, masked, start) {
+function outlineEnd(body, masked, start, ranges) {
   const lines = masked.slice(start).split("\n");
   const written = body.slice(start).split("\n");
   let offset = start + lines[0].length + 1;
   let previous = "blank";
   // Whether the outline is inside a list item, which a blank line does not end.
   let inItem = false;
+  let cursor = 0;
   let last = start;
   for (let index = 1; index < lines.length; index += 1) {
     const lineStart = offset;
@@ -2673,6 +2682,19 @@ function outlineEnd(body, masked, start) {
     const text = lines[index].replace(/\r$/, "");
     const source = written[index].replace(/\r$/, "");
     if (text.trim() === "") {
+      // A closed fence is blank in the mask but starts visible prose.
+      // Only an indented fence under an item belongs to the outline.
+      // Use the scanner's ranges so comments and inner markers stay inert.
+      if (source.includes("```")) {
+        ranges ??= scanMarkup(body).ranges;
+        while (ranges[cursor]?.start < lineStart) cursor += 1;
+        const range = ranges[cursor];
+        if (range?.start === lineStart && range.kind === "fence") {
+          const { end } = range;
+          if (!inItem || !/^[ \t]/.test(source)) break;
+          last = body[end - 1] === "\n" ? end - 1 : end;
+        }
+      }
       previous = "blank";
     } else if (text.trim() === "---") {
       return { divider: true, offset: lineStart + lines[index].length };
@@ -2706,12 +2728,13 @@ function outlineEnd(body, masked, start) {
 // proseStart), so validate warns about it.
 export function outlineRunsIntoProse(markdownBody) {
   const body = String(markdownBody).replace(/\r\n?/g, "\n");
-  const masked = maskMarkup(body);
+  const { ranges } = scanMarkup(body);
+  const masked = maskMarkupRanges(body, ranges);
   if (sectionHeadingPattern("Chapter Text").test(masked)) {
     return false;
   }
   const outlineMatch = sectionHeadingPattern("Outline").exec(masked);
-  if (!outlineMatch || outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length).divider) {
+  if (!outlineMatch || outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length, ranges).divider) {
     return false;
   }
   return chapterProse(body).trim() !== "";
