@@ -85,7 +85,7 @@ function hasEncryptedParts(xml) {
   return false;
 }
 
-const EMPTY_STYLE = { level: 0, quote: false, italic: null, bold: null, hidden: null };
+const EMPTY_STYLE = { level: 0, quote: false, rule: false, italic: null, bold: null, hidden: null };
 
 // A style's default outline level: null when it sets none, 0 when it sets
 // an empty one, and otherwise the level, from 1.
@@ -99,7 +99,7 @@ function outlineAttribute(value) {
 
 // The paragraph and text styles of styles.xml and of content.xml's own
 // automatic styles, as { paragraph, text } functions from a style name to
-// its resolved { level, quote, italic, bold, hidden }: its heading level
+// its resolved { level, quote, rule, italic, bold, hidden }: its heading level
 // (from a `Heading N` name, the `Title` style, or a default outline level),
 // whether it is a quote, and whether it sets italic, bold, or hidden text,
 // each from the style or the nearest style it is based on. A later part's
@@ -194,6 +194,7 @@ function readStyles(parts) {
     }
     const result = {
       level,
+      rule: base.rule || label === "horizontal line",
       quote: base.quote || /^(?:quotations|quote|intense quote|block text|block quote|blockquote)$/.test(label),
       italic: style.italic ?? base.italic,
       bold: style.bold ?? base.bold,
@@ -217,16 +218,6 @@ const SKIPPED = new Map([
   ["text:tracked-changes", "tracked-changes"],
   ["text:note", "footnotes"],
   ["office:annotation", "comments"],
-  ["draw:frame", "images"],
-  ["draw:a", "images"],
-  ["draw:g", "images"],
-  ["draw:custom-shape", "images"],
-  ["draw:rect", "images"],
-  ["draw:ellipse", "images"],
-  ["draw:line", "images"],
-  ["draw:polygon", "images"],
-  ["draw:path", "images"],
-  ["draw:image", "images"],
   ["draw:text-box", "text-boxes"],
   ["text:ruby-text", "ruby"],
   ["text:number", "numbering"],
@@ -273,6 +264,9 @@ function documentMarkdown(xml, styles, chapterLine, maxTextBytes) {
       italic: level === 0 && (run.italic ?? style.italic) === true,
       bold: level === 0 && (run.bold ?? style.bold) === true
     }));
+    if (style.rule && !style.hidden && runs.every((run) => run.text.trim() === "")) {
+      blocks.push("***");
+    }
     for (const block of paragraphBlocks(runs, level, style.quote, chapterLine)) {
       blocks.push(block);
     }
@@ -315,8 +309,8 @@ function documentMarkdown(xml, styles, chapterLine, maxTextBytes) {
       }
       continue;
     }
-    if (type !== "end" && SKIPPED.has(name)) {
-      const note = SKIPPED.get(name);
+    const note = name.startsWith("draw:") && name !== "draw:text-box" ? "images" : SKIPPED.get(name);
+    if (type !== "end" && note !== undefined) {
       if (note !== null) {
         notes.add(note);
       }

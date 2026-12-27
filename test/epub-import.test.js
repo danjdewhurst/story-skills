@@ -69,6 +69,74 @@ function importCli(cwd, ...argv) {
 }
 
 describe("epubMarkdown", () => {
+  test("adds alternating quotation marks to inline quotations (#1008)", () => {
+    const body = "<p><q>Hello,</q> she said. <q>Did you say <q>yes</q>?</q></p>";
+    expect(markdown([body]).text).toBe("“Hello,” she said. “Did you say ‘yes’?”\n");
+  });
+
+  test("keeps typed quotation marks inside and around inline quotations (#1008)", () => {
+    expect(markdown(["<p><q>“Hello”</q> and “<q>goodbye</q>”</p>"]).text).toBe("“Hello” and “goodbye”\n");
+  });
+
+  test("removing duplicate marks keeps adjacent emphasis together (#1008)", () => {
+    expect(markdown(["<p><em>Yes—</em><q><em>“No”</em></q></p>"]).text).toBe("*Yes—“No”*\n");
+  });
+
+  test("keeps dialogue quoted between separate straight-quoted passages (#1008)", () => {
+    for (const body of ['"One." <q>Two.</q> "Three."', '<b>"One."</b> <q>Two.</q> <b>"Three."</b>']) {
+      expect(markdown([`<p>${body}</p>`]).text).toContain("“Two.”");
+    }
+  });
+
+  test("only suppresses complete pairs of quotation marks (#1008)", () => {
+    expect(markdown(["<q><p>First.</p><p>Last.</p></q>"]).text).toBe("“\n\nFirst.\n\nLast.\n\n”\n");
+    for (const [source, expected] of [
+      ["<q>She said “hi”</q>", "“She said “hi””"],
+      ["<q>“Hi” was all he said</q>", "““Hi” was all he said”"],
+      ["“She said, <q>go</q>”", "“She said, “go””"],
+      ["<q>I saw <q>the dogs’</q> tails</q>", "“I saw ‘the dogs’’ tails”"],
+      ['<q>"Hello"</q>', '"Hello"'],
+      ["<q> <em>“Hello”</em> </q>", "*“Hello”*"],
+      ["<q> “Hello” </q>", "“Hello”"]
+    ]) {
+      expect(markdown([`<p>${source}</p>`]).text).toBe(expected + "\n");
+    }
+  });
+
+  test("reads only the displayed equation, without MathML annotations (#1009)", () => {
+    const body = "<p>He wrote <math><semantics><mi>E=mc2</mi><annotation>E=mc^2</annotation><annotation-xml><mi>copy</mi></annotation-xml></semantics></math> on the board.</p>";
+    expect(markdown([body])).toEqual({ text: "He wrote E=mc2 on the board.\n", notes: [] });
+  });
+
+  test("builds a final line of typed dashes literally and keeps a real rule", () => {
+    const dir = makeTempDir();
+    epubFile(path.join(dir, "draft.epub"), ["<p>Before<br/>---</p><hr/><p>After.</p>"]);
+    expect(importCli(dir, "draft.epub", "--title", "Draft", "--dir", "book").code).toBe(0);
+    const out = path.join(dir, "draft.html");
+    expect(runCli(["build", path.join(dir, "book"), "--format", "html", "--out", out], memoryIo(dir))).toBe(0);
+    const html = fs.readFileSync(out, "utf8");
+    expect(html.match(/Before.*?<\/p>/)?.[0]).toMatch(/^Before<br\s*\/?>---<\/p>$/);
+    expect(html.match(/class="scene-break"/g)).toHaveLength(1);
+  });
+
+  test("a dash-only EPUB paragraph remains a scene break with spacing or edge breaks", () => {
+    for (const body of ["-&nbsp;-&nbsp;-", "---<br/>", "<br/>---"]) {
+      expect(wordParagraphs(markdown([`<p>${body}</p>`]).text)).toEqual([{ sceneBreak: true }]);
+    }
+  });
+
+  test("protects dash lines with typed spacing and preformatted indentation", () => {
+    const body = "<p>Before<br/>-&nbsp;-&nbsp;-</p><pre>Next\n  ---</pre>";
+    expect(markdown([body]).text).toBe("Before\\\n&#45;\u00a0-\u00a0-\n\nNext\\\n\u00a0\u00a0&#45;--\n");
+  });
+
+  test("imports typed hyphens unchanged (#1000)", () => {
+    const dir = makeTempDir();
+    epubFile(path.join(dir, "draft.epub"), ["<p>Wait--here---now.</p>"]);
+    expect(importCli(dir, "draft.epub", "--title", "Draft", "--dir", "book").code).toBe(0);
+    expect(chapterText(path.join(dir, "book", "chapters", "chapter-01.md"))).toBe("Wait--here---now.");
+  });
+
   test("writes headings, emphasis, quotes, breaks, and scene breaks as markdown", () => {
     const body = [
       "<h1>Chapter 1: <em>Low</em> Tide</h1>",
@@ -173,6 +241,15 @@ describe("epubMarkdown", () => {
     const { text, notes } = markdown([body]);
     expect(text).toBe(["Before", "After", "Text", "More", "ab", "First", "Second"].join("\n\n") + "\n");
     expect(notes.map((note) => note.code).sort()).toEqual(["footnotes", "images", "lists"]);
+  });
+
+  test("ignores generated quotation marks around contents links but keeps typed prose", () => {
+    const toc = '<p><q><a href="d2.xhtml">One</a></q></p><p><q><a href="d3.xhtml">Two</a></q></p>';
+    const chapters = ["<p>First.</p>", "<p>Second.</p>"];
+    const found = markdown([toc, ...chapters]);
+    expect(found.text).toBe("First.\n\nSecond.\n");
+    expect(found.notes.map((note) => note.code)).toEqual(["contents"]);
+    expect(markdown([toc.replace("<q>", "See <q>"), ...chapters]).text).toBe("See “One”\n\n“Two”\n\nFirst.\n\nSecond.\n");
   });
 
   test("leaves out a contents page, whether the guide names it or its paragraphs are all links", () => {

@@ -92,13 +92,16 @@ export function epubMarkdown(bytes, { chapterLine = () => null, partHeading = ()
     try {
       xhtmlParagraphs(xml, own, leadsToDocument, (paragraph) => {
         // A paragraph that is all link text, such as a contents entry.
-        const text = paragraph.runs.filter((run) => run.text.trim() !== "");
+        const text = paragraph.runs.filter((run) => !run.generatedQuote && run.text.trim() !== "");
         const allLinks = text.length > 0 && text.every((run) => run.link);
         if (paragraph.level === 0 || allLinks) {
           paragraphs += 1;
           linked += allLinks ? 1 : 0;
         }
-        const found = paragraphBlocks(paragraph.runs, paragraph.level, paragraph.quote, chapterLine, { preformatted: paragraph.runs.every((run) => run.pre) });
+        const found = paragraphBlocks(paragraph.runs, paragraph.level, paragraph.quote, chapterLine, {
+          literalDashes: true,
+          preformatted: paragraph.runs.every((run) => run.pre)
+        });
         const bytes = found.reduce((total, block) => total + blockBytes(block), 0);
         keptBytes += allLinks ? 0 : bytes;
         linkedBytes += allLinks ? bytes : 0;
@@ -295,6 +298,8 @@ const SKIPPED = new Map([
   ["nav", null],
   ["del", null],
   ["rp", null],
+  ["annotation", null],
+  ["annotation-xml", null],
   ["rt", "ruby"],
   ["svg", "images"],
   ["object", "images"],
@@ -357,6 +362,46 @@ function preformattedSpaces(text, startsLine) {
   return indented.replace(/ {2,}/g, (spaces) => ` ${"\u00a0".repeat(spaces.length - 1)}`);
 }
 
+// Some books supply their own marks inside or outside <q>. Only drop a
+// complete pair, since a lone closing mark can belong to quoted speech
+// within the dialogue, or be an apostrophe.
+function removeDuplicateQuotes(runs) {
+  const openings = [];
+  for (const [index, run] of runs.entries()) {
+    if (!run.generatedQuote) {
+      continue;
+    }
+    if (run.text === "“" || run.text === "‘") {
+      openings.push(index);
+      continue;
+    }
+    const start = openings.pop();
+    if (start === undefined) {
+      continue;
+    }
+    const opening = runs[start];
+    const typedPair = (first, last, outside = false) => {
+      if (!first || !last || first.generatedQuote || last.generatedQuote) {
+        return false;
+      }
+      const left = outside ? first.text.at(-1) : first.text.trimStart()[0];
+      const right = outside ? last.text[0] : last.text.trimEnd().at(-1);
+      return (left === opening.text && right === run.text) || (left === '"' && right === '"');
+    };
+    // Inside the element, formatting can leave whitespace in its own run.
+    // Outside it, separated marks may belong to neighbouring dialogue.
+    let first = start + 1;
+    let last = index - 1;
+    while (first <= last && runs[first].text.trim() === "" && !runs[first].generatedQuote) first += 1;
+    while (last >= first && runs[last].text.trim() === "" && !runs[last].generatedQuote) last -= 1;
+    if (typedPair(runs[first], runs[last])
+        || typedPair(runs[start - 1], runs[index + 1], true)) {
+      opening.text = "";
+      run.text = "";
+    }
+  }
+}
+
 // Hands each paragraph of one XHTML document to `emit` as { runs, level,
 // quote }, with runs of { text, italic, bold, link }, where link marks text
 // inside a link whose href `leadsToDocument` accepts. Text is read only
@@ -367,13 +412,19 @@ function xhtmlParagraphs(xml, notes, leadsToDocument, emit) {
   const frames = [{ italic: false, bold: false, level: 0, quote: false, pre: false, body: false, link: false }];
   let paragraph = null;
   let skipping = 0;
+  let quoteDepth = 0;
   const flush = () => {
     if (paragraph !== null && paragraph.runs.some((run) => run.text.trim() !== "")) {
+      if (paragraph.runs.some((run) => run.generatedQuote)) {
+        removeDuplicateQuotes(paragraph.runs);
+        // Empty quote runs must not separate adjacent runs of emphasis.
+        paragraph.runs = paragraph.runs.filter((run) => run.text !== "");
+      }
       emit(paragraph);
     }
     paragraph = null;
   };
-  const add = (text) => {
+  const add = (text, generatedQuote = false) => {
     const frame = frames.at(-1);
     if (!frame.body) {
       return;
@@ -382,7 +433,7 @@ function xhtmlParagraphs(xml, notes, leadsToDocument, emit) {
       paragraph = { runs: [], level: frame.level, quote: frame.quote };
     }
     // A heading's own bold or italic is its style, not emphasis.
-    paragraph.runs.push({ text, italic: frame.level === 0 && frame.italic, bold: frame.level === 0 && frame.bold, link: frame.link, pre: frame.pre });
+    paragraph.runs.push({ text, generatedQuote, italic: frame.level === 0 && frame.italic, bold: frame.level === 0 && frame.bold, link: frame.link, pre: frame.pre });
   };
 
   for (const token of xmlTokens(xml, HTML_ENTITIES)) {
@@ -408,6 +459,10 @@ function xhtmlParagraphs(xml, notes, leadsToDocument, emit) {
     if (token.type === "end") {
       if (BLOCKS.has(name)) {
         flush();
+      }
+      if (name === "q") {
+        quoteDepth -= 1;
+        add(quoteDepth % 2 === 0 ? "”" : "’", true);
       }
       frames.pop();
       continue;
@@ -463,6 +518,10 @@ function xhtmlParagraphs(xml, notes, leadsToDocument, emit) {
       body: parent.body || name === "body",
       link: parent.link || (name === "a" && leadsToDocument(attributes.href ?? ""))
     });
+    if (name === "q") {
+      add(quoteDepth % 2 === 0 ? "“" : "‘", true);
+      quoteDepth += 1;
+    }
     if (sceneBreak) {
       // The marker's own text is not prose.
       skipping = 1;

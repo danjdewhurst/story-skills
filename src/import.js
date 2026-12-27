@@ -1006,6 +1006,9 @@ function normalizeSource(text, name) {
   if (/\.te?xt$/i.test(name)) {
     return text.replace(/^[ \t]+/gm, "");
   }
+  if (archiveReader(name) !== null) {
+    return text;
+  }
   // Code, HTML comments, link targets and URLs, table separator rows,
   // indented code, and lines of only dashes (scene breaks) keep their hyphens.
   return splitFences(text).map((part) => (part.fenced ? part.text : protectComments(part.text, (prose) => {

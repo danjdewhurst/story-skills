@@ -10,7 +10,7 @@
 // which refuses a document type declaration, so no entity is ever
 // expanded. rich-text.js writes the paragraphs as markdown.
 import { ArchiveError, MAX_PART_BYTES, printable, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
-import { LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
+import { DRAWING_RULE, LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
 import { isOrnament, wordSymbol } from "./symbol-fonts.js";
 
 // story notes, story apply, and their tests read Word documents through
@@ -47,14 +47,14 @@ export function isOn(attributes) {
   return value === undefined || !["0", "false", "off", "none"].includes(value);
 }
 
-export const EMPTY_STYLE = { level: 0, quote: false, italic: null, bold: null, hidden: null };
+export const EMPTY_STYLE = { level: 0, quote: false, numbered: null, italic: null, bold: null, hidden: null };
 
 // The paragraph and character styles, as { paragraph, character }
-// functions from a style id to the style's resolved { level, quote,
+// functions from a style id to the style's resolved { level, quote, numbered,
 // italic, bold, hidden }: its heading level (from
 // a `heading N` name, the `Title` style, or an outline level, where level 9
-// is body text), whether it is a quote, and whether it sets italic, bold, or
-// hidden text (`w:vanish` or `w:specVanish`, not `w:webHidden`, which hides
+// is body text), whether it is a quote or numbered, and whether it sets
+// italic, bold, or hidden text (`w:vanish` or `w:specVanish`, not `w:webHidden`, which hides
 // text only in Web Layout view; story notes and story apply read the last),
 // each from the style or the nearest style it is based on. Each style is
 // resolved once, so a long chain of styles costs no more than its length.
@@ -65,7 +65,7 @@ export function readStyles(xml) {
   let inRunProperties = false;
   for (const token of xmlTokens(xml)) {
     if (token.type === "start" && token.name === "w:style") {
-      style = { id: token.attributes["w:styleId"], name: "", outline: null, italic: null, bold: null, hidden: null, basedOn: null };
+      style = { id: token.attributes["w:styleId"], name: "", outline: null, numbered: null, italic: null, bold: null, hidden: null, basedOn: null };
       if (token.attributes["w:type"] === "paragraph" && isOn({ "w:val": token.attributes["w:default"] ?? "0" }) && defaultParagraph === null) {
         defaultParagraph = style.id ?? null;
       }
@@ -97,6 +97,8 @@ export function readStyles(xml) {
       style.basedOn = value ?? null;
     } else if (token.name === "w:outlineLvl" && !inRunProperties) {
       style.outline = Number.parseInt(value, 10);
+    } else if (token.name === "w:numId" && !inRunProperties) {
+      style.numbered = Number(value) > 0;
     } else if (token.name === "w:i" && inRunProperties) {
       style.italic = isOn(token.attributes);
     } else if (token.name === "w:b" && inRunProperties) {
@@ -131,6 +133,7 @@ export function readStyles(xml) {
     const result = {
       level,
       quote: base.quote || /^(?:quote|intense quote|block text|block quote|blockquote)$/.test(name),
+      numbered: style.numbered ?? base.numbered,
       italic: style.italic ?? base.italic,
       bold: style.bold ?? base.bold,
       hidden: style.hidden ?? base.hidden
@@ -205,6 +208,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   let skipping = null;
   let depth = 0;
   let tableDepth = 0;
+  let pictureRule = false;
   let paragraph = null;
   let run = null;
   let inParagraphProperties = false;
@@ -221,10 +225,21 @@ function documentMarkdown(xml, styles, chapterLine) {
   // joins them to the next paragraph.
   let joined = null;
   let joinedInTable = false;
-  const hidden = () => fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
+  const hidden = () => (run.hidden ?? styles.character(run.style).hidden ?? styles.paragraph(paragraph.style).hidden)
+    || fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
 
   for (const token of xmlTokens(xml)) {
     if (skipping !== null) {
+      // Pandoc stores a horizontal rule as a VML shape in a picture.
+      // Other shapes in the same picture are still omitted. Ignore
+      // closing tags and shape properties such as v:stroke and v:fill.
+      if (skipping === "w:pict" && token.type !== "end" && token.name?.startsWith("v:")) {
+        if (/^(?:t|true|1)$/i.test(token.attributes["o:hr"])) {
+          pictureRule = true;
+        } else if (/^v:(?:arc|curve|image|imagedata|line|oval|polyline|rect|roundrect|shape)$/.test(token.name)) {
+          notes.add("images");
+        }
+      }
       // A text box sits inside the drawing or picture that holds it.
       if (token.name === "w:txbxContent" && SKIPPED.get(skipping) === "images") {
         notes.add("text-boxes");
@@ -232,6 +247,14 @@ function documentMarkdown(xml, styles, chapterLine) {
       if (token.name === skipping) {
         depth += token.type === "start" ? 1 : token.type === "end" ? -1 : 0;
         if (depth === 0) {
+          if (skipping === "w:pict") {
+            if (!pictureRule) {
+              notes.add("images");
+            } else if (run !== null && !hidden()) {
+              run.text += `${PARAGRAPH_BREAK}${DRAWING_RULE}${PARAGRAPH_BREAK}`;
+            }
+            pictureRule = false;
+          }
           skipping = null;
         }
       }
@@ -240,7 +263,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     const { type, name, attributes } = token;
     if (type === "start" && SKIPPED.has(name)) {
       const note = SKIPPED.get(name);
-      if (note !== null) {
+      if (note !== null && name !== "w:pict") {
         notes.add(note);
       }
       skipping = name;
@@ -250,7 +273,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     if (type === "text") {
       if (inInstruction && fields.length > 0) {
         fields.at(-1).instruction += token.text;
-      } else if (inText && run !== null && !run.hidden && !hidden()) {
+      } else if (inText && run !== null && !hidden()) {
         run.text += proseText(token.text);
         run.typed ||= token.text.trim() !== "";
       }
@@ -294,7 +317,7 @@ function documentMarkdown(xml, styles, chapterLine) {
       // next.
       notes.add("tracked-changes");
       if (paragraph !== null && inParagraphProperties && inRunProperties && name === "w:del") {
-        paragraph.markDeleted = true;
+        paragraph.joinNext ??= "deleted";
       }
       continue;
     }
@@ -316,11 +339,16 @@ function documentMarkdown(xml, styles, chapterLine) {
       continue;
     }
     if (name === "w:p") {
-      if (type === "start") {
-        paragraph = { style: null, outline: null, runs: joined ?? [], markDeleted: false, inTable: tableDepth > 0 };
+      // A self-closing paragraph consumes any pending join too.
+      if (type !== "end") {
+        paragraph = { style: null, outline: null, numbered: null, runs: joined ?? [], joinNext: null, inTable: tableDepth > 0 };
         joined = null;
-      } else if (type === "end" && paragraph !== null) {
-        if (paragraph.markDeleted) {
+      }
+      if (type !== "start" && paragraph !== null) {
+        if (paragraph.numbered ?? styles.paragraph(paragraph.style).numbered) {
+          notes.add("numbering");
+        }
+        if (paragraph.joinNext) {
           joined = paragraph.runs;
           joinedInTable = paragraph.inTable;
         } else {
@@ -348,14 +376,18 @@ function documentMarkdown(xml, styles, chapterLine) {
         paragraph.style = attributes["w:val"] ?? null;
       } else if (name === "w:outlineLvl") {
         paragraph.outline = Number.parseInt(attributes["w:val"], 10);
-      } else if (name === "w:numPr") {
-        notes.add("numbering");
+      } else if (name === "w:framePr" && ["drop", "margin"].includes(attributes["w:dropCap"])) {
+        // Word stores the first letter separately from the rest of the word.
+        paragraph.joinNext = "dropCap";
+      } else if (name === "w:numId") {
+        paragraph.numbered = Number(attributes["w:val"]) > 0;
       }
       continue;
     }
     if (name === "w:r") {
       if (type === "start") {
-        run = { text: "", italic: null, bold: null, style: null, hidden: false, typed: false, ornament: false };
+        const dropCapStyle = paragraph.joinNext === "dropCap" ? styles.paragraph(paragraph.style) : null;
+        run = { text: "", dropCapStyle, italic: null, bold: null, style: null, hidden: null, typed: false, ornament: false };
       } else if (run !== null) {
         paragraph.runs.push(run);
         run = null;
@@ -375,14 +407,14 @@ function documentMarkdown(xml, styles, chapterLine) {
         run.bold = isOn(attributes);
       } else if (name === "w:rStyle") {
         run.style = attributes["w:val"] ?? null;
-      } else if (name === "w:vanish") {
-        run.hidden = isOn(attributes);
+      } else if (name === "w:vanish" || name === "w:specVanish") {
+        run.hidden = run.hidden === true || isOn(attributes);
       }
       continue;
     }
     if (name === "w:t") {
       inText = type === "start";
-    } else if (type !== "end" && !run.hidden && !hidden()) {
+    } else if (type !== "end" && !hidden()) {
       if (name === "w:tab" || name === "w:ptab") {
         run.text += "\t";
       } else if (name === "w:br" || name === "w:cr") {
@@ -433,11 +465,17 @@ function wordParagraphBlocks(paragraph, styles, chapterLine) {
   if (level === 0 && !paragraph.inTable && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
     return ["***"];
   }
-  const runs = paragraph.runs.map((run) => ({
-    text: run.text,
-    // A heading's own bold or italic is its style, not emphasis.
-    italic: level === 0 && (run.italic ?? styles.character(run.style).italic ?? style.italic) === true,
-    bold: level === 0 && (run.bold ?? styles.character(run.style).bold ?? style.bold) === true
-  }));
+  // Character styles toggle paragraph emphasis. Direct formatting
+  // sets it absolutely. Headings omit their own emphasis.
+  const runs = paragraph.runs.map((run) => {
+    // A joined drop cap can come from a differently styled paragraph.
+    const base = run.dropCapStyle ?? style;
+    const character = styles.character(run.style);
+    return {
+      text: run.text,
+      italic: level === 0 && (run.italic ?? (Boolean(character.italic) !== Boolean(base.italic))),
+      bold: level === 0 && (run.bold ?? (Boolean(character.bold) !== Boolean(base.bold)))
+    };
+  });
   return paragraphBlocks(runs, level, style.quote, chapterLine);
 }
