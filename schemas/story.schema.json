@@ -439,6 +439,7 @@
         },
         "source-hash": { "type": "string", "description": "A translated chapter: the source chapter's hash when it was translated, as story translation --record writes it. story translation warns when the source chapter has changed since." },
         "collected-from": { "type": "string", "description": "Written by story collect: the story.md stories entry this chapter was collected from. story collect rewrites or removes only chapters that have it." },
+        "collected-verse": { "type": "boolean", "description": "The verse override last written by story collect. Changing verse or removing this record makes verse a manual choice." },
         "collected-hash": { "type": "string", "description": "Written by story collect: the SHA-256 of the title, author, and prose it wrote, which tells it whether the story changed since, and whether the chapter was edited in the collection." },
         "author-note": { "type": "string", "description": "Serial: an author's note for this episode, as markdown text. build --format post prints it after the episode under the author-note label; no other build prints it, and it never counts toward word counts." },
         "choices": {

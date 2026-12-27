@@ -14420,7 +14420,7 @@ var init_frontmatter_keys = __esm(() => {
     faction: ["pronunciation", "id", "name", "type", "status", "members", "locations", "tags", "progressions"],
     artifact: ["pronunciation", "id", "name", "type", "status", "owner", "location", "tags"],
     arc: ["id", "name", "type", "status", "characters", "themes", "acts", "mice-threads"],
-    chapter: ["id", "title", "number", "numbered", "verse", "author", "status", "pov", "word-count", "target-words", "character-count", "target-characters", "arcs-advanced", "characters", "mentions", "locations", "mode", "date", "time", "strand", "episode-question", "hook", "beat", "release-date", "time-skip", "revision-passes", "source-hash", "collected-from", "collected-hash", "author-note", "choices"],
+    chapter: ["id", "title", "number", "numbered", "verse", "author", "status", "pov", "word-count", "target-words", "character-count", "target-characters", "arcs-advanced", "characters", "mentions", "locations", "mode", "date", "time", "strand", "episode-question", "hook", "beat", "release-date", "time-skip", "revision-passes", "source-hash", "collected-from", "collected-hash", "collected-verse", "author-note", "choices"],
     scene: ["id", "title", "chapter", "scene", "status", "pov", "location", "characters", "mentions", "arcs-advanced", "state-changes", "date", "time", "travel-hours", "travel-mode", "sequel", "outcome", "dilemma", "flashback-to", "setting"],
     question: ["id", "title", "status", "introduced", "resolved", "characters"],
     promise: ["id", "title", "status", "planted", "payoff", "arcs", "characters"],
@@ -30880,8 +30880,10 @@ function validateChapters(project, errors, warnings) {
       warnings.push(warn("todo-placeholder", `${label} author is still a [TODO] placeholder; builds leave it out`, label));
     }
     errors.push(...chapterChoices(chapter, label).problems);
-    if (data.verse !== undefined && typeof data.verse !== "boolean") {
-      errors.push(err("field-not-boolean", `${label} verse must be true or false`, label));
+    for (const field of ["verse", "collected-verse"]) {
+      if (data[field] !== undefined && typeof data[field] !== "boolean") {
+        errors.push(err("field-not-boolean", `${label} ${field} must be true or false`, label));
+      }
     }
     if (data.numbered !== undefined && typeof data.numbered !== "boolean") {
       errors.push(err("field-not-boolean", `${label} numbered must be true or false`, label));
@@ -42464,14 +42466,15 @@ ${errors.map((error) => `- ${error.message}`).join(`
     if (!ownFiles.has(file) && lstatIfExists(file) !== null) {
       throw refusedError(`Cannot collect: ${projectPath(project.root, file)} is in the way of story ${outputText(entry.story.path)}, and story collect did not write it; nothing was changed. Rename it, or give its chapter the number in its file name`);
     }
-    const previousVerse = entry.previous?.markdown.data.verse;
+    const previous = entry.previous?.markdown.data;
+    const managed = previous?.verse === undefined || previous.verse === previous["collected-verse"];
     const modes = entry.content.verseModes;
-    const defaultVerse = isVerseChapter(data);
-    const addVerse = previousVerse === undefined && modes.size === 1 && !modes.has(defaultVerse);
-    const verse = addVerse ? modes.has(true) : previousVerse;
+    const override = modes.size === 1 && !modes.has(isVerseChapter(data)) ? modes.has(true) : undefined;
+    const verse = managed ? override : previous.verse;
+    const verseChanged = verse !== previous?.verse || !managed && previous["collected-verse"] !== undefined;
     const asVerse = isVerseChapter(data, { verse });
     const warning = modes.has(!asVerse) ? warn("collect-verse", `Story ${outputText(entry.story.path)} contains ${asVerse ? "prose" : "verse"} but the whole collected chapter builds as ${asVerse ? "verse" : "prose"}. Check its line breaks and verse setting.`, projectPath(project.root, file)) : null;
-    return { ...entry, file, warning, verseChanged: addVerse, text: chapterText2(entry, unit, verse), original: currentText(file) };
+    return { ...entry, file, warning, verseChanged, text: chapterText2(entry, unit, verse, managed), original: currentText(file) };
   });
   const written = new Set(writes.map((entry) => entry.file));
   const removals = collected.filter((entry) => !written.has(entry.chapter.file));
@@ -42614,17 +42617,23 @@ function isIntact(markdown) {
 `).replace(/^\n+/, "");
   return markdown.data["collected-hash"] === contentHash(JSON.stringify([title, authors, prose])) && [true, false].some((numbered) => body === importedChapterBody({ ...markdown.data, numbered }, prose));
 }
-function chapterText2({ story, number, content, previous }, unit, verse) {
+function chapterText2({ story, number, content, previous }, unit, verse, managed) {
   const words = wordCount(scanComments(content.prose).text);
   const counts = unit.name === "characters" ? { "word-count": words, "character-count": characterCount(scanComments(content.prose).text) } : { "word-count": words };
   const collectedFields = { "collected-from": story.path, "collected-hash": content.hash };
   if (verse !== undefined) {
     collectedFields.verse = verse;
+    if (managed)
+      collectedFields["collected-verse"] = verse;
   }
   if (previous === undefined) {
     return importedChapterText({ ...importedChapterData(content.title, number, counts, false, content.authors), ...collectedFields }, content.prose);
   }
   const data = { ...previous.markdown.data, title: content.title, number, ...counts, ...collectedFields };
+  if (verse === undefined)
+    delete data.verse;
+  if (!managed || verse === undefined)
+    delete data["collected-verse"];
   if (content.authors.length === 0) {
     delete data.author;
   } else {
