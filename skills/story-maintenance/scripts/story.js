@@ -35457,6 +35457,11 @@ ${CHAPTER_TEXT}${split.second}`;
     const leadOn = added === null ? {} : { choices: [{ text: added.text, to: added.to }] };
     writeFile(chapter.file, replaceFrontmatter(markdown.rawMarkdown, { ...kept, ...leadOn, ...chapterLengthFields(firstBody, current.unit) }, firstBody), { root: project.root, unchangedFrom: markdown.rawMarkdown });
     setCurrentChapter(project.root, chapter.number, number);
+    if (options.tracking) {
+      for (const scene of scenes.slice(0, keep)) {
+        options.tracking.moved.set(scene.id, scene.id);
+      }
+    }
     for (const [index, scene] of moving.entries()) {
       const result = moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split");
       options.tracking?.moved.set(result.oldId, result.id);

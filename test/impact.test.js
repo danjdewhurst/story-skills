@@ -3,6 +3,8 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
+import { projectImpact } from "../src/impact.js";
+import { splitChapter } from "../src/mutate-split.js";
 import { COMMANDS } from "../src/commands.js";
 import { UNDO_LOG } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
@@ -480,4 +482,25 @@ test("impact follows a missing footnote renumbered by merge", () => {
   edit(root, "chapters/chapter-02.md", "The town waited.", "The town waited.[^1]");
   const { envelope } = invokeJson(root, ["impact", "merge", "chapter-01", "chapter-02", "--strict"]);
   expect(envelope.data.carried).toContainEqual(expect.objectContaining({ code: "missing-footnote", message: expect.stringContaining("[^2]") }));
+});
+
+test("impact distinguishes a retained scene from a scene given the same number after a split", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.\n\n* * *\n\nNobody came.");
+  for (const number of [1, 2]) {
+    writeMarkdown(path.join(root, "scenes", `chapter-01-scene-0${number}.md`),
+      `title: Scene ${number}\nchapter: chapter-01\nscene: ${number}\nstatus: draft${number === 1 ? "\nlocation: nowhere" : ""}`, "");
+  }
+  // Move the same diagnostic between the two records in the preview.
+  const first = "scenes/chapter-01-scene-01.md";
+  const second = "scenes/chapter-02-scene-01.md";
+  const impact = projectImpact(root, (copy, tracking) => {
+    const outcome = splitChapter(copy, { id: "chapter-01", at: "1", tracking });
+    edit(copy, first, "\nlocation: nowhere", "");
+    edit(copy, second, "status: draft", "status: draft\nlocation: nowhere");
+    return outcome;
+  }, { overridesAt: () => undefined, strict: true });
+  expect(impact.added.errors).toContainEqual(expect.objectContaining({ file: second, message: expect.stringContaining("nowhere") }));
+  expect(impact.cleared.errors).toContainEqual(expect.objectContaining({ file: first, message: expect.stringContaining("nowhere") }));
+  expect(impact.ok).toBe(false);
 });
