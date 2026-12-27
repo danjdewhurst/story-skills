@@ -32985,15 +32985,20 @@ function previewChanges(root, run) {
     fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
     const alias = mirror(requested);
     const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    const runRoot = useAlias ? alias : copyRoot;
     if (useAlias) {
-      fs14.mkdirSync(path28.dirname(alias), { recursive: true });
-      fs14.symlinkSync(copyRoot, alias, "junction");
+      const parent = path28.dirname(alias);
+      const physical = path28.dirname(copyRoot);
+      const linkParent = path28.basename(alias) === path28.basename(copyRoot) && !isPathInside(parent, physical) && !isPathInside(physical, parent) && realPath3(path28.dirname(requested)) === path28.dirname(projectRoot);
+      const link = linkParent ? parent : alias;
+      fs14.mkdirSync(path28.dirname(link), { recursive: true });
+      fs14.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot, ...previewAssets(projectRoot) });
+    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-    return { runRoot: useAlias ? alias : copyRoot };
+    return { runRoot };
   });
 }
 function withProjectVersion(root, version, read) {
