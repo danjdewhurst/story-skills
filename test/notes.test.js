@@ -249,6 +249,9 @@ describe("review placement", () => {
     const chapter = path.join(book.root, "chapters/chapter-01.md");
     fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("dawn.", "dusk."));
     expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", match: "edited" });
+    const inherited = returned(book, (xml) => xml.replace(line, commentOn(center(line.replace('w:firstLine="720"', 'w:left="0"')), "1")),
+      { comments: comment("1", "Keep this.") });
+    expect(notesJson(book.dir, inherited).json.data.notes[0]).toMatchObject({ label: "ch01-p1", match: "edited" });
   });
 
   test("a removed Shunn byline stays unplaced even when it resembles prose", () => {
@@ -291,12 +294,15 @@ describe("review placement", () => {
       writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
         "## Chapter Text\n\nThe lamp.[^1]\n\nThey left.\n\n[^1]: The last lamp.");
     });
+    const label = book.paragraphs.find((line) => textIn(line) === "Notes");
     const prose = book.paragraphs.find((line) => line.includes("They left."));
     const note = book.paragraphs.find((line) => line.includes("The last lamp."));
-    const file = returned(book, (xml) => xml.replace(prose, prose.replace("</w:pPr>", "</w:pPr>" + page))
-      .replace(note, commentOn(note, "1")), { comments: comment("1", "Here") });
     fs.appendFileSync(path.join(book.root, "chapters/chapter-01.md"), "\n\nThe last lamp.\n");
-    expect(notesJson(book.dir, file).json.data.notes[0].label).toBeNull();
+    for (const target of [prose, label]) {
+      const file = returned(book, (xml) => xml.replace(target, target.replace("</w:pPr>", "</w:pPr>" + page))
+        .replace(note, commentOn(note, "1")), { comments: comment("1", "Here") });
+      expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ section: "Chapter 1: One", label: null });
+    }
   });
 
   test("a centred Notes line before a typed list and generated Shunn notes is prose", () => {
@@ -308,6 +314,9 @@ describe("review placement", () => {
     const last = book.paragraphs.find((paragraph) => paragraph.includes("The door shut."));
     const file = returned(book, (xml) => xml.replace(line, commentOn(center(line), "1")).replace(last, commentOn(last, "2")),
       { comments: comment("1", "Here") + comment("2", "Later") });
+    expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch01-p2", "ch01-p4"]);
+    const chapter = path.join(book.root, "chapters/chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("1. No lamps.", "1. No candles."));
     expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch01-p2", "ch01-p4"]);
   });
 

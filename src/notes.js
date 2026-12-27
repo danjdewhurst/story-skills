@@ -531,8 +531,9 @@ function documentParagraphs(xml, styles, comments) {
       if (type !== "end" && name === "w:pStyle") {
         paragraph.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && name === "w:ind") {
-        paragraph.flush = ["w:firstLine", "w:hanging", "w:left", "w:right", "w:start", "w:end"]
-          .every((key) => Number(attributes[key] ?? 0) === 0);
+        // Side margins alone leave the Normal style's first-line indent intact.
+        paragraph.flush = (attributes["w:firstLine"] !== undefined || attributes["w:hanging"] !== undefined)
+          && ["w:firstLine", "w:hanging", "w:left", "w:right", "w:start", "w:end"].every((key) => Number(attributes[key] ?? 0) === 0);
       } else if (type !== "end" && name === "w:jc") {
         paragraph.centered = attributes["w:val"] === "center";
       } else if (type !== "end" && name === "w:outlineLvl") {
@@ -793,20 +794,20 @@ export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbol
     const next = originals[position + 1];
     // A marker anywhere in the chapter supports the printed label. For
     // an unknown label, require a marker since the last page break.
-    const notesStart = centeredLine && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) &&
-      (text === notesHeading ? chapterMarker : pageMarker && owner === undefined);
+    const notesStart = centered && inBook && !separator && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) &&
+      (text === notesHeading ? chapterMarker && (lead.flush || owner === undefined) : !startsPage && pageMarker && owner === undefined);
     // An original page break plus the title identifies a realigned heading.
     // Without the break, require centring so prose can repeat the title.
     const shunnHeading = paged ? (startsPage ? named || (centered && lead.flush && owner === undefined) : centered && named) : named;
     const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
     afterHeading = heading;
     const continuedNote = inNotes && /^\d+\.(?: |$)/.test(text);
-    if (heading || (startsPage && !separator && !continuedNote)) {
+    if (notesStart) {
+      inNotes = true;
+    } else if (heading || (startsPage && !separator && !continuedNote)) {
       inNotes = false;
       pageMarker = false;
       if (heading) chapterMarker = false;
-    } else if (notesStart) {
-      inNotes = true;
     }
     const titlePage = lead.style === "Title" || lead.style === "Credit";
     const labelled = !heading && !titlePage && !separator && !byline && !inNotes && text !== "";
