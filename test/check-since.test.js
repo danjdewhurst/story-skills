@@ -525,11 +525,8 @@ describe("story check --since", () => {
     fs.symlinkSync(repo, path.join(links, "repo"));
     fs.symlinkSync(root, path.join(links, "book"));
     expect(since(path.join(links, "repo", "book"))).toEqual({ code: 0, out: "", err: same(BARE + 4) });
-    // Beside this symlink there is no ../next.
-    const { code, err } = since(path.join(links, "book"));
-    expect(code).toBe(1);
-    expect(findings(err)).toEqual([expect.stringContaining("precedes ../next is not a story project")]);
-    expect(err).toContain(counts(BARE + 4, 0));
+    // Resolve ../next beside the real book even when the shortcut has no sibling.
+    expect(since(path.join(links, "book"))).toEqual({ code: 0, out: "", err: same(BARE + 4) });
     expect(since(path.join(repo, "current"))).toEqual({ code: 0, out: "", err: same(BARE + 4) });
     expect(fs.readFileSync(outside, "utf8")).toBe("untouched");
   });

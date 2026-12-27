@@ -89,7 +89,8 @@ export function readBookFrontmatter(root) {
   return parseFrontmatter(readTextFile(storyPath), storyPath).data;
 }
 
-export function validateSeriesLinks(root, data, errors) {
+export function validateSeriesLinks(projectRoot, data, errors) {
+  const root = canonicalPath(projectRoot);
   for (const [field, inverse] of SERIES_LINK_INVERSES) {
     // A Windows separator resolves on Windows and nowhere else, so it is
     // reported by name on every platform instead of as a missing book.
@@ -100,7 +101,7 @@ export function validateSeriesLinks(root, data, errors) {
     }
     for (const target of seriesLinks(root, { [field]: raw.filter((value) => !backslashed.includes(value)) }, field)) {
       const label = `story.md ${field} ${seriesLinkPath(root, target)}`;
-      if (target === root || canonicalPath(target) === canonicalPath(root)) {
+      if (canonicalPath(target) === root) {
         errors.push(err("series-link-self", `${label} points at this book`, "story.md"));
         continue;
       }

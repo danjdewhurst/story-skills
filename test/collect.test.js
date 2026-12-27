@@ -91,6 +91,63 @@ function chapterFiles(root) {
 }
 
 describe("story collect (#885)", () => {
+  test("collects verse from the story form or chapter flag and warns about mixed chapters (#1123)", () => {
+    const { parent, lowTide, salt, collection } = shelf();
+    const songs = story(parent, "songs", "Songs", "form: poetry-collection");
+    chapter(songs, 1, "Dawn", "One wave.\nTwo waves.");
+    chapter(lowTide, 1, "Tide", "In.\nOut.", "\nverse: true");
+    chapter(salt, 2, "Evening", "Salt.\nStone.", "\nverse: true");
+    setStories(collection, ["../songs", "../low-tide", "../salt"]);
+    const result = run(collection);
+    expect(result.code).toBe(0);
+    expect(parseFrontmatter(readChapter(collection, 1)).data.verse).toBe(true);
+    expect(parseFrontmatter(readChapter(collection, 2)).data.verse).toBe(true);
+    expect(result.err).toContain("[collect-verse]");
+    expect(result.err).toContain("../salt");
+    const io = memoryIo(collection);
+    expect(runCli(["build", "--format", "html"], io)).toBe(0);
+    expect(fs.readFileSync(path.join(collection, "dist", "salt-and-lantern.html"), "utf8")).toContain("One wave.<br>Two waves.");
+    const counts = memoryIo(collection);
+    expect(runCli(["wordcount"], counts)).toBe(0);
+    expect(counts.output()).toContain("Lines: 4");
+    const repeated = JSON.parse(run(collection, "--json").out);
+    expect(repeated.data.changes).toEqual([]);
+    expect(validateAgainstSchema(repeated, JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8")))).toEqual([]);
+  });
+
+  test("updates a missing verse flag without replacing an explicit choice (#1123)", () => {
+    const { lowTide, collection } = collectedShelf();
+    chapter(lowTide, 1, "Low Tide", "The tide went out. <!-- check tide tables -->", "\nverse: true");
+    expect(run(collection).out).toContain('"Low Tide" (changed)');
+    const file = path.join(collection, "chapters", "chapter-01.md");
+    const text = readChapter(collection, 1);
+    expect(text).toContain("verse: true");
+    fs.writeFileSync(file, text.replace("verse: true", "verse: false"));
+    expect(run(collection).err).toContain("[collect-verse]");
+    expect(parseFrontmatter(readChapter(collection, 1)).data.verse).toBe(false);
+  });
+
+  test("keeps the opening ideographic indent in each joined chapter (#1157)", () => {
+    const { salt, collection } = collectedShelf();
+    chapter(salt, 1, "Morning", "　海は静かだった。\n\n　夜が来た。");
+    chapter(salt, 2, "Evening", "　夜が明けた。");
+    expect(run(collection).out).toContain('"Salt" (changed)');
+    expect(readChapter(collection, 2)).toContain("\n　海は静かだった。\n\n　夜が来た。\n\n* * *\n\n　夜が明けた。");
+    expect(run(collection).out).toContain("no story changed");
+  });
+
+  test.skipIf(!SYMLINKS_SUPPORTED)("resolves stories and previous chapters beside the real collection (#1124)", () => {
+    const { parent, salt, collection } = collectedShelf();
+    const shortcut = path.join(parent, "links", "book");
+    fs.mkdirSync(path.dirname(shortcut));
+    fs.symlinkSync(collection, shortcut, "dir");
+    chapter(salt, 2, "Evening", "The salt dried.");
+    expect(run(parent, shortcut, "--dry-run").out).toContain('"Salt" (changed)');
+    expect(run(parent, shortcut).out).toContain('"Salt" (changed)');
+    expect(readChapter(collection, 2)).toContain("The salt dried.");
+    expect(run(collection).out).toContain("no story changed");
+  });
+
   test("writes each story as one chapter, as import makes one from the story's chapter file", () => {
     const { parent, collection, first: result } = collectedShelf();
     expect(result.code).toBe(0);

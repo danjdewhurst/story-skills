@@ -1149,6 +1149,17 @@ describe("#203 backslash separators", () => {
 });
 
 describe("sweep fixes", () => {
+  test.skipIf(!SYMLINKS_SUPPORTED)("links and check resolve siblings beside the real book (#1124)", () => {
+    const cwd = makeTempDir();
+    const first = book(cwd, "First Book", { series: "tides", bookNumber: 1 });
+    const second = book(cwd, "Second Book", { follows: [first] });
+    fs.mkdirSync(path.join(cwd, "links"));
+    fs.symlinkSync(second, path.join(cwd, "links", "second"), "dir");
+    for (const command of ["links", "check"]) {
+      expect(invoke(cwd, [command, "links/second"]).code).toBe(0);
+    }
+  });
+
   test("series follows a book reached through a symlinked path", () => {
     const cwd = makeTempDir();
     bareSequel(bareBook(cwd, "First Book"), "Second Book");

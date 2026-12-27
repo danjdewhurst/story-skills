@@ -693,6 +693,8 @@ stories:
 
 Each story becomes one chapter, as [`import`](#import) makes one from the story's chapter file. Its `title` is the story's `story.md` title, and its prose is the text under `## Chapter Text` in each of the story's chapters, in order, joined by a `* * *` scene break when the story has several. Where two of them use the same footnote label for a note, the later chapter's is renamed by the rules of [`merge`](#merge), so each marker keeps its own note. Comments stay in the prose and out of the word count. Its `author` is the story's `author` or `authors`, left out when they are the collection's own, so a collection by one writer credits them once. A new chapter has the frontmatter `import` gives one, with `status: draft`. The word count is written, and the registries are rebuilt.
 
+Each chapter keeps its opening ideographic space (U+3000). If all nonempty chapters are verse, the collected chapter also builds as verse and counts lines. `collect` sets `verse` when the source differs from the collection default. It keeps an explicit setting on a previously collected chapter. A `collect-verse` warning means that some source text will use a different setting. Check the line breaks in the build. For a story that mixes prose and verse, you can mark hard breaks in the source poem with two trailing spaces per line.
+
 collect marks each chapter it writes with two fields: `collected-from`, the `stories` entry, and `collected-hash`, a hash of the title, author, and prose it wrote. It rewrites or removes only chapters with `collected-from`:
 
 - Each story takes, in list order, the lowest chapter number that no hand-written chapter holds. A chapter you wrote yourself, such as an interlude, keeps its file and number.
@@ -4143,6 +4145,7 @@ An error means the project is broken or a check failed, so it cannot be turned d
 
 | Code | Level | Reported when |
 |---|---|---|
+| `collect-verse` | warning | A source chapter and the collected chapter use different verse settings. |
 | `collect-hand-written-copy` | warning | A chapter without `collected-from` has the title of a story in `stories`, so the story is in the book twice; `collect` left the chapter. |
 
 `collect` also refuses to run on the `links` errors for `stories`: `collection-story-backslash`, `collection-story-outside`, `collection-story-self`, `collection-story-duplicate`, `collection-story-not-project`, `collection-story-unreadable`, and `collection-too-many-stories`.

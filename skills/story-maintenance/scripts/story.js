@@ -1885,6 +1885,7 @@ var init_findings = __esm(() => {
     "apply-not-written": "warning",
     "apply-invisible-text": "warning",
     "collect-hand-written-copy": "warning",
+    "collect-verse": "warning",
     "kept-story-options": "warning",
     "docx-content-left-out": "warning",
     "import-content-left-out": "warning",
@@ -10508,7 +10509,8 @@ function readBookFrontmatter(root) {
   }
   return parseFrontmatter(readTextFile(storyPath), storyPath).data;
 }
-function validateSeriesLinks(root, data, errors) {
+function validateSeriesLinks(projectRoot, data, errors) {
+  const root = canonicalPath(projectRoot);
   for (const [field, inverse] of SERIES_LINK_INVERSES) {
     const raw = Array.isArray(data[field]) ? data[field] : [data[field]];
     const backslashed = raw.filter((value) => typeof value === "string" && value.includes("\\"));
@@ -10517,7 +10519,7 @@ function validateSeriesLinks(root, data, errors) {
     }
     for (const target of seriesLinks(root, { [field]: raw.filter((value) => !backslashed.includes(value)) }, field)) {
       const label = `story.md ${field} ${seriesLinkPath(root, target)}`;
-      if (target === root || canonicalPath(target) === canonicalPath(root)) {
+      if (canonicalPath(target) === root) {
         errors.push(err("series-link-self", `${label} points at this book`, "story.md"));
         continue;
       }
@@ -42342,7 +42344,7 @@ function collectionStories(root, data) {
       errors.push(err("collection-story-outside", `${label} is an absolute path; name the story project relative to this collection, such as ../${path43.basename(entry)}`, "story.md"));
       continue;
     }
-    const target = path43.resolve(root, entry);
+    const target = path43.resolve(collection, entry);
     const real = canonicalPath(target);
     if (real === collection || isPathInside(collection, real)) {
       errors.push(err("collection-story-self", `${label} is this collection or a folder inside it; a story is its own project beside the collection`, "story.md"));
@@ -42396,7 +42398,8 @@ function planCollection(root, sourceRoot, force, cwd) {
   if (!Array.isArray(data.stories) || data.stories.some((value) => typeof value !== "string" || value.trim() === "")) {
     throw projectError("story.md stories must be a list of story project folders, such as stories: [../low-tide, ../salt]");
   }
-  const { stories, errors } = collectionStories(sourceRoot, data);
+  const collection = canonicalPath(sourceRoot);
+  const { stories, errors } = collectionStories(collection, data);
   if (errors.length > 0) {
     throw projectError(`Cannot collect: fix story.md stories first; nothing was changed:
 ${errors.map((error) => `- ${error.message}`).join(`
@@ -42411,7 +42414,7 @@ ${errors.map((error) => `- ${error.message}`).join(`
     const markdown = readMarkdown(chapter.file, project.root);
     const from = markdown.data["collected-from"];
     if (typeof from === "string" && from.trim() !== "") {
-      const real = PATH_CONTROL_CHARACTERS.test(from) ? null : canonicalPath(path43.resolve(sourceRoot, from.trim()));
+      const real = PATH_CONTROL_CHARACTERS.test(from) ? null : canonicalPath(path43.resolve(collection, from.trim()));
       collected.push({ chapter, markdown, real, from: from.trim(), intact: isIntact(markdown) });
     } else {
       handWritten.push({ chapter, markdown });
@@ -42453,7 +42456,14 @@ ${errors.map((error) => `- ${error.message}`).join(`
     if (!ownFiles.has(file) && lstatIfExists(file) !== null) {
       throw refusedError(`Cannot collect: ${projectPath(project.root, file)} is in the way of story ${outputText(entry.story.path)}, and story collect did not write it; nothing was changed. Rename it, or give its chapter the number in its file name`);
     }
-    return { ...entry, file, text: chapterText2(entry, unit), original: currentText(file) };
+    const previousVerse = entry.previous?.markdown.data.verse;
+    const modes = entry.content.verseModes;
+    const defaultVerse = isVerseChapter(data);
+    const addVerse = previousVerse === undefined && modes.size === 1 && !modes.has(defaultVerse);
+    const verse = addVerse ? modes.has(true) : previousVerse;
+    const asVerse = isVerseChapter(data, { verse });
+    const warning = modes.has(!asVerse) ? warn("collect-verse", `Story ${outputText(entry.story.path)} contains ${asVerse ? "prose" : "verse"} but the whole collected chapter builds as ${asVerse ? "verse" : "prose"}. Check its line breaks and verse setting.`, projectPath(project.root, file)) : null;
+    return { ...entry, file, warning, verseChanged: addVerse, text: chapterText2(entry, unit, verse), original: currentText(file) };
   });
   const written = new Set(writes.map((entry) => entry.file));
   const removals = collected.filter((entry) => !written.has(entry.chapter.file));
@@ -42481,7 +42491,7 @@ function writeCollection({ project, writes, removals, leaving, handWritten, snap
       title: entry.content.title,
       chapter: chapterId(entry.file),
       file: projectPath(project.root, entry.file),
-      status: entry.previous === undefined ? "added" : entry.previous.markdown.data["collected-hash"] === entry.content.hash ? "unchanged" : "changed",
+      status: entry.previous === undefined ? "added" : !entry.verseChanged && entry.previous.markdown.data["collected-hash"] === entry.content.hash ? "unchanged" : "changed",
       from: entry.previous === undefined || entry.previous.chapter.file === entry.file ? null : entry.previous.chapter.id,
       replacedEdit: entry.previous !== undefined && !entry.previous.intact
     })),
@@ -42493,7 +42503,7 @@ function writeCollection({ project, writes, removals, leaving, handWritten, snap
     })),
     snapshot,
     changed: changed.concat(reindexed.changed),
-    warnings: handWrittenCopies(project, handWritten, writes)
+    warnings: handWrittenCopies(project, handWritten, writes).concat(writes.map((entry) => entry.warning).filter(Boolean))
   };
 }
 function assertNoChapterReferences(project, writes, leaving, ownFiles) {
@@ -42554,6 +42564,7 @@ function storyContent(story, ownAuthors, cwd) {
     throw projectError(`Cannot collect: ${label} has no chapters yet; write the story, or take it out of story.md stories`);
   }
   const parts = chapters.map((chapter) => ({ chapter, text: chapterProseText(readMarkdown(chapter.file, project.root).body) })).filter((part) => part.text !== "");
+  const verseModes = new Set(parts.map(({ chapter }) => chapter.verse));
   const texts = parts.map((part) => part.text);
   const separated = separateFootnotes(texts, 0);
   const prose = separated.join(CHAPTER_JOIN);
@@ -42565,7 +42576,7 @@ function storyContent(story, ownAuthors, cwd) {
   const storyAuthors = publishingMeta(story.data).authors.map((name) => name.replace(/\s+/g, " "));
   const authors = sameNames(storyAuthors, ownAuthors) ? [] : storyAuthors;
   const hashOf = (text) => contentHash(JSON.stringify([title, authors, text]));
-  return { title, authors, prose, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
+  return { title, authors, prose, verseModes, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
 }
 function byNumber(left, right) {
   return left.number - right.number || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
@@ -42573,7 +42584,7 @@ function byNumber(left, right) {
 function chapterProseText(body) {
   const text = body.replace(/\r\n?/g, `
 `);
-  return text.slice(proseStart(text)).trim();
+  return trimSourceSpace(text.slice(proseStart(text)));
 }
 function sameNames(left, right) {
   return left.length === right.length && left.every((name) => right.includes(name));
@@ -42586,10 +42597,13 @@ function isIntact(markdown) {
 `).replace(/^\n+/, "");
   return markdown.data["collected-hash"] === contentHash(JSON.stringify([title, authors, prose])) && [true, false].some((numbered) => body === importedChapterBody({ ...markdown.data, numbered }, prose));
 }
-function chapterText2({ story, number, content, previous }, unit) {
+function chapterText2({ story, number, content, previous }, unit, verse) {
   const words = wordCount(scanComments(content.prose).text);
   const counts = unit.name === "characters" ? { "word-count": words, "character-count": characterCount(scanComments(content.prose).text) } : { "word-count": words };
   const collectedFields = { "collected-from": story.path, "collected-hash": content.hash };
+  if (verse !== undefined) {
+    collectedFields.verse = verse;
+  }
   if (previous === undefined) {
     return importedChapterText({ ...importedChapterData(content.title, number, counts, false, content.authors), ...collectedFields }, content.prose);
   }

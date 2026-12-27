@@ -14,8 +14,8 @@ import { UNDO_LOG, contentHash, currentText, isPathInside, lstatIfExists, projec
 import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { importedChapterBody, importedChapterData, importedChapterText } from "./import.js";
 import { languagePack, projectLanguage } from "./languages/index.js";
-import { characterCount, hidingComment, proseStart, scanComments, wordCount } from "./markdown.js";
-import { countUnit } from "./forms.js";
+import { characterCount, hidingComment, proseStart, scanComments, trimSourceSpace, wordCount } from "./markdown.js";
+import { countUnit, isVerseChapter } from "./forms.js";
 import { plural } from "./plural.js";
 import { nameList, publishingMeta } from "./publishing.js";
 import { STYLE_SHEET_FILE, assertProjectParses, relative, scanProject } from "./scan.js";
@@ -80,7 +80,7 @@ export function collectionStories(root, data) {
       errors.push(err("collection-story-outside", `${label} is an absolute path; name the story project relative to this collection, such as ../${path.basename(entry)}`, "story.md"));
       continue;
     }
-    const target = path.resolve(root, entry);
+    const target = path.resolve(collection, entry);
     // Compared by real path, so a link cannot lead out of the folder.
     const real = canonicalPath(target);
     if (real === collection || isPathInside(collection, real)) {
@@ -148,7 +148,8 @@ function planCollection(root, sourceRoot, force, cwd) {
   if (!Array.isArray(data.stories) || data.stories.some((value) => typeof value !== "string" || value.trim() === "")) {
     throw projectError("story.md stories must be a list of story project folders, such as stories: [../low-tide, ../salt]");
   }
-  const { stories, errors } = collectionStories(sourceRoot, data);
+  const collection = canonicalPath(sourceRoot);
+  const { stories, errors } = collectionStories(collection, data);
   if (errors.length > 0) {
     throw projectError(`Cannot collect: fix story.md stories first; nothing was changed:\n${errors.map((error) => `- ${error.message}`).join("\n")}`);
   }
@@ -162,7 +163,7 @@ function planCollection(root, sourceRoot, force, cwd) {
     const markdown = readMarkdown(chapter.file, project.root);
     const from = markdown.data["collected-from"];
     if (typeof from === "string" && from.trim() !== "") {
-      const real = PATH_CONTROL_CHARACTERS.test(from) ? null : canonicalPath(path.resolve(sourceRoot, from.trim()));
+      const real = PATH_CONTROL_CHARACTERS.test(from) ? null : canonicalPath(path.resolve(collection, from.trim()));
       collected.push({ chapter, markdown, real, from: from.trim(), intact: isIntact(markdown) });
     } else {
       handWritten.push({ chapter, markdown });
@@ -213,7 +214,18 @@ function planCollection(root, sourceRoot, force, cwd) {
     if (!ownFiles.has(file) && lstatIfExists(file) !== null) {
       throw refusedError(`Cannot collect: ${projectPath(project.root, file)} is in the way of story ${outputText(entry.story.path)}, and story collect did not write it; nothing was changed. Rename it, or give its chapter the number in its file name`);
     }
-    return { ...entry, file, text: chapterText(entry, unit), original: currentText(file) };
+    // Keep a writer's explicit choice. Otherwise match a uniform source,
+    // including chapters collected before collect carried verse settings.
+    const previousVerse = entry.previous?.markdown.data.verse;
+    const modes = entry.content.verseModes;
+    const defaultVerse = isVerseChapter(data);
+    const addVerse = previousVerse === undefined && modes.size === 1 && !modes.has(defaultVerse);
+    const verse = addVerse ? modes.has(true) : previousVerse;
+    const asVerse = isVerseChapter(data, { verse });
+    const warning = modes.has(!asVerse)
+      ? warn("collect-verse", `Story ${outputText(entry.story.path)} contains ${asVerse ? "prose" : "verse"} but the whole collected chapter builds as ${asVerse ? "verse" : "prose"}. Check its line breaks and verse setting.`, projectPath(project.root, file))
+      : null;
+    return { ...entry, file, warning, verseChanged: addVerse, text: chapterText(entry, unit, verse), original: currentText(file) };
   });
   const written = new Set(writes.map((entry) => entry.file));
   const removals = collected.filter((entry) => !written.has(entry.chapter.file));
@@ -243,7 +255,7 @@ function writeCollection({ project, writes, removals, leaving, handWritten, snap
       title: entry.content.title,
       chapter: chapterId(entry.file),
       file: projectPath(project.root, entry.file),
-      status: entry.previous === undefined ? "added" : entry.previous.markdown.data["collected-hash"] === entry.content.hash ? "unchanged" : "changed",
+      status: entry.previous === undefined ? "added" : !entry.verseChanged && entry.previous.markdown.data["collected-hash"] === entry.content.hash ? "unchanged" : "changed",
       from: entry.previous === undefined || entry.previous.chapter.file === entry.file ? null : entry.previous.chapter.id,
       replacedEdit: entry.previous !== undefined && !entry.previous.intact
     })),
@@ -255,7 +267,7 @@ function writeCollection({ project, writes, removals, leaving, handWritten, snap
     })),
     snapshot,
     changed: changed.concat(reindexed.changed),
-    warnings: handWrittenCopies(project, handWritten, writes)
+    warnings: handWrittenCopies(project, handWritten, writes).concat(writes.map((entry) => entry.warning).filter(Boolean))
   };
 }
 
@@ -336,6 +348,7 @@ function storyContent(story, ownAuthors, cwd) {
   const parts = chapters
     .map((chapter) => ({ chapter, text: chapterProseText(readMarkdown(chapter.file, project.root).body) }))
     .filter((part) => part.text !== "");
+  const verseModes = new Set(parts.map(({ chapter }) => chapter.verse));
   const texts = parts.map((part) => part.text);
   // Every chapter may have a [^1] of its own.
   const separated = separateFootnotes(texts, 0);
@@ -352,7 +365,7 @@ function storyContent(story, ownAuthors, cwd) {
   // `hashes` also holds the hash 0.29.0 and earlier wrote, which joined the
   // chapters without renaming footnotes, so a story collected by one and
   // renamed since is still known.
-  return { title, authors, prose, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
+  return { title, authors, prose, verseModes, hash: hashOf(prose), hashes: [hashOf(prose), hashOf(texts.join(CHAPTER_JOIN))] };
 }
 
 // Chapters in number order, then by id, compared by code point so the order
@@ -366,7 +379,7 @@ function byNumber(left, right) {
 // line ends.
 function chapterProseText(body) {
   const text = body.replace(/\r\n?/g, "\n");
-  return text.slice(proseStart(text)).trim();
+  return trimSourceSpace(text.slice(proseStart(text)));
 }
 
 function sameNames(left, right) {
@@ -391,12 +404,15 @@ function isIntact(markdown) {
 // The chapter file for a story at its number. A new chapter has the
 // frontmatter import gives one; a chapter collected before keeps the
 // fields collect does not own, such as its status and cast.
-function chapterText({ story, number, content, previous }, unit) {
+function chapterText({ story, number, content, previous }, unit, verse) {
   const words = wordCount(scanComments(content.prose).text);
   const counts = unit.name === "characters"
     ? { "word-count": words, "character-count": characterCount(scanComments(content.prose).text) }
     : { "word-count": words };
   const collectedFields = { "collected-from": story.path, "collected-hash": content.hash };
+  if (verse !== undefined) {
+    collectedFields.verse = verse;
+  }
   if (previous === undefined) {
     return importedChapterText({ ...importedChapterData(content.title, number, counts, false, content.authors), ...collectedFields }, content.prose);
   }
