@@ -1450,7 +1450,7 @@ story compare . --against ../the-tide-room-draft-1
 | `--snapshot <name>` | A snapshot saved with [`story snapshot`](cli-reference.md#snapshot), in the project's `.snapshots/` folder; no git needed |
 | `--against <path>` | Another copy of the project folder, such as one copied before the pass |
 
-With `--ref`, compare reads the `chapters/chapter-NN.md` files at that ref through `git show`. It never commits, tags, or changes the working tree. Old chapter files without frontmatter are compared by prose alone.
+With `--ref`, compare reads the `chapters/chapter-NN.md` files at that ref as Git blobs. It never commits, tags, or changes the working tree. Old chapter files without frontmatter are compared by prose alone. If a closed frontmatter block cannot be parsed, the comparison skips the block and reports `invalid-frontmatter-at-ref`. The earlier draft uses its own `story.md` form and chapter `verse` settings.
 
 From a revised copy of the unraveled thread, with one paragraph added to chapter 1, one sentence rewritten in chapter 4, and a new outline chapter 5 (`story add chapter "The Constable's Visit" --number 5`), compared with an untouched copy beside it:
 
@@ -1473,8 +1473,8 @@ The first line names the source: the absolute path of the `--against` folder, `g
 How to read it:
 
 - Chapters are matched by id (`chapter-04`), unless a chapter's paragraphs match a chapter under another id better. Then the two are paired and the line reads `chapter-03 The Millpond (moved from chapter-02): ...`, so chapters renumbered by `story move` show as moved rather than as rewritten, added, or removed. A pair under different ids needs at least half the paragraphs of the longer version to match word for word, so a renumbered chapter that was also heavily rewritten still shows as one removed and one added.
-- **% of paragraphs unchanged** is the share of the current chapter's paragraphs that appear word for word in the earlier version, ignoring whitespace. A chapter with 0% has had every paragraph touched, even if only lightly.
-- A chapter is `unchanged` only when its paragraphs are the same and in the same order. Scene-break lines are not counted as paragraphs.
+- **% of paragraphs unchanged** is the share of the current chapter's paragraphs that appear word for word in the earlier version, ignoring soft wrapping in prose. Line breaks count in verse. A chapter with 0% has had every paragraph touched, even if only lightly.
+- A chapter is `unchanged` only when its paragraphs are the same and in the same order. Quoted paragraphs count separately. Scene breaks and footnote definitions do not count as paragraphs.
 
 To place a reader's note from an older [review copy](manuscripts.md#html-review-copy), add `--anchor <label>` (repeatable): `story compare . --ref beta-round-1 --anchor ch03-p12` prints where that paragraph is now instead of the chapter comparison. See [`compare`](cli-reference.md#mapping-review-copy-labels).
 

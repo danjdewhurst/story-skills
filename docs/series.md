@@ -572,7 +572,7 @@ story translation ../book-es
 story translation ../book-es --record --chapter chapter-03
 ```
 
-The hash covers the chapter's title and prose paragraphs, so an edit to the outline, an HTML comment, or line wrapping is not a change. `--record` takes the [project lock](cli-reference.md#where-commands-write), and `--dry-run` lists the chapters it would change. The source project is only read. See [`story translation`](cli-reference.md#translation).
+The hash covers the chapter's title and prose paragraphs, so an edit to the outline, an HTML comment, or soft wrapping in prose is not a change. Verse line breaks count. `--record` takes the [project lock](cli-reference.md#where-commands-write), and `--dry-run` lists the chapters it would change. The source project is only read. See [`story translation`](cli-reference.md#translation).
 
 ## See also
 

@@ -6,6 +6,7 @@ import { chapterChronology, knowledgeAudience } from "./chronology.js";
 import { PROGRESSION_KINDS, entityStateAt } from "./progressions.js";
 import { characterAgeOn, formatAge } from "./ages.js";
 import {
+  FRONTMATTER_PATTERN,
   parseFrontmatter,
   replaceFrontmatter,
   stringifyFrontmatter,
@@ -14,7 +15,7 @@ import {
 import { buildContext, DEFAULT_CONTEXT_BUDGET, DEFAULT_CONTEXT_SCENES } from "./context.js";
 import { isPathInside, lstatIfExists, makeDirectories, projectPath, readTextFile, writeFile } from "./files.js";
 import { isTruthy } from "./options.js";
-import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, dialogueParagraphs, wordCount } from "./markdown.js";
+import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, dialogueParagraphs, splitFootnotes, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
 import { buildGrid, chapterIndex } from "./grid.js";
@@ -28,7 +29,8 @@ import { htmlBook } from "./packaging.js";
 import { PROSE_CONTINUITY, addedPassNotes, readPasses, updatePasses, validatePasses } from "./passes.js";
 import { buildPacing } from "./pacing.js";
 import { compareChapters, mapLabels, proseParagraphs } from "./compare.js";
-import { catBlobs, gitAtRef, hasStoryAtRef, markdownAtRef } from "./git.js";
+import { isVerseChapter } from "./forms.js";
+import { catBlobs, gitAtRef, markdownAtRef } from "./git.js";
 import { compareSimilarity, similarityOptions } from "./similarity.js";
 import { existingSnapshot } from "./snapshots.js";
 import { projectRelease, releaseData } from "./release-schedule.js";
@@ -330,7 +332,7 @@ export function compareProject(root, options = {}) {
     if (options.diff) throw usageError("--diff cannot be combined with --anchor", ["diff", "anchor"]);
     return mapProjectLabels(project, anchors, { ...options, other });
   }
-  const current = project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
+  const current = project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root), chapter.verse));
   const warnings = [];
   let previous;
   let label;
@@ -343,7 +345,7 @@ export function compareProject(root, options = {}) {
       if (scanned.fileErrors.length > 0) {
         throw projectError(`Cannot read ${other.label ?? other.root}: ${scanned.fileErrors[0].message}`);
       }
-      return scanned.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, scanned.root)));
+      return scanned.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, scanned.root), chapter.verse));
     });
     label = other.label ?? other.root;
   }
@@ -435,19 +437,20 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
   }
 }
 
-export function comparableChapter(id, markdown) {
+export function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
   return {
     id,
     title: String(markdown.data.title ?? titleCaseSlug(id)),
     words: wordCount(prose),
-    paragraphs: proseParagraphs(prose)
+    paragraphs: proseParagraphs(splitFootnotes(prose).text, verse)
   };
 }
 
 function chaptersAtGitRef(root, ref, warnings) {
   const { git, commit } = gitAtRef(root, ref);
-  if (!hasStoryAtRef(git, commit)) {
+  const story = markdownAtRef(git, commit, "story.md").find((entry) => entry.name === "story.md");
+  if (!story) {
     warnings.push(warn("story-missing-at-ref", `story.md does not exist at git ref ${ref}: the project may not have existed then`, "story.md"));
   }
   // Each chapter is read as a blob through cat-file: git show would print a
@@ -458,16 +461,23 @@ function chaptersAtGitRef(root, ref, warnings) {
     .map((entry) => ({ ...entry, name: path.posix.basename(entry.name) }))
     .filter((entry) => CHAPTER_FILENAME_PATTERN.test(entry.name))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  const contents = catBlobs(root, chapters.map((entry) => entry.hash), ref, "compare --ref");
-  return chapters.map(({ name }, index) => {
-    const id = path.basename(name, ".md");
-    const raw = contents[index].toString("utf8");
+  const hashes = chapters.map((entry) => entry.hash);
+  if (story) hashes.push(story.hash);
+  const contents = catBlobs(root, hashes, ref, "compare --ref");
+  function historicalMarkdown(file, raw) {
+    // A draft that predates frontmatter is still comparable by prose alone.
+    if (!FRONTMATTER_PATTERN.test(raw)) return { data: {}, body: raw };
     try {
-      return comparableChapter(id, parseFrontmatter(raw, name));
-    } catch {
-      // An old draft may predate frontmatter; compare its prose anyway.
-      return comparableChapter(id, { data: {}, body: raw });
+      return parseFrontmatter(raw, file);
+    } catch (error) {
+      warnings.push(warn("invalid-frontmatter-at-ref", `${file} at git ref ${ref} has invalid frontmatter, ignored for comparison: ${error.message}`, file));
+      return { data: {}, body: raw.replace(FRONTMATTER_PATTERN, "") };
     }
+  }
+  const settings = story ? historicalMarkdown("story.md", contents.pop().toString("utf8")).data : {};
+  return chapters.map(({ name }, index) => {
+    const markdown = historicalMarkdown(`chapters/${name}`, contents[index].toString("utf8"));
+    return comparableChapter(path.basename(name, ".md"), markdown, isVerseChapter(settings, markdown.data));
   });
 }
 
@@ -845,12 +855,12 @@ export function projectPasses(root, change = {}) {
   const document = chapter ? readMarkdown(target, project.root) : project.story;
   const report = (data, summary) => {
     if (chapter) {
-      const passes = chapterPasses(document, data);
+      const passes = chapterPasses(document, data, chapter.verse);
       return { ...summary, passes, file, chapter: chapter.id, chapters: [{ id: chapter.id, passes }] };
     }
     const chapters = project.chapters.filter((item) => item.frontmatter?.["revision-passes"]).map((item) => {
       const doc = readMarkdown(item.file, project.root);
-      return { id: item.id, passes: chapterPasses(doc, doc.data) };
+      return { id: item.id, passes: chapterPasses(doc, doc.data, item.verse) };
     });
     return { ...summary, passes: readPasses(data), ...(chapters.length ? { chapters } : {}) };
   };
@@ -876,7 +886,7 @@ export function projectPasses(root, change = {}) {
   if (chapter) {
     for (const entry of next) {
       if (entry.pass === change.start) delete entry["reviewed-hash"];
-      if (entry.pass === change.done) entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document);
+      if (entry.pass === change.done) entry["reviewed-hash"] = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : revisionHash(document, chapter.verse);
     }
   }
   const notes = addedPassNotes(readPasses({ "revision-passes": current }), readPasses({ "revision-passes": next }), Boolean(chapter));
@@ -889,13 +899,13 @@ export function projectPasses(root, change = {}) {
   return report({ "revision-passes": next }, { changed, notes });
 }
 
-function chapterPasses(document, data) {
+function chapterPasses(document, data, verse) {
   let hash;
   const reviewed = new Map(asArray(data["revision-passes"]).map((row) => [row?.pass, row?.["reviewed-hash"]]));
   return readPasses(data).map((entry) => {
     const saved = reviewed.get(entry.pass);
     if (entry.status !== "done" || !saved) return entry;
-    const actual = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : (hash ??= revisionHash(document));
+    const actual = entry.pass === PROSE_CONTINUITY ? proseReviewHash(document) : (hash ??= revisionHash(document, verse));
     return saved !== actual ? { ...entry, status: "stale" } : entry;
   });
 }
@@ -905,8 +915,8 @@ function proseReviewHash(document) {
   return sourceHash(document.data.title, [trimBlankLines(chapterProse(document.body).replace(/\r\n?/g, "\n"))]);
 }
 
-function revisionHash(document) {
-  return sourceHash(String(document.data.title ?? ""), proseParagraphs(chapterProse(document.body)));
+function revisionHash(document, verse) {
+  return sourceHash(String(document.data.title ?? ""), proseParagraphs(chapterProse(document.body), verse));
 }
 
 // Collision check for candidate names against every name in the bible.

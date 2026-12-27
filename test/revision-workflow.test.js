@@ -94,6 +94,27 @@ test("restore previews and recovers just the requested file with no deletions", 
   expect(read(path.join(root, "notes.md"))).toBe("New notes.");
 });
 
+test("#1187 diff numbers match the review copy across quotes and footnote definitions", () => {
+  const { root, first, run } = draft();
+  fs.writeFileSync(first, read(first).replace("I ran.", "I ran.\n\n> One.\n>\n> Two.\n\nA bell.[^1]\n\n[^1]: A note.\n    More."));
+  expect(run("snapshot", "sent").code).toBe(0);
+  fs.writeFileSync(first, read(first).replace("Two.", "Three.").replace("Nobody", "Someone"));
+  const html = read(buildBook(root, { format: "html" }).outFile);
+  const diff = run("compare", "--snapshot", "sent", "--diff").out;
+  for (const [number, text] of [[3, "Three."], [5, "Someone followed me."]]) {
+    expect(html).toContain(`>ch01-p${number}</a>${text}</p>`);
+    expect(diff).toContain("+ p" + number + ": " + (number === 3 ? "> " : "") + text);
+  }
+});
+
+test("verse line breaks invalidate a chapter review even when the words stay the same", () => {
+  const { first, run } = draft();
+  fs.writeFileSync(first, read(first).replace("status: draft", "status: draft\nverse: true"));
+  expect(run("passes", "--chapter", "1", "--done", "line").code).toBe(0);
+  fs.writeFileSync(first, read(first).replace("I ran.", "I\nran."));
+  expect(run("passes").out).toContain("line stale");
+});
+
 test("paragraph edits keep repeated lines aligned and show both sides of a replacement", () => {
   const { first, second, run } = draft();
   expect(run("snapshot", "sent").code).toBe(0);

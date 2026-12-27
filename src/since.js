@@ -294,7 +294,7 @@ function imageHead(entry, content) {
 }
 
 function comparableChapters(project) {
-  return project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root)));
+  return project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root), chapter.verse));
 }
 
 // The chapters whose id changed, as a map from the old id to the current
