@@ -3,7 +3,7 @@ import { scenePath } from "./finding-ids.js";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
-import { readTextFile, recordChanges, writeFile } from "./files.js";
+import { lstatIfExists, readTextFile, recordChanges, writeFile } from "./files.js";
 import {
   breaksParagraph,
   chapterProse,
@@ -178,12 +178,20 @@ export function followingRun(project, number) {
   return run;
 }
 
+function shiftOrder(run, step) {
+  return step > 0 ? [...run].reverse() : run;
+}
+
+function shiftedSceneId(chapter, scene) {
+  return `${chapter}-scene-${String(scene.scene).padStart(2, "0")}`;
+}
+
 // Plan references against the original ids. Commit in vacancy order so
 // each guarded move has a free destination and the usual undo record.
 export function shiftChapters(root, run, step, warnings, action, tracking) {
   if (!run.length) return;
   const project = scanProject(root);
-  const ordered = step > 0 ? [...run].reverse() : run;
+  const ordered = shiftOrder(run, step);
   const ids = new Map(ordered.map(({ id, number }) => [id, canonicalChapterId(number + step)]));
   const groups = new Map(ordered.map(({ id }) => [id, []]));
   for (const scene of project.scenes) {
@@ -199,9 +207,6 @@ export function shiftChapters(root, run, step, warnings, action, tracking) {
   const batches = [];
   for (const chapter of ordered) {
     const newId = ids.get(chapter.id);
-    if (newId === chapter.id) {
-      throw usageError(`${chapter.id} is already chapter ${chapter.number + step}`);
-    }
     const markdown = readMarkdown(chapter.file, root);
     originals.set(chapter.file, markdown.rawMarkdown);
     overrides.set(chapter.file, renumberChapter(markdown, chapter, chapter.number + step));
@@ -214,7 +219,7 @@ export function shiftChapters(root, run, step, warnings, action, tracking) {
     };
     add("chapter", chapter, newId);
     for (const scene of groups.get(chapter.id)) {
-      add("scene", scene, `${newId}-scene-${String(scene.scene).padStart(2, "0")}`);
+      add("scene", scene, shiftedSceneId(newId, scene));
     }
     batches.push(batch);
     // All references to an occupied destination follow its previous owner.
@@ -348,32 +353,45 @@ function rewrittenFiles(root, kind, ids) {
   return files;
 }
 
-// The checks a split or merge runs before its first write, since a step
-// that fails after an earlier one wrote cannot be finished by a rerun:
-// every file a step rewrites (the references to each renamed chapter and
-// scene, continuity/state.md, the exemptions log, and the registries) must
-// be writable, the files it creates must not exist (`chapterTargets`, the
-// chapter files the renumbering writes, unless a chapter that moves away
-// holds one now), and every scene file of the chapters involved must be
-// named for its chapter and scene fields, or the renumbering could collide
-// with it part way.
-export function assertRestructurable(project, { chapters, scenes, changed, created, chapterTargets }) {
+// Check the whole sequence before either command writes. Merge removes
+// its second chapter first. Split creates its new half after the shifts.
+export function assertRestructurable(project, { chapters, scenes, changed, created, run, removed, newId }) {
   const root = project.root;
   const involved = new Set(chapters);
-  const vacated = new Set(project.chapters.filter((chapter) => involved.has(chapter.id)).map((chapter) => chapter.file));
-  const occupied = chapterTargets.find((file) => fs.existsSync(file) && !vacated.has(file));
-  if (occupied) {
-    throw refusedError(`${relative(project, occupied)} already exists and is not a chapter this command renumbers: fix it first (story validate reports it)`);
-  }
+  const step = removed ? -1 : 1;
+  const ids = new Set(chapters);
+  for (const chapter of run) ids.add(canonicalChapterId(chapter.number + step));
+  if (newId) ids.add(newId);
+  const groups = new Map(chapters.map((id) => [id, []]));
   assertSceneNumbers(root, project.scenes.filter((scene) => involved.has(scene.chapter)));
-  const ids = new Set([...chapters, ...chapterTargets.map((file) => path.basename(file, ".md"))]);
   for (const scene of project.scenes) {
+    groups.get(scene.chapter)?.push(scene);
     const named = /^(.+)-scene-\d+$/.exec(scene.id)?.[1];
-    const expected = `${scene.chapter}-scene-${String(scene.scene).padStart(2, "0")}`;
+    const expected = shiftedSceneId(scene.chapter, scene);
     if (named !== undefined && (ids.has(scene.chapter) || ids.has(named)) && scene.id !== expected) {
       throw refusedError(`${relative(project, scene.file)} is scene ${scene.scene} of ${scene.chapter} by its frontmatter but not by its file name, so renumbering could collide with it: rename it to scenes/${expected}.md, or fix its chapter and scene fields, first`);
     }
   }
+  const vacated = new Set();
+  const vacate = (chapter) => {
+    vacated.add(chapter.file);
+    for (const scene of groups.get(chapter.id)) vacated.add(scene.file);
+  };
+  const check = (file) => {
+    if (vacated.has(file) || !lstatIfExists(file)) return;
+    const reason = path.dirname(file) === path.join(root, "chapters") && !involved.has(path.basename(file, ".md"))
+      ? " and is not a chapter this command renumbers: fix it first (story validate reports it)" : "; nothing was changed";
+    throw refusedError(`${relative(project, file)} already exists${reason}`);
+  };
+  if (removed) vacate(removed);
+  for (const chapter of shiftOrder(run, step)) {
+    const id = canonicalChapterId(chapter.number + step);
+    if (id === chapter.id) throw usageError(`${id} is already chapter ${chapter.number + step}`);
+    check(path.join(root, "chapters", `${id}.md`));
+    for (const scene of groups.get(chapter.id)) check(path.join(root, "scenes", `${shiftedSceneId(id, scene)}.md`));
+    vacate(chapter);
+  }
+  if (!removed) created.forEach(check);
   const fixed = [path.join("continuity", "state.md"), EXEMPTIONS_FILE, ...REGISTRY_FILES].map((file) => path.join(root, file));
   assertWritable(root, [...changed, ...rewrittenFiles(root, "chapter", chapters), ...rewrittenFiles(root, "scene", scenes), ...fixed], created);
 }
