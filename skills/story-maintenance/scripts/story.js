@@ -11778,7 +11778,7 @@ function extractMarkdownLinkTargets(body) {
   let start = -1;
   let depth = 0;
   const bracketed = /<[^<>\n]*>/y;
-  const trailingTitle = new RegExp(LINK_TITLE + String.raw`\s*\)`, "y");
+  const trailingTitle = /(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))\s*\)/y;
   for (let i = 0;i < body.length; i++) {
     const ch = body[i];
     if (ch === "]" && body[i + 1] === "(") {

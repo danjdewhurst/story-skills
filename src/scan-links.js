@@ -137,10 +137,9 @@ export const LINK_DEFINITION_PATTERN = new RegExp(
 );
 
 // Where each inline link target of `body` is, as [start, end] pairs in text
-// order: any `](` up to the next `)`, across line breaks, as
-// extractMarkdownLinkTargets reads one, so every link that `story links`
-// checks is one a rename and the language server follow, whatever its text
-// holds. One with another `](` before that `)` ends there, which also finds
+// order: any `](` up to the next `)`, across line breaks.
+// Renames and the language server use these spans, not the full title
+// and destination parser below. One with another `](` before that `)` ends there, which also finds
 // links after an unclosed one and keeps a run of them linear.
 export function inlineLinkTargets(body) {
   const targets = [];
@@ -169,7 +168,9 @@ export function extractMarkdownLinkTargets(body) {
   let start = -1;
   let depth = 0;
   const bracketed = /<[^<>\n]*>/y;
-  const trailingTitle = new RegExp(LINK_TITLE + String.raw`\s*\)`, "y");
+  // Inline titles have no length limit. Stop at the next unescaped
+  // delimiter of the same kind so failed candidates cannot rescan a suffix.
+  const trailingTitle = /(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\((?:[^()\\]|\\[\s\S])*\))\s*\)/y;
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
     if (ch === "]" && body[i + 1] === "(") {
