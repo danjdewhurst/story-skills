@@ -428,7 +428,7 @@ describe("undo logs (#604)", () => {
   });
 
   for (const flag of ["--follows", "--precedes"]) {
-    test(`init ${flag} leaves an interrupted book recoverable (#1091)`, () => {
+    test(`init ${flag} leaves an interrupted book recoverable (#1095)`, () => {
       const { root, original } = stoppedMerge();
       const cwd = path.dirname(root);
       const stopped = snapshot(root);

@@ -345,7 +345,7 @@ describe("init and the project lock", () => {
   });
 });
 
-describe("broken plot registry (#1095)", () => {
+describe("broken plot registry (#1091)", () => {
   for (const args of [["add", "character", "Ann"], ["rename", "chapter", "chapter-01", "New Title"], ["reindex"], ["wordcount", "--write"], ["migrate"]]) {
     test(`${args.join(" ")} names the registry before writing`, () => {
       const root = newProject();
@@ -361,10 +361,11 @@ describe("broken plot registry (#1095)", () => {
 
   test("validate recommends manual repair for an empty plot registry", () => {
     const root = newProject();
+    expect(invoke(root, ["add", "arc", "The Return"]).code).toBe(0);
     fs.writeFileSync(path.join(root, "plot", "_index.md"), "");
     const result = invoke(root, ["validate"]);
     expect(result.err).toContain("plot/_index.md: is missing YAML frontmatter (repair");
-    expect(result.err).not.toContain("run story reindex to rebuild it");
+    expect(result.err).not.toContain("run story reindex");
   });
 });
 

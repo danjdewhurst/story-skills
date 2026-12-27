@@ -902,7 +902,7 @@ describe("story snapshot --restore", () => {
     expect(preview.out).toContain("delete  chapters/chapter-03.md\n");
   });
 
-  test("restoring a broken plot registry defers reindexing (#1095)", () => {
+  test("restoring a broken plot registry defers reindexing (#1091)", () => {
     const cwd = makeTempDir();
     const { root } = createStoryProject({ cwd, title: "Book" });
     expect(invoke(cwd, ["snapshot", "good", "--path", root]).code).toBe(0);
