@@ -2709,7 +2709,7 @@ function outlineEnd(body, masked, start, ranges) {
       // Use the scanner's ranges so comments and inner markers stay inert.
       if (source.includes("```")) {
         ranges ??= scanMarkup(body).ranges;
-        while (ranges[cursor]?.start < lineStart) cursor += 1;
+        while (ranges[cursor]?.end <= lineStart) cursor += 1;
         const range = ranges[cursor];
         if (range?.start === lineStart && range.kind === "fence") {
           const { end } = range;

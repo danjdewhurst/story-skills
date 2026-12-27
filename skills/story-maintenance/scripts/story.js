@@ -13869,7 +13869,7 @@ function outlineEnd(body, masked, start, ranges) {
     if (text.trim() === "") {
       if (source.includes("```")) {
         ranges ??= scanMarkup(body).ranges;
-        while (ranges[cursor]?.start < lineStart)
+        while (ranges[cursor]?.end <= lineStart)
           cursor += 1;
         const range = ranges[cursor];
         if (range?.start === lineStart && range.kind === "fence") {
