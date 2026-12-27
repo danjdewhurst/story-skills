@@ -32994,8 +32994,15 @@ function previewChanges(root, run) {
       fs14.mkdirSync(path28.dirname(link), { recursive: true });
       fs14.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    const aliases = !useAlias && alias !== copyRoot ? [alias, path28.join(mirror(realPath3(path28.dirname(requested))), path28.basename(requested))] : [];
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases, ...previewAssets(requested) });
+    const routes = new Set;
+    if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
+      for (let folder = path28.dirname(requested);isPathInside(projectRoot, folder); folder = path28.dirname(folder)) {
+        routes.add(path28.join(mirror(realPath3(folder)), path28.relative(folder, requested)));
+        if (folder === projectRoot || folder === path28.dirname(folder))
+          break;
+      }
+    }
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases: [...routes], ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -33307,9 +33314,12 @@ function copyProject(source, target, roots, depth = 0) {
         fs14.symlinkSync(roots.copyRoot, alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
-      if (roots.aliases?.includes(to)) {
-        fs14.symlinkSync(roots.copyRoot, to, "junction");
-        continue;
+      if (roots.aliases?.some((alias) => isPathInside(to, alias))) {
+        const real = realPath3(from);
+        if (isPathInside(roots.realSource, real)) {
+          fs14.symlinkSync(path28.join(roots.copyRoot, path28.relative(roots.realSource, real)), to, "junction");
+          continue;
+        }
       }
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {

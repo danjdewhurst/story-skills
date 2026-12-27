@@ -48,13 +48,17 @@ export function previewChanges(root, run) {
       fs.mkdirSync(path.dirname(link), { recursive: true });
       fs.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
+    // Each parent link can pass through a skipped folder. Keep the
+    // remaining route from each physical parent to the requested name.
+    const routes = new Set();
+    if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
+      for (let folder = path.dirname(requested); isPathInside(projectRoot, folder); folder = path.dirname(folder)) {
+        routes.add(path.join(mirror(realPath(folder)), path.relative(folder, requested)));
+        if (folder === projectRoot || folder === path.dirname(folder)) break;
+      }
+    }
     // The editor keys unsaved buffers by the path it opened.
-    // A copied parent link can point into a directory the scan skips.
-    // Mirror both spellings of the route, without following the final link.
-    const aliases = !useAlias && alias !== copyRoot
-      ? [alias, path.join(mirror(realPath(path.dirname(requested))), path.basename(requested))]
-      : [];
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases, ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases: [...routes], ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -502,11 +506,14 @@ function copyProject(source, target, roots, depth = 0) {
         fs.symlinkSync(roots.copyRoot, alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
-      // The requested book link may go through a skipped folder. Its
-      // destination is already known, so point straight to the copy.
-      if (roots.aliases?.includes(to)) {
-        fs.symlinkSync(roots.copyRoot, to, "junction");
-        continue;
+      // Resolve parent links on the requested route too. Their relative
+      // targets may rely on a directory that is absent from the copy.
+      if (roots.aliases?.some((alias) => isPathInside(to, alias))) {
+        const real = realPath(from);
+        if (isPathInside(roots.realSource, real)) {
+          fs.symlinkSync(path.join(roots.copyRoot, path.relative(roots.realSource, real)), to, "junction");
+          continue;
+        }
       }
       // Typed as its target is: on Windows a folder link made before its
       // target exists would otherwise be a file link, and unusable.
