@@ -72,7 +72,7 @@ describe("publishing metadata", () => {
       const { outFile } = buildBook(root, { format: "docx", shunn: true });
       return readArchiveEntries(outFile).find((entry) => entry.name === "word/document.xml").content.toString("utf8");
     };
-    expect(document("contact:\n  - |\n    [TODO: address]\n  - |\n    writer@example.org\n    [TODO: author to\n    supply address]")).toBe(document("contact: [writer@example.org]"));
+    expect(document("contact:\n  - |\n    [TODO: address]\n  - |\n    writer@example.org\n\n    [TODO: author [office] to\n    supply address]")).toBe(document("contact: [writer@example.org]"));
   });
 
   test("normalizeIsbn accepts valid ISBN-13 and ISBN-10 and rejects bad checksums", () => {
