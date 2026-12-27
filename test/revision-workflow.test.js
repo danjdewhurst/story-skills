@@ -146,6 +146,22 @@ test("compare numbers footnotes in numeric order and breaks ties by label", () =
   }]);
 });
 
+test("compare keeps duplicate definitions in source order while builds use only the first", () => {
+  const { root, first, run } = draft();
+  const original = read(first).replace("I ran.", "I ran.[^2][^10]");
+  fs.writeFileSync(first, original + "\n[^2]: Dawn.\n[^10]: Ten.\n[^2]: Noon.\n[^2]: Dusk.\n");
+  expect(run("snapshot", "sent").code).toBe(0);
+  fs.writeFileSync(first, original + "\n[^10]: Ten.\n[^2]: Dawn.\n[^2]: Noon.\n[^2]: Midnight.\n");
+  const html = read(buildBook(root, { format: "html" }).outFile);
+  expect(html).toContain("Dawn.");
+  expect(html).not.toContain("Midnight.");
+  const args = ["compare", "--snapshot", "sent", "--diff", "--json"];
+  expect(JSON.parse(run(...args).out).data.chapters[0].edits).toEqual([{
+    from: { paragraph: 5, text: "[^2]: Dusk." },
+    to: { paragraph: 5, text: "[^2]: Midnight." }
+  }]);
+});
+
 test("moving footnote definitions leaves their comparison order stable", () => {
   const { first, run } = draft();
   const original = read(first).replace("I ran.", "I ran.[^b][^a]");

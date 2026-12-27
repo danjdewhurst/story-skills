@@ -15,7 +15,7 @@ import {
 import { buildContext, DEFAULT_CONTEXT_BUDGET, DEFAULT_CONTEXT_SCENES } from "./context.js";
 import { isPathInside, lstatIfExists, makeDirectories, projectPath, readTextFile, writeFile } from "./files.js";
 import { isTruthy } from "./options.js";
-import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, dialogueParagraphs, splitFootnotes, wordCount } from "./markdown.js";
+import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, dialogueParagraphs, footnoteLabel, splitFootnoteDefinitions, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
 import { buildGrid, chapterIndex } from "./grid.js";
@@ -446,13 +446,14 @@ function compareNoteLabels(left, right) {
 
 export function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
-  const { text, notes } = splitFootnotes(prose);
+  const { text, definitions } = splitFootnoteDefinitions(prose);
   const paragraphs = proseParagraphs(text, verse);
   // Definitions have no review label. Keep them after the numbered prose
   // in label order, independent of where the writer put them in the file.
   const proseCount = paragraphs.length;
-  for (const key of [...notes.keys()].sort(compareNoteLabels)) {
-    const note = notes.get(key);
+  // Stable sort keeps definitions of the same label in source order.
+  definitions.sort((a, b) => compareNoteLabels(footnoteLabel(a.label), footnoteLabel(b.label)));
+  for (const note of definitions) {
     paragraphs.push(proseParagraphs(`[^${note.label}]: ${note.text}`).join(" "));
   }
   return {
