@@ -490,7 +490,7 @@ function proseParagraphs(prose) {
   const text = withoutLinkReferences(withoutFootnotes(scanComments(String(prose), " ").text));
   const lines = text.split(/\r?\n/);
   const code = fencedLineIndexes(lines);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)));
+  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)), { hideMarkers: true });
   let quoted = false;
   // Fence lines are dropped and the code kept as written, as word counts and
   // builds do.

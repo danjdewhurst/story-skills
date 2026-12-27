@@ -97,6 +97,7 @@ describe("build-style presets", () => {
       "section p { margin-block-end: 0; text-indent: 1.5em; }",
       "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }",
       "section.front p, section.back p { margin-block-end: 1rem; }",
+      "section.verse > p:not(.byline), blockquote p { margin-block-end: 1rem; text-indent: 0; }",
       `@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${dropCap} } }`,
       ""
     ].join("\n"));
@@ -117,6 +118,7 @@ describe("build-style presets", () => {
       "p { margin: 0; text-indent: 1.5em; }",
       "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
       "body.matter p { margin: 0 0 0.8em; }",
+      "body.verse > p:not(.scene-break), blockquote p { margin: 0 0 0.8em; text-indent: 0; }",
       "p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }",
       `body > p.first::first-letter { ${dropCap} }`,
       ""

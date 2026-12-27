@@ -154,7 +154,7 @@ const URL_OR_EMAIL = new RegExp(`${COUNTED_URL}(?<![.,;:!?'"\\u2019\\u201D*_~]|:
 export function plainLinks(text, images = null, keep = () => true, omitted = "") {
   const source = String(text);
   if (!source.includes("[")) return source;
-  return splitFences(source).map((part) => (part.fenced ? part.text : withoutLinks(part.text, images, keep, omitted))).join("");
+  return splitFences(source, { quotes: true }).map((part) => (part.fenced ? part.text : withoutLinks(part.text, images, keep, omitted))).join("");
 }
 
 // The images in the prose of a body, as [{ alt, destination }], in order:
@@ -840,10 +840,9 @@ export function flattenHeadings(text) {
 
 // The lines inside a closed code fence written in a block quote (`> ```),
 // fence lines included, as a Map of line index to the line without the
-// markers of the quote the fence is in. splitFences reads those lines as
-// quoted text, so they print with it, but a `#` in them opens no heading and
-// a further `>` is part of the code.
-export function quotedFenceLines(lines, openings = null) {
+// markers of the quote the fence is in. With hideMarkers, the opening and
+// closing lines are blank. A further `>` is part of the code.
+export function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
   const fenced = new Map();
   let quote = [];
   for (let index = 0; index <= lines.length; index += 1) {
@@ -857,7 +856,8 @@ export function quotedFenceLines(lines, openings = null) {
         openings?.add(first + start);
         const depth = depths[start];
         for (let line = first + start; line <= first + end; line += 1) {
-          fenced.set(line, withoutQuoteMarkers(lines[line], depth));
+          const marker = line === first + start || line === first + end;
+          fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
         }
       }
       quote = [];
@@ -2034,7 +2034,7 @@ export function withoutLinkReferences(markdown) {
 function stripCountedMarkup(markdown, referencesOnly) {
   const source = String(markdown);
   if (!/[<&\[`~]/.test(source)) return source;
-  const parts = splitFences(source);
+  const parts = splitFences(source, { quotes: true });
   const prose = parts.filter((part) => !part.fenced).map((part) => ({ text: part.text, code: literalSpans(part.text) }));
   // A line shaped like a definition is one only when a reference uses its
   // label, so a chat log's `[Mira]: Hello?` stays prose. A label in code
@@ -2056,7 +2056,7 @@ function stripCountedMarkup(markdown, referencesOnly) {
   let next = 0;
   return parts.map((part) => {
     if (part.fenced) {
-      return referencesOnly ? part.text : withoutFenceMarkers(part.text);
+      return referencesOnly ? part.text : part.shown ?? withoutFenceMarkers(part.text);
     }
     const { text, code } = prose[next];
     const edits = markupEdits(text, code, definitions[next], defined, referencesOnly);
@@ -2550,17 +2550,28 @@ export function withoutFencedCode(text) {
 }
 
 // Splits markdown into closed fenced code blocks and the text between them.
-export function splitFences(text) {
+// With quotes, keep the source for offsets and links, and also supply the
+// quoted code as shown, with the same line count and blank fence lines.
+export function splitFences(text, { quotes = false } = {}) {
   const lines = text.split(/(?<=\n)/);
-  const fenced = fencedLineIndexes(lines.map((line) => line.replace(/\r?\n$/, "")));
+  const bare = lines.map((line) => line.replace(/\r?\n$/, ""));
+  const fenced = fencedLineIndexes(bare);
+  const quoted = quotes && text.includes(">") && text.includes("```")
+    ? quotedFenceLines(bare.map((line, index) => fenced.has(index) ? "" : line), { hideMarkers: true })
+    : null;
   const parts = [];
   for (const [index, line] of lines.entries()) {
-    const isFenced = fenced.has(index);
-    const last = parts[parts.length - 1];
-    if (last && last.fenced === isFenced) {
-      last.text += line;
-    } else {
-      parts.push({ fenced: isFenced, text: line });
+    const shown = quoted?.get(index);
+    const isFenced = fenced.has(index) || shown !== undefined;
+    let part = parts.at(-1);
+    const isQuoted = shown !== undefined;
+    if (!part || part.fenced !== isFenced || Boolean(part.quoted) !== isQuoted) {
+      part = isQuoted ? { fenced: true, quoted: true, text: "", shown: "" } : { fenced: isFenced, text: "" };
+      parts.push(part);
+    }
+    part.text += line;
+    if (shown !== undefined) {
+      part.shown += shown + line.slice(bare[index].length);
     }
   }
   return parts;

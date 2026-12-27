@@ -104,7 +104,7 @@ describe("poetry collections and verse chapters", () => {
     expect(readArchiveText(buildBook(root, { format: "docx", shunn: true }).outFile)).toMatch(/goes out<\/w:t>(?:<\/w:r><w:r>(?:<w:rPr>.*?<\/w:rPr>)?)?<w:br\/>/);
     const meta = { title: "Salt Hours", author: "Ada", lead: "Ada", editors: "", labels: undefined, contact: [], words: 10, pack: undefined, shortForm: false };
     const chapter = (verse) => ({ meta: { language: "en" }, chapters: [{ heading: "One", byline: "", body: "low water\nhigh water", verse }] });
-    expect(shunnHtml(chapter(true), meta)).toContain("low water<br>high water");
+    expect(shunnHtml(chapter(true), meta)).toContain('<p class="stanza">low water<br>high water</p>');
     expect(shunnHtml(chapter(false), meta)).toContain("low water high water");
 
     const shunn = file(root, { format: "shunn" });
@@ -116,6 +116,30 @@ describe("poetry collections and verse chapters", () => {
     const ink = file(root, { format: "ink" });
     expect(ink).toContain("The water goes out\nlike a held breath,\nand the mud *shines*.\n\nGulls write their names\non the wet sand\nand the sea erases them.");
     expect(ink).toContain("This prose joins up.");
+  });
+
+  test("stanzas and quoted paragraphs stay separate alongside indented prose (#1153, #1154)", () => {
+    const root = project("novel", [{ fields: "verse: true", body: POEM }, { body: "Prose.\n\n> First.\n>\n> Second." }]);
+    const print = file(root, { format: "print" });
+    expect(print).toContain('id="ch01" class="chapter verse"');
+    expect(print).toContain('id="ch02" class="chapter"');
+    expect(print).toContain("section.verse > p:not(.byline):not(.scene-break) { text-indent: 0; text-align: start; margin-bottom: 0.8em; }");
+    expect(print).toContain("blockquote p + p { margin-top: 0.8em; }");
+    expect(print).toContain("<blockquote>\n<p>First.</p>\n<p>Second.</p>\n</blockquote>");
+    const docx = readArchiveText(buildBook(root, { format: "docx" }).outFile);
+    expect(docx.match(/<w:pStyle w:val="Stanza"\/>/g)).toHaveLength(2);
+    expect(docx).toMatch(/w:styleId="Stanza">.*?<w:spacing w:after="240"\/><w:ind w:firstLine="0"\/>/);
+    const shunn = readArchiveText(buildBook(root, { format: "docx", shunn: true }).outFile);
+    expect(shunn.match(/<w:spacing w:after="240" w:line="480" w:lineRule="auto"\/><w:ind w:firstLine="0"\/>/g)).toHaveLength(2);
+    expect(shunn.match(/<w:spacing w:after="240" w:line="480" w:lineRule="auto"\/><w:ind w:left="720" w:right="720" w:firstLine="0"\/>/g)).toHaveLength(2);
+    const story = path.join(root, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nbuild-style:\n  - paragraphs: indented\n"));
+    const review = file(root, { format: "html" });
+    expect(review).toContain('class="chapter verse"');
+    expect(review).toContain("section.verse > p:not(.byline), blockquote p { margin-block-end: 1rem; text-indent: 0; }");
+    const epub = readArchiveText(buildBook(root, { format: "epub" }).outFile);
+    expect(epub).toContain('class="chapter verse"');
+    expect(epub).toContain("body.verse > p:not(.scene-break), blockquote p { margin: 0 0 0.8em; text-indent: 0; }");
   });
 
   test("verse: true keeps a poem's lines inside any other form, and code is not changed", () => {

@@ -94,7 +94,7 @@ function sentBook({ example = null, whole = false, args = [], files = filesOf(ex
   const paragraphs = [...xml.matchAll(/<w:p>(?:(?!<\/w:p>).)*<\/w:p>/gs)].map((match) => match[0]);
   const body = paragraphs.filter((paragraph) => (args.includes("--shunn")
     ? !paragraph.includes('w:jc w:val="center"') && !paragraph.includes('w:type="page"')
-    : !paragraph.includes("w:pStyle")));
+    : !paragraph.includes("w:pStyle") || paragraph.includes('w:pStyle w:val="Stanza"')));
   return { root, dir, files, sent, entries, xml, paragraphs, body };
 }
 
@@ -661,9 +661,9 @@ describe("story apply: what it reports and does not write", () => {
   testTextRule("a chapter with a # line in a quoted code fence still takes edits, and keeps it", () => {
     for (const [log, shown] of [
       ["> ```\n> # Station log\n> 03:10 lamp out\n> ```", ["# Station log 03:10 lamp out"]],
-      ["> Mara read:\n> ```\n> # Station log\n>\n> # Later\n> > lamp out\n>\n> 03:10\n> ```", ["Mara read: ``` # Station log", "# Later > lamp out", "03:10 ```"]],
-      ["> ```\n> # Station log\n> #\n> 03:10 lamp out\n> ```", ["``` # Station log", "03:10 lamp out ```"]],
-      ["> ```\n> # Station log\n>\n>     #\n>\n> 03:10 lamp out\n> ```", ["``` # Station log", "03:10 lamp out ```"]]
+      ["> Mara read:\n> ```\n> # Station log\n>\n> # Later\n> > lamp out\n>\n> 03:10\n> ```", ["Mara read:", "# Station log", "# Later > lamp out", "03:10"]],
+      ["> ```\n> # Station log\n> #\n> 03:10 lamp out\n> ```", ["# Station log # 03:10 lamp out"]],
+      ["> ```\n> # Station log\n>\n>     #\n>\n> 03:10 lamp out\n> ```", ["# Station log", "#", "03:10 lamp out"]]
     ]) {
       const book = sentEdited(proseOf(BOAT, log, DOOR));
       const original = chapter(book, 1);
