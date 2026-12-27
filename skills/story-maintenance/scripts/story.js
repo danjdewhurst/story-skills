@@ -24129,7 +24129,7 @@ function buildVoiceRules(pack) {
   const pronounTag = `(?:${pronounSubject}|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
   const contractions = (contractedIs ?? []).map(listWord).join("|") || NEVER2;
   const owner = `(?!(?:${contractions})['’]s\\s)[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
-  const modifier = `(?!(?:${pronounAlternation})\\s)[^\\s.!?;:"“”]+\\s+`;
+  const modifier = `(?!(?:${pronounAlternation})\\s+(?:${verbAlternation})(?!${WORD_CHARACTER}))[^\\s.!?;:"“”]+\\s+`;
   const possessive = `${owner}\\s+(?:${modifier})+?(?:${verbAlternation})(?!${WORD_CHARACTER})`;
   const possessiveSubject = `(?:^|[.!?;:])\\s*${possessive}`;
   return {
@@ -24416,7 +24416,7 @@ function tagCloses(paragraph, from, dash, rules) {
   }
   return !LETTER.test(paragraph[dash + 1] ?? "") && !rules.stop.test(tag);
 }
-function singleQuoteMarks(paragraph, rules) {
+function singleQuoteMarks(paragraph, rules, allowSuspension = false) {
   const marks = new Map;
   for (const pair of rules.marks.pairs) {
     if (pair.kind !== "single") {
@@ -24449,8 +24449,8 @@ function singleQuoteMarks(paragraph, rules) {
           continue;
         }
         const insideSpeech = open.length > 0 && firstAfter(definiteClosers, open.at(-1)) > index;
-        const newSentence = insideSpeech && /[.!?]$/.test(before) && rules.elision.test(paragraph.slice(open.at(-1) + 1));
-        const suspended = index === 0 && pair.open !== pair.close && /\p{Lu}/u.test(paragraph[1]) && /(?:…|\.\.\.)\s*$/.test(paragraph);
+        const newSentence = insideSpeech && /[.!?]$/.test(before) && /\p{Ll}/u.test(paragraph[open.at(-1) + 1]) && rules.elision.test(paragraph.slice(open.at(-1) + 1));
+        const suspended = allowSuspension && index === 0 && pair.open !== pair.close && /\p{Lu}/u.test(paragraph[1]) && /(?:…|\.\.\.)\s*$/.test(paragraph);
         if (insideSpeech && !newSentence || !suspended && firstAfter(definiteClosers, index) === Infinity) {
           continue;
         }
@@ -24510,7 +24510,7 @@ function quotedSpans(paragraph, pack = languagePack()) {
 function splitOpenSpeech(paragraph, pack = languagePack(), boundary = " ") {
   const text = replaceQuotes(paragraph, pack, boundary);
   const rules = voiceRules(pack);
-  const singles = singleQuoteMarks(text, rules);
+  const singles = singleQuoteMarks(text, rules, text === paragraph);
   const cuts = rules.marks.pairs.map((pair) => {
     const { open, close, kind } = pair;
     if (kind === "straight") {

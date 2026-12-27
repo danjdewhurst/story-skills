@@ -220,6 +220,21 @@ describe("voices (#83, #210, #214, #215, #216, #217)", () => {
     expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ questions: 2 / 3, exclamations: 1 / 3 });
   });
 
+  test("a repeated capitalised elision stays inside the same speech", () => {
+    expect(quotedSpans("‘Tis late. ‘Tis true,’ said Mara.")).toEqual(["Tis late. ‘Tis true,"]);
+    expect(quotedSpans("'Tis late. 'Tis true,' said Mara.")).toEqual(["Tis late. 'Tis true,"]);
+  });
+
+  test("an elision before completed dialogue leaves the speech tag intact", () => {
+    const paragraphs = ["‘Til dawn she waited. “Go,” said Mara, and then…"];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ lines: 1, words: 1 });
+  });
+
+  test("a pronoun in a relative clause does not replace the possessive subject", () => {
+    const paragraphs = ['Mara’s mother knew he lied and said, "Go."', '"Go," Mara’s mother, whom he loved, said.'];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).unattributed).toBe(2);
+  });
+
   test("a later quotation does not absorb an earlier elision", () => {
     expect(quotedSpans("‘It is late. ‘Tis true,’ said Mara.")).toEqual(["It is late. ‘Tis true,"]);
     expect(splitOpenSpeech("‘98 was a strange year…").open).toBeNull();
