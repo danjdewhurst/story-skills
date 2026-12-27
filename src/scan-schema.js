@@ -42,6 +42,10 @@ export const PROJECT_DIRECTORIES = [
   "glossary/terms"
 ];
 
+export const MATTER_DIR = "matter";
+
+export const RESEARCH_DIR = "research";
+
 export const INDEX_SCHEMAS = [
   ["characters/_index.md", "character-registry"],
   ["worldbuilding/_index.md", "world-registry"],
@@ -52,7 +56,9 @@ export const INDEX_SCHEMAS = [
   ["continuity/questions/_index.md", "question-registry"],
   ["continuity/promises/_index.md", "promise-registry"],
   ["continuity/clues/_index.md", "clue-registry"],
-  ["glossary/_index.md", "glossary-registry"]
+  ["glossary/_index.md", "glossary-registry"],
+  [`${MATTER_DIR}/_index.md`, "matter-registry"],
+  [`${RESEARCH_DIR}/_index.md`, "research-registry"]
 ];
 
 export const STORY_STATUSES = new Set(["planning", "drafting", "in-progress", "revising", "complete", "abandoned"]);
@@ -117,8 +123,6 @@ export const MATTER_PLACEMENTS = new Set(["front", "back"]);
 
 export const MATTER_PERMISSIONS = new Set(["not-needed", "pending", "granted", "public-domain"]);
 
-export const MATTER_DIR = "matter";
-
 export const RESEARCH_STATUSES = new Set(["open", "verified", "disputed"]);
 
 export const RESEARCH_ACCURACY = new Set(["must-be-accurate", "blended", "invented"]);
@@ -128,8 +132,6 @@ export const RESEARCH_CONFIDENCE = new Set(["high", "medium", "low"]);
 export const RESEARCH_METHODS = new Set(["fact", "interview", "site-visit", "expert-review", "reading"]);
 
 export const RESEARCH_RISKS = new Set(["legal", "medical", "weapons", "safety", "cultural", "defamation", "technical"]);
-
-export const RESEARCH_DIR = "research";
 
 // Chapter statuses that mean the prose is settled, so it should not rest on
 // research that is still open or disputed.
@@ -259,11 +261,7 @@ export function normalizeKind(kind) {
 
 // Registries the CLI maintains. An _index.md elsewhere (a notes site,
 // say) may be plain markdown.
-export const REGISTRY_FILES = new Set([
-  ...INDEX_SCHEMAS.map(([relativePath]) => relativePath),
-  `${MATTER_DIR}/_index.md`,
-  `${RESEARCH_DIR}/_index.md`
-]);
+export const REGISTRY_FILES = new Set(INDEX_SCHEMAS.map(([relativePath]) => relativePath));
 
 // Reindex only refreshes the story field in the writer's own timeline.
 export function registryHint(label) {

@@ -11,7 +11,7 @@ import { projectActions } from "./report.js";
 import { undoInterruptedChange } from "./undo.js";
 import {
   existingStoryData,
-  INDEX_SCHEMAS,
+  REGISTRY_FILES,
   STORY_SCHEMA_VERSION,
   PROJECT_DIRECTORIES,
   MATTER_DIR,
@@ -206,7 +206,7 @@ const DOCTOR_REPAIRS = [
 // Never infer a safe overwrite from an arbitrary read or YAML error.
 function reindexFinding({ code, file }, root) {
   if (code !== "missing-field" && code !== "unreadable-file") return true;
-  if (!INDEX_SCHEMAS.some(([name]) => name === file && name.endsWith("/_index.md"))) return false;
+  if (!REGISTRY_FILES.has(file) || !file.endsWith("/_index.md")) return false;
   if (code === "missing-field") return true;
   if (file === "plot/_index.md") return false; // reindex must read its structure
   try {
@@ -287,16 +287,17 @@ function runRepair(root, repair, repairs) {
   return error === null ? null : projectErrorMessage(error);
 }
 
-// Every repair ends in a reindex, which needs each entity file and the plot
-// registry to parse. Checking them first means a repair does not stop on
-// one after it has already written.
+// Every repair reindexes. Check all existing headers before any repair
+// writes, including when an unrelated finding triggered the repair.
 function assertRepairable(root) {
   const project = scanProject(root);
   assertProjectParses(project, "fix");
-  const plotPath = path.join(project.root, "plot", "_index.md");
-  if (fs.existsSync(plotPath)) {
-    const label = "plot/_index.md";
-    const source = readRegistrySource(plotPath, project.root);
+  for (const label of REGISTRY_FILES) {
+    if (!label.endsWith("/_index.md")) continue;
+    const file = path.join(project.root, label);
+    if (!fs.existsSync(file)) continue;
+    const source = readRegistrySource(file, project.root);
+    if (label !== "plot/_index.md" && !FRONTMATTER_OPENING_PATTERN.test(source)) continue;
     try {
       parseFrontmatter(source, label);
     } catch (error) {

@@ -155,6 +155,45 @@ describe("story doctor --fix", () => {
     expect(readAll(root)).toEqual(before);
   });
 
+  test.each(["matter", "research"])("repairs missing %s registry metadata but leaves a wrong type alone", (dir) => {
+    const root = newProject();
+    const file = path.join(root, dir, "_index.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const body = "# Index\n\n## Notes\n\nKeep me.\n";
+    for (const header of ["---\nstory: doctor-fix\n---\n", `---\ntype: ${dir}-registry\n---\n`, ""]) {
+      fs.writeFileSync(file, header + body);
+      expect(validateProject(root).errors.map(({ code }) => code)).toEqual([header ? "missing-field" : "unreadable-file"]);
+      expect(invoke(root, ["doctor", "--fix"]).code).toBe(0);
+      expect(fs.readFileSync(file, "utf8")).toContain("Keep me.");
+      expect(validateProject(root).errors).toEqual([]);
+    }
+    fs.writeFileSync(file, "---\ntype: notes\nstory: doctor-fix\n---\n" + body);
+    expect(validateProject(root).errors.map(({ code }) => code)).toEqual(["wrong-type"]);
+    const before = readAll(root);
+    expect(invoke(root, ["doctor", "--fix"]).code).toBe(1);
+    expect(readAll(root)).toEqual(before);
+  });
+
+  test.each([
+    ["characters", "---\r\ncustom: keep\r\nbroken YAML\r\n---\r\n"],
+    ["research", "---\ncustom: keep\n"],
+    ["plot", "# Keep the plot structure\n"]
+  ])("blocks unrelated repairs before writing when the %s registry cannot be rebuilt safely", (dir, source) => {
+    const root = newProject();
+    breakMechanically(root);
+    const file = path.join(root, dir, "_index.md");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const bytes = Buffer.from(source + "Keep this note.\n");
+    fs.writeFileSync(file, bytes);
+    const before = readAll(root);
+    const result = invoke(root, ["doctor", "--fix"]);
+    expect(fs.readFileSync(file)).toEqual(bytes);
+    expect(readAll(root)).toEqual(before);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("- Stopped: Cannot fix");
+    expect(result.out).toContain(`${dir}/_index.md`);
+  });
+
   test("runs reindex alone for a stale registry", () => {
     const root = newProject();
     fs.writeFileSync(path.join(root, "characters", "tobin-reed.md"), "---\ntype: character\nid: tobin-reed\nname: Tobin Reed\nstory: doctor-fix\nrole: supporting\nstatus: alive\n---\n# Tobin Reed\n");
@@ -258,16 +297,15 @@ describe("story doctor --fix", () => {
     expect(readAll(root)).toEqual({ ...before, [path.join("plot", "_index.md")]: "---\ntype: plot-index\n" });
   });
 
-  test("lists the files a repair wrote before it stopped", () => {
+  test("stops before migration when a registry is a symlink", () => {
     const root = newProject();
     breakMechanically(root);
-    // A symlinked registry stops migrate's reindex after it has created
-    // glossary/_index.md.
     const registry = path.join(root, "characters", "_index.md");
     fs.renameSync(registry, path.join(root, "..", "characters-index.md"));
     fs.symlinkSync(path.join(root, "..", "characters-index.md"), registry);
     const result = invoke(root, ["doctor", "--fix"]);
-    expect(result.out).toContain("- story migrate (missing-required-path): 1 change\n  create  glossary/_index.md\n- Stopped: ");
+    expect(result.out).toMatch(/- Stopped: .*Refusing to read through symlink/);
+    expect(fs.existsSync(path.join(root, "glossary/_index.md"))).toBe(false);
     expect(result.out).not.toContain("- story wordcount");
     expect(result.code).toBe(1);
   });
