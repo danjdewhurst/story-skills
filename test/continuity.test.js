@@ -1489,6 +1489,16 @@ describe("cut characters still referenced (#115)", () => {
     expect(messages(continuity(root).errors)).toContain("characters/bob.md died-in references missing chapter chapter-09");
   });
 
+  test("a cut character in a later cast still triggers both checks", () => {
+    const root = castProject(2);
+    writeBaseChapter(root, 1, "characters:\n  - ann");
+    setCharacter(root, "bob", "cut", "died-in: chapter-01");
+    const { errors, warnings } = continuity(root);
+    const file = "chapters/chapter-02.md";
+    expect(errors).toContainEqual(expect.objectContaining({ code: "posthumous-appearance", file }));
+    expect(warnings).toContainEqual(expect.objectContaining({ code: "cut-character-in-cast", file }));
+  });
+
   test("a clean cut gives no warning", () => {
     const root = castProject(1);
     writeBaseChapter(root, 1, "characters:\n  - ann");
