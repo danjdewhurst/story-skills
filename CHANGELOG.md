@@ -128,7 +128,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
 - `story notes` reports title-page comments as unplaced, including Shunn bylines. ([#1049](https://github.com/danjdewhurst/story-skills/issues/1049))
 - `story notes` keeps comments on a chapter heading when an editor inserts a tracked paragraph before it. ([#1050](https://github.com/danjdewhurst/story-skills/issues/1050))
+  - Shunn reviews keep split headings with their chapters and page breaks in prose no longer turn paragraphs into headings.
 - `story notes` uses distinctive paragraphs to keep heading and repeated-line comments with a renumbered chapter. ([#1052](https://github.com/danjdewhurst/story-skills/issues/1052))
+  - One moved line in a rewritten chapter no longer overrides its matching heading.
 - `story notes` and `story compare --anchor` keep repeated lines in order when earlier chapters grow or the review copy includes extra title lines or scene breaks. ([#1053](https://github.com/danjdewhurst/story-skills/issues/1053))
 - `story notes` no longer marks a uniquely matched Shunn paragraph as edited when only its raised footnote numbers differ from the prose. ([#953](https://github.com/danjdewhurst/story-skills/issues/953))
 - `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread. ([#961](https://github.com/danjdewhurst/story-skills/issues/961))
