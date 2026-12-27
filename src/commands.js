@@ -1023,7 +1023,7 @@ export const COMMANDS = [
         chapter: parsed.options.chapter,
         scene: parsed.options.scene
       };
-      return (projectRoot) => moveEntity(projectRoot, options);
+      return (projectRoot, tracking) => moveEntity(projectRoot, { ...options, tracking });
     },
     run(context) {
       return runWrite(context, "move", this.change(context),

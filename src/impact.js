@@ -107,7 +107,7 @@ function impactIdentifier(outcome, { moved }) {
   }
   return (finding, earlier) => {
     let file = finding.file ?? "";
-    const message = outcome.newId ? withoutLineNumbers(finding) : withoutReferenceHint(finding);
+    const message = withoutLineNumbers(finding);
     let text = chapters ? withChapterNumbers(finding.code, message) : message;
     if (earlier && rename) {
       file = file.replace(rename, outcome.id);
