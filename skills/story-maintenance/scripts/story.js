@@ -31592,6 +31592,8 @@ function validateProjectOf(project) {
   ];
   const builders = registryBuilders(project, plotStructure);
   for (const [indexPath, links] of indexChecks) {
+    if (indexPath === "plot/_index.md" && errors.some((error) => error.file === indexPath))
+      continue;
     let markdown;
     try {
       markdown = safeRead(path25.join(projectRoot, indexPath), projectRoot);

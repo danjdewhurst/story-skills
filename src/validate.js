@@ -179,6 +179,8 @@ export function validateProjectOf(project) {
 
   const builders = registryBuilders(project, plotStructure);
   for (const [indexPath, links] of indexChecks) {
+    // Reindex needs the existing plot structure. Repair its frontmatter first.
+    if (indexPath === "plot/_index.md" && errors.some((error) => error.file === indexPath)) continue;
     let markdown;
     try {
       markdown = safeRead(path.join(projectRoot, indexPath), projectRoot);
