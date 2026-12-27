@@ -22,6 +22,7 @@ export default {
     "accessibility-summary": "Książka wyłącznie tekstowa z nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
     "accessibility-summary-cover": "Książka tekstowa z opisaną ilustracją na okładce, nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
     "accessibility-summary-images": "Książka tekstowa z opisanymi ilustracjami, nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
+    "accessibility-summary-unlabeled-images": "Książka tekstowa z ilustracjami, nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
     "review-title": "{title}: egzemplarz do recenzji",
     "review-intro": "Egzemplarz do recenzji.",
     "review-intro-build": "Egzemplarz do recenzji, wersja {build}.",

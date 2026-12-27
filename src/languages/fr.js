@@ -78,6 +78,7 @@ export default {
     "accessibility-summary": "Livre entièrement textuel, avec une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
     "accessibility-summary-cover": "Livre textuel avec une image de couverture décrite, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
     "accessibility-summary-images": "Livre textuel avec des images décrites, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
+    "accessibility-summary-unlabeled-images": "Livre textuel avec des images, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
     "review-title": "{title} : exemplaire de relecture",
     "review-intro": "Exemplaire de relecture.",
     "review-intro-build": "Exemplaire de relecture, version {build}.",

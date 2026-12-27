@@ -199,7 +199,7 @@ export function validatePublishing(data, errors, warnings) {
   if (Array.isArray(data.keywords) && data.keywords.length > MAX_KEYWORDS) {
     warnings.push(warn("too-many-keywords", `story.md lists ${data.keywords.length} keywords; most retailers accept ${MAX_KEYWORDS}`, "story.md"));
   }
-  for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects"]) {
+  for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects", "contact"]) {
     const values = Array.isArray(data[field]) ? data[field] : [data[field]];
     if (values.some(isPlaceholder)) {
       warnings.push(warn("todo-placeholder", `story.md ${field} is still a [TODO] placeholder; builds leave it out`, "story.md"));

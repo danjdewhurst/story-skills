@@ -20,6 +20,7 @@ export default {
     "accessibility-summary": "Libro di solo testo con indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
     "accessibility-summary-cover": "Libro testuale con immagine di copertina descritta, indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
     "accessibility-summary-images": "Libro testuale con immagini descritte, indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
+    "accessibility-summary-unlabeled-images": "Libro testuale con immagini, indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
     "review-title": "{title}: copia di revisione",
     "review-intro": "Copia di revisione.",
     "review-intro-build": "Copia di revisione, versione {build}.",

@@ -6,9 +6,9 @@ import { runCli } from "../src/cli.js";
 import { crc32, wordParagraphs, writeZip } from "../src/packaging.js";
 import { imageSize, proseImage, proseImageBytes } from "../src/scan-cover.js";
 import { scanProject } from "../src/scan.js";
-import { proseImages, wordCount } from "../src/markdown.js";
+import { plainLinks, proseImages, wordCount } from "../src/markdown.js";
 import { buildBook, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
+import { expectLinearTime, makeTempDir, memoryIo, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // A real PNG of `width` by `height` pixels, so its signature and IHDR
 // chunk are what a reader checks.
@@ -163,6 +163,98 @@ describe("a chapter of nothing but an image", () => {
 });
 
 describe("images in builds", () => {
+  test("a mix of described and undescribed images has a visual EPUB summary", () => {
+    const root = project(PROSE + "\n\n![](../art/page-1.png)");
+    const opf = text(entries(buildBook(root, { format: "epub" }).outFile), "OEBPS/content.opf");
+    expect(opf).toContain('property="schema:accessibilitySummary">Text book with images,');
+    expect(opf).not.toContain(">alternativeText<");
+  });
+
+  test("wrapped alt text drops quote markers but keeps a literal greater-than sign", () => {
+    const root = project("> ![The bay\n> at dusk](../art/moon.png)\n\n> > ![One\n> > plus one > zero](../art/moon.png)");
+    const html = fs.readFileSync(buildBook(root, { format: "html" }).outFile, "utf8");
+    expect(html).toContain('alt="The bay at dusk"');
+    expect(html).toContain('alt="One plus one &gt; zero"');
+  });
+
+  test("omitted images and nested emphasis take linear time", () => {
+    expectLinearTime((body) => expect(plainLinks(body)).toBe(""), (n) => {
+      const marks = "*".repeat(n);
+      return marks + "![Bo](a) ".repeat(n).trimEnd() + marks;
+    }, { length: 8000 });
+    expectLinearTime((body) => expect(plainLinks(body)).toBe("> *First.\\\n> Last.*"),
+      (n) => "> *First.\\\n" + "> _![Bo](a)_\\\n".repeat(n) + "> Last.*", { length: 8000 });
+  });
+
+  test("omitted images take their line breaks and continuation quote markers with them", () => {
+    const image = "![Bo](../art/moon.png)";
+    for (const prefix of ["", "> ", "> > "]) {
+      for (const end of ["\n", "  \n", "\\\n"]) {
+        const gap = end + prefix;
+        expect(plainLinks(`${prefix}*${image}${gap}The bay.*`)).toBe(`${prefix}*The bay.*`);
+        expect(plainLinks(`${prefix}*The bay.${gap}${image}*`)).toBe(`${prefix}*The bay.*`);
+        expect(plainLinks(`${prefix}**${image}${gap}${image}**`)).toBe(prefix);
+      }
+    }
+    expect(plainLinks(`*The bay.\\\\\n${image}*`)).toBe("*The bay.\\\\*");
+    expect(plainLinks(`**_${image}_ _${image}_**`)).toBe("");
+    expect(plainLinks(`*First.\\\nLast. ${image}*`)).toBe("*First.\\\nLast.*");
+    const root = project(`> *${image}\n> The bay.*\n\n**${image}\\\n${image}**\n\n**_${image}_ _${image}_**\n\nLast.`);
+    for (const format of ["shunn", "narration"]) {
+      expect(fs.readFileSync(buildBook(root, { format }).outFile, "utf8")).toContain("> *The bay.*\n\nLast.");
+    }
+    const posts = buildBook(root, { format: "post" }).outFile;
+    const html = fs.readFileSync(path.join(posts, "01-chapter-01.html"), "utf8");
+    expect(html).toContain("<em>The bay.</em>");
+    expect(html).not.toContain("<hr>");
+  });
+
+  test("an omitted figure inside emphasis leaves one break, outside it separates paragraphs", () => {
+    const image = "![Bo](../art/moon.png)";
+    for (const prefix of ["", "> ", "> > "]) {
+      for (const end of ["\n", "  \n", "\\\n", "\r\n", "\\\r\n"]) {
+        const gap = end + prefix;
+        const first = prefix + "*First.";
+        expect(plainLinks(`${first}${gap}${image}${gap}Last.*`)).toBe(`${first}${gap}Last.*`);
+        expect(plainLinks(`${first}${gap}_${image}_ ${image}${gap}${image}${gap}Last.*`)).toBe(`${first}${gap}Last.*`);
+      }
+    }
+    expect(plainLinks(`*First.\n${image}\\\nLast.*`)).toBe("*First.\\\nLast.*");
+    expect(plainLinks(`*First.  \n${image}\nLast.*`)).toBe("*First.  \nLast.*");
+    expect(plainLinks(`*First.*\n${image}\n*Last.*`)).toBe("*First.*\n\n*Last.*");
+    const root = project(`*First.\n${image}\nLast.*\n\n> *Quoted.\n> ${image}\n> Still quoted.*\n\n*Hard.\\\n${image}\\\nBreak.*\n\nOutside.\n${image}\nSeparate.`);
+    const read = (format) => fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
+    expect(read("shunn")).toContain("*First. Last.*\n\n> *Quoted. Still quoted.*\n\n*Hard.\\\nBreak.*\n\nOutside.\n\nSeparate.");
+    expect(read("narration")).toContain("*First.\nLast.*\n\n> *Quoted.\n> Still quoted.*\n\n*Hard.\nBreak.*\n\nOutside.\n\nSeparate.");
+    const posts = buildBook(root, { format: "post" }).outFile;
+    expect(fs.readFileSync(path.join(posts, "01-chapter-01.html"), "utf8").trim()).toBe(
+      "<p><em>First. Last.</em></p>\n<blockquote>\n<p><em>Quoted. Still quoted.</em></p>\n</blockquote>\n<p><em>Hard.<br>Break.</em></p>\n<p>Outside.</p>\n<p>Separate.</p>"
+    );
+  });
+
+  test("omitted images leave caption emphasis and no extra scene breaks", () => {
+    const image = "![Bo](../art/moon.png)";
+    expect(plainLinks(`*First.*${image} last`)).toBe("*First.* last");
+    expect(plainLinks(`Text ${image}*"Go," she said.*`)).toBe('Text *"Go," she said.*');
+    expect(plainLinks(`*${image} ${image}*`)).toBe("");
+    expect(plainLinks(`**[${image}](url)**`)).toBe("");
+    expect(plainLinks(`***${image}\nThe bay.***`)).toBe("***The bay.***");
+    expect(plainLinks(`__The bay.\n${image} ${image}__`)).toBe("__The bay.__");
+    expect(plainLinks(`*First*${image} last`)).toBe("*First* last");
+    expect(plainLinks(`__Caption ${image}__`)).toBe("__Caption__");
+    expect(plainLinks(`_${image}_`)).toBe("");
+    const root = project(`First.\n\n*${image}*\n\n*${image}\nThe bay.*\n\n**${image} ${image}**\n\n**[${image}](url)**\n\nLast.`);
+    for (const format of ["shunn", "narration"]) {
+      const body = fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
+      expect(body).toContain("First.\n\n*The bay.*\n\nLast.");
+    }
+    const posts = buildBook(root, { format: "post" }).outFile;
+    expect(fs.readFileSync(path.join(posts, "01-chapter-01.html"), "utf8").trim()).toBe("<p>First.</p>\n<p><em>The bay.</em></p>\n<p>Last.</p>");
+    const docx = text(entries(buildBook(root, { format: "docx", shunn: true }).outFile), "word/document.xml");
+    expect(docx).toContain('<w:i/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">The bay.</w:t>');
+    expect(docx).not.toContain("* * *");
+  });
+
   test("the EPUB stores each image once, lists it in the manifest, and sets a line of images as a figure", () => {
     const root = project(`${PROSE}\n\n![Bo again](../art/page-1.png)`);
     const result = buildBook(root, { format: "epub" });
@@ -546,4 +638,12 @@ test("a hard break before a figure disappears whether the image prints or not (#
   const read = (format) => fs.readFileSync(buildBook(root, { format }).outFile, "utf8");
   expect(read("html")).toContain("Look.</p>");
   expect(read("shunn")).toContain("Look.\n\nThere.");
+});
+
+test("an omitted bold figure consumes a preceding hard break and leaves nearby emoji emphasis intact", () => {
+  const root = project("Look.\\\n**![Moon](../art/moon.png)**\n😀_There!_😀");
+  const shunn = fs.readFileSync(buildBook(root, { format: "shunn" }).outFile, "utf8");
+  expect(shunn).toContain("Look.\n\n😀_There!_😀");
+  const posts = buildBook(root, { format: "post" }).outFile;
+  expect(fs.readFileSync(path.join(posts, "01-chapter-01.html"), "utf8").trim()).toBe("<p>Look.</p>\n<p>😀<em>There!</em>😀</p>");
 });

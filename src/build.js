@@ -32,7 +32,7 @@ import {
   trimBlankLines,
   wordCount
 } from "./markdown.js";
-import { chapterByline, copyrightPage, copyrightPageTodos, isCopyrightMatter, metadataSheet, nameList, publishingMeta } from "./publishing.js";
+import { chapterByline, copyrightPage, copyrightPageTodos, isCopyrightMatter, isPlaceholder, metadataSheet, nameList, publishingMeta } from "./publishing.js";
 import { DEFAULT_TRIM, estimateBookPages, indentsFirstLines, printHtml, reviewHtml, TRIM_SIZES } from "./html.js";
 import { narrationScript, pronunciationGuide } from "./narration.js";
 import { SCENE_SETTINGS, fountainScript } from "./fountain.js";
@@ -1070,7 +1070,7 @@ function shunnMeta(project, anonymous = false) {
     lead: (meta.authors.length > 0 ? meta.authors : meta.editors)[0] ?? "",
     surname: meta.surname,
     editors: meta.editors.length === 0 ? "" : fillLabel(meta.labels, "edited-by", { names: joinNames(meta.editors, meta.labels) }),
-    contact: asArray(data.contact)
+    contact: asArray(data.contact).filter((line) => !isPlaceholder(line))
   };
   return {
     title: oneLine(project.title),

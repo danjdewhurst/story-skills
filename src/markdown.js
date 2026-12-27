@@ -216,20 +216,363 @@ export function autolinkEnd(text, index) {
 // the `](` of a link nested in it, and a title is read only up to the next
 // quote or parenthesis of its kind: a long run of unclosed `[`, `![`, `](`,
 // or backticks stays linear.
-function withoutLinks(source, images, keep, omitted) {
+function withoutLinks(source, images, keep, omittedMark) {
   let result = "";
   let position = 0;
+  const omitted = [];
+  const hasEmphasis = /[*_]/.test(source);
   for (const [start, end, image] of linkCuts(source)) {
     result += source.slice(position, start);
-    if (images !== null && image !== undefined && keep(image)) {
-      result += imageToken(images.length);
-      images.push(image);
-    } else if (image !== undefined) {
-      result += omitted;
+    if (image !== undefined) {
+      if (images !== null && keep(image)) {
+        result += imageToken(images.length);
+        images.push(image);
+      } else if (hasEmphasis) {
+        // Record positions so a typed object replacement character survives.
+        omitted.push(result.length);
+        result += "\uFFFC";
+      } else {
+        result += omittedMark;
+      }
     }
     position = end;
   }
-  return result + source.slice(position);
+  result += source.slice(position);
+  return omitted.length === 0 ? result : omitImages(result, omitted, omittedMark);
+}
+
+// Read emphasis after link wrappers have gone, with the images still in
+// place. Only a paired opener facing an image can lose the space after it,
+// and likewise for a closer. Match each paragraph once, even for a long
+// sequence of images or nested emphasis.
+function omitImages(text, omitted, omittedMark) {
+  const opens = new Map();
+  const closes = new Set();
+  let next = 0;
+  for (const [start, end] of inlineBlocks(text)) {
+    while (next < omitted.length && omitted[next] < start) next += 1;
+    if (next === omitted.length) break;
+    if (omitted[next] >= end) continue;
+    inlineNodes(text.slice(start, end), null, null, (left, right, used) => {
+      for (let i = 0; i < used; i += 1) {
+        const close = start + right + used - 1 - i;
+        opens.set(start + left + i, close);
+        closes.add(close);
+      }
+    });
+  }
+  // Absorb inner emphasis first. When two empty spans meet, their
+  // combined range can fill another pair. Each span is popped at most
+  // once and each matching delimiter consumed once.
+  const spans = [];
+  for (const index of omitted) {
+    let left = index;
+    let right = index + 1;
+    while (true) {
+      while (opens.get(left - 1) === right) {
+        left -= 1;
+        right += 1;
+      }
+      const previous = spans.at(-1);
+      if (previous?.gapEnd !== left || (!opens.has(previous.left - 1) && !closes.has(right))) break;
+      left = spans.pop().left;
+    }
+    // Cache the gap so nested spans never rescan the same whitespace.
+    spans.push({ left, right, gapEnd: imageGapEnd(text, right) });
+  }
+  // A figure normally separates paragraphs. Inside a caption it must
+  // leave one line break, or the two emphasis marks end up in different
+  // paragraphs. Scan once for the furthest paired closer around each
+  // span, skipping the marks already absorbed into the omitted images.
+  const edits = [];
+  let cursor = 0;
+  let close = -1;
+  for (let i = 0; i < spans.length; i += 1) {
+    const { left, right, gapEnd } = spans[i];
+    while (cursor < left) {
+      close = Math.max(close, opens.get(cursor) ?? -1);
+      cursor += 1;
+    }
+    cursor = right;
+    if (opens.has(left - 1) || closes.has(right)) {
+      edits.push([closes.has(right) ? imageGapStart(text, left) : left, opens.has(left - 1) ? gapEnd : right, omittedMark]);
+      continue;
+    }
+    const start = right < close ? imageGapStart(text, left) : left;
+    const before = text.slice(start, left);
+    const last = before.includes("\n") ? lastImageLine(text, spans, i) : -1;
+    if (last < i) {
+      edits.push([left, right, omittedMark]);
+      continue;
+    }
+    // Prefer a hard break if only one side has one.
+    const end = spans[last];
+    const keepAfter = !hardGap(before) && hardGap(text.slice(end.right, end.gapEnd));
+    edits.push([keepAfter ? start : left, keepAfter ? end.right : end.gapEnd, omittedMark]);
+    i = last;
+    cursor = end.right;
+  }
+  return applyEdits(text, edits);
+}
+
+// Include rows of images and consecutive image-only lines. Stop before
+// any images sharing the next line with surviving words.
+function lastImageLine(text, spans, first) {
+  let last = -1;
+  for (let i = first; i < spans.length; i += 1) {
+    const { right, gapEnd } = spans[i];
+    if (text.slice(right, gapEnd).includes("\n")) last = i;
+    if (gapEnd !== spans[i + 1]?.left) break;
+  }
+  return last;
+}
+
+function hardGap(gap) {
+  return /(?:\\|  )\r?\n/.test(gap);
+}
+
+// One line ending, its optional hard-break slash and the next line's
+// quote markers are all part of the gap. A paired delimiter and its
+// caption are in the same inline block, never across a blank line.
+function imageGapEnd(text, start) {
+  const gap = /[ \t]*(?:\\?\r?\n[ \t>]*)?/y;
+  gap.lastIndex = start;
+  gap.test(text);
+  return gap.lastIndex;
+}
+
+function imageGapStart(text, end) {
+  let start = end;
+  while (/[ \t]/.test(text[start - 1])) start -= 1;
+  let line = start;
+  while (/[ \t>]/.test(text[line - 1])) line -= 1;
+  if (text[line - 1] !== "\n") return start;
+  line -= 1;
+  if (text[line - 1] === "\r") line -= 1;
+  if (escaped(text, line)) line -= 1;
+  while (/[ \t]/.test(text[line - 1])) line -= 1;
+  return line;
+}
+
+// A hard line break inside a paragraph (a backslash or two spaces at a line
+// end), carried through inlineRuns as one character and written as each
+// format's break: <br> in HTML, <br/> in EPUB, <w:br/> in DOCX. Verse,
+// lyrics, and letter sign-offs keep their lines.
+export const LINE_BREAK = "\uE001";
+
+// Markdown emphasis: **bold** / __bold__, *italic* / _italic_, and both
+// nested (***both***, *a **b** c*), following the CommonMark delimiter rules:
+// a run opens when it is left-flanking and closes when right-flanking, an
+// underscore inside a word is literal, and a backslash escapes punctuation.
+// A character reference (`&mdash;`, `&#8212;`) is the character it names,
+// and an autolink (`<https://example.com>`) its address, both as plain text,
+// so `&#42;` is never emphasis. When removing images, report the source
+// positions of paired marks instead of formatting the nodes.
+function inlineNodes(text, images, notes, onPair = null) {
+  const nodes = [];
+  const closeSpan = codeSpanCloser(text);
+  let buffer = "";
+  const flushBuffer = () => {
+    if (buffer !== "") {
+      nodes.push({ text: buffer });
+      buffer = "";
+    }
+  };
+  const isSpace = (char) => char === undefined || char === LINE_BREAK || /\s/u.test(char);
+  const isPunct = (char) => char !== undefined && /[\p{P}\p{S}]/u.test(char);
+  for (let index = 0; index < text.length;) {
+    const char = text[index];
+    if (char === "\\" && /[!-/:-@[-`{-~]/.test(text[index + 1] ?? "")) {
+      buffer += text[index + 1];
+      index += 2;
+      continue;
+    }
+    if (char === "`") {
+      // A code span is literal: no emphasis inside, and no backticks shown.
+      let run = 0;
+      while (text[index + run] === "`") {
+        run += 1;
+      }
+      const end = closeSpan(index, run);
+      if (end === -1) {
+        buffer += "`".repeat(run);
+        index += run;
+      } else {
+        // One space comes off each end of a span that is not all spaces.
+        // Plain string tests: a regex for this backtracks quadratically on a
+        // long span.
+        const code = text.slice(index + run, end - run).replace(IMAGE_TOKEN, "");
+        buffer += code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code) ? code.slice(1, -1) : code;
+        index = end;
+      }
+      continue;
+    }
+    // A footnote marker whose note `notes` defines is a run of its own.
+    if (char === "[" && text[index + 1] === "^" && notes !== null && notes.size > 0) {
+      FOOTNOTE_MARKER.lastIndex = index;
+      const marker = FOOTNOTE_MARKER.exec(text);
+      if (marker !== null && notes.has(footnoteLabel(marker[1]))) {
+        flushBuffer();
+        nodes.push({ note: footnoteLabel(marker[1]) });
+        index += marker[0].length;
+        continue;
+      }
+    }
+    // An image a build places (see markdownParagraphs) is a run of its
+    // own. Its mark is always whole: markdownParagraphs makes each one and
+    // turns a typed mark character into U+FFFD.
+    if (onPair === null && char === IMAGE_START) {
+      IMAGE_AT.lastIndex = index;
+      const image = IMAGE_AT.exec(text);
+      flushBuffer();
+      nodes.push({ image: images[Number(image[1])] });
+      index += image[0].length;
+      continue;
+    }
+    const reference = char === "&" ? characterReference(text, index) : null;
+    if (reference !== null) {
+      buffer += reference.value;
+      index += reference.length;
+      continue;
+    }
+    const autolink = char === "<" ? autolinkEnd(text, index) : -1;
+    if (autolink !== -1) {
+      buffer += text.slice(index + 1, autolink - 1);
+      index = autolink;
+      continue;
+    }
+    if (char !== "*" && char !== "_") {
+      buffer += char;
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (text[end] === char) {
+      end += 1;
+    }
+    flushBuffer();
+    // Delimiters flank Unicode code points, including supplementary symbols.
+    const width = text.codePointAt(index - 2) > 0xffff ? 2 : 1;
+    const before = index === 0 ? undefined : text.slice(index - width, index);
+    const after = end === text.length ? undefined : String.fromCodePoint(text.codePointAt(end));
+    const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+    const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
+    nodes.push({
+      start: index,
+      delimiter: char,
+      count: end - index,
+      original: end - index,
+      open: char === "*" ? left : left && (!right || isPunct(before)),
+      close: char === "*" ? right : right && (!left || isPunct(after)),
+      strong: 0,
+      em: 0
+    });
+    index = end;
+  }
+  if (buffer !== "") {
+    nodes.push({ text: buffer });
+  }
+
+  // The CommonMark delimiter stack: openers wait on `stack`; a closer pairs
+  // with the nearest usable opener and drops every delimiter between them.
+  // `bottom` remembers, per kind of closer, how far down a search already
+  // failed, so unmatched delimiters are not rescanned. Emphasis depth is
+  // recorded as +1/-1 marks and summed once, so each pair costs O(1).
+  const stack = [];
+  const bottom = new Map();
+  const depth = onPair ? null : { strong: new Array(nodes.length + 1).fill(0), em: new Array(nodes.length + 1).fill(0) };
+  for (const [closeIndex, closer] of nodes.entries()) {
+    if (!closer.delimiter) {
+      continue;
+    }
+    const key = `${closer.delimiter}${closer.open ? 1 : 0}${closer.original % 3}`;
+    while (closer.close && closer.count > 0) {
+      const floor = bottom.get(key) ?? 0;
+      let position = stack.length - 1;
+      while (position >= floor && !canPairEmphasis(nodes[stack[position]], closer)) {
+        position -= 1;
+      }
+      if (position < floor) {
+        bottom.set(key, stack.length);
+        break;
+      }
+      const openIndex = stack[position];
+      const opener = nodes[openIndex];
+      const used = opener.count >= 2 && closer.count >= 2 ? 2 : 1;
+      // The opener is consumed from the right, the closer from the left.
+      if (onPair) {
+        onPair(opener.start + opener.count - used, closer.start + closer.original - closer.count, used);
+      } else {
+        const marks = depth[used === 2 ? "strong" : "em"];
+        marks[openIndex + 1] += 1;
+        marks[closeIndex] -= 1;
+      }
+      opener.count -= used;
+      closer.count -= used;
+      // Delimiters between the pair can no longer pair outward.
+      stack.length = opener.count > 0 ? position + 1 : position;
+      for (const [other, value] of bottom) {
+        if (value > stack.length) {
+          bottom.set(other, stack.length);
+        }
+      }
+    }
+    if (closer.open && closer.count > 0) {
+      stack.push(closeIndex);
+    }
+  }
+  if (onPair !== null) return;
+  let strongDepth = 0;
+  let emDepth = 0;
+  for (const [index, node] of nodes.entries()) {
+    strongDepth += depth.strong[index];
+    emDepth += depth.em[index];
+    node.strong = strongDepth;
+    node.em = emDepth;
+  }
+
+  return nodes;
+}
+
+// A fenced block prints as written. Elsewhere merge adjacent runs with
+// the same formatting, keeping images and notes separate.
+export function inlineRuns(text, code = false, images = [], notes = null) {
+  if (code) {
+    return [{ text, strong: false, em: false }];
+  }
+  const runs = [];
+  for (const node of inlineNodes(text, images, notes)) {
+    const strong = (node.strong ?? 0) > 0;
+    const em = (node.em ?? 0) > 0;
+    if (node.image !== undefined) {
+      runs.push({ text: "", strong, em, image: node.image });
+      continue;
+    }
+    if (node.note !== undefined) {
+      runs.push({ text: "", strong, em, note: node.note });
+      continue;
+    }
+    const value = node.delimiter ? node.delimiter.repeat(node.count) : node.text;
+    if (value === "") {
+      continue;
+    }
+    const previous = runs[runs.length - 1];
+    if (previous && previous.image === undefined && previous.note === undefined && previous.strong === strong && previous.em === em) {
+      previous.text += value;
+    } else {
+      runs.push({ text: value, strong, em });
+    }
+  }
+  return runs;
+}
+
+// Openers on the stack can open and have characters left, so only the
+// delimiter and CommonMark's rule of three decide: in *foo**bar* the **
+// cannot close the *.
+function canPairEmphasis(opener, closer) {
+  const both = opener.close || closer.open;
+  const ruleOfThree = both && (opener.original + closer.original) % 3 === 0 && !(opener.original % 3 === 0 && closer.original % 3 === 0);
+  return opener.delimiter === closer.delimiter && !ruleOfThree;
 }
 
 // Keep source offsets and line numbers when hiding ranges in start order.
@@ -312,6 +655,11 @@ function linkCuts(source) {
       // An image never starts inside another cut: a link's cuts are its
       // brackets and destination, and an image in a link's text closes
       // first, so it is found whole.
+      // inlineBlocks starts a new block when a quote interrupts prose,
+      // so a continuation marker in a wrapped alt belongs to the quote.
+      if (image !== undefined && image.alt.includes("\n")) {
+        image.alt = image.alt.replace(/\n(?:[ \t]*>[ \t]?)+/g, "\n");
+      }
       removed.push(image === undefined ? [Math.max(start, position), end] : [start, end, image]);
       position = end;
     }
@@ -495,7 +843,7 @@ export function flattenHeadings(text) {
 // markers of the quote the fence is in. splitFences reads those lines as
 // quoted text, so they print with it, but a `#` in them opens no heading and
 // a further `>` is part of the code.
-export function quotedFenceLines(lines) {
+export function quotedFenceLines(lines, openings = null) {
   const fenced = new Map();
   let quote = [];
   for (let index = 0; index <= lines.length; index += 1) {
@@ -506,6 +854,7 @@ export function quotedFenceLines(lines) {
       const first = index - quote.length;
       const depths = quote.map((markers) => markers.split(">").length - 1);
       for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
+        openings?.add(first + start);
         const depth = depths[start];
         for (let line = first + start; line <= first + end; line += 1) {
           fenced.set(line, withoutQuoteMarkers(lines[line], depth));
@@ -2149,9 +2498,10 @@ export function codeSpanCloser(text, limit = text.length) {
 // Only a backtick fence that closes counts: builds print fences as text,
 // and manuscripts use `~~~` as a scene separator, so an unclosed fence or a
 // tilde line never hides the text after it from counts and checks.
-export function fencedLineIndexes(lines) {
+export function fencedLineIndexes(lines, openings = null) {
   const fenced = new Set();
   for (const [start, end] of closedFences(lines)) {
+    openings?.add(start);
     for (let inside = start; inside <= end; inside += 1) {
       fenced.add(inside);
     }
@@ -2371,7 +2721,7 @@ export function samplePrefix(body, limit) {
   }
   if (!lo) return "";
   const kept = prefix(ends[lo - 1]);
-  const used = new Set(footnoteUses(kept).markers.map(({ label }) => footnoteLabel(label)));
+  const used = new Set(locateFootnotes(kept, 0).markers.map(({ label }) => footnoteLabel(label)));
   const definitions = [];
   for (const [key, note] of notes) {
     if (used.has(key)) definitions.push(`[^${note.label}]: ${note.text}`);

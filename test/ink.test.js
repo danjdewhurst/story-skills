@@ -177,6 +177,14 @@ describe("ink build", () => {
     expect(ink("> One line\n> and another.", true)).toContain("=== a ===\n> One line\n> and another.\n\n-> END\n");
     // A code fence is no quote: its lines keep their marks.
     expect(ink("```\n> lamp out\n> 02:10\n```")).toContain("=== a ===\n``` > lamp out > 02:10 ```\n");
+    expect(ink("Notice:\n```\nKEEP OUT\n```\nAfter.")).toContain("Notice:\n\n``` KEEP OUT ```\n\nAfter.\n");
+    expect(ink("> Notice:\n> ```\n> KEEP OUT\n> ```\n> After.")).toContain("> Notice:\n\n> ``` KEEP OUT ```\n\n> After.\n");
+    expect(ink("> Notice:\n> ```\n> make \\\n> all\n> ```\n> After.")).toContain("> Notice:\n\n> ``` make \\\\\n> all ```\n\n> After.\n");
+    for (const prefix of ["", "> "]) {
+      const fences = ["```", "A", "```", "```", "B", "```"].map((line) => prefix + line);
+      expect(ink(fences.join("\n"))).toContain(prefix + "``` A ```\n\n" + prefix + "``` B ```\n");
+    }
+    expect(ink("```\nA\n```\n> ```\n> B\n> ```")).toContain("``` A ```\n\n> ``` B ```\n");
     // Nor does one right below a quote go on with it.
     expect(ink("> She read.\n```\nlamp out\n```\n\nAfter.")).toContain("=== a ===\n> She read.\n\n``` lamp out ```\n\nAfter.\n");
   });

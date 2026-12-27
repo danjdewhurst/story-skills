@@ -2375,6 +2375,7 @@ var init_ar = __esm(() => {
       "accessibility-summary": "كتاب نصي فقط، فيه فهرس محتويات قابل للتنقل، وعنوان لكل فصل، وترتيب قراءة منطقي واحد.",
       "accessibility-summary-cover": "كتاب نصي مع صورة غلاف موصوفة، وفهرس محتويات قابل للتنقل، وعنوان لكل فصل، وترتيب قراءة منطقي واحد.",
       "accessibility-summary-images": "كتاب نصي مع صور موصوفة، وفهرس محتويات قابل للتنقل، وعنوان لكل فصل، وترتيب قراءة منطقي واحد.",
+      "accessibility-summary-unlabeled-images": "كتاب نصي مع صور، وفهرس محتويات قابل للتنقل، وعنوان لكل فصل، وترتيب قراءة منطقي واحد.",
       "review-title": "{title}: نسخة المراجعة",
       "review-intro": "نسخة المراجعة.",
       "review-intro-build": "نسخة المراجعة، الإصدار {build}.",
@@ -2610,6 +2611,7 @@ var init_de = __esm(() => {
       "accessibility-summary": "Buch, das nur aus Text besteht, mit navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
       "accessibility-summary-cover": "Buch mit Text und beschriebenem Coverbild, navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
       "accessibility-summary-images": "Buch mit Text und beschriebenen Bildern, navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
+      "accessibility-summary-unlabeled-images": "Buch mit Text und Bildern, navigierbarem Inhaltsverzeichnis, einer Überschrift für jedes Kapitel und einer einzigen logischen Lesereihenfolge.",
       "review-title": "{title}: Leseexemplar",
       "review-intro": "Leseexemplar.",
       "review-intro-build": "Leseexemplar, Fassung {build}.",
@@ -4120,6 +4122,7 @@ var init_en = __esm(() => {
       "accessibility-summary": "Text-only book with a navigable table of contents, headings for each chapter, and a single logical reading order.",
       "accessibility-summary-cover": "Text book with a described cover image, a navigable table of contents, headings for each chapter, and a single logical reading order.",
       "accessibility-summary-images": "Text book with described images, a navigable table of contents, headings for each chapter, and a single logical reading order.",
+      "accessibility-summary-unlabeled-images": "Text book with images, a navigable table of contents, headings for each chapter, and a single logical reading order.",
       "review-title": "{title}: review copy",
       "review-intro": "Review copy.",
       "review-intro-build": "Review copy, build {build}.",
@@ -4289,6 +4292,7 @@ var init_es = __esm(() => {
       "accessibility-summary": "Libro solo de texto con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
       "accessibility-summary-cover": "Libro con texto e imagen de portada descrita, con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
       "accessibility-summary-images": "Libro con texto e imágenes descritas, con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
+      "accessibility-summary-unlabeled-images": "Libro con texto e imágenes, con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
       "review-title": "{title}: copia de revisión",
       "review-intro": "Copia de revisión.",
       "review-intro-build": "Copia de revisión, versión {build}.",
@@ -5030,6 +5034,7 @@ var init_fa = __esm(() => {
       "accessibility-summary": "کتابی فقط متنی، با فهرست مطالب پیمایش‌پذیر، عنوانی برای هر فصل و یک ترتیب خواندن منطقی واحد.",
       "accessibility-summary-cover": "کتابی متنی با تصویر جلد توصیف‌شده، فهرست مطالب پیمایش‌پذیر، عنوانی برای هر فصل و یک ترتیب خواندن منطقی واحد.",
       "accessibility-summary-images": "کتابی متنی با تصاویر توصیف‌شده، فهرست مطالب پیمایش‌پذیر، عنوانی برای هر فصل و یک ترتیب خواندن منطقی واحد.",
+      "accessibility-summary-unlabeled-images": "کتابی متنی با تصاویر، فهرست مطالب پیمایش‌پذیر، عنوانی برای هر فصل و یک ترتیب خواندن منطقی واحد.",
       "review-title": "{title}: نسخهٔ بازبینی",
       "review-intro": "نسخهٔ بازبینی.",
       "review-intro-build": "نسخهٔ بازبینی، ویرایش {build}.",
@@ -5218,6 +5223,7 @@ var init_fr = __esm(() => {
       "accessibility-summary": "Livre entièrement textuel, avec une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
       "accessibility-summary-cover": "Livre textuel avec une image de couverture décrite, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
       "accessibility-summary-images": "Livre textuel avec des images décrites, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
+      "accessibility-summary-unlabeled-images": "Livre textuel avec des images, une table des matières navigable, un titre pour chaque chapitre et un ordre de lecture logique unique.",
       "review-title": "{title} : exemplaire de relecture",
       "review-intro": "Exemplaire de relecture.",
       "review-intro-build": "Exemplaire de relecture, version {build}.",
@@ -6404,6 +6410,7 @@ var init_he = __esm(() => {
       "accessibility-summary": "ספר טקסט בלבד, עם תוכן עניינים ניתן לניווט, כותרת לכל פרק וסדר קריאה לוגי יחיד.",
       "accessibility-summary-cover": "ספר טקסט עם תמונת כריכה מתוארת, תוכן עניינים ניתן לניווט, כותרת לכל פרק וסדר קריאה לוגי יחיד.",
       "accessibility-summary-images": "ספר טקסט עם תמונות מתוארות, תוכן עניינים ניתן לניווט, כותרת לכל פרק וסדר קריאה לוגי יחיד.",
+      "accessibility-summary-unlabeled-images": "ספר טקסט עם תמונות, תוכן עניינים ניתן לניווט, כותרת לכל פרק וסדר קריאה לוגי יחיד.",
       "review-title": "{title}: עותק לקריאה",
       "review-intro": "עותק לקריאה.",
       "review-intro-build": "עותק לקריאה, גרסה {build}.",
@@ -6557,6 +6564,7 @@ var init_hi = __esm(() => {
       "accessibility-summary": "केवल पाठ वाली पुस्तक, जिसमें नेविगेट करने योग्य विषय-सूची, हर अध्याय का शीर्षक और एक ही तार्किक पठन क्रम है।",
       "accessibility-summary-cover": "पाठ वाली पुस्तक, जिसमें वर्णित आवरण चित्र, नेविगेट करने योग्य विषय-सूची, हर अध्याय का शीर्षक और एक ही तार्किक पठन क्रम है।",
       "accessibility-summary-images": "पाठ वाली पुस्तक, जिसमें वर्णित चित्र, नेविगेट करने योग्य विषय-सूची, हर अध्याय का शीर्षक और एक ही तार्किक पठन क्रम है।",
+      "accessibility-summary-unlabeled-images": "पाठ वाली पुस्तक, जिसमें चित्र, नेविगेट करने योग्य विषय-सूची, हर अध्याय का शीर्षक और एक ही तार्किक पठन क्रम है।",
       "review-title": "{title}: समीक्षा प्रति",
       "review-intro": "समीक्षा प्रति।",
       "review-intro-build": "समीक्षा प्रति, संस्करण {build}।",
@@ -6709,6 +6717,7 @@ var init_it = __esm(() => {
       "accessibility-summary": "Libro di solo testo con indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
       "accessibility-summary-cover": "Libro testuale con immagine di copertina descritta, indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
       "accessibility-summary-images": "Libro testuale con immagini descritte, indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
+      "accessibility-summary-unlabeled-images": "Libro testuale con immagini, indice navigabile, un titolo per ogni capitolo e un unico ordine di lettura logico.",
       "review-title": "{title}: copia di revisione",
       "review-intro": "Copia di revisione.",
       "review-intro-build": "Copia di revisione, versione {build}.",
@@ -6872,6 +6881,7 @@ var init_ja = __esm(() => {
       "accessibility-summary": "テキストのみの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
       "accessibility-summary-cover": "説明付きの表紙画像があるテキストの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
       "accessibility-summary-images": "説明付きの画像があるテキストの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
+      "accessibility-summary-unlabeled-images": "画像があるテキストの書籍です。ナビゲーション可能な目次、各章の見出し、単一の論理的な読み順を備えています。",
       "review-title": "{title}（レビュー用原稿）",
       "review-intro": "レビュー用の原稿です。",
       "review-intro-build": "レビュー用の原稿です（ビルド {build}）。",
@@ -7026,6 +7036,7 @@ var init_ko = __esm(() => {
       "accessibility-summary": "텍스트로만 된 책으로, 탐색할 수 있는 차례, 장마다 제목, 하나의 논리적인 읽기 순서를 갖추고 있습니다.",
       "accessibility-summary-cover": "설명이 있는 표지 이미지가 포함된 텍스트 책으로, 탐색할 수 있는 차례, 장마다 제목, 하나의 논리적인 읽기 순서를 갖추고 있습니다.",
       "accessibility-summary-images": "설명이 있는 이미지가 포함된 텍스트 책으로, 탐색할 수 있는 차례, 장마다 제목, 하나의 논리적인 읽기 순서를 갖추고 있습니다.",
+      "accessibility-summary-unlabeled-images": "이미지가 포함된 텍스트 책으로, 탐색할 수 있는 차례, 장마다 제목, 하나의 논리적인 읽기 순서를 갖추고 있습니다.",
       "review-title": "{title}: 검토용 원고",
       "review-intro": "검토용 원고입니다.",
       "review-intro-build": "검토용 원고입니다(빌드 {build}).",
@@ -7178,6 +7189,7 @@ var init_nl = __esm(() => {
       "accessibility-summary": "Boek met alleen tekst, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
       "accessibility-summary-cover": "Boek met tekst en een beschreven omslagafbeelding, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
       "accessibility-summary-images": "Boek met tekst en beschreven afbeeldingen, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
+      "accessibility-summary-unlabeled-images": "Boek met tekst en afbeeldingen, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
       "review-title": "{title}: leesexemplaar",
       "review-intro": "Leesexemplaar.",
       "review-intro-build": "Leesexemplaar, versie {build}.",
@@ -7330,6 +7342,7 @@ var init_pl = __esm(() => {
       "accessibility-summary": "Książka wyłącznie tekstowa z nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
       "accessibility-summary-cover": "Książka tekstowa z opisaną ilustracją na okładce, nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
       "accessibility-summary-images": "Książka tekstowa z opisanymi ilustracjami, nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
+      "accessibility-summary-unlabeled-images": "Książka tekstowa z ilustracjami, nawigowalnym spisem treści, nagłówkiem każdego rozdziału i jedną logiczną kolejnością czytania.",
       "review-title": "{title}: egzemplarz do recenzji",
       "review-intro": "Egzemplarz do recenzji.",
       "review-intro-build": "Egzemplarz do recenzji, wersja {build}.",
@@ -7521,6 +7534,7 @@ var init_pt = __esm(() => {
       "accessibility-summary": "Livro só de texto, com índice navegável, um título para cada capítulo e uma única ordem de leitura lógica.",
       "accessibility-summary-cover": "Livro com texto e imagem de capa descrita, com índice navegável, um título para cada capítulo e uma única ordem de leitura lógica.",
       "accessibility-summary-images": "Livro com texto e imagens descritas, com índice navegável, um título para cada capítulo e uma única ordem de leitura lógica.",
+      "accessibility-summary-unlabeled-images": "Livro com texto e imagens, com índice navegável, um título para cada capítulo e uma única ordem de leitura lógica.",
       "review-title": "{title}: cópia de revisão",
       "review-intro": "Cópia de revisão.",
       "review-intro-build": "Cópia de revisão, versão {build}.",
@@ -7673,6 +7687,7 @@ var init_ru = __esm(() => {
       "accessibility-summary": "Книга, содержащая только текст, с навигационным оглавлением, заголовком у каждой главы и единым логическим порядком чтения.",
       "accessibility-summary-cover": "Текстовая книга с описанным изображением обложки, навигационным оглавлением, заголовком у каждой главы и единым логическим порядком чтения.",
       "accessibility-summary-images": "Текстовая книга с описанными изображениями, навигационным оглавлением, заголовком у каждой главы и единым логическим порядком чтения.",
+      "accessibility-summary-unlabeled-images": "Текстовая книга с изображениями, навигационным оглавлением, заголовком у каждой главы и единым логическим порядком чтения.",
       "review-title": "{title}: экземпляр для рецензирования",
       "review-intro": "Экземпляр для рецензирования.",
       "review-intro-build": "Экземпляр для рецензирования, версия {build}.",
@@ -7830,6 +7845,7 @@ var init_sv = __esm(() => {
       "accessibility-summary": "Bok med enbart text, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
       "accessibility-summary-cover": "Bok med text och en beskriven omslagsbild, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
       "accessibility-summary-images": "Bok med text och beskrivna bilder, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
+      "accessibility-summary-unlabeled-images": "Bok med text och bilder, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
       "review-title": "{title}: läsexemplar",
       "review-intro": "Läsexemplar.",
       "review-intro-build": "Läsexemplar, version {build}.",
@@ -7993,6 +8009,7 @@ var init_tr = __esm(() => {
       "accessibility-summary": "Gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan, yalnızca metinden oluşan kitap.",
       "accessibility-summary-cover": "Açıklamalı kapak görseli, gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan metin tabanlı kitap.",
       "accessibility-summary-images": "Açıklamalı görseller, gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan metin tabanlı kitap.",
+      "accessibility-summary-unlabeled-images": "Görseller, gezinilebilir içindekiler tablosu, her bölüm için bir başlık ve tek bir mantıksal okuma sırası olan metin tabanlı kitap.",
       "review-title": "{title}: okuma nüshası",
       "review-intro": "Okuma nüshası.",
       "review-intro-build": "Okuma nüshası, sürüm {build}.",
@@ -8145,6 +8162,7 @@ var init_uk = __esm(() => {
       "accessibility-summary": "Книжка, що містить лише текст, із навігаційним змістом, заголовком кожного розділу та єдиним логічним порядком читання.",
       "accessibility-summary-cover": "Текстова книжка з описаним зображенням обкладинки, навігаційним змістом, заголовком кожного розділу та єдиним логічним порядком читання.",
       "accessibility-summary-images": "Текстова книжка з описаними зображеннями, навігаційним змістом, заголовком кожного розділу та єдиним логічним порядком читання.",
+      "accessibility-summary-unlabeled-images": "Текстова книжка з зображеннями, навігаційним змістом, заголовком кожного розділу та єдиним логічним порядком читання.",
       "review-title": "{title}: примірник для рецензування",
       "review-intro": "Примірник для рецензування.",
       "review-intro-build": "Примірник для рецензування, версія {build}.",
@@ -8309,6 +8327,7 @@ var init_zh = __esm(() => {
       "accessibility-summary": "纯文本图书，包含可导航的目录、每章的标题和单一的逻辑阅读顺序。",
       "accessibility-summary-cover": "文本图书，包含带描述的封面图片、可导航的目录、每章的标题和单一的逻辑阅读顺序。",
       "accessibility-summary-images": "文本图书，包含带描述的图片、可导航的目录、每章的标题和单一的逻辑阅读顺序。",
+      "accessibility-summary-unlabeled-images": "文本图书，包含图片、可导航的目录、每章的标题和单一的逻辑阅读顺序。",
       "review-title": "{title}（审阅本）",
       "review-intro": "审阅本。",
       "review-intro-build": "审阅本，版本 {build}。",
@@ -8457,6 +8476,7 @@ var init_zh_hant = __esm(() => {
     "accessibility-summary": "純文字圖書，包含可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
     "accessibility-summary-cover": "文字圖書，包含附描述的封面圖片、可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
     "accessibility-summary-images": "文字圖書，包含附描述的圖片、可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
+    "accessibility-summary-unlabeled-images": "文字圖書，包含圖片、可導覽的目錄、每章的標題和單一的邏輯閱讀順序。",
     "review-title": "{title}（審閱本）",
     "review-intro": "審閱本。",
     "review-intro-build": "審閱本，版本 {build}。",
@@ -11078,7 +11098,7 @@ function validatePublishing(data, errors, warnings) {
   if (Array.isArray(data.keywords) && data.keywords.length > MAX_KEYWORDS) {
     warnings.push(warn("too-many-keywords", `story.md lists ${data.keywords.length} keywords; most retailers accept ${MAX_KEYWORDS}`, "story.md"));
   }
-  for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects"]) {
+  for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects", "contact"]) {
     const values = Array.isArray(data[field]) ? data[field] : [data[field]];
     if (values.some(isPlaceholder)) {
       warnings.push(warn("todo-placeholder", `story.md ${field} is still a [TODO] placeholder; builds leave it out`, "story.md"));
@@ -11860,20 +11880,315 @@ function autolinkEnd(text, index) {
   }
   return index + match[0].length;
 }
-function withoutLinks(source, images, keep, omitted) {
+function withoutLinks(source, images, keep, omittedMark) {
   let result = "";
   let position = 0;
+  const omitted = [];
+  const hasEmphasis = /[*_]/.test(source);
   for (const [start, end, image] of linkCuts(source)) {
     result += source.slice(position, start);
-    if (images !== null && image !== undefined && keep(image)) {
-      result += imageToken(images.length);
-      images.push(image);
-    } else if (image !== undefined) {
-      result += omitted;
+    if (image !== undefined) {
+      if (images !== null && keep(image)) {
+        result += imageToken(images.length);
+        images.push(image);
+      } else if (hasEmphasis) {
+        omitted.push(result.length);
+        result += "￼";
+      } else {
+        result += omittedMark;
+      }
     }
     position = end;
   }
-  return result + source.slice(position);
+  result += source.slice(position);
+  return omitted.length === 0 ? result : omitImages(result, omitted, omittedMark);
+}
+function omitImages(text, omitted, omittedMark) {
+  const opens = new Map;
+  const closes = new Set;
+  let next = 0;
+  for (const [start, end] of inlineBlocks(text)) {
+    while (next < omitted.length && omitted[next] < start)
+      next += 1;
+    if (next === omitted.length)
+      break;
+    if (omitted[next] >= end)
+      continue;
+    inlineNodes(text.slice(start, end), null, null, (left, right, used) => {
+      for (let i = 0;i < used; i += 1) {
+        const close = start + right + used - 1 - i;
+        opens.set(start + left + i, close);
+        closes.add(close);
+      }
+    });
+  }
+  const spans = [];
+  for (const index of omitted) {
+    let left = index;
+    let right = index + 1;
+    while (true) {
+      while (opens.get(left - 1) === right) {
+        left -= 1;
+        right += 1;
+      }
+      const previous = spans.at(-1);
+      if (previous?.gapEnd !== left || !opens.has(previous.left - 1) && !closes.has(right))
+        break;
+      left = spans.pop().left;
+    }
+    spans.push({ left, right, gapEnd: imageGapEnd(text, right) });
+  }
+  const edits = [];
+  let cursor = 0;
+  let close = -1;
+  for (let i = 0;i < spans.length; i += 1) {
+    const { left, right, gapEnd } = spans[i];
+    while (cursor < left) {
+      close = Math.max(close, opens.get(cursor) ?? -1);
+      cursor += 1;
+    }
+    cursor = right;
+    if (opens.has(left - 1) || closes.has(right)) {
+      edits.push([closes.has(right) ? imageGapStart(text, left) : left, opens.has(left - 1) ? gapEnd : right, omittedMark]);
+      continue;
+    }
+    const start = right < close ? imageGapStart(text, left) : left;
+    const before = text.slice(start, left);
+    const last = before.includes(`
+`) ? lastImageLine(text, spans, i) : -1;
+    if (last < i) {
+      edits.push([left, right, omittedMark]);
+      continue;
+    }
+    const end = spans[last];
+    const keepAfter = !hardGap(before) && hardGap(text.slice(end.right, end.gapEnd));
+    edits.push([keepAfter ? start : left, keepAfter ? end.right : end.gapEnd, omittedMark]);
+    i = last;
+    cursor = end.right;
+  }
+  return applyEdits(text, edits);
+}
+function lastImageLine(text, spans, first) {
+  let last = -1;
+  for (let i = first;i < spans.length; i += 1) {
+    const { right, gapEnd } = spans[i];
+    if (text.slice(right, gapEnd).includes(`
+`))
+      last = i;
+    if (gapEnd !== spans[i + 1]?.left)
+      break;
+  }
+  return last;
+}
+function hardGap(gap) {
+  return /(?:\\|  )\r?\n/.test(gap);
+}
+function imageGapEnd(text, start) {
+  const gap = /[ \t]*(?:\\?\r?\n[ \t>]*)?/y;
+  gap.lastIndex = start;
+  gap.test(text);
+  return gap.lastIndex;
+}
+function imageGapStart(text, end) {
+  let start = end;
+  while (/[ \t]/.test(text[start - 1]))
+    start -= 1;
+  let line = start;
+  while (/[ \t>]/.test(text[line - 1]))
+    line -= 1;
+  if (text[line - 1] !== `
+`)
+    return start;
+  line -= 1;
+  if (text[line - 1] === "\r")
+    line -= 1;
+  if (escaped(text, line))
+    line -= 1;
+  while (/[ \t]/.test(text[line - 1]))
+    line -= 1;
+  return line;
+}
+function inlineNodes(text, images, notes, onPair = null) {
+  const nodes = [];
+  const closeSpan = codeSpanCloser(text);
+  let buffer = "";
+  const flushBuffer = () => {
+    if (buffer !== "") {
+      nodes.push({ text: buffer });
+      buffer = "";
+    }
+  };
+  const isSpace = (char) => char === undefined || char === LINE_BREAK2 || /\s/u.test(char);
+  const isPunct = (char) => char !== undefined && /[\p{P}\p{S}]/u.test(char);
+  for (let index = 0;index < text.length; ) {
+    const char = text[index];
+    if (char === "\\" && /[!-/:-@[-`{-~]/.test(text[index + 1] ?? "")) {
+      buffer += text[index + 1];
+      index += 2;
+      continue;
+    }
+    if (char === "`") {
+      let run = 0;
+      while (text[index + run] === "`") {
+        run += 1;
+      }
+      const end = closeSpan(index, run);
+      if (end === -1) {
+        buffer += "`".repeat(run);
+        index += run;
+      } else {
+        const code = text.slice(index + run, end - run).replace(IMAGE_TOKEN, "");
+        buffer += code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code) ? code.slice(1, -1) : code;
+        index = end;
+      }
+      continue;
+    }
+    if (char === "[" && text[index + 1] === "^" && notes !== null && notes.size > 0) {
+      FOOTNOTE_MARKER.lastIndex = index;
+      const marker = FOOTNOTE_MARKER.exec(text);
+      if (marker !== null && notes.has(footnoteLabel(marker[1]))) {
+        flushBuffer();
+        nodes.push({ note: footnoteLabel(marker[1]) });
+        index += marker[0].length;
+        continue;
+      }
+    }
+    if (onPair === null && char === IMAGE_START) {
+      IMAGE_AT.lastIndex = index;
+      const image = IMAGE_AT.exec(text);
+      flushBuffer();
+      nodes.push({ image: images[Number(image[1])] });
+      index += image[0].length;
+      continue;
+    }
+    const reference = char === "&" ? characterReference(text, index) : null;
+    if (reference !== null) {
+      buffer += reference.value;
+      index += reference.length;
+      continue;
+    }
+    const autolink = char === "<" ? autolinkEnd(text, index) : -1;
+    if (autolink !== -1) {
+      buffer += text.slice(index + 1, autolink - 1);
+      index = autolink;
+      continue;
+    }
+    if (char !== "*" && char !== "_") {
+      buffer += char;
+      index += 1;
+      continue;
+    }
+    let end = index;
+    while (text[end] === char) {
+      end += 1;
+    }
+    flushBuffer();
+    const width = text.codePointAt(index - 2) > 65535 ? 2 : 1;
+    const before = index === 0 ? undefined : text.slice(index - width, index);
+    const after = end === text.length ? undefined : String.fromCodePoint(text.codePointAt(end));
+    const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
+    const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
+    nodes.push({
+      start: index,
+      delimiter: char,
+      count: end - index,
+      original: end - index,
+      open: char === "*" ? left : left && (!right || isPunct(before)),
+      close: char === "*" ? right : right && (!left || isPunct(after)),
+      strong: 0,
+      em: 0
+    });
+    index = end;
+  }
+  if (buffer !== "") {
+    nodes.push({ text: buffer });
+  }
+  const stack = [];
+  const bottom = new Map;
+  const depth = onPair ? null : { strong: new Array(nodes.length + 1).fill(0), em: new Array(nodes.length + 1).fill(0) };
+  for (const [closeIndex, closer] of nodes.entries()) {
+    if (!closer.delimiter) {
+      continue;
+    }
+    const key = `${closer.delimiter}${closer.open ? 1 : 0}${closer.original % 3}`;
+    while (closer.close && closer.count > 0) {
+      const floor = bottom.get(key) ?? 0;
+      let position = stack.length - 1;
+      while (position >= floor && !canPairEmphasis(nodes[stack[position]], closer)) {
+        position -= 1;
+      }
+      if (position < floor) {
+        bottom.set(key, stack.length);
+        break;
+      }
+      const openIndex = stack[position];
+      const opener = nodes[openIndex];
+      const used = opener.count >= 2 && closer.count >= 2 ? 2 : 1;
+      if (onPair) {
+        onPair(opener.start + opener.count - used, closer.start + closer.original - closer.count, used);
+      } else {
+        const marks = depth[used === 2 ? "strong" : "em"];
+        marks[openIndex + 1] += 1;
+        marks[closeIndex] -= 1;
+      }
+      opener.count -= used;
+      closer.count -= used;
+      stack.length = opener.count > 0 ? position + 1 : position;
+      for (const [other, value] of bottom) {
+        if (value > stack.length) {
+          bottom.set(other, stack.length);
+        }
+      }
+    }
+    if (closer.open && closer.count > 0) {
+      stack.push(closeIndex);
+    }
+  }
+  if (onPair !== null)
+    return;
+  let strongDepth = 0;
+  let emDepth = 0;
+  for (const [index, node] of nodes.entries()) {
+    strongDepth += depth.strong[index];
+    emDepth += depth.em[index];
+    node.strong = strongDepth;
+    node.em = emDepth;
+  }
+  return nodes;
+}
+function inlineRuns(text, code = false, images = [], notes = null) {
+  if (code) {
+    return [{ text, strong: false, em: false }];
+  }
+  const runs = [];
+  for (const node of inlineNodes(text, images, notes)) {
+    const strong = (node.strong ?? 0) > 0;
+    const em = (node.em ?? 0) > 0;
+    if (node.image !== undefined) {
+      runs.push({ text: "", strong, em, image: node.image });
+      continue;
+    }
+    if (node.note !== undefined) {
+      runs.push({ text: "", strong, em, note: node.note });
+      continue;
+    }
+    const value = node.delimiter ? node.delimiter.repeat(node.count) : node.text;
+    if (value === "") {
+      continue;
+    }
+    const previous = runs[runs.length - 1];
+    if (previous && previous.image === undefined && previous.note === undefined && previous.strong === strong && previous.em === em) {
+      previous.text += value;
+    } else {
+      runs.push({ text: value, strong, em });
+    }
+  }
+  return runs;
+}
+function canPairEmphasis(opener, closer) {
+  const both = opener.close || closer.open;
+  const ruleOfThree = both && (opener.original + closer.original) % 3 === 0 && !(opener.original % 3 === 0 && closer.original % 3 === 0);
+  return opener.delimiter === closer.delimiter && !ruleOfThree;
 }
 function blankRanges(source, ranges) {
   let result = "";
@@ -11942,6 +12257,11 @@ function linkCuts(source) {
   let position = 0;
   for (const [start, end, image] of cuts) {
     if (end > position) {
+      if (image !== undefined && image.alt.includes(`
+`)) {
+        image.alt = image.alt.replace(/\n(?:[ \t]*>[ \t]?)+/g, `
+`);
+      }
       removed.push(image === undefined ? [Math.max(start, position), end] : [start, end, image]);
       position = end;
     }
@@ -12077,7 +12397,7 @@ function flattenHeadings(text) {
     return `${quote}${hashes === "#" ? "#" : ""}`;
   });
 }
-function quotedFenceLines(lines) {
+function quotedFenceLines(lines, openings = null) {
   const fenced = new Map;
   let quote = [];
   for (let index = 0;index <= lines.length; index += 1) {
@@ -12088,6 +12408,7 @@ function quotedFenceLines(lines) {
       const first = index - quote.length;
       const depths = quote.map((markers) => markers.split(">").length - 1);
       for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
+        openings?.add(first + start);
         const depth = depths[start];
         for (let line = first + start;line <= first + end; line += 1) {
           fenced.set(line, withoutQuoteMarkers(lines[line], depth));
@@ -13262,9 +13583,10 @@ function codeSpanCloser(text, limit = text.length) {
     return -1;
   };
 }
-function fencedLineIndexes(lines) {
+function fencedLineIndexes(lines, openings = null) {
   const fenced = new Set;
   for (const [start, end] of closedFences(lines)) {
+    openings?.add(start);
     for (let inside = start;inside <= end; inside += 1) {
       fenced.add(inside);
     }
@@ -13440,7 +13762,7 @@ function samplePrefix(body, limit) {
   if (!lo)
     return "";
   const kept = prefix(ends[lo - 1]);
-  const used = new Set(footnoteUses(kept).markers.map(({ label }) => footnoteLabel(label)));
+  const used = new Set(locateFootnotes(kept, 0).markers.map(({ label }) => footnoteLabel(label)));
   const definitions = [];
   for (const [key, note] of notes) {
     if (used.has(key))
@@ -13450,7 +13772,7 @@ function samplePrefix(body, limit) {
 
 `);
 }
-var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, WORD_MARKUP, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
+var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, LINE_BREAK2 = "", ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, WORD_MARKUP, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
 var init_markdown = __esm(() => {
   init_entities();
   init_languages();
@@ -14074,7 +14396,7 @@ function readWhere(text) {
     if (value === "") {
       return { problem: "value", text: filter, key, operator };
     }
-    if (!LINE_BREAK2.test(value)) {
+    if (!LINE_BREAK3.test(value)) {
       return { key, op: operator === "=" ? "eq" : "ne", value };
     }
   }
@@ -14362,7 +14684,7 @@ function formatValue(value) {
   const text = (item) => isScalar(item) ? String(item) : JSON.stringify(item);
   return oneLine(Array.isArray(value) ? value.map(text).join(",") : text(value));
 }
-var LIST_KINDS, KIND_NAMES, QUERY_KINDS, QUERY_KEYS, KEBAB_NAME, LINE_BREAK2, UNSAFE_IN_MESSAGE;
+var LIST_KINDS, KIND_NAMES, QUERY_KINDS, QUERY_KEYS, KEBAB_NAME, LINE_BREAK3, UNSAFE_IN_MESSAGE;
 var init_list = __esm(() => {
   init_exit_codes();
   init_findings();
@@ -14389,7 +14711,7 @@ var init_list = __esm(() => {
   QUERY_KINDS = new Set(LIST_KINDS.flatMap((entry) => [entry.kind, entry.singular]));
   QUERY_KEYS = ["name", "kind", "where"];
   KEBAB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-  LINE_BREAK2 = /[\n\r\u2028\u2029]/;
+  LINE_BREAK3 = /[\n\r\u2028\u2029]/;
   UNSAFE_IN_MESSAGE = /[\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
 });
 
@@ -16774,7 +17096,8 @@ function epubAccessibilityMeta(hasCover, labels, hasImages = false, described = 
   const visual = hasCover || hasImages;
   const alternative = hasCover && !hasImages || hasImages && described;
   const features = ["tableOfContents", "readingOrder", "structuralNavigation", ...alternative ? ["alternativeText"] : []];
-  const summary = xmlEscape(fillLabel(labels, hasImages && described ? "accessibility-summary-images" : hasCover ? "accessibility-summary-cover" : "accessibility-summary"));
+  const summaryKey = hasImages ? described ? "accessibility-summary-images" : "accessibility-summary-unlabeled-images" : hasCover ? "accessibility-summary-cover" : "accessibility-summary";
+  const summary = xmlEscape(fillLabel(labels, summaryKey));
   return [
     `<meta property="schema:accessMode">textual</meta>`,
     ...visual ? [`<meta property="schema:accessMode">visual</meta>`] : [],
@@ -16843,7 +17166,7 @@ function htmlBook(manuscript, ownIndent = false) {
       image,
       note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
     };
-    const plain = (texts) => texts.join("").split(LINE_BREAK3).join(" ").replace(/\s+/g, " ").trim();
+    const plain = (texts) => texts.join("").split(LINE_BREAK2).join(" ").replace(/\s+/g, " ").trim();
     const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
       if (paragraph.sceneBreak) {
         return null;
@@ -16908,7 +17231,7 @@ function htmlBook(manuscript, ownIndent = false) {
 function postBody(body, { key, verse = false } = {}) {
   const ref = (number, reference) => `${key}-fnref${number}${reference === 1 ? "" : `-${reference}`}`;
   const media = { note: (note) => `<sup><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}">${note.number}</a></sup>` };
-  const lines = (runs) => runs.map((run) => run.note === undefined ? run.text : `[${run.note.number}]`).join("").split(LINE_BREAK3).join(`
+  const lines = (runs) => runs.map((run) => run.note === undefined ? run.text : `[${run.note.number}]`).join("").split(LINE_BREAK2).join(`
 `);
   const html = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
   const parsed = bookBody(body, { verse });
@@ -17027,6 +17350,7 @@ function docxScript(meta) {
     bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
     italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
     sizeCs: complex,
+    shunnFont: `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"${type.script === "Arab" || type.script === "Hebr" ? ' w:cs="Courier New"' : ""}/>`,
     fonts: `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia=${font(eastAsia)} w:cs=${font(cs)}${eastAsian ? ` w:hint="eastAsia"` : ""}/>`,
     direction: type.vertical ? `<w:textDirection w:val="tbRl"/>` : type.rtl ? "<w:bidi/>" : ""
   };
@@ -17085,7 +17409,7 @@ function docxStyles(script, { figure = false, footnotes = false } = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` + `<w:docDefaults><w:rPrDefault><w:rPr>${script.fonts}<w:sz w:val="24"/><w:szCs w:val="24"/>${script.lang}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="56"/>${script.sizeCs ? `<w:szCs w:val="56"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/>${script.sizeCs ? `<w:szCs w:val="28"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="32"/>${script.sizeCs ? `<w:szCs w:val="32"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120" w:after="120"/><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.italic}</w:rPr></w:style>` + (figure ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Figure"><w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` : "") + (footnotes ? `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="20"/>${script.sizeCs ? `<w:szCs w:val="20"/>` : ""}</w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` : "") + `</w:styles>`;
 }
 function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
-  return `<w:rPr>${SHUNN_FONT}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
+  return `<w:rPr>${script.shunnFont}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
 }
 function shunnComparisonText(text, raised = false) {
   const escaped = text.replaceAll("^", "^^");
@@ -17308,14 +17632,14 @@ function writeShunnMarkdown(outFile, manuscript, meta, writeOptions = {}) {
         continue;
       }
       const prefix = paragraph.quote ? "> " : "";
-      const texts = numbered(paragraph).split(LINE_BREAK3);
+      const texts = numbered(paragraph).split(LINE_BREAK2);
       lines.push((paragraph.code ? texts.map((text) => text.replace(/^(?=#{1,6}(?:[ \t]|$)|>)/, "\\")) : texts).map((text) => `${prefix}${text}`).join("\\\n"), "");
     }
     if (numbers.size > 0) {
       lines.push(fillLabel(manuscript.meta?.labels, "footnotes"), "");
       for (const [label, number] of numbers) {
         const noteBody = markdownParagraphs(definitions.get(label).text).filter((paragraph) => !paragraph.sceneBreak);
-        const texts = noteBody.length === 0 ? [""] : noteBody.map((paragraph) => paragraph.text.split(LINE_BREAK3).join("\\\n   "));
+        const texts = noteBody.length === 0 ? [""] : noteBody.map((paragraph) => paragraph.text.split(LINE_BREAK2).join("\\\n   "));
         lines.push(texts.map((noteText, index) => `${index === 0 ? `${number}. ` : "   "}${noteText}`).join(`
 
 `), "");
@@ -17419,7 +17743,7 @@ ${body.join(`
 `;
 }
 function docxTextXml(text) {
-  return String(text).split(LINE_BREAK3).map((part) => `<w:t xml:space="preserve">${xmlEscape(part)}</w:t>`).join("<w:br/>");
+  return String(text).split(LINE_BREAK2).map((part) => `<w:t xml:space="preserve">${xmlEscape(part)}</w:t>`).join("<w:br/>");
 }
 function paragraphXml(script, text, style = "", runs = [{ text }], media = null, lead = "") {
   const properties = `${style ? `<w:pStyle w:val="${style}"/>` : ""}${script.bidi}`;
@@ -17437,178 +17761,6 @@ function paragraphXml(script, text, style = "", runs = [{ text }], media = null,
   });
   return `<w:p>${styleXml}${lead}${runXml.join("")}</w:p>`;
 }
-function inlineRuns(text, code = false, images = [], notes = null) {
-  if (code) {
-    return [{ text, strong: false, em: false }];
-  }
-  const nodes = [];
-  const closeSpan = codeSpanCloser(text);
-  let buffer = "";
-  const flushBuffer = () => {
-    if (buffer !== "") {
-      nodes.push({ text: buffer });
-      buffer = "";
-    }
-  };
-  const isSpace = (char) => char === undefined || char === LINE_BREAK3 || /\s/u.test(char);
-  const isPunct = (char) => char !== undefined && /[\p{P}\p{S}]/u.test(char);
-  for (let index = 0;index < text.length; ) {
-    const char = text[index];
-    if (char === "\\" && /[!-/:-@[-`{-~]/.test(text[index + 1] ?? "")) {
-      buffer += text[index + 1];
-      index += 2;
-      continue;
-    }
-    if (char === "`") {
-      let run = 0;
-      while (text[index + run] === "`") {
-        run += 1;
-      }
-      const end = closeSpan(index, run);
-      if (end === -1) {
-        buffer += "`".repeat(run);
-        index += run;
-      } else {
-        const code = text.slice(index + run, end - run).replace(IMAGE_TOKEN, "");
-        buffer += code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code) ? code.slice(1, -1) : code;
-        index = end;
-      }
-      continue;
-    }
-    if (char === "[" && text[index + 1] === "^" && notes !== null && notes.size > 0) {
-      FOOTNOTE_MARKER.lastIndex = index;
-      const marker = FOOTNOTE_MARKER.exec(text);
-      if (marker !== null && notes.has(footnoteLabel(marker[1]))) {
-        flushBuffer();
-        nodes.push({ note: footnoteLabel(marker[1]) });
-        index += marker[0].length;
-        continue;
-      }
-    }
-    if (char === IMAGE_START) {
-      IMAGE_AT.lastIndex = index;
-      const image = IMAGE_AT.exec(text);
-      flushBuffer();
-      nodes.push({ image: images[Number(image[1])] });
-      index += image[0].length;
-      continue;
-    }
-    const reference = char === "&" ? characterReference(text, index) : null;
-    if (reference !== null) {
-      buffer += reference.value;
-      index += reference.length;
-      continue;
-    }
-    const autolink = char === "<" ? autolinkEnd(text, index) : -1;
-    if (autolink !== -1) {
-      buffer += text.slice(index + 1, autolink - 1);
-      index = autolink;
-      continue;
-    }
-    if (char !== "*" && char !== "_") {
-      buffer += char;
-      index += 1;
-      continue;
-    }
-    let end = index;
-    while (text[end] === char) {
-      end += 1;
-    }
-    flushBuffer();
-    const width = text.codePointAt(index - 2) > 65535 ? 2 : 1;
-    const before = index === 0 ? undefined : text.slice(index - width, index);
-    const after = end === text.length ? undefined : String.fromCodePoint(text.codePointAt(end));
-    const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before));
-    const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after));
-    nodes.push({
-      delimiter: char,
-      count: end - index,
-      original: end - index,
-      open: char === "*" ? left : left && (!right || isPunct(before)),
-      close: char === "*" ? right : right && (!left || isPunct(after)),
-      strong: 0,
-      em: 0
-    });
-    index = end;
-  }
-  if (buffer !== "") {
-    nodes.push({ text: buffer });
-  }
-  const stack = [];
-  const bottom = new Map;
-  const depth = { strong: new Array(nodes.length + 1).fill(0), em: new Array(nodes.length + 1).fill(0) };
-  for (const [closeIndex, closer] of nodes.entries()) {
-    if (!closer.delimiter) {
-      continue;
-    }
-    const key = `${closer.delimiter}${closer.open ? 1 : 0}${closer.original % 3}`;
-    while (closer.close && closer.count > 0) {
-      const floor = bottom.get(key) ?? 0;
-      let position = stack.length - 1;
-      while (position >= floor && !canPairEmphasis(nodes[stack[position]], closer)) {
-        position -= 1;
-      }
-      if (position < floor) {
-        bottom.set(key, stack.length);
-        break;
-      }
-      const openIndex = stack[position];
-      const opener = nodes[openIndex];
-      const used = opener.count >= 2 && closer.count >= 2 ? 2 : 1;
-      opener.count -= used;
-      closer.count -= used;
-      const marks = depth[used === 2 ? "strong" : "em"];
-      marks[openIndex + 1] += 1;
-      marks[closeIndex] -= 1;
-      stack.length = opener.count > 0 ? position + 1 : position;
-      for (const [other, value] of bottom) {
-        if (value > stack.length) {
-          bottom.set(other, stack.length);
-        }
-      }
-    }
-    if (closer.open && closer.count > 0) {
-      stack.push(closeIndex);
-    }
-  }
-  let strongDepth = 0;
-  let emDepth = 0;
-  for (const [index, node] of nodes.entries()) {
-    strongDepth += depth.strong[index];
-    emDepth += depth.em[index];
-    node.strong = strongDepth;
-    node.em = emDepth;
-  }
-  const runs = [];
-  for (const node of nodes) {
-    const strong = (node.strong ?? 0) > 0;
-    const em = (node.em ?? 0) > 0;
-    if (node.image !== undefined) {
-      runs.push({ text: "", strong, em, image: node.image });
-      continue;
-    }
-    if (node.note !== undefined) {
-      runs.push({ text: "", strong, em, note: node.note });
-      continue;
-    }
-    const value = node.delimiter ? node.delimiter.repeat(node.count) : node.text;
-    if (value === "") {
-      continue;
-    }
-    const previous = runs[runs.length - 1];
-    if (previous && previous.image === undefined && previous.note === undefined && previous.strong === strong && previous.em === em) {
-      previous.text += value;
-    } else {
-      runs.push({ text: value, strong, em });
-    }
-  }
-  return runs;
-}
-function canPairEmphasis(opener, closer) {
-  const both = opener.close || closer.open;
-  const ruleOfThree = both && (opener.original + closer.original) % 3 === 0 && !(opener.original % 3 === 0 && closer.original % 3 === 0);
-  return opener.delimiter === closer.delimiter && !ruleOfThree;
-}
 function cleanHeadingText(text) {
   const heading = scanComments(text).text.replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t])#+[ \t]*$/, "").replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").trim();
   return inlineRuns(heading.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("").trim();
@@ -17623,7 +17775,7 @@ function runMarkup(run, escape, lineBreak, media = {}) {
   if (run.note !== undefined) {
     return media.note === undefined ? "" : media.note(run.note);
   }
-  let markup = escape(run.text).split(LINE_BREAK3).join(lineBreak);
+  let markup = escape(run.text).split(LINE_BREAK2).join(lineBreak);
   if (run.em) {
     markup = `<em>${markup}</em>`;
   }
@@ -17649,16 +17801,16 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
         return text;
       }
       if (verse && !lines[index].code || lines[index].slash || lines[index].line.endsWith("  ")) {
-        return `${text}${LINE_BREAK3}`;
+        return `${text}${LINE_BREAK2}`;
       }
       return `${text}${lines[index].heading || lines[index + 1].heading ? " " : softBreak(text, texts[index + 1])}`;
     }).join("");
-    const parts = collapseSourceSpace(joined).split(LINE_BREAK3).map(trimSourceSpace);
-    const kept = parts.slice(parts.findIndex((part) => part.trim() !== "")).join(LINE_BREAK3);
+    const parts = collapseSourceSpace(joined).split(LINE_BREAK2).map(trimSourceSpace);
+    const kept = parts.slice(parts.findIndex((part) => part.trim() !== "")).join(LINE_BREAK2);
     const text = ownIndent ? kept.replace(/^\s+/, "") : kept;
     const { code } = lines[0];
     lines = [];
-    paragraphs.push(!code && !text.includes(LINE_BREAK3) && isSceneBreakLine(text) ? { sceneBreak: true } : { text, quote, code });
+    paragraphs.push(!code && !text.includes(LINE_BREAK2) && isSceneBreakLine(text) ? { sceneBreak: true } : { text, quote, code });
   };
   const omitted = "";
   const source = splitFences(markdown.replace(/\r\n?/g, `
@@ -17697,7 +17849,7 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
 }
 function verseLineCount(prose) {
   return markdownParagraphs(splitFootnotes(String(prose).replace(/\r\n?/g, `
-`)).text, false, true).filter((paragraph) => !paragraph.sceneBreak).reduce((sum, paragraph) => sum + paragraph.text.split(LINE_BREAK3).filter((line) => line.trim() !== "").length, 0);
+`)).text, false, true).filter((paragraph) => !paragraph.sceneBreak).reduce((sum, paragraph) => sum + paragraph.text.split(LINE_BREAK2).filter((line) => line.trim() !== "").length, 0);
 }
 function wordParagraphs(body, verse = false, defined = null, images = null) {
   return bookBody(body, { ownIndent: true, defined, verse, images }).paragraphs.map((paragraph) => {
@@ -17759,7 +17911,7 @@ function noteParagraphs(text) {
   return markdownParagraphs(text).filter((paragraph) => !paragraph.sceneBreak).map((paragraph) => inlineRuns(paragraph.text, paragraph.code));
 }
 function imageAlt(alt) {
-  return inlineRuns(plainLinks(alt)).map((run) => run.text).join("").split(LINE_BREAK3).join(" ").replace(/\s+/g, " ").trim();
+  return inlineRuns(plainLinks(alt)).map((run) => run.text).join("").split(LINE_BREAK2).join(" ").replace(/\s+/g, " ").trim();
 }
 function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX_BYTES, compress = deflateRaw) {
   const localParts = [];
@@ -17835,7 +17987,7 @@ function crc32(buffer) {
 function xmlEscape(value) {
   return String(value).replace(XML_INVALID_CHARACTERS, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-var SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_FONT = `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/>`, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, LINE_BREAK3 = "", ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
+var SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
 var init_packaging = __esm(() => {
   init_deflate();
   init_files();
@@ -17845,7 +17997,6 @@ var init_packaging = __esm(() => {
   init_build_style();
   init_languages();
   init_locale();
-  init_entities();
   init_markdown();
   init_publishing();
   init_typesetting();
@@ -37386,9 +37537,9 @@ function markdownHtml(lines, titled = false) {
           return line.trim();
         }
         if (escaped(line, line.length)) {
-          return `${line.slice(0, -1).trim()}${LINE_BREAK3}`;
+          return `${line.slice(0, -1).trim()}${LINE_BREAK2}`;
         }
-        return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK3}` : `${line.trim()}${softBreak(line.trim(), paragraph[index + 1].trim())}`;
+        return line.endsWith("  ") ? `${line.trim()}${LINE_BREAK2}` : `${line.trim()}${softBreak(line.trim(), paragraph[index + 1].trim())}`;
       }).join("");
       out.push(`<p>${inlineHtml(plainLinks(text))}</p>`);
       paragraph = [];
@@ -38003,8 +38154,9 @@ function inkLine(line) {
 }
 function inkParagraphs(body) {
   const lines = body.split(/\r?\n/);
-  const code = fencedLineIndexes(lines);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line));
+  const openings = new Set;
+  const code = fencedLineIndexes(lines, openings);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line), openings);
   const paragraphs = [];
   let open = null;
   for (const [index, written] of lines.entries()) {
@@ -38014,16 +38166,17 @@ function inkParagraphs(body) {
       open = null;
       continue;
     }
-    if (!code.has(index) && breaksParagraph(line)) {
+    const literal = code.has(index) || quotedCode.has(index);
+    if (!literal && breaksParagraph(line)) {
       paragraphs.push({ quote: false, lines: [{ line }] });
       open = null;
       continue;
     }
-    if (open === null || marker && !open.quote || code.has(index) && open.quote) {
-      open = { quote: marker !== null, lines: [] };
+    if (open === null || marker && !open.quote || open.literal !== literal || openings.has(index)) {
+      open = { quote: marker !== null, literal, lines: [] };
       paragraphs.push(open);
     }
-    open.lines.push({ line, literal: code.has(index) || quotedCode.has(index) });
+    open.lines.push({ line, literal });
   }
   return paragraphs;
 }
@@ -38834,7 +38987,7 @@ function shunnMeta(project, anonymous = false) {
     lead: (meta.authors.length > 0 ? meta.authors : meta.editors)[0] ?? "",
     surname: meta.surname,
     editors: meta.editors.length === 0 ? "" : fillLabel(meta.labels, "edited-by", { names: joinNames(meta.editors, meta.labels) }),
-    contact: asArray(data.contact)
+    contact: asArray(data.contact).filter((line) => !isPlaceholder(line))
   };
   return {
     title: oneLine(project.title),

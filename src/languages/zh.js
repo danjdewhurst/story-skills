@@ -43,6 +43,7 @@ export default {
     "accessibility-summary": "纯文本图书，包含可导航的目录、每章的标题和单一的逻辑阅读顺序。",
     "accessibility-summary-cover": "文本图书，包含带描述的封面图片、可导航的目录、每章的标题和单一的逻辑阅读顺序。",
     "accessibility-summary-images": "文本图书，包含带描述的图片、可导航的目录、每章的标题和单一的逻辑阅读顺序。",
+    "accessibility-summary-unlabeled-images": "文本图书，包含图片、可导航的目录、每章的标题和单一的逻辑阅读顺序。",
     "review-title": "{title}（审阅本）",
     "review-intro": "审阅本。",
     "review-intro-build": "审阅本，版本 {build}。",

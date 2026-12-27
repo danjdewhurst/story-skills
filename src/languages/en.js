@@ -243,6 +243,7 @@ export default {
     "accessibility-summary": "Text-only book with a navigable table of contents, headings for each chapter, and a single logical reading order.",
     "accessibility-summary-cover": "Text book with a described cover image, a navigable table of contents, headings for each chapter, and a single logical reading order.",
     "accessibility-summary-images": "Text book with described images, a navigable table of contents, headings for each chapter, and a single logical reading order.",
+    "accessibility-summary-unlabeled-images": "Text book with images, a navigable table of contents, headings for each chapter, and a single logical reading order.",
     // The HTML review copy: its title, the note under the title (one
     // sentence each, with -build forms for a stamped build), and the links
     // beside each paragraph label.

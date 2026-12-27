@@ -20,6 +20,7 @@ export default {
     "accessibility-summary": "Boek met alleen tekst, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
     "accessibility-summary-cover": "Boek met tekst en een beschreven omslagafbeelding, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
     "accessibility-summary-images": "Boek met tekst en beschreven afbeeldingen, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
+    "accessibility-summary-unlabeled-images": "Boek met tekst en afbeeldingen, met een navigeerbare inhoudsopgave, een kop voor elk hoofdstuk en één logische leesvolgorde.",
     "review-title": "{title}: leesexemplaar",
     "review-intro": "Leesexemplaar.",
     "review-intro-build": "Leesexemplaar, versie {build}.",

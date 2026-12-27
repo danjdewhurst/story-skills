@@ -27,6 +27,7 @@ export default {
     "accessibility-summary": "Bok med enbart text, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
     "accessibility-summary-cover": "Bok med text och en beskriven omslagsbild, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
     "accessibility-summary-images": "Bok med text och beskrivna bilder, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
+    "accessibility-summary-unlabeled-images": "Bok med text och bilder, med navigerbar innehållsförteckning, en rubrik för varje kapitel och en enda logisk läsordning.",
     "review-title": "{title}: läsexemplar",
     "review-intro": "Läsexemplar.",
     "review-intro-build": "Läsexemplar, version {build}.",

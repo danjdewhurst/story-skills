@@ -55,6 +55,7 @@ export default {
     "accessibility-summary": "Libro solo de texto con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
     "accessibility-summary-cover": "Libro con texto e imagen de portada descrita, con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
     "accessibility-summary-images": "Libro con texto e imágenes descritas, con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
+    "accessibility-summary-unlabeled-images": "Libro con texto e imágenes, con un índice navegable, encabezados para cada capítulo y un único orden de lectura lógico.",
     "review-title": "{title}: copia de revisión",
     "review-intro": "Copia de revisión.",
     "review-intro-build": "Copia de revisión, versión {build}.",
