@@ -1456,6 +1456,20 @@ describe("import manuscript boundaries", () => {
     expect(result.warnings[0].message).toContain("Keep this sentence.");
   });
 
+  for (const heading of ["## Interlude", "# Chapter 2: Salt"]) {
+    test(`a titled chapter keeps ${heading} after its opening outline`, () => {
+      const { root } = draft(`---\ntitle: Arrival\nnumber: 1\n---\n## Outline\n- beat\n\n---\n\n${heading}\n\nA.`);
+      const [chapter] = scanProject(root).chapters;
+      expect(chapter.frontmatter.numbered).not.toBe(false);
+      expect(chapterText(root, 1).trim()).toBe(`${heading}\n\nA.`);
+    });
+  }
+
+  test("uniformly indented metadata stays outside the prose", () => {
+    const { root } = draft("---\n  title: Bell\n  author: Ana\n---\n\nA.");
+    expect(chapterText(root, 1).trim()).toBe("A.");
+  });
+
   test("a single heading after an opening outline supplies missing chapter fields", () => {
     const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Prologue\n\nA.");
     expect(scanProject(root).chapters[0].frontmatter).toMatchObject({ title: "Prologue", numbered: false });

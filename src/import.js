@@ -817,7 +817,9 @@ function storySkillsChapter(text, rules) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
-    const opening = before.trim() === "" && after?.markdown && after.sections.length === 1 ? after.sections[0] : null;
+    // Infer only missing fields from a heading that opens the prose.
+    // A titled chapter can start with its own internal section.
+    const opening = !title && before.trim() === "" && after?.startsWithHeading ? after.sections[0] : null;
     if (opening) chapter.prose = opening.prose;
     const inferred = opening ?? sections[0] ?? singleChapter(before, { untitled: true }, rules);
     if (!title && inferred.title) {
@@ -1148,7 +1150,7 @@ function splitByChapterHeadings(text, rules, bylines, insideChapter = false) {
     sections.unshift({ title: "Opening", prose: opening });
   }
 
-  return { sections, headingCount, unused, markdown, authors: credit?.authors ?? [] };
+  return { sections, headingCount, startsWithHeading: markdown && titles[0] !== null, unused, markdown, authors: credit?.authors ?? [] };
 }
 
 // Numbered plain-text chapter lines (`Chapter 3`) that did not split, because

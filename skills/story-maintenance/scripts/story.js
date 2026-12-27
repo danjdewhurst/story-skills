@@ -2882,7 +2882,11 @@ function withoutLeadingFrontmatter(text) {
     return text;
   }
   const lines = match[1].split(/\r?\n/);
-  if (lines[0].trim() === "" || !lines.some((line) => /^[^\s#-]/.test(line)) || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
+  const hasKey = lines.some((line) => {
+    const key = line.replace(/^ +/, "");
+    return /^[^\s#-]/.test(key) && YAML_LINE_PATTERN.test(key);
+  });
+  if (lines[0].trim() === "" || !hasKey || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
     return text;
   }
   return text.slice(match[0].length);
@@ -39786,7 +39790,7 @@ function storySkillsChapter(text, rules) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
-    const opening = before.trim() === "" && after?.markdown && after.sections.length === 1 ? after.sections[0] : null;
+    const opening = !title && before.trim() === "" && after?.startsWithHeading ? after.sections[0] : null;
     if (opening)
       chapter.prose = opening.prose;
     const inferred = opening ?? sections[0] ?? singleChapter(before, { untitled: true }, rules);
@@ -40036,7 +40040,7 @@ ${sections[0].prose}`);
   } else if (opening !== "" && !plainTitleOnly) {
     sections.unshift({ title: "Opening", prose: opening });
   }
-  return { sections, headingCount, unused, markdown, authors: credit?.authors ?? [] };
+  return { sections, headingCount, startsWithHeading: markdown && titles[0] !== null, unused, markdown, authors: credit?.authors ?? [] };
 }
 function unusedChapterLines(lines, hidden, titles, underlines, rules) {
   const unused = [];
