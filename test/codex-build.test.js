@@ -327,6 +327,8 @@ describe("build --format codex", () => {
 
   test("indented quotes belong to their list item", () => {
     const notes = noteRenderer();
+    expect(notes("1. The old rhyme:", "", "   > Salt before silver,", "   > silver before sail.", "", "2. The oath"))
+      .toBe("<ol>\n<li>The old rhyme:<blockquote><p>Salt before silver, silver before sail.</p></blockquote></li>\n<li>The oath</li>\n</ol>");
     expect(notes("1. First", "   > A quote", "2. Next")).toBe("<ol>\n<li>First<blockquote><p>A quote</p></blockquote></li>\n<li>Next</li>\n</ol>");
     expect(notes("- First", "  > A quote", "> Outside")).toBe("<ul>\n<li>First<blockquote><p>A quote</p></blockquote></li>\n</ul>\n<blockquote><p>Outside</p></blockquote>");
   });

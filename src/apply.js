@@ -53,7 +53,7 @@ import { EXIT_CODES, exitCodeFor, projectError, usageError } from "./exit-codes.
 import { readTextFile, writeFile, withUndoLog } from "./files.js";
 import { warn } from "./findings.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { uncarriedMarkup, breaksParagraph, chapterProse, footnoteDefinitionLines, commentCuts, commentRanges, flattenHeadings, isSceneBreak, isSceneBreakLine, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
+import { uncarriedMarkup, breaksParagraph, chapterProse, footnoteDefinitionLines, commentCuts, commentRanges, flattenHeadings, isSceneBreak, proseStart, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
 import { assertWritable, undoCommand } from "./mutate-writes.js";
 import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, readReturnedFile, span } from "./notes.js";
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
@@ -2350,25 +2350,21 @@ function chapterSource(project, chapter, { body: builtBody, images }) {
   // Each line of it, and whether it is code (fence lines are blank).
   const lines = [];
   let lineStart = 0;
-  for (const part of splitFences(stripped)) {
-    const shown = part.fenced ? withoutFenceMarkers(part.text) : part.text;
+  for (const part of splitFences(stripped, { quotes: true })) {
+    const shown = part.fenced ? part.shown ?? withoutFenceMarkers(part.text) : part.text;
     const partLines = part.text.split("\n");
     const shownLines = shown.split("\n");
     partLines.forEach((line, lineIndex) => {
       if (lineIndex === partLines.length - 1 && line === "") {
         return;
       }
-      lines.push({ start: lineStart, text: line.replace(/\r$/, ""), shown: shownLines[lineIndex].replace(/\r$/, ""), code: part.fenced });
+      lines.push({ start: lineStart, text: line.replace(/\r$/, ""), shown: shownLines[lineIndex].replace(/\r$/, ""), code: part.fenced, quoted: part.quoted });
       lineStart += line.length + 1;
     });
   }
   // Each line as markdownParagraphs reads it: headings flattened and
   // block-quote markers off, and code as written.
-  const quotedCode = quotedFenceLines(lines.map((line) => (line.code ? "" : line.shown)));
-  for (const [index, text] of quotedCode) {
-    lines[index].quotedCode = text;
-  }
-  const read = (line) => (line.code ? line.shown : line.quotedCode ?? flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
+  const read = (line) => (line.code ? line.shown : flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, ""));
   // A footnote definition's lines print no paragraph of the text, so they
   // are blank here, as the whole chapter reads them.
   const noteLines = footnoteDefinitionLines(stripped);
@@ -2409,21 +2405,17 @@ function chapterSource(project, chapter, { body: builtBody, images }) {
     const code = first.code;
     // A fence longer than any run of backticks in the code.
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
-    // A blank line in a quoted fence splits it, and half a fence is none: a
-    // # or > that opens a line of it is escaped, to read as the code it is.
-    // A line that is a scene break is one in the whole chapter too, as is a
-    // block that is one whatever its indent.
-    const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
-    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size
-      && !(quoted.length === blockLines.length && isSceneBreakLine(quoted.map((line) => line.quotedCode).join(" ")));
-    const prose = split
-      ? blockLines.map((line) => (line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`)).join("\n")
-      : strippedText.replace(/\r\n?/g, "\n");
-    const items = wordParagraphs(code ? `${fence}\n${strippedText}\n${fence}` : prose, verse, defined, images);
+    // Each group between blank lines is a complete code paragraph. Put
+    // back its quote flag without interpreting any literal > in the code.
+    const prose = code ? `${fence}\n${blockLines.map(read).join("\n")}\n${fence}` : strippedText.replace(/\r\n?/g, "\n");
+    const items = wordParagraphs(prose, verse, defined, images);
+    if (first.quoted) {
+      for (const item of items) item.quote = true;
+    }
     const start = proseOffset + offsets[first.start];
     const end = proseOffset + offsets[last.start + last.text.length - 1] + 1;
     const text = raw.slice(start, end);
-    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : holdsMarkup(text) ? "markup" : null;
+    const why = code ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : holdsMarkup(text) ? "markup" : null;
     for (let item = 0; item < items.length; item += 1) {
       itemBlock.push(blocks.length);
     }

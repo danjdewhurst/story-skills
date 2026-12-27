@@ -46,6 +46,26 @@ function shunnPdfHtml(language, body) {
 const SONG = "The old song went:\n\n*Ember given, fire kept,\\\nEmber taken, mountain wept,  \nWhat the Vale has lent.*\n\n> Dear Mara,\n>\n> Come home.\\\n> Your father\n\nShe hummed it anyway.";
 
 describe("scene-break lines in builds (#551)", () => {
+  test("quoted fences keep literal code and lose their language and markers (#1200)", () => {
+    const prose = "She read the screen.\n\n> ```text\n> STATION LOG\n>\n> All *quiet*.\n> ```\n\n> ```text\n> One line\n> ```";
+    const root = project("en", prose);
+    const plain = project("en", prose.replace(/^> ?/gm, ""));
+    for (const book of [root, plain]) {
+      expect(computeWordCounts(book).total).toBe(10);
+    }
+    const output = builds(root, ["ink", "narration"]);
+    for (const text of Object.values(output)) {
+      expect(text).toContain("STATION LOG");
+      expect(text).toContain("All *quiet*.");
+      expect(text).toContain("One line");
+      expect(text).not.toContain("```");
+      expect(text).not.toContain("text One line");
+    }
+    expect(output.shunn).toContain("> STATION LOG\n\n> All *quiet*.\n\n> One line");
+    expect(output.epub).toContain("<blockquote><p>STATION LOG</p><p>All *quiet*.</p><p>One line</p></blockquote>");
+    expect(output.docx).toContain('<w:pStyle w:val="Quote"/>');
+  });
+
   // The same scenes with and without blank lines around each break.
   const spaced = "He left.\n\n* * *\n\nShe came.\n\n---\n\nThen night.\n\n#\n\nMorning.\n";
   const tight = "He left.\n* * *\nShe came.\n---\nThen night.\n#\nMorning.\n";

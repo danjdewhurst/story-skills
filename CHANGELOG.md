@@ -126,6 +126,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Finishing or restarting a chapter pass keeps notes between keys, and renaming preserves comments and number formatting in lists with extra indentation. ([#959](https://github.com/danjdewhurst/story-skills/issues/959))
 - The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.
 - `story synopsis` keeps wrapped years and list items intact, respects punctuation inside emphasis and skips subheadings and scene breaks. ([#1046](https://github.com/danjdewhurst/story-skills/issues/1046))
+- Codex notes keep a multi-line quote inside its list item after a blank line. ([#1201](https://github.com/danjdewhurst/story-skills/issues/1201))
 - Codex pages keep nested lists, scene breaks and wrapped years, and join wrapped Chinese and Japanese text without extra spaces. ([#1054](https://github.com/danjdewhurst/story-skills/issues/1054))
 - The docs build rejects page frontmatter and filters long runs of incomplete HTML tags in linear time. ([#916](https://github.com/danjdewhurst/story-skills/issues/916))
 - `story import` ignores names in HTML comments when suggesting entities. ([#1025](https://github.com/danjdewhurst/story-skills/issues/1025))
@@ -252,8 +253,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.
   - `move` warns when a chapter takes a number that `samples` already lists, `split` refuses to give one to a chapter, and `story collect` refuses to move or remove a listed chapter.
+- Quoted code prints literally, and builds and word counts omit its fence markers and language name. ([#1200](https://github.com/danjdewhurst/story-skills/issues/1200))
 - Fenced code now keeps the backslash at the end of a continued command. ([#1034](https://github.com/danjdewhurst/story-skills/issues/1034))
 - An escaped backslash at the end of a wrapped line now prints without forcing a line break. ([#971](https://github.com/danjdewhurst/story-skills/issues/971))
+- Stanzas start at the margin, and builds leave space between stanzas and between paragraphs in a block quote. ([#1153](https://github.com/danjdewhurst/story-skills/issues/1153), [#1154](https://github.com/danjdewhurst/story-skills/issues/1154))
 - Verse chapters now drop the hard-break backslash at the end of each stanza. ([#972](https://github.com/danjdewhurst/story-skills/issues/972))
 - A hard-break backslash before a standalone image no longer prints, even when the build omits the image. ([#978](https://github.com/danjdewhurst/story-skills/issues/978))
 - Two trailing spaces now make a line break in footnotes as they do in prose. ([#981](https://github.com/danjdewhurst/story-skills/issues/981))

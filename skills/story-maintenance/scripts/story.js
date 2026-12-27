@@ -11921,7 +11921,7 @@ function plainLinks(text, images = null, keep = () => true, omitted = "") {
   const source = String(text);
   if (!source.includes("["))
     return source;
-  return splitFences(source).map((part) => part.fenced ? part.text : withoutLinks(part.text, images, keep, omitted)).join("");
+  return splitFences(source, { quotes: true }).map((part) => part.fenced ? part.text : withoutLinks(part.text, images, keep, omitted)).join("");
 }
 function proseImages(text) {
   const images = [];
@@ -12456,7 +12456,7 @@ function flattenHeadings(text) {
     return `${quote}${hashes === "#" ? "#" : ""}`;
   });
 }
-function quotedFenceLines(lines, openings = null) {
+function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
   const fenced = new Map;
   let quote = [];
   for (let index = 0;index <= lines.length; index += 1) {
@@ -12470,7 +12470,8 @@ function quotedFenceLines(lines, openings = null) {
         openings?.add(first + start);
         const depth = depths[start];
         for (let line = first + start;line <= first + end; line += 1) {
-          fenced.set(line, withoutQuoteMarkers(lines[line], depth));
+          const marker = line === first + start || line === first + end;
+          fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
         }
       }
       quote = [];
@@ -13288,7 +13289,7 @@ function stripCountedMarkup(markdown, referencesOnly) {
   const source = String(markdown);
   if (!/[<&\[`~]/.test(source))
     return source;
-  const parts = splitFences(source);
+  const parts = splitFences(source, { quotes: true });
   const prose = parts.filter((part) => !part.fenced).map((part) => ({ text: part.text, code: literalSpans(part.text) }));
   const used = new Set;
   for (const { text, code } of prose) {
@@ -13306,7 +13307,7 @@ function stripCountedMarkup(markdown, referencesOnly) {
   let next = 0;
   return parts.map((part) => {
     if (part.fenced) {
-      return referencesOnly ? part.text : withoutFenceMarkers(part.text);
+      return referencesOnly ? part.text : part.shown ?? withoutFenceMarkers(part.text);
     }
     const { text, code } = prose[next];
     const edits = markupEdits(text, code, definitions[next], defined, referencesOnly);
@@ -13681,17 +13682,24 @@ function withoutFenceMarkers(text) {
 function withoutFencedCode(text) {
   return splitFences(text).map((part) => part.fenced ? " " : part.text).join("");
 }
-function splitFences(text) {
+function splitFences(text, { quotes = false } = {}) {
   const lines = text.split(/(?<=\n)/);
-  const fenced = fencedLineIndexes(lines.map((line) => line.replace(/\r?\n$/, "")));
+  const bare = lines.map((line) => line.replace(/\r?\n$/, ""));
+  const fenced = fencedLineIndexes(bare);
+  const quoted = quotes && text.includes(">") && text.includes("```") ? quotedFenceLines(bare.map((line, index) => fenced.has(index) ? "" : line), { hideMarkers: true }) : null;
   const parts = [];
   for (const [index, line] of lines.entries()) {
-    const isFenced = fenced.has(index);
-    const last = parts[parts.length - 1];
-    if (last && last.fenced === isFenced) {
-      last.text += line;
-    } else {
-      parts.push({ fenced: isFenced, text: line });
+    const shown = quoted?.get(index);
+    const isFenced = fenced.has(index) || shown !== undefined;
+    let part = parts.at(-1);
+    const isQuoted = shown !== undefined;
+    if (!part || part.fenced !== isFenced || Boolean(part.quoted) !== isQuoted) {
+      part = isQuoted ? { fenced: true, quoted: true, text: "", shown: "" } : { fenced: isFenced, text: "" };
+      parts.push(part);
+    }
+    part.text += line;
+    if (shown !== undefined) {
+      part.shown += shown + line.slice(bare[index].length);
     }
   }
   return parts;
@@ -16596,7 +16604,7 @@ function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STYLE } = 
     const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
     const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>
 `;
-    sections.push(`<section id="${sectionId}" class="${part.kind}">${heading}
+    sections.push(`<section id="${sectionId}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}
 ${partByline}${withBlockquotes(body).join(`
 `)}${footnotesHtml(part, labels, "h3")}
 </section>`);
@@ -16703,7 +16711,7 @@ function reviewStyleRules(style, type, fonts, bylines = false) {
     rules.push(`section > h2 { ${heading} }`);
   }
   if (style.paragraphs === "indented") {
-    rules.push("section p { margin-block-end: 0; text-indent: 1.5em; }", "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }", "section.front p, section.back p { margin-block-end: 1rem; }");
+    rules.push("section p { margin-block-end: 0; text-indent: 1.5em; }", "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }", "section.front p, section.back p { margin-block-end: 1rem; }", "section.verse > p:not(.byline), blockquote p { margin-block-end: 1rem; text-indent: 0; }");
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
     rules.push(`@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${DROP_CAP_RULE} } }`);
@@ -16810,7 +16818,7 @@ function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) {
     }
     const heading = part.heading ? `<h1>${escapeHtml(part.title)}</h1>${(part.byline ?? "") === "" ? "" : `
 <p class="byline">${escapeHtml(part.byline)}</p>`}` : part.placement === "back" ? `<div class="running-head" aria-hidden="true"></div>` : "";
-    sections.push(`<section id="${part.key}" class="${part.kind}">${heading}
+    sections.push(`<section id="${part.key}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}
 ${withBlockquotes(paragraphs).join(`
 `)}${footnotesHtml(part, book.labels, "h2")}
 </section>`);
@@ -16864,6 +16872,8 @@ ${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4
 section.chapter > p.first:where(:not(.after-break))::first-letter { font-size: 2.4em; line-height: 1; }
 ` : ""}${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
 blockquote p { text-indent: 0; text-align: start; }
+section.verse > p:not(.byline):not(.scene-break) { text-indent: 0; text-align: start; margin-${type.vertical ? "left" : "bottom"}: 0.8em; }
+blockquote p + p { margin-${type.vertical ? "right" : "top"}: 0.8em; }
 section.front p, section.back p { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
 section.front:not(.copyright-page) p { text-align: center; }
 section.front p.scene-break, section.back p.scene-break, p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }
@@ -17129,6 +17139,7 @@ function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
   if (style.paragraphs === "indented") {
     rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
+    rules.push(`body.verse > p:not(.scene-break), blockquote p { margin: ${after}; text-indent: 0; }`);
   } else if (style.paragraphs === "block") {
     rules.push(`p { margin: ${after}; text-indent: 0; }`);
   }
@@ -17200,7 +17211,7 @@ function chapterXhtml(chapter, root, head, markup) {
   const heading = chapter.heading;
   const title = String(chapter.title ?? "").trim() || heading;
   const byline = (chapter.byline ?? "") === "" ? "" : `<p class="byline"><em>${xmlEscape(chapter.byline)}</em></p>`;
-  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? "chapter" : "");
+  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? chapter.verse ? "chapter verse" : "chapter" : "");
 }
 function matterXhtml(entry, placement, root, head, markup) {
   const heading = entry.heading ? `<h1>${xmlEscape(entry.title)}</h1>` : "";
@@ -17266,6 +17277,7 @@ function htmlBook(manuscript, ownIndent = false) {
       heading: true,
       byline: chapter.byline ?? "",
       words: wordCount(chapter.body),
+      ...chapter.verse ? { verse: true } : {},
       ...characters(chapter.body),
       ...content(chapter.key, chapter.body, chapter.images, chapter.verse)
     })),
@@ -17331,7 +17343,7 @@ function docxEntries(manuscript, trace = null) {
         note(traceEntry("figure", part, index - 1));
         return;
       }
-      bodyParts.push(paragraph.sceneBreak ? paragraphXml(script, "* * *", "SceneBreak") : paragraphXml(script, "", paragraph.quote ? "Quote" : "", paragraph.runs, sectionMedia));
+      bodyParts.push(paragraph.sceneBreak ? paragraphXml(script, "* * *", "SceneBreak") : paragraphXml(script, "", paragraph.quote ? "Quote" : verse ? "Stanza" : "", paragraph.runs, sectionMedia));
       note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
       index += 1;
     });
@@ -17347,7 +17359,7 @@ function docxEntries(manuscript, trace = null) {
     bodyParts.push(paragraphXml(script, SAMPLE_END, "Credit"));
     note(traceEntry("sample-end", null));
   }
-  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample);
+  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample, manuscript.chapters.some((chapter) => chapter.verse));
 }
 function docxMedia(script) {
   const images = new Map;
@@ -17428,7 +17440,7 @@ function shunnPaper(name) {
   }
   return paper;
 }
-function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false) {
+function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false, verse = false) {
   const sampleType = sample ? '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>' : "";
   const sampleRelationship = sample ? '<Relationship Id="rIdSample" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>' : "";
   const properties = sample ? [{
@@ -17455,15 +17467,15 @@ function docxPackageEntries(script, body, page = "", headers = [], media = null,
     { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>${sampleRelationship}</Relationships>` },
     ...properties,
     { name: "word/_rels/document.xml.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${headerRelationships}${imageRelationships}${footnoteRelationship}</Relationships>` },
-    { name: "word/styles.xml", content: docxStyles(script, { figure: images.length > 0, footnotes: footnotes.length > 0 }) },
+    { name: "word/styles.xml", content: docxStyles(script, { verse, figure: images.length > 0, footnotes: footnotes.length > 0 }) },
     ...headers.map((header, index) => ({ name: `word/${headerName(index)}`, content: `<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${header.content}</w:hdr>` })),
     ...images.map((image) => ({ name: `word/media/${image.name}`, content: image.content, stored: true })),
     ...footnoteEntries,
     { name: "word/document.xml", content: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${relationshipsNamespace}${drawingNamespace}><w:body>${body}${docxSection(script, page, headers)}</w:body></w:document>` }
   ];
 }
-function docxStyles(script, { figure = false, footnotes = false } = {}) {
-  return `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` + `<w:docDefaults><w:rPrDefault><w:rPr>${script.fonts}<w:sz w:val="24"/><w:szCs w:val="24"/>${script.lang}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="56"/>${script.sizeCs ? `<w:szCs w:val="56"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/>${script.sizeCs ? `<w:szCs w:val="28"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="32"/>${script.sizeCs ? `<w:szCs w:val="32"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120" w:after="120"/><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.italic}</w:rPr></w:style>` + (figure ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Figure"><w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` : "") + (footnotes ? `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="20"/>${script.sizeCs ? `<w:szCs w:val="20"/>` : ""}</w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` : "") + `</w:styles>`;
+function docxStyles(script, { verse = false, figure = false, footnotes = false } = {}) {
+  return `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` + `<w:docDefaults><w:rPrDefault><w:rPr>${script.fonts}<w:sz w:val="24"/><w:szCs w:val="24"/>${script.lang}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="56"/>${script.sizeCs ? `<w:szCs w:val="56"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/>${script.sizeCs ? `<w:szCs w:val="28"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="32"/>${script.sizeCs ? `<w:szCs w:val="32"/>` : ""}</w:rPr></w:style>` + (verse ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Stanza"><w:name w:val="Stanza"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/></w:pPr></w:style>` : "") + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120" w:after="120"/><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.italic}</w:rPr></w:style>` + (figure ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Figure"><w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` : "") + (footnotes ? `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="20"/>${script.sizeCs ? `<w:szCs w:val="20"/>` : ""}</w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` : "") + `</w:styles>`;
 }
 function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
   return `<w:rPr>${script.shunnFont}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
@@ -17543,9 +17555,10 @@ function shunnHeaders(script, meta) {
     { type: "first", content: paragraph("") }
   ];
 }
-function shunnParagraphXml(script, runXml, centered, quote = false) {
-  const layout = centered ? `<w:ind w:firstLine="0"/><w:jc w:val="center"/>` : quote ? `<w:ind w:left="720" w:right="720" w:firstLine="0"/>` : `<w:ind w:firstLine="720"/>`;
-  return `<w:p><w:pPr>${script.bidi}${SHUNN_PARAGRAPH_SPACING}${layout}</w:pPr>${runXml}</w:p>`;
+function shunnParagraphXml(script, runXml, centered, quote = false, verse = false) {
+  const layout = centered ? `<w:ind w:firstLine="0"/><w:jc w:val="center"/>` : quote ? `<w:ind w:left="720" w:right="720" w:firstLine="0"/>` : `<w:ind w:firstLine="${verse ? 0 : 720}"/>`;
+  const spacing = quote || verse ? `<w:spacing w:after="240" w:line="480" w:lineRule="auto"/>` : SHUNN_PARAGRAPH_SPACING;
+  return `<w:p><w:pPr>${script.bidi}${spacing}${layout}</w:pPr>${runXml}</w:p>`;
 }
 function shunnChapterHeadingXml(script, text) {
   return `<w:p><w:pPr>${script.bidi}${SHUNN_PARAGRAPH_SPACING}<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}<w:br w:type="page"/></w:r>${shunnRunXml(script, text, { strong: true })}</w:p>`;
@@ -17618,7 +17631,7 @@ function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, trace = n
       note(traceEntry("separator", null));
     }
     body.forEach((paragraph, index) => {
-      paragraphs.push(paragraph.sceneBreak ? shunnParagraphXml(script, shunnRunXml(script, sceneBreak), true) : shunnParagraphXml(script, shunnRunsXml(script, paragraph.runs), false, paragraph.quote));
+      paragraphs.push(paragraph.sceneBreak ? shunnParagraphXml(script, shunnRunXml(script, sceneBreak), true) : shunnParagraphXml(script, shunnRunsXml(script, paragraph.runs), false, paragraph.quote, chapter.verse));
       note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
     });
     if (notes.length > 0) {
@@ -17717,9 +17730,9 @@ function shunnHtml(manuscript, meta, paperName = DEFAULT_PAPER) {
   const sceneBreak = meta.shortForm ? "#" : "* * *";
   const media = { note: (note) => `<sup>${note.number}</sup>` };
   const inline = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
-  const paragraphMarkup = (paragraph) => ({
+  const paragraphMarkup = (paragraph, verse) => ({
     quote: Boolean(paragraph.quote),
-    markup: paragraph.sceneBreak ? `<p class="break">${escapeHtml(sceneBreak)}</p>` : `<p>${inline(paragraph.runs)}</p>`
+    markup: paragraph.sceneBreak ? `<p class="break">${escapeHtml(sceneBreak)}</p>` : `<p${verse && !paragraph.quote ? ' class="stanza"' : ""}>${inline(paragraph.runs)}</p>`
   });
   const notesMarkup = (notes) => {
     if (notes.length === 0) {
@@ -17739,7 +17752,7 @@ ${set.notes.flat().map((runs) => `<p>${inline(runs)}</p>`).join(`
       const byline = shunnChapterByline(chapter, meta);
       body.push(`<section class="chapter"><h2>${escapeHtml(chapter.heading)}</h2>
 ${byline === "" ? "" : `<p class="byline">${escapeHtml(byline)}</p>
-`}${withBlockquotes(paragraphs.map(paragraphMarkup)).join(`
+`}${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join(`
 `)}${notesMarkup(notes)}
 </section>`);
       continue;
@@ -17750,7 +17763,7 @@ ${byline === "" ? "" : `<p class="byline">${escapeHtml(byline)}</p>
     if (sections++ > 0) {
       body.push(`<p class="break">#</p>`);
     }
-    body.push(`${withBlockquotes(paragraphs.map(paragraphMarkup)).join(`
+    body.push(`${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join(`
 `)}${notesMarkup(notes)}`);
   }
   const dir = type.rtl ? ` dir="rtl"` : "";
@@ -17777,7 +17790,7 @@ p { margin: 0; text-indent: 0.5in; text-align: start; widows: 2; orphans: 2; }
 .chapter h2 { text-align: center; margin: 2.25in 0 1em; break-after: avoid; }
 p.break, p.byline { text-align: center; text-indent: 0; }
 blockquote { margin: 0 0.5in; }
-blockquote p { text-indent: 0; }
+blockquote p, p.stanza { text-indent: 0; margin-bottom: 1em; }
 </style>
 </head>
 <body>
@@ -17849,8 +17862,8 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     if (lines.length === 0) {
       return;
     }
-    const texts = lines.map(({ line, slash, literal }, index) => {
-      const drop = slash && !literal && (verse || beforeImage || index < lines.length - 1);
+    const texts = lines.map(({ line, slash, code }, index) => {
+      const drop = slash && !code && (verse || beforeImage || index < lines.length - 1);
       return trimSourceSpace(drop ? line.slice(0, -1) : line);
     });
     const joined = texts.map((text, index) => {
@@ -17871,14 +17884,13 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   };
   const omitted = "";
   const source = splitFences(markdown.replace(/\r\n?/g, `
-`).replace(/[\uE002\uE003]/g, "�")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep, omitted)).split(`
-`).map((line) => ({ line: line.replaceAll(omitted, ""), omittedImage: line.includes(omitted), code: part.fenced })));
-  const quotedCode = quotedFenceLines(source.map(({ line, code }) => code ? "" : line));
-  for (const [index, { line: sourceLine, code }] of source.entries()) {
-    const heading = !code && !quotedCode.has(index) && isHeadingLine(sourceLine);
-    const rawLine = code || quotedCode.has(index) ? sourceLine : flattenHeadings(sourceLine);
+`).replace(/[\uE002\uE003]/g, "�"), { quotes: true }).flatMap((part) => (part.fenced ? part.shown ?? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep, omitted)).split(`
+`).map((line) => ({ line: line.replaceAll(omitted, ""), omittedImage: line.includes(omitted), code: part.fenced, quoted: part.quoted })));
+  for (const [index, { line: sourceLine, code, quoted }] of source.entries()) {
+    const heading = !code && isHeadingLine(sourceLine);
+    const rawLine = code ? sourceLine : flattenHeadings(sourceLine);
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
-    const line = quotedCode.get(index) ?? (marker ? rawLine.slice(marker[0].length) : rawLine);
+    const line = marker ? rawLine.slice(marker[0].length) : rawLine;
     if (line.trim() === "") {
       flush(source[index].omittedImage);
       continue;
@@ -17897,9 +17909,9 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
       flush();
     }
     if (lines.length === 0) {
-      quote = Boolean(marker);
+      quote = quoted || Boolean(marker);
     }
-    lines.push({ line, heading, code, literal: code || quotedCode.has(index), slash: escaped(line, line.length) });
+    lines.push({ line, heading, code, slash: escaped(line, line.length) });
   }
   flush();
   return paragraphs;
@@ -25616,7 +25628,7 @@ function proseParagraphs2(prose) {
   const text = withoutLinkReferences(withoutFootnotes(scanComments(String(prose), " ").text));
   const lines = text.split(/\r?\n/);
   const code = fencedLineIndexes(lines);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line));
+  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line), { hideMarkers: true });
   let quoted = false;
   return withoutFenceMarkers(text).split(/\r?\n/).flatMap((written, index) => {
     const line = code.has(index) ? written : quotedCode.get(index) ?? written.replace(/^(?:[ \t]*>[ \t]?)+/, "");
@@ -38273,7 +38285,7 @@ function inkParagraphs(body) {
   const lines = body.split(/\r?\n/);
   const openings = new Set;
   const code = fencedLineIndexes(lines, openings);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line), openings);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => code.has(index) ? "" : line), { openings });
   const paragraphs = [];
   let open = null;
   for (const [index, written] of lines.entries()) {
@@ -46166,8 +46178,8 @@ function chapterSource(project, chapter, { body: builtBody, images }) {
   }
   const lines = [];
   let lineStart = 0;
-  for (const part of splitFences(stripped)) {
-    const shown = part.fenced ? withoutFenceMarkers(part.text) : part.text;
+  for (const part of splitFences(stripped, { quotes: true })) {
+    const shown = part.fenced ? part.shown ?? withoutFenceMarkers(part.text) : part.text;
     const partLines = part.text.split(`
 `);
     const shownLines = shown.split(`
@@ -46176,15 +46188,11 @@ function chapterSource(project, chapter, { body: builtBody, images }) {
       if (lineIndex === partLines.length - 1 && line === "") {
         return;
       }
-      lines.push({ start: lineStart, text: line.replace(/\r$/, ""), shown: shownLines[lineIndex].replace(/\r$/, ""), code: part.fenced });
+      lines.push({ start: lineStart, text: line.replace(/\r$/, ""), shown: shownLines[lineIndex].replace(/\r$/, ""), code: part.fenced, quoted: part.quoted });
       lineStart += line.length + 1;
     });
   }
-  const quotedCode = quotedFenceLines(lines.map((line) => line.code ? "" : line.shown));
-  for (const [index, text] of quotedCode) {
-    lines[index].quotedCode = text;
-  }
-  const read = (line) => line.code ? line.shown : line.quotedCode ?? flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
+  const read = (line) => line.code ? line.shown : flattenHeadings(line.shown).replace(/^(?:[ \t]*>[ \t]?)+/, "");
   const noteLines = footnoteDefinitionLines(stripped);
   const noteStarts = new Set;
   for (let index = 0, start = 0;start <= stripped.length; index += 1) {
@@ -46220,18 +46228,20 @@ function chapterSource(project, chapter, { body: builtBody, images }) {
     const strippedText = stripped.slice(first.start, last.start + last.text.length);
     const code = first.code;
     const fence = "`".repeat(strippedText.replace(/[^`]/g, "").length + 3);
-    const quoted = blockLines.filter((line) => line.quotedCode !== undefined);
-    const split = quoted.length > quotedFenceLines(blockLines.map((line) => line.shown)).size && !(quoted.length === blockLines.length && isSceneBreakLine(quoted.map((line) => line.quotedCode).join(" ")));
-    const prose = split ? blockLines.map((line) => line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`).join(`
-`) : strippedText.replace(/\r\n?/g, `
+    const prose = code ? `${fence}
+${blockLines.map(read).join(`
+`)}
+${fence}` : strippedText.replace(/\r\n?/g, `
 `);
-    const items = wordParagraphs(code ? `${fence}
-${strippedText}
-${fence}` : prose, verse, defined, images);
+    const items = wordParagraphs(prose, verse, defined, images);
+    if (first.quoted) {
+      for (const item of items)
+        item.quote = true;
+    }
     const start = proseOffset + offsets[first.start];
     const end = proseOffset + offsets[last.start + last.text.length - 1] + 1;
     const text = raw.slice(start, end);
-    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : holdsMarkup(text) ? "markup" : null;
+    const why = code ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : holdsMarkup(text) ? "markup" : null;
     for (let item = 0;item < items.length; item += 1) {
       itemBlock.push(blocks.length);
     }

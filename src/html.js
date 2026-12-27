@@ -150,7 +150,7 @@ export function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STY
     }
     const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
     const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>\n`;
-    sections.push(`<section id="${sectionId}" class="${part.kind}">${heading}\n${partByline}${withBlockquotes(body).join("\n")}${footnotesHtml(part, labels, "h3")}\n</section>`);
+    sections.push(`<section id="${sectionId}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}\n${partByline}${withBlockquotes(body).join("\n")}${footnotesHtml(part, labels, "h3")}\n</section>`);
   }
   const byline = bookCredits(book).map((line) => `<p class="byline">${escapeHtml(line)}</p>`).join("\n");
   // The note under the title, a sentence at a time: the labels' text is
@@ -305,7 +305,8 @@ function reviewStyleRules(style, type, fonts, bylines = false) {
     rules.push(
       "section p { margin-block-end: 0; text-indent: 1.5em; }",
       "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }",
-      "section.front p, section.back p { margin-block-end: 1rem; }"
+      "section.front p, section.back p { margin-block-end: 1rem; }",
+      "section.verse > p:not(.byline), blockquote p { margin-block-end: 1rem; text-indent: 0; }"
     );
   }
   if (style.dropCaps === true && type.cased && !type.vertical) {
@@ -445,7 +446,7 @@ export function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) 
       ? `<h1>${escapeHtml(part.title)}</h1>${(part.byline ?? "") === "" ? "" : `\n<p class="byline">${escapeHtml(part.byline)}</p>`}`
       : part.placement === "back" ? `<div class="running-head" aria-hidden="true"></div>` : "";
     // Matter kinds already carry their placement (front, back copyright-page).
-    sections.push(`<section id="${part.key}" class="${part.kind}">${heading}\n${withBlockquotes(paragraphs).join("\n")}${footnotesHtml(part, book.labels, "h2")}\n</section>`);
+    sections.push(`<section id="${part.key}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}\n${withBlockquotes(paragraphs).join("\n")}${footnotesHtml(part, book.labels, "h2")}\n</section>`);
   }
   // Only the copyright page moves ahead of the contents; other front matter
   // keeps its order after it.
@@ -506,6 +507,8 @@ ${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4
 section.chapter > p.first:where(:not(.after-break))::first-letter { font-size: 2.4em; line-height: 1; }
 ` : ""}${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
 blockquote p { text-indent: 0; text-align: start; }
+section.verse > p:not(.byline):not(.scene-break) { text-indent: 0; text-align: start; margin-${type.vertical ? "left" : "bottom"}: 0.8em; }
+blockquote p + p { margin-${type.vertical ? "right" : "top"}: 0.8em; }
 section.front p, section.back p { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
 section.front:not(.copyright-page) p { text-align: center; }
 section.front p.scene-break, section.back p.scene-break, p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }

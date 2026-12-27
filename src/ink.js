@@ -57,7 +57,7 @@ function inkParagraphs(body) {
   const lines = body.split(/\r?\n/);
   const openings = new Set();
   const code = fencedLineIndexes(lines, openings);
-  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)), openings);
+  const quotedCode = quotedFenceLines(lines.map((line, index) => (code.has(index) ? "" : line)), { openings });
   const paragraphs = [];
   let open = null;
   for (const [index, written] of lines.entries()) {

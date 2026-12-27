@@ -11,7 +11,7 @@ import { cssString, DROP_CAP_RULE, escapeHtml, headingRule, imageRules, withBloc
 import { CLASSIC_STYLE, styleFonts } from "./build-style.js";
 import { fillLabel, languagePack } from "./languages/index.js";
 import { formatNumber, pluralLabelKey } from "./languages/locale.js";
-import { breaksParagraph, characterCount, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, IMAGE_START, IMAGE_TOKEN, inlineRuns, LINE_BREAK, isHeadingLine, isSceneBreakLine, plainLinks, quotedFenceLines, scanComments, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
+import { breaksParagraph, characterCount, collapseSourceSpace, escaped, flattenHeadings, footnoteLabel, footnoteMarkers, IMAGE_START, IMAGE_TOKEN, inlineRuns, LINE_BREAK, isHeadingLine, isSceneBreakLine, plainLinks, scanComments, softBreak, splitFences, splitFootnotes, trimSourceSpace, withoutFenceMarkers, wordCount } from "./markdown.js";
 import { creditLines, publishingMeta } from "./publishing.js";
 import { typesetting, writtenTag } from "./typesetting.js";
 
@@ -203,6 +203,7 @@ export function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
   if (style.paragraphs === "indented") {
     rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
+    rules.push(`body.verse > p:not(.scene-break), blockquote p { margin: ${after}; text-indent: 0; }`);
   } else if (style.paragraphs === "block") {
     rules.push(`p { margin: ${after}; text-indent: 0; }`);
   }
@@ -300,7 +301,7 @@ function chapterXhtml(chapter, root, head, markup) {
   // XHTML needs a non-blank <title>; an untitled chapter uses its heading.
   const title = String(chapter.title ?? "").trim() || heading;
   const byline = (chapter.byline ?? "") === "" ? "" : `<p class="byline"><em>${xmlEscape(chapter.byline)}</em></p>`;
-  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? "chapter" : "");
+  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? (chapter.verse ? "chapter verse" : "chapter") : "");
 }
 
 function matterXhtml(entry, placement, root, head, markup) {
@@ -384,6 +385,7 @@ export function htmlBook(manuscript, ownIndent = false) {
       heading: true,
       byline: chapter.byline ?? "",
       words: wordCount(chapter.body),
+      ...(chapter.verse ? { verse: true } : {}),
       ...characters(chapter.body),
       ...content(chapter.key, chapter.body, chapter.images, chapter.verse)
     })),
@@ -484,7 +486,7 @@ export function docxEntries(manuscript, trace = null) {
       }
       bodyParts.push(paragraph.sceneBreak
         ? paragraphXml(script, "* * *", "SceneBreak")
-        : paragraphXml(script, "", paragraph.quote ? "Quote" : "", paragraph.runs, sectionMedia));
+        : paragraphXml(script, "", paragraph.quote ? "Quote" : verse ? "Stanza" : "", paragraph.runs, sectionMedia));
       note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
       index += 1;
     });
@@ -500,7 +502,7 @@ export function docxEntries(manuscript, trace = null) {
     bodyParts.push(paragraphXml(script, SAMPLE_END, "Credit"));
     note(traceEntry("sample-end", null));
   }
-  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample);
+  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample, manuscript.chapters.some((chapter) => chapter.verse));
 }
 
 // The images and footnotes a Word build sets. Each image file is stored
@@ -649,7 +651,7 @@ function shunnPaper(name) {
 // `media`, from docxMedia, adds the images the body sets: each as
 // word/media/imageN, stored as it is (compressed already), with the
 // default content type of its extension and a relationship.
-function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false) {
+function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false, verse = false) {
   // A partial manuscript must never be mistaken for an editor's cuts.
   // Word preserves custom document properties across ordinary edits.
   const sampleType = sample ? '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>' : "";
@@ -681,7 +683,7 @@ function docxPackageEntries(script, body, page = "", headers = [], media = null,
     { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>${sampleRelationship}</Relationships>` },
     ...properties,
     { name: "word/_rels/document.xml.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${headerRelationships}${imageRelationships}${footnoteRelationship}</Relationships>` },
-    { name: "word/styles.xml", content: docxStyles(script, { figure: images.length > 0, footnotes: footnotes.length > 0 }) },
+    { name: "word/styles.xml", content: docxStyles(script, { verse, figure: images.length > 0, footnotes: footnotes.length > 0 }) },
     ...headers.map((header, index) => ({ name: `word/${headerName(index)}`, content: `<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${header.content}</w:hdr>` })),
     ...images.map((image) => ({ name: `word/media/${image.name}`, content: image.content, stored: true })),
     ...footnoteEntries,
@@ -697,13 +699,14 @@ function docxPackageEntries(script, body, page = "", headers = [], media = null,
 // `figure` adds the style of a line of nothing but images, centred with
 // space around it, and `footnotes` the styles of a footnote's text, 10pt
 // and single spaced, and of its raised number.
-function docxStyles(script, { figure = false, footnotes = false } = {}) {
+function docxStyles(script, { verse = false, figure = false, footnotes = false } = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">`
     + `<w:docDefaults><w:rPrDefault><w:rPr>${script.fonts}<w:sz w:val="24"/><w:szCs w:val="24"/>${script.lang}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>`
     + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>`
     + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="56"/>${script.sizeCs ? `<w:szCs w:val="56"/>` : ""}</w:rPr></w:style>`
     + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/>${script.sizeCs ? `<w:szCs w:val="28"/>` : ""}</w:rPr></w:style>`
     + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="32"/>${script.sizeCs ? `<w:szCs w:val="32"/>` : ""}</w:rPr></w:style>`
+    + (verse ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Stanza"><w:name w:val="Stanza"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/></w:pPr></w:style>` : "")
     + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120" w:after="120"/><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr></w:style>`
     + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>`
     + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.italic}</w:rPr></w:style>`
@@ -870,11 +873,12 @@ function shunnHeaders(script, meta) {
 
 // Body paragraphs indent their first line half an inch; centred lines
 // (title page, scene breaks) do not, and a quotation is indented as a block.
-function shunnParagraphXml(script, runXml, centered, quote = false) {
+function shunnParagraphXml(script, runXml, centered, quote = false, verse = false) {
   const layout = centered
     ? `<w:ind w:firstLine="0"/><w:jc w:val="center"/>`
-    : quote ? `<w:ind w:left="720" w:right="720" w:firstLine="0"/>` : `<w:ind w:firstLine="720"/>`;
-  return `<w:p><w:pPr>${script.bidi}${SHUNN_PARAGRAPH_SPACING}${layout}</w:pPr>${runXml}</w:p>`;
+    : quote ? `<w:ind w:left="720" w:right="720" w:firstLine="0"/>` : `<w:ind w:firstLine="${verse ? 0 : 720}"/>`;
+  const spacing = quote || verse ? `<w:spacing w:after="240" w:line="480" w:lineRule="auto"/>` : SHUNN_PARAGRAPH_SPACING;
+  return `<w:p><w:pPr>${script.bidi}${spacing}${layout}</w:pPr>${runXml}</w:p>`;
 }
 
 function shunnChapterHeadingXml(script, text) {
@@ -964,7 +968,7 @@ export function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, tr
   let sections = 0;
   manuscript.chapters.forEach((chapter, chapterIndex) => {
     const part = { placement: "body", chapter: chapterIndex };
-    // A Shunn manuscript indents every first line half an inch.
+    // Shunn prose has a half-inch indent. Stanzas start at the margin.
     const { paragraphs: body, notes } = bookBody(chapter.body, { ownIndent: true, verse: chapter.verse });
     if (!meta.shortForm) {
       paragraphs.push(shunnChapterHeadingXml(script, chapter.heading));
@@ -983,7 +987,7 @@ export function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, tr
     body.forEach((paragraph, index) => {
       paragraphs.push(paragraph.sceneBreak
         ? shunnParagraphXml(script, shunnRunXml(script, sceneBreak), true)
-        : shunnParagraphXml(script, shunnRunsXml(script, paragraph.runs), false, paragraph.quote));
+        : shunnParagraphXml(script, shunnRunsXml(script, paragraph.runs), false, paragraph.quote, chapter.verse));
       note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
     });
     if (notes.length > 0) {
@@ -1100,11 +1104,11 @@ export function shunnHtml(manuscript, meta, paperName = DEFAULT_PAPER) {
   // chapter (see shunnNotes).
   const media = { note: (note) => `<sup>${note.number}</sup>` };
   const inline = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
-  const paragraphMarkup = (paragraph) => ({
+  const paragraphMarkup = (paragraph, verse) => ({
     quote: Boolean(paragraph.quote),
     markup: paragraph.sceneBreak
       ? `<p class="break">${escapeHtml(sceneBreak)}</p>`
-      : `<p>${inline(paragraph.runs)}</p>`
+      : `<p${verse && !paragraph.quote ? ' class="stanza"' : ""}>${inline(paragraph.runs)}</p>`
   });
   const notesMarkup = (notes) => {
     if (notes.length === 0) {
@@ -1119,7 +1123,7 @@ export function shunnHtml(manuscript, meta, paperName = DEFAULT_PAPER) {
     const { paragraphs, notes } = bookBody(chapter.body, { ownIndent: true, verse: chapter.verse });
     if (!meta.shortForm) {
       const byline = shunnChapterByline(chapter, meta);
-      body.push(`<section class="chapter"><h2>${escapeHtml(chapter.heading)}</h2>\n${byline === "" ? "" : `<p class="byline">${escapeHtml(byline)}</p>\n`}${withBlockquotes(paragraphs.map(paragraphMarkup)).join("\n")}${notesMarkup(notes)}\n</section>`);
+      body.push(`<section class="chapter"><h2>${escapeHtml(chapter.heading)}</h2>\n${byline === "" ? "" : `<p class="byline">${escapeHtml(byline)}</p>\n`}${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join("\n")}${notesMarkup(notes)}\n</section>`);
       continue;
     }
     if (paragraphs.length === 0) {
@@ -1128,7 +1132,7 @@ export function shunnHtml(manuscript, meta, paperName = DEFAULT_PAPER) {
     if (sections++ > 0) {
       body.push(`<p class="break">#</p>`);
     }
-    body.push(`${withBlockquotes(paragraphs.map(paragraphMarkup)).join("\n")}${notesMarkup(notes)}`);
+    body.push(`${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join("\n")}${notesMarkup(notes)}`);
   }
   const dir = type.rtl ? ` dir="rtl"` : "";
   return `<!DOCTYPE html>
@@ -1154,7 +1158,7 @@ p { margin: 0; text-indent: 0.5in; text-align: start; widows: 2; orphans: 2; }
 .chapter h2 { text-align: center; margin: 2.25in 0 1em; break-after: avoid; }
 p.break, p.byline { text-align: center; text-indent: 0; }
 blockquote { margin: 0 0.5in; }
-blockquote p { text-indent: 0; }
+blockquote p, p.stanza { text-indent: 0; margin-bottom: 1em; }
 </style>
 </head>
 <body>
@@ -1274,8 +1278,8 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
     // Each line without the layout whitespace at its ends, which a soft
     // break replaces and a hard break (the backslash, or the trailing
     // spaces) drops.
-    const texts = lines.map(({ line, slash, literal }, index) => {
-      const drop = slash && !literal && (verse || beforeImage || index < lines.length - 1);
+    const texts = lines.map(({ line, slash, code }, index) => {
+      const drop = slash && !code && (verse || beforeImage || index < lines.length - 1);
       return trimSourceSpace(drop ? line.slice(0, -1) : line);
     });
     const joined = texts.map((text, index) => {
@@ -1312,19 +1316,15 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
   // A typed image mark stands for no image.
   // Remember omitted figures until the paragraph above them is closed.
   const omitted = "\uE002\uE003";
-  const source = splitFences(markdown.replace(/\r\n?/g, "\n").replace(/[\uE002\uE003]/g, "\uFFFD")).flatMap((part) => (part.fenced ? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep, omitted))
+  const source = splitFences(markdown.replace(/\r\n?/g, "\n").replace(/[\uE002\uE003]/g, "\uFFFD"), { quotes: true }).flatMap((part) => (part.fenced ? part.shown ?? withoutFenceMarkers(part.text) : plainLinks(part.text, media?.images ?? null, media?.keep, omitted))
     .split("\n")
-    .map((line) => ({ line: line.replaceAll(omitted, ""), omittedImage: line.includes(omitted), code: part.fenced })));
-  const quotedCode = quotedFenceLines(source.map(({ line, code }) => (code ? "" : line)));
-  for (const [index, { line: sourceLine, code }] of source.entries()) {
-    // Code has no headings and no quotes: a line of it that starts with
-    // `#` or `>` prints as written.
-    const heading = !code && !quotedCode.has(index) && isHeadingLine(sourceLine);
-    const rawLine = code || quotedCode.has(index) ? sourceLine : flattenHeadings(sourceLine);
-    // Blockquote markers (nested ones too) come off; the paragraph is
-    // marked as quoted instead.
+    .map((line) => ({ line: line.replaceAll(omitted, ""), omittedImage: line.includes(omitted), code: part.fenced, quoted: part.quoted })));
+  for (const [index, { line: sourceLine, code, quoted }] of source.entries()) {
+    // Quoted code has already lost exactly the enclosing quote markers.
+    const heading = !code && isHeadingLine(sourceLine);
+    const rawLine = code ? sourceLine : flattenHeadings(sourceLine);
     const marker = code ? null : /^(?:[ \t]*>[ \t]?)+/.exec(rawLine);
-    const line = quotedCode.get(index) ?? (marker ? rawLine.slice(marker[0].length) : rawLine);
+    const line = marker ? rawLine.slice(marker[0].length) : rawLine;
     if (line.trim() === "") {
       flush(source[index].omittedImage);
       continue;
@@ -1345,9 +1345,9 @@ function markdownParagraphs(markdown, ownIndent = false, verse = false, media = 
       flush();
     }
     if (lines.length === 0) {
-      quote = Boolean(marker);
+      quote = quoted || Boolean(marker);
     }
-    lines.push({ line, heading, code, literal: code || quotedCode.has(index), slash: escaped(line, line.length) });
+    lines.push({ line, heading, code, slash: escaped(line, line.length) });
   }
   flush();
   return paragraphs;
