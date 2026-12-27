@@ -541,6 +541,10 @@ describe("--dry-run", () => {
         fs.writeFileSync(path.join(parent, "shared.md"), "Shared");
         fs.symlinkSync("../shared.md", path.join(desk, "extra.md"));
         links += "[Extra](../../extra.md)\n";
+        if (process.platform !== "win32") {
+          fs.symlinkSync("../missing/../shared.md", path.join(desk, "broken.md"));
+          links += "[Broken](../../broken.md)\n";
+        }
       }
     }
     const alias = path.join(desk, "desk-book");

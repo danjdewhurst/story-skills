@@ -33097,7 +33097,9 @@ function inScratch(target, run, prepare, requested = target) {
         if (path28.isAbsolute(text))
           return mirror(text);
         const destination = path28.resolve(path28.dirname(source), text);
-        return real(path28.resolve(path28.dirname(copy), text)) === destination ? text : mirror(destination);
+        if (real(path28.resolve(path28.dirname(copy), text)) === destination)
+          return text;
+        return mirror(fs14.realpathSync.native(source));
       };
       copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
     }
