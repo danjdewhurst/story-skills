@@ -43059,29 +43059,36 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
   const bylines = new Set(sections.filter((part) => part.byline).map((part) => displayText(part.byline)));
   let inBook = !paged;
   let inNotes = false;
+  let afterHeading = false;
+  let hasMarker = false;
   const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
-  const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
+  const originals = groups(paragraphs, (mark) => mark === "inserted").map((members, position, joined) => {
     const text = textOf(paragraphs, members, "before")[0];
     const lead = paragraphs[members.find(shown) ?? members.at(-1)];
     const startsPage = paged && members.some((index) => opensPage(paragraphs[index]));
     inBook ||= startsPage;
     const separator = lead.style === "SceneBreak" || !styled && text === (shortForm ? "#" : "* * *");
     const centered = paged && lead.centered === true;
-    const byline = lead.style === "Byline" || centered && !startsPage && bylines.has(text);
-    const notesStart = centered && inBook && !startsPage && !byline && text === notesHeading;
     const named = inBook && text !== "" && titles.has(text);
-    const shunnHeading = paged ? centered && (startsPage || named) : named;
+    const centeredLine = centered && inBook && !startsPage && !separator;
+    const byline = lead.style === "Byline" || centeredLine && (bylines.has(text) || afterHeading && !named);
+    const notesStart = centeredLine && !byline && (text === notesHeading || hasMarker && joined[position + 1] && /^1\.(?: |$)/.test(textOf(paragraphs, joined[position + 1], "before")[0]));
+    const shunnHeading = paged ? startsPage ? centered || named : centered && named : named;
     const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
-    if (heading)
+    afterHeading = heading;
+    if (heading || startsPage && !separator) {
       inNotes = false;
-    else if (notesStart)
+      hasMarker = false;
+    } else if (notesStart) {
       inNotes = true;
+    }
     const titlePage = lead.style === "Title" || lead.style === "Credit";
     const labelled = !heading && !titlePage && !separator && !byline && !inNotes && text !== "";
     let numbered;
     if (!styled && members.some((index) => paragraphs[index].segments.some((segment) => segment.raised))) {
       const [printed] = textOf(paragraphs, members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
       numbered = printed.replace(/\s+/g, " ").trim();
+      hasMarker = true;
     }
     return { members, text, heading, titlePage, labelled, numbered };
   });

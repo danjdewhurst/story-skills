@@ -239,12 +239,34 @@ describe("review placement", () => {
     expect(commentedNotes(book, (text) => text.includes("Chapter 1: One")).map((note) => note.label)).toEqual(["ch01"]);
   });
 
+  test("a left-aligned Shunn heading ends the preceding chapter's generated notes", () => {
+    const book = draftBook(opening + "\n" + repeated, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThe lamp.[^1]\n\n[^1]: The last lamp.");
+    });
+    expect(book.xml).toContain("The last lamp.");
+    const heading = book.paragraphs.find((line) => line.includes("Chapter 2: Two"));
+    const prose = book.paragraphs.find((line) => line.includes("The lamp went dark"));
+    const left = heading.replace('w:jc w:val="center"', 'w:jc w:val="left"');
+    expect(left).not.toBe(heading);
+    const file = returned(book, (xml) => xml.replace(heading, commentOn(left, "1")).replace(prose, commentOn(prose, "2")),
+      { comments: comment("1", "Title") + comment("2", "Prose") });
+    const { json } = notesJson(book.dir, file);
+    expect(json.data.notes.map((note) => [note.label, note.section])).toEqual([["ch02", "Chapter 2: Two"], ["ch02-p2", "Chapter 2: Two"]]);
+    expect(json.diagnostics).toEqual([]);
+  });
+
   test("a Shunn chapter can move on the evidence of its footnoted prose alone", () => {
+    const chapter = "title: Chapter 1\nnumber: 1\nstatus: draft";
+    const body = "## Chapter Text\n\nThe lamp went dark.[^1]\n\nSilence.\n\n[^1]: The last lamp.";
     const book = draftBook(opening, ["--shunn"], (root) => {
-      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: Chapter 1\nnumber: 1\nstatus: draft\nauthor: Jane Marlow",
-        "## Chapter Text\n\nThe lamp went dark.[^1]\n\nSilence.\n\n[^1]: The last lamp.");
+      writeMarkdown(path.join(root, "story.md"), "title: Test Book\nschema-version: 2\nlabels:\n  - footnotes: Endnotes");
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), chapter + "\nauthor: Jane Marlow", body);
     });
     expect(book.xml).toContain("Jane Marlow");
+    expect(book.xml).toContain("Endnotes");
+    // Neither the old byline nor the old notes label is in the current project.
+    writeMarkdown(path.join(book.root, "story.md"), "title: Test Book\nschema-version: 2");
+    writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), chapter, body);
     expect(story(book.root, "move", "chapter", "chapter-01", "--number", "2").code).toBe(0);
     writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), "title: Chapter 1\nnumber: 1\nstatus: draft", "## Chapter Text\n\nHe left.\n\nSilence.");
     expect(commentedNotes(book, (text) => /^(Chapter|Silence)/.test(text)).map((note) => note.label)).toEqual(["ch02", "ch02-p2"]);
