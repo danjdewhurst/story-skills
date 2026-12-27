@@ -246,6 +246,36 @@ describe("review placement", () => {
     const line = book.paragraphs.find((paragraph) => paragraph.includes("The boat"));
     const file = returned(book, (xml) => xml.replace(line, commentOn(center(line), "1")), { comments: comment("1", "Keep this.") });
     expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", match: "unchanged" });
+    const chapter = path.join(book.root, "chapters/chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("dawn.", "dusk."));
+    expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", match: "edited" });
+  });
+
+  test("a removed Shunn byline stays unplaced even when it resembles prose", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft\nauthor: Jane Marlow",
+        "## Chapter Text\n\nThe boat came in at dawn.");
+    });
+    writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
+      "## Chapter Text\n\nby Jane Marlowe.\n\nThe boat came in at dawn.");
+    expect(commentedNotes(book, (text) => text === "by Jane Marlow").map((note) => note.label)).toEqual([null]);
+  });
+
+  test("centred Shunn prose called Notes leaves the following prose labelled", () => {
+    const book = draftBook(opening + "\nNotes\n\nThey left.\n", ["--shunn"]);
+    const line = book.paragraphs.find((paragraph) => textIn(paragraph) === "Notes");
+    const last = book.paragraphs.find((paragraph) => paragraph.includes("They left."));
+    const file = returned(book, (xml) => xml.replace(line, commentOn(center(line), "1")).replace(last, commentOn(last, "2")),
+      { comments: comment("1", "Here") + comment("2", "Later") });
+    expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch01-p2", "ch01-p3"]);
+  });
+
+  test("centred Shunn prose after a page break stays in its chapter", () => {
+    const book = draftBook(opening + "\nThey left.\n", ["--shunn"]);
+    const line = book.paragraphs.find((paragraph) => paragraph.includes("The boat"));
+    const paged = center(line).replace("</w:pPr>", "</w:pPr>" + page);
+    const file = returned(book, (xml) => xml.replace(line, commentOn(paged, "1")), { comments: comment("1", "Here") });
+    expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", section: "Chapter 1: One", match: "unchanged" });
   });
 
   test("a centred line and a typed list after a Shunn footnote are still prose", () => {
