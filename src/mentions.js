@@ -142,7 +142,11 @@ export function findMentions(text, names) {
       return true;
     }
     const depth = quoteDepth(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
-    return written.split("\n").slice(1).every((line) => quoteDepth(line) === depth);
+    return written.split("\n").slice(1).every((line) => {
+      // An unmarked line can continue the quote lazily.
+      const next = quoteDepth(line);
+      return next === 0 || next === depth;
+    });
   };
   for (const entry of names) {
     for (const [start, end] of find(entry.pattern, { name: entry.name, accept: sameBlock })) {
@@ -219,7 +223,9 @@ function hasSpeechOpener(text, end, quote, pack) {
     if (quote === "'" || quote === "’") {
       if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
       // A dropped g inside speech, as in "I'm goin' now".
-      if (/\p{L}in$/iu.test(text.slice(Math.max(0, i - 3), i)) && /\s/u.test(text[i + 1])) continue;
+      // Do not skip a closing quote on ordinary words such as 'again'.
+      if (/\s(?:goin|doin|sayin|comin|lookin|gettin|walkin|runnin)$/iu.test(text.slice(Math.max(0, i - 7), i))
+        && /\s/u.test(text[i + 1])) continue;
       // An abbreviated year or an elision can look like an opening quote.
       const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack))) return false;

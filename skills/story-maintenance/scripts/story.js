@@ -19893,7 +19893,10 @@ function findMentions(text, names) {
     const depth = quoteDepth(text.slice(text.lastIndexOf(`
 `, start - 1) + 1, start));
     return written.split(`
-`).slice(1).every((line) => quoteDepth(line) === depth);
+`).slice(1).every((line) => {
+      const next = quoteDepth(line);
+      return next === 0 || next === depth;
+    });
   };
   for (const entry of names) {
     for (const [start, end] of find(entry.pattern, { name: entry.name, accept: sameBlock })) {
@@ -19960,7 +19963,7 @@ function hasSpeechOpener(text, end, quote, pack) {
     if (quote === "'" || quote === "’") {
       if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1]))
         continue;
-      if (/\p{L}in$/iu.test(text.slice(Math.max(0, i - 3), i)) && /\s/u.test(text[i + 1]))
+      if (/\s(?:goin|doin|sayin|comin|lookin|gettin|walkin|runnin)$/iu.test(text.slice(Math.max(0, i - 7), i)) && /\s/u.test(text[i + 1]))
         continue;
       const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack)))
