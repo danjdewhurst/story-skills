@@ -173,9 +173,11 @@ choices:
   reach its sibling branches. A chapter where branches rejoin is checked
   against every branch that leads there. `continuity/state.md` is still one
   snapshot at `current-chapter`; a `state-differs-by-path` warning means
-  the branches leading there disagree. Promises, questions, clues, and the
-  clock still read chapter numbers, so check those, and Twine or ink state
-  variables, by hand against the State table in the branch map.
+  the branches leading there disagree. Setup and payoff order follows
+  choices when both chapter files exist. A payoff on a sibling branch can
+  pass. Gap warnings, the clock and routes still use chapter-number order.
+  Check promises, questions, clues, travel times and Twine or ink state
+  variables against the State table on each path by hand.
 
 [`examples/the-gull-rock-light`](https://github.com/danjdewhurst/story-skills/tree/main/examples/the-gull-rock-light/)
 is a small branch-and-bottleneck story built this way.

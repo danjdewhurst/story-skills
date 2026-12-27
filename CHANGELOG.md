@@ -28,6 +28,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - At a rejoin, each path keeps its own dates for deaths, revivals and knowledge. Changes in a loop apply before changes at its exit on the same day.
   - A date on a separate branch no longer reverses character changes or makes a recovered artifact appear lost. ([#1056](https://github.com/danjdewhurst/story-skills/issues/1056))
 - `story continuity` now reports lost or destroyed artifacts and deaths from status progressions even when another branch records a different state. ([#1060](https://github.com/danjdewhurst/story-skills/issues/1060), [#1063](https://github.com/danjdewhurst/story-skills/issues/1063))
+- `story continuity` now ignores sibling branches’ object records when checking the current owner or location. ([#1067](https://github.com/danjdewhurst/story-skills/issues/1067))
+- Branching guides now explain how choices order setups, payoffs and character lifelines. ([#1070](https://github.com/danjdewhurst/story-skills/issues/1070))
+- `story series` now includes knowledge recorded under unquoted numeric character ids. ([#1069](https://github.com/danjdewhurst/story-skills/issues/1069))
+- `story series` now accepts a destroyed artifact’s return when its file sets `status: active` and carries that return into later books. ([#1156](https://github.com/danjdewhurst/story-skills/issues/1156))
 
 - `story compare` now reports edits to duplicate footnote definitions. Builds still use only the first definition for each label.
 - `story lsp` now finds, completes and renames entities before their first save.

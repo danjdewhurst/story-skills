@@ -249,7 +249,7 @@ Each book is compared with every book set earlier in the chronology: every book 
 | error | A character is dead at the end of an earlier book but has another status (or none) in a later one. | Set `status: deceased` in the later book's character file. |
 | error | A later book's chapter or scene lists a character who died in an earlier book as `pov` or under `characters`, before any revival in the later book. | Move flashbacks, memories, and ghosts to `mentions`. A ghost narrator may stay the `pov` when also listed in `mentions`. |
 | error | A later book's `knowledge-state` has a character who died in an earlier book learn something (an entry with `learned-in`) before any revival in the later book. | Drop `learned-in`, or give the discovery to a living character. |
-| error | A later book's scene has a `state-changes` entry that targets an artifact `destroyed` in an earlier book. | Account for the artifact's return (and change its status), or remove the state change. `mentions` stay allowed. |
+| error | A scene targets an artifact in `state-changes` after an earlier book marked it `destroyed` and no book has recorded its return. | Set `status: active` in the artifact file in the book where it returns, or remove the state change. `mentions` stay allowed. |
 | error | A later book's `knowledge-state` has a character learn a `fact` (an entry with `learned-in`) that the same character already knows in an earlier book. | Drop `learned-in` in the later book, or move the discovery. In a prequel, usually remove the knowledge from the prequel. |
 | warning | A shared entity's `name` (or a glossary term's `term`) differs from the most recent earlier book that defines it. | Keep `name` identical and put the variant in `aliases`. |
 | warning | A shared entity's `pronunciation` differs from the most recent earlier book that defines it, when both set one. | Use one respelling, so the narrator says the name the same way in every book. |
@@ -257,6 +257,8 @@ Each book is compared with every book set earlier in the chronology: every book 
 | warning | An artifact is `destroyed` in an earlier book but has another status in a later one. | Set `status: destroyed`, or account for the artifact's return in the text. |
 
 The name check compares each book with the most recent earlier book that defines the entity, so a rename carried consistently through a trilogy is reported once, not once per book.
+
+An artifact’s return applies to the whole book and the books that follow it until another destruction. The return still triggers `canon-destroyed-status` for review. An `object-state` entry alone does not record a return for `story series`.
 
 The death checks read each earlier book as [`story continuity`](continuity.md#deaths-and-posthumous-appearances) does: a character is dead at the end of that book by `died-in` (until `revived-in`), by a [status progression](continuity.md#status-progressions) to `deceased` (until a later status progression changes it), or by `status: deceased` with no `died-in`, all in the book's story order, planned `outline` chapters included. Earlier books are read in chronological order, and the finding names the book the character last died in. A later book brings a character back only by recording the revival itself: `status: deceased` in its character file, and a status progression to `alive` from the chapter they return. Casts and learning from that chapter on are then allowed, including when the book kills them again with `died-in`, whose own checks then take over. A later book that simply lists the character as `alive` is the status error above, and does not clear the death for the books after it. A book with no chapters, or a `died-in` naming a chapter the book does not have, is read by its `status` alone.
 
@@ -370,7 +372,7 @@ knowledge-state:
     fact: whisper-gate-route
 ```
 
-- `story series` matches the character id plus the fact id, never the `knows` text, so the wording can differ between books. The two example books describe the Whisper Gate route differently and still match.
+- `story series` matches the character id plus the fact id, never the `knows` text, so the wording can differ between books. An all-digit character id such as `47` matches with or without quotes. The two example books describe the Whisper Gate route differently and still match.
 - Add `learned-in` only in the book where the character discovers the fact on the page. In every later book, carry the entry without `learned-in`, because the character already knew it when the book began.
 - Fact ids are kebab-case, and a character lists a given fact once per book. `story continuity` checks both rules; see [Continuity and analysis](continuity.md).
 - Do not explain the rule in an inline comment after `learned-in`. A command that rewrites the entry, such as `story rename`, drops the comment.
