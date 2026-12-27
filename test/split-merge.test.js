@@ -1241,7 +1241,7 @@ test("reindex resolves a conflict that starts before both generated headers in o
 
 describe("renumbering a run (#1213)", () => {
   for (const action of ["split", "merge"]) {
-    test(`${action} reads the project a bounded number of times`, () => {
+    test.each([false, true])(`${action} reads the project a bounded number of times (dry run: %j)`, (dryRun) => {
       function opens(count) {
         const root = threeChapters();
         for (let number = 4; number <= count; number++) {
@@ -1250,8 +1250,12 @@ describe("renumbering a run (#1213)", () => {
         }
         const spy = spyOn(fs, "openSync");
         try {
-          const result = action === "split" ? splitChapter(root, { id: "chapter-02", at: "1" })
-            : mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+          const args = action === "split" ? ["split", "chapter-02", "--at", "1"] : ["merge", "chapter-02", "chapter-03"];
+          if (dryRun) args.push("--dry-run");
+          const { code, out } = invoke(root, [...args, "--json"]);
+          expect(code).toBe(0);
+          const { data: result } = JSON.parse(out);
+          expect(Boolean(result.dryRun)).toBe(dryRun);
           expect(result.renumbered).toBe(count - (action === "split" ? 2 : 3));
           return spy.mock.calls.length;
         } finally {
