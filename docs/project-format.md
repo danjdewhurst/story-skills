@@ -1369,7 +1369,8 @@ add-words:
 | `dialect-pairs` | `prose` | `british/american` spelling pairs, such as `kerb/curb`, for `dialect`. |
 | `speech-verbs`, `speech-pronouns` | `voices` | Verbs and pronouns that tag speech (`she said`, `said Tom`). |
 | `contraction-suffixes`, `contracted-is` | `voices` | Contraction endings after a letter (`n't`), and the words after which `'s` is a contraction rather than a possessive. The count needs both. |
-| `elisions` | `voices` | Words that open with an apostrophe (`'em`), so the apostrophe is not an opening quote. |
+| `dropped-g` | `continuity`, `rename --prose` | Words such as `goin` whose trailing apostrophe can stand for a missing g inside speech. For example, use `add-words` with `- dropped-g: swimmin`. |
+| `elisions` | `voices`, `continuity`, `rename --prose` | Words that open with an apostrophe (`'em`), so the apostrophe is not an opening quote. |
 | `voice-stopwords` | `voices` | Common words that say nothing about a voice. |
 | `title-abbreviations` | sentences | Abbreviations that never end a sentence (`Dr`), as written. |
 | `context-abbreviations` | sentences | Abbreviations that end a sentence unless the next word is in lower case, a number, or a calendar word (`etc`), as written. |
