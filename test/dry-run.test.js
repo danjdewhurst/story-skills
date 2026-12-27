@@ -532,11 +532,21 @@ describe("--dry-run", () => {
     const book = fs.realpathSync(castBook());
     const desk = route === "sibling" ? makeTempDir() : path.join(book, ".aliases");
     if (route === "hidden") fs.mkdirSync(desk);
-    if (route === "external") fs.symlinkSync(fs.realpathSync(makeTempDir()), desk, "junction");
+    let links = "[Notes](../../notes.md)\n";
+    if (route === "external") {
+      const parent = fs.realpathSync(makeTempDir());
+      fs.mkdirSync(path.join(parent, "desk"));
+      fs.symlinkSync(path.join(parent, "desk"), desk, "junction");
+      if (SYMLINKS_SUPPORTED) {
+        fs.writeFileSync(path.join(parent, "shared.md"), "Shared");
+        fs.symlinkSync("../shared.md", path.join(desk, "extra.md"));
+        links += "[Extra](../../extra.md)\n";
+      }
+    }
     const alias = path.join(desk, "desk-book");
     fs.symlinkSync(book, alias, "junction");
     fs.writeFileSync(path.join(desk, "notes.md"), "Notes");
-    writeMarkdown(path.join(book, "plot/timeline.md"), "type: timeline\nstory: desk-book", "[Notes](../../notes.md)\n");
+    writeMarkdown(path.join(book, "plot/timeline.md"), "type: timeline\nstory: desk-book", links);
     const story = path.join(book, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
     expect(previewChanges(alias, (copy) => scanProject(copy).storyId).result).toBe("desk-book");

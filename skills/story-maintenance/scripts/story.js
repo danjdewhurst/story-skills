@@ -33093,7 +33093,13 @@ function inScratch(target, run, prepare, requested = target) {
         const source = real(target);
         return source !== null && isCurrent(source) ? real(file) : null;
       };
-      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
+      const standInLink = (copy, source, text) => {
+        if (path28.isAbsolute(text))
+          return mirror(text);
+        const destination = path28.resolve(path28.dirname(source), text);
+        return real(path28.resolve(path28.dirname(copy), text)) === destination ? text : mirror(destination);
+      };
+      copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
     }
     const { result, changes } = recordChanges(runRoot, () => run(runRoot));
     return { result: mapPaths(result, roots), changes };
@@ -33264,7 +33270,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
   }
   return current;
 }
-function makeStandIn(copy, target, { mirror, realOf }, last) {
+function makeStandIn(copy, target, { standInLink, realOf }, last) {
   const real = realOf(copy, target);
   const stats = real === null ? null : lstatIfExists(real);
   if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || last && stats.isFile())) {
@@ -33273,7 +33279,7 @@ function makeStandIn(copy, target, { mirror, realOf }, last) {
   withWritable(path28.dirname(copy), () => {
     if (stats.isSymbolicLink()) {
       const text = fs14.readlinkSync(real);
-      fs14.symlinkSync(path28.isAbsolute(text) ? mirror(text) : text, copy, isFolder(real) ? "dir" : "file");
+      fs14.symlinkSync(standInLink(copy, real, text), copy, isFolder(real) ? "dir" : "file");
     } else if (stats.isDirectory()) {
       fs14.mkdirSync(copy);
       if (lstatIfExists(path28.join(real, "story.md"))) {
