@@ -148,8 +148,14 @@ function deathFields(project, data, chapter) {
   if (died === "" || !chronology.after(chapter.id, revived)) {
     return { "died-in": chapter.id };
   }
-  const list = Array.isArray(data.progressions) ? data.progressions : [];
-  return { progressions: sortProgressions([...list, { from: chapter.id, field: "status", value: "deceased" }], chronology), ...status };
+  const list = Array.isArray(data.progressions) ? [...data.progressions] : [];
+  const index = list.findIndex((entry) => entry?.field === "status" && idText(entry.from) === chapter.id);
+  if (index !== -1) {
+    list[index] = { ...list[index], value: "deceased" };
+    return { progressions: list, ...status };
+  }
+  list.push({ from: chapter.id, field: "status", value: "deceased" });
+  return { progressions: sortProgressions(list, chronology.linear ?? chronology), ...status };
 }
 
 // story impact die: the character dies in a chapter. Sets the character's

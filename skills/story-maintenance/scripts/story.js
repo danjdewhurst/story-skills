@@ -13750,7 +13750,7 @@ function formatStateChanges(changes, atChapterId) {
   }
   const lines = [`State at ${atChapterId}:`];
   for (const change of changes) {
-    const previous = change.previous === undefined ? "" : `, was ${change.previous}`;
+    const previous = change.previous === undefined || change.previous === "" ? "" : `, was ${change.previous}`;
     lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
   }
   return `${lines.join(`
@@ -21226,7 +21226,7 @@ var init_continuity = __esm(() => {
 });
 
 // src/chronology.js
-function chapterChronology(project) {
+function linearChapterChronology(project) {
   const numbers = new Map(project.chapters.map((chapter) => [chapter.id, chapter.number]));
   const days = new Map;
   for (const chapter of project.chapters) {
@@ -21246,12 +21246,15 @@ function chapterChronology(project) {
     days.set(id, value);
   }
   const outline = new Set(project.chapters.filter((chapter) => chapter.status === "outline").map((chapter) => chapter.id));
-  const linear = { ...chronologyFrom(numbers, days), outline };
+  return { ...chronologyFrom(numbers, days), outline };
+}
+function chapterChronology(project) {
+  const linear = linearChapterChronology(project);
   const graph = project.chapters.length > 0 ? branchGraph(project) : null;
   if (!graph || !graph.branching) {
     return linear;
   }
-  return { ...pathChronology(linear, graph.passages), outline, linear };
+  return { ...pathChronology(linear, graph.passages), outline: linear.outline, linear };
 }
 function pathChronology(linear, passages) {
   const { numbers, days } = linear;
@@ -34148,7 +34151,7 @@ function moveChapter(project, oldId, options, action = "move") {
   followExemptionPatterns(project.root, plan, "chapter", oldId, newId);
   followQueryFilters(project.root, plan, "chapter", oldId, newId, sceneContexts);
   followSamples(project.root, plan, oldId, newId);
-  reorderProgressions(project, plan, renumberedChronology(chapterChronology(project), oldId, newId, number));
+  reorderProgressions(project, plan, renumberedChronology(linearChapterChronology(project), oldId, newId, number));
   const moves = [{ oldFile: chapter.file, newFile }, ...sceneMoves];
   if (taken && !interruptedMove(plan, moves)) {
     throw refusedError(`${newId} already exists: move it first. To make room, renumber from the highest chapter down`);
@@ -34170,8 +34173,9 @@ function renumberedHeading(body, number) {
 }
 function reorderProgressions(project, plan, chronology) {
   const dirs = PROGRESSION_KINDS.map((kind) => entityConfig(kind).dir);
-  for (const [file, text] of plan) {
-    if (!dirs.includes(projectPath(project.root, path34.dirname(file)))) {
+  for (const [file, original] of plan.originals) {
+    const text = plan.get(file) ?? original;
+    if (!text.includes("progressions") || !dirs.includes(projectPath(project.root, path34.dirname(file)))) {
       continue;
     }
     const data = parseFrontmatter(text, file).data;
@@ -34220,6 +34224,10 @@ function moveScene(project, oldId, options, action = "move") {
   }
   if (project.scenes.some((entry) => entry.id === newId) && !interruptedMove(plan, moves)) {
     throw refusedError(`${newId} already exists: move it first`);
+  }
+  if (chapterId !== scene.chapter && action !== "merge" && scene.date && !scene.flashbackTo) {
+    const scenes = project.scenes.map((entry) => entry === scene ? { ...entry, chapter: chapterId } : entry);
+    reorderProgressions(project, plan, linearChapterChronology({ ...project, scenes }));
   }
   const warnings = project.scenes.some((entry) => entry.id === newId) ? [] : adoptedReferenceWarnings(project.root, "scene", newId, scene.file, action);
   commitMoves(project.root, plan, moves, () => applyEntityBacklinks(project.root, "scene", newId, readMarkdown(newFile, project.root).data), [path34.join(project.root, "chapters", `${chapterId}.md`)]);
@@ -34993,7 +35001,8 @@ function mergeNow(root, options) {
     followExemptionPatterns(project.root, plan, "chapter", second.id, first.id);
     followQueryFilters(project.root, plan, "chapter", second.id, first.id);
     followSamples(project.root, plan, second.id, first.id);
-    reorderProgressions(current, plan, chapterChronology(current));
+    const chapters = current.chapters.filter((entry) => entry.id !== second.id).map((entry) => entry.id === first.id ? { ...entry, date: merged.date } : entry);
+    reorderProgressions(current, plan, linearChapterChronology({ ...current, chapters }));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);
     writeReferencePlan(project.root, plan);
@@ -35283,7 +35292,7 @@ function mergedChapter(first, second, project, firstId, secondId) {
   if (verse(first.data) !== verse(second.data)) {
     warnings.push(warn("merge-conflicts", verse(first.data) ? `${secondId} is prose but ${firstId} is verse: the merged ${firstId} stays verse, so every line break of ${secondId}'s text is kept. Set verse: false on it if it should be prose` : `${secondId} is verse but ${firstId} is prose: the merged ${firstId} stays prose, so ${secondId}'s lines join. Set verse: true on it if it should be verse`, label));
   }
-  return { text: replaceFrontmatter(first.rawMarkdown, { ...data, ...chapterLengthFields(body, unit) }, body), warnings };
+  return { date: data.date, text: replaceFrontmatter(first.rawMarkdown, { ...data, ...chapterLengthFields(body, unit) }, body), warnings };
 }
 var MERGE_DERIVED_FIELDS, MERGE_SUMMED_FIELDS, CHAPTER_TEXT_HEADING, NOTE_SECTION_HEADING;
 var init_mutate_merge = __esm(() => {
@@ -42206,8 +42215,14 @@ function deathFields(project, data, chapter) {
   if (died === "" || !chronology.after(chapter.id, revived)) {
     return { "died-in": chapter.id };
   }
-  const list = Array.isArray(data.progressions) ? data.progressions : [];
-  return { progressions: sortProgressions([...list, { from: chapter.id, field: "status", value: "deceased" }], chronology), ...status };
+  const list = Array.isArray(data.progressions) ? [...data.progressions] : [];
+  const index = list.findIndex((entry) => entry?.field === "status" && idText(entry.from) === chapter.id);
+  if (index !== -1) {
+    list[index] = { ...list[index], value: "deceased" };
+    return { progressions: list, ...status };
+  }
+  list.push({ from: chapter.id, field: "status", value: "deceased" });
+  return { progressions: sortProgressions(list, chronology.linear ?? chronology), ...status };
 }
 function markDeath(root, options) {
   const project = scanProject(root);

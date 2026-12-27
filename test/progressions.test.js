@@ -171,7 +171,10 @@ describe("entityStateAt", () => {
 
   test("formats applied changes", () => {
     expect(formatStateChanges([], "chapter-01")).toBe("");
-    expect(formatStateChanges([{ field: "title", value: "", from: "chapter-02", previous: "Lady" }], "chapter-02")).toBe("State at chapter-02:\n- title: (cleared) (from chapter-02, was Lady)\n");
+    expect(formatStateChanges([
+      { field: "title", value: "", from: "chapter-02", previous: "Lady" },
+      { field: "title", value: "Admiral", from: "chapter-03", previous: "" }
+    ], "chapter-03")).toBe("State at chapter-03:\n- title: (cleared) (from chapter-02, was Lady)\n- title: Admiral (from chapter-03)\n");
     expect(formatStateChanges(entityStateAt(data, "chapter-02", chronology).changes, "chapter-02")).toBe(
       "State at chapter-02:\n- status: missing (from chapter-02, was alive)\n- limp: true (from chapter-02)\n"
     );
@@ -415,6 +418,15 @@ describe("progressions follow reference rewrites", () => {
     expect(messages(validateProject(root).errors)).toEqual([]);
   });
 
+  test("move leaves a character that mentions progressions only in prose untouched", () => {
+    const { root } = progressionProject();
+    const file = path.join(root, "characters", "mara-finn.md");
+    writeMarkdown(file, "name: Mara Finn\nrole: protagonist\nstatus: alive", "# Mara\n\nShe plays chord progressions.\n");
+    const before = fs.readFileSync(file, "utf8");
+    moveEntity(root, { kind: "chapter", id: "chapter-02", number: 5 });
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+  });
+
   test("move chapter puts progressions back in story order", () => {
     const { root } = progressionProject();
     moveEntity(root, { kind: "chapter", id: "chapter-02", number: 5 });
@@ -427,6 +439,33 @@ describe("progressions follow reference rewrites", () => {
     expect(messages(validateProject(root).errors)).toEqual([]);
     expect(entityStateAtChapter(root, "character", "mara-finn", "chapter-03").state.status).toBe("alive");
   });
+
+  for (const [action, args, from, expected] of [
+    ["move chapter", ["move", "chapter", "chapter-01", "--number", "5"], [3, 2], [2, 3]],
+    ["move scene", ["move", "scene", "chapter-02-scene-02", "--chapter", "chapter-03"], [2, 1], [1, 2]],
+    ["split", ["split", "chapter-02", "--at", "1"], [2, 1], [1, 2]],
+    ["merge", ["merge", "chapter-02", "chapter-03"], [3, 1], [2, 1]]
+  ]) {
+    test(`${action} keeps progressions in story order in a partly dated book`, () => {
+      const { root } = progressionProject();
+      writeChapter(root, 1, "date: 2034-01-01");
+      if (action === "move scene" || action === "split") {
+        fs.appendFileSync(path.join(root, "chapters/chapter-02.md"), "\n***\n\nMore words.\n");
+        for (const scene of [1, 2]) {
+          writeMarkdown(path.join(root, "scenes", `chapter-02-scene-0${scene}.md`),
+            `title: S${scene}\nchapter: chapter-02\nscene: ${scene}\nstatus: draft\n${scene === 2 ? "date: 2024-05-01" : ""}`);
+        }
+      } else {
+        writeChapter(root, 3, "date: 2024-05-01");
+      }
+      if (action === "merge") fs.unlinkSync(path.join(root, "chapters/chapter-04.md"));
+      writeMara(root, from.map((n) => `  - from: chapter-0${n}\n    field: scar\n    value: scar-${n}`).join("\n"));
+      expect(validateProject(root).errors).toEqual([]);
+      expect(invoke(root, args).code).toBe(0);
+      expect(validateProject(root).errors).toEqual([]);
+      expect(scanProject(root).characters[0].frontmatter.progressions.map((entry) => entry.from)).toEqual(expected.map((n) => `chapter-0${n}`));
+    });
+  }
 
   test("move chapter keeps a dated chapter's place in story time", () => {
     const { root } = progressionProject();

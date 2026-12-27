@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { idText } from "./continuity.js";
-import { chapterChronology } from "./chronology.js";
+import { linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, removeFile } from "./files.js";
@@ -142,7 +142,9 @@ function mergeNow(root, options) {
     followExemptionPatterns(project.root, plan, "chapter", second.id, first.id);
     followQueryFilters(project.root, plan, "chapter", second.id, first.id);
     followSamples(project.root, plan, second.id, first.id);
-    reorderProgressions(current, plan, chapterChronology(current));
+    const chapters = current.chapters.filter((entry) => entry.id !== second.id)
+      .map((entry) => entry.id === first.id ? { ...entry, date: merged.date } : entry);
+    reorderProgressions(current, plan, linearChapterChronology({ ...current, chapters }));
     warnings.push(...mergeProgressions(project.root, plan, first.id));
     assertWritable(project.root, [...plan.keys(), second.file]);
     writeReferencePlan(project.root, plan);
@@ -501,5 +503,5 @@ function mergedChapter(first, second, project, firstId, secondId) {
       ? `${secondId} is prose but ${firstId} is verse: the merged ${firstId} stays verse, so every line break of ${secondId}'s text is kept. Set verse: false on it if it should be prose`
       : `${secondId} is verse but ${firstId} is prose: the merged ${firstId} stays prose, so ${secondId}'s lines join. Set verse: true on it if it should be verse`, label));
   }
-  return { text: replaceFrontmatter(first.rawMarkdown, { ...data, ...chapterLengthFields(body, unit) }, body), warnings };
+  return { date: data.date, text: replaceFrontmatter(first.rawMarkdown, { ...data, ...chapterLengthFields(body, unit) }, body), warnings };
 }

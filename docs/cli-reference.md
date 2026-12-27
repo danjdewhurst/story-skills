@@ -1159,7 +1159,7 @@ story knowledge kael-voss --at chapter-01
 - The tunnels from the Vale side reach the Whisper Gate into the High Keep (reader-knowledge, pre-existing)
 ```
 
-After the knowledge, it prints the character's [progressions](project-format.md#progressions) that apply by that chapter, oldest first, each with the value it replaced. A progression from the `--at` chapter itself counts. A character with `status: alive` and a progression `from: chapter-02` to `missing` prints, at `chapter-03`:
+After the knowledge, it prints the character's [progressions](project-format.md#progressions) that apply by that chapter, oldest first. Each line shows the previous value unless the field was unset, blank or cleared. A progression from the `--at` chapter itself counts. A character with `status: alive` and a progression `from: chapter-02` to `missing` prints, at `chapter-03`:
 
 ```text
 No recorded knowledge for mara-finn at chapter-03
@@ -3124,7 +3124,7 @@ Before writing, `move chapter`, `split` and `merge` refuse if two scenes in an a
 - `chapter` on each of the chapter's scenes
 - `planted` and `payoff` on promises and clues, and `introduced` and `resolved` on questions
 - `used-in` on research notes and `died-in` and `revived-in` on characters
-- `from` in the `progressions` of characters, locations, and factions, re-sorting each list into story order when the move takes a chapter past another entry's
+- `from` in the `progressions` of characters, locations, and factions, re-sorting all affected lists into story order. Moving a chapter or dated scene can change the order of other chapters in a partly dated book. `split` and `merge` also account for these changes
 - the `to` of every chapter `choices` entry that leads to it, the moved chapter's own included
 - `since` and `learned-in` in `continuity/state.md`, and `current-chapter` when it held the moved chapter's number
 - markdown links to the moved chapter and scene files, anywhere in the project
@@ -3377,7 +3377,7 @@ Tests a plot change before you make it: what breaks if a character dies in chapt
 
 The words after `impact` are a command and its arguments, read exactly as that command reads them, with the same flags. So `story impact move scene chapter-03-scene-01 --chapter chapter-09` tests `story move scene chapter-03-scene-01 --chapter chapter-09`, and `impact` refuses what the command would refuse, with the same message and exit code: a missing id, a chapter number already taken, a flag the command does not read, a file that fails to parse. `--dry-run` does not apply, since `impact` never writes.
 
-`die` has no command of its own: `impact die <character-id> <chapter-id>` sets the character's `died-in` to the chapter and `status` to `deceased`, as a written death needs (see [Deaths](continuity.md#deaths-and-posthumous-appearances)), and reindexes. For a character already dead and revived before that chapter, it records a second death instead: a `status` progression to `deceased` from the chapter, with `died-in` and `revived-in` kept. A death at or before the revival moves the first death and leaves the status to the revival. Both ids must exist. A death in a chapter whose `status` is `outline` is planned: `impact die` keeps the character's `status`, as a planned death is recorded, and says that `continuity` checks no later cast against the death until the chapter is drafted (`planned-death`).
+`die` has no command of its own: `impact die <character-id> <chapter-id>` sets the character's `died-in` to the chapter and `status` to `deceased`, as a written death needs (see [Deaths](continuity.md#deaths-and-posthumous-appearances)), and reindexes. For a character already dead and revived before that chapter, it records a second death instead: a `status` progression to `deceased` from the chapter, with `died-in` and `revived-in` kept. If the chapter already has a `status` progression, the simulation updates it unless it already says `deceased`. A death at or before the revival moves the first death and leaves the status to the revival. Both ids must exist. A death in a chapter whose `status` is `outline` is planned: `impact die` keeps the character's `status`, as a planned death is recorded, and says that `continuity` checks no later cast against the death until the chapter is drafted (`planned-death`).
 
 <!-- replay: bo-and-the-missing-moon exit=1 -->
 ```text
