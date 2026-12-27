@@ -177,13 +177,11 @@ function inScratch(target, run, prepare, requested = target) {
       // The real path a scratch path mirrors; null for an unrelated drive, and
       // for one the copy must not take from the disk.
       // A folder on the way to `target` is taken when the target is.
+      const real = (copy) => {
+        const root = roots.find(([from]) => isPathInside(from, copy));
+        return root ? root[1] + copy.slice(root[0].length) : null;
+      };
       const realOf = (file, target) => {
-        const real = (copy) => {
-          for (const [from, to] of roots) {
-            if (isPathInside(from, copy)) return to + copy.slice(from.length);
-          }
-          return null;
-        };
         const source = real(target);
         return source !== null && isCurrent(source) ? real(file) : null;
       };
@@ -275,7 +273,9 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
     const book = queue.shift();
     let data;
     try {
-      data = readBookFrontmatter(version === null ? book : mirror(book));
+      // The initial copy includes unsaved edits opened through an alias.
+      // Resolve its links from the physical book as usual.
+      data = readBookFrontmatter(book === projectRoot || version !== null ? mirror(book) : book);
     } catch {
       continue;
     }

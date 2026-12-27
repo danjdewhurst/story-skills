@@ -716,6 +716,24 @@ describe("language server diagnostics", () => {
     expect(client.diagnostics(root, file)).toEqual([]);
   });
 
+  test("an unsaved series link through an alias survives a new file preview", () => {
+    const parent = makeTempDir();
+    const book = storyProject(parent);
+    const root = path.join(parent, "current");
+    fs.symlinkSync(book, root, "junction");
+    fs.mkdirSync(path.join(parent, "earlier"));
+    fs.writeFileSync(path.join(parent, "earlier/story.md"), "---\ntitle: Earlier\nseries: thread\n---\n");
+    const client = startServer({ folders: [root] });
+    const saved = read(root, "story.md");
+    client.open(root, "story.md", saved.replace("genre: mystery", "genre: mystery\nseries: thread\nfollows: [../earlier]"));
+    client.open(root, "characters/mara.md", "---\nname: Mara\n---\n");
+    client.timers.at(-1).run();
+    const codes = client.diagnostics(root, "story.md").map((entry) => entry.code);
+    expect(codes).not.toContain("series-link-not-project");
+    expect(codes).toContain("series-missing-backlink");
+    expect(read(root, "story.md")).toBe(saved);
+  });
+
   test("checks a new file before it is saved", () => {
     const root = readOnlyProject();
     const client = startServer({ folders: [root] });

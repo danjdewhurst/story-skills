@@ -33071,14 +33071,11 @@ function inScratch(target, run, prepare, requested = target) {
   try {
     const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
+      const real = (copy) => {
+        const root = roots.find(([from]) => isPathInside(from, copy));
+        return root ? root[1] + copy.slice(root[0].length) : null;
+      };
       const realOf = (file, target) => {
-        const real = (copy) => {
-          for (const [from, to] of roots) {
-            if (isPathInside(from, copy))
-              return to + copy.slice(from.length);
-          }
-          return null;
-        };
         const source = real(target);
         return source !== null && isCurrent(source) ? real(file) : null;
       };
@@ -33144,7 +33141,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
     const book = queue.shift();
     let data;
     try {
-      data = readBookFrontmatter(version === null ? book : mirror(book));
+      data = readBookFrontmatter(book === projectRoot || version !== null ? mirror(book) : book);
     } catch {
       continue;
     }
