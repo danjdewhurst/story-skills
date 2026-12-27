@@ -33512,7 +33512,8 @@ function followExemptionEntry(entry, kind, oldId, newId) {
   const followPath = (file, folder, id) => {
     const directory = folder.replaceAll("\\", "/");
     if ((directory === dir || directory === path29.posix.basename(dir)) && id === oldId || kind === "chapter" && directory === "scenes" && scene.test(id)) {
-      return `${file.slice(0, folder.length + 1)}${newId}${id.slice(oldId.length)}.md`;
+      const start = folder.length + 1;
+      return file.slice(0, start) + newId + file.slice(start + oldId.length);
     }
     return file;
   };
@@ -33970,7 +33971,7 @@ var init_mutate_references = __esm(() => {
   EXEMPTION_TEXT_KEYS = ["pattern", "file", "chapter"];
   SEPARATOR = String.raw`[/\\]`;
   ENTITY_DIR = [...new Set(ENTITY_SCAN_DIRS.flatMap((dir) => [dir, path29.posix.basename(dir)]))].map((dir) => escapeRegExp(dir).replaceAll("/", SEPARATOR)).join("|");
-  ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)\.md`;
+  ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)(?:\.md|$)`;
   ID_TOKEN_REGISTRIES = new Set(["plot/timeline.md", "plot/_index.md"]);
   ENTRY_IDENTITY_FIELDS = {
     relationships: "character",

@@ -123,7 +123,7 @@ export function exemptionEntries(root) {
 // Match the whole path first so an id like "clues" cannot rename a folder.
 const SEPARATOR = String.raw`[/\\]`;
 const ENTITY_DIR = [...new Set(ENTITY_SCAN_DIRS.flatMap((dir) => [dir, path.posix.basename(dir)]))].map((dir) => escapeRegExp(dir).replaceAll("/", SEPARATOR)).join("|");
-const ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)\.md`;
+const ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)(?:\.md|$)`;
 
 export function followExemptionEntry(entry, kind, oldId, newId) {
   const renamed = { ...entry };
@@ -132,7 +132,8 @@ export function followExemptionEntry(entry, kind, oldId, newId) {
   const followPath = (file, folder, id) => {
     const directory = folder.replaceAll("\\", "/");
     if (((directory === dir || directory === path.posix.basename(dir)) && id === oldId) || (kind === "chapter" && directory === "scenes" && scene.test(id))) {
-      return `${file.slice(0, folder.length + 1)}${newId}${id.slice(oldId.length)}.md`;
+      const start = folder.length + 1;
+      return file.slice(0, start) + newId + file.slice(start + oldId.length);
     }
     return file;
   };
