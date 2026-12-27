@@ -456,3 +456,14 @@ test("a lazy quote continuation keeps the original depth across a name", () => {
   expect(invoke(root, ["rename", "location", "new-york-city", "New York Town", "--prose"]).code).toBe(0);
   expect(prose(file)).toBe(text.replace("City", "Town") + "\n");
 });
+
+test("the style sheet can add a dropped-g spelling for dialogue", () => {
+  const root = emptyProject();
+  character(root, "rose-hale", "name: Rose Hale");
+  writeMarkdown(path.join(root, "style-sheet.md"), "type: style-sheet\nadd-words:\n  - dropped-g: swimmin", "# Style Sheet\n");
+  const text = "She picked a rose. 'I was swimmin' yesterday,' Rose said.";
+  const file = chapter(root, 1, text);
+  expect(invoke(root, ["continuity"]).err).toContain("named-not-listed");
+  expect(invoke(root, ["rename", "character", "rose-hale", "Lily Hale", "--prose"]).code).toBe(0);
+  expect(prose(file)).toBe(text.replace("Rose said", "Lily said") + "\n");
+});

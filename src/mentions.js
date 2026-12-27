@@ -142,9 +142,10 @@ export function findMentions(text, names) {
       return true;
     }
     const prefix = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
-    if (isHeadingLine((prefix + written.split("\n", 1)[0]).replace(/^(?:[ \t]*>)+[ \t]?/u, ""))) return false;
+    const [first, ...continuations] = written.split("\n");
+    if (isHeadingLine(prefix + first)) return false;
     const depth = quoteDepth(prefix);
-    return written.split("\n").slice(1).every((line) => {
+    return continuations.every((line) => {
       // An unmarked line can continue the quote lazily.
       const next = quoteDepth(line);
       return next === 0 || next === depth;

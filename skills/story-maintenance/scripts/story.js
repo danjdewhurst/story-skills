@@ -19894,12 +19894,12 @@ function findMentions(text, names) {
     }
     const prefix = text.slice(text.lastIndexOf(`
 `, start - 1) + 1, start);
-    if (isHeadingLine((prefix + written.split(`
-`, 1)[0]).replace(/^(?:[ \t]*>)+[ \t]?/u, "")))
+    const [first, ...continuations] = written.split(`
+`);
+    if (isHeadingLine(prefix + first))
       return false;
     const depth = quoteDepth(prefix);
-    return written.split(`
-`).slice(1).every((line) => {
+    return continuations.every((line) => {
       const next = quoteDepth(line);
       return next === 0 || next === depth;
     });
