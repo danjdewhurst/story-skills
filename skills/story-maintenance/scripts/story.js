@@ -20694,6 +20694,7 @@ function checkClockOrder(stamps, errors, warnings) {
   let reference = null;
   let preceding = null;
   let precedingChapter = null;
+  let chapterStart = stamps[0];
   let candidate = null;
   for (const current of stamps) {
     if (reference === null) {
@@ -20706,6 +20707,7 @@ function checkClockOrder(stamps, errors, warnings) {
       if (next !== reference) {
         if (next.chapter !== reference.chapter) {
           precedingChapter = reference;
+          chapterStart = next;
         }
         preceding = reference;
         reference = next;
@@ -20713,12 +20715,14 @@ function checkClockOrder(stamps, errors, warnings) {
       candidate = null;
       continue;
     }
-    const before = candidate?.chapter === reference.chapter ? preceding : precedingChapter;
+    const beforeChapter = candidate && candidate.chapter !== reference.chapter && runsBackward(candidate, chapterStart) && runsBackward(current, chapterStart);
+    const before = beforeChapter ? precedingChapter : preceding;
     if (candidate && !current.flashback && !runsBackward(current, candidate) && (before === null || !runsBackward(candidate, before))) {
       checkTravelHours(current, candidate, errors);
       preceding = candidate;
       reference = advanceClock(candidate, current);
-      precedingChapter = reference.chapter === candidate.chapter ? before : candidate;
+      chapterStart = reference.chapter === candidate.chapter ? candidate : reference;
+      precedingChapter = chapterStart === candidate ? before : candidate;
       candidate = null;
       continue;
     }
