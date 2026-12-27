@@ -2,6 +2,7 @@
 // progressions combined.
 import fs from "node:fs";
 import path from "node:path";
+import { scenePath } from "./finding-ids.js";
 import { idText } from "./continuity.js";
 import { linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
@@ -119,7 +120,7 @@ function mergeNow(root, options) {
     // still names it by id.
     for (const [index, scene] of scenes.entries()) {
       const result = moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge");
-      options.tracking?.moved.set(result.oldId, result.id);
+      options.tracking?.moved.set(scenePath(result.oldId), result.id);
       warnings.push(...result.warnings);
     }
     const current = scanProject(project.root);

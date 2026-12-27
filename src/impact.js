@@ -5,7 +5,7 @@
 // its lock is not taken, and the change, its undo log, and its reindex are
 // all written in the copy.
 import { readTextFile, writeFile } from "./files.js";
-import { unmatched, withChapterNumbers } from "./finding-ids.js";
+import { scenePath, unmatched, withChapterNumbers } from "./finding-ids.js";
 import { withoutLineNumbers } from "./finding-locations.js";
 import { warn, withoutReferenceHint } from "./findings.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
@@ -99,10 +99,9 @@ function impactIdentifier(outcome, { moved, footnotes }) {
     moved.set(outcome.mergedId, outcome.id);
   }
   if (outcome.oldId && outcome.oldId !== outcome.id) {
-    // A move can repair a nonstandard filename. Match that id literally
-    // because the chapter and scene mapper only knows numbered ids.
-    const numbered = outcome.kind === "scene" ? /^chapter-\d+-scene-\d+$/ : /^chapter-\d+$/;
-    if (outcome.moved && numbered.test(outcome.oldId)) {
+    if (outcome.moved && outcome.kind === "scene") {
+      moved.set(scenePath(outcome.oldId), outcome.id);
+    } else if (outcome.moved && /^chapter-\d+$/.test(outcome.oldId)) {
       moved.set(outcome.oldId, outcome.id);
     } else {
       rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");

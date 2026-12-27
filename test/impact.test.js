@@ -536,3 +536,14 @@ test("moving a chapter carries only the exact scene path it repairs", () => {
   expect(data.added.errors).toBe(0);
   expect(code).toBe(0);
 });
+
+test("impact follows both a chapter and a repaired scene with the same id", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.[^lost]");
+  writeMarkdown(path.join(root, "scenes/chapter-01.md"), "title: Opening\nchapter: chapter-01\nscene: 1\nstatus: invalid");
+  reindexProject(root);
+  const { code, envelope: { data } } = invokeJson(root, ["impact", "move", "chapter", "chapter-01", "--number", "9"]);
+  expect(data.carried).toContainEqual(expect.objectContaining({ code: "missing-footnote", file: "chapters/chapter-09.md" }));
+  expect(data.carried).toContainEqual(expect.objectContaining({ code: "unsupported-value", file: "scenes/chapter-09-scene-01.md" }));
+  expect(code).toBe(0);
+});

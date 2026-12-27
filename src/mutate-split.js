@@ -1,5 +1,6 @@
 // story split: one chapter made two at a scene break or paragraph.
 import path from "node:path";
+import { scenePath } from "./finding-ids.js";
 import { replaceFrontmatter, stringifyFrontmatter } from "./frontmatter.js";
 import { projectPath, writeFile } from "./files.js";
 import { chapterHeading, commentRanges, maskMarkup, splitFootnotes } from "./markdown.js";
@@ -366,12 +367,12 @@ function splitNow(root, options) {
     // A retained scene must keep its identity when that half reuses its number.
     if (options.tracking) {
       for (const scene of scenes.slice(0, keep)) {
-        options.tracking.moved.set(scene.id, scene.id);
+        options.tracking.moved.set(scenePath(scene.id), scene.id);
       }
     }
     for (const [index, scene] of moving.entries()) {
       const result = moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split");
-      options.tracking?.moved.set(result.oldId, result.id);
+      options.tracking?.moved.set(scenePath(result.oldId), result.id);
       warnings.push(...result.warnings);
     }
   });

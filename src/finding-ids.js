@@ -2,18 +2,21 @@ const CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{
 
 const CURRENT_ID = new RegExp(String.raw`(?<![\w/-])scenes/(?!chapter-\d+-scene-\d+\.md)([^/\r\n]+?)\.md(?![\w.-])|${CHAPTER_OR_SCENE_ID.source}`, "gu");
 
+// A nonstandard scene filename can have the same stem as a chapter.
+export const scenePath = (id) => `scenes/${id}.md`;
+
 // Text from the old version with the ids its chapters and scenes have now.
 export function withCurrentIds(text, moved) {
   // Match a repaired scene filename as a whole, before mapping numbered
   // ids. Its destination may itself be the source of another move.
   return text.replace(CURRENT_ID, (id, filename, chapter, scene = "") => {
     if (filename !== undefined) {
-      const destination = moved.get(filename);
+      const destination = moved.get(id);
       return destination && /^chapter-\d+-scene-\d+$/.test(destination)
         ? `scenes/${destination}.md` : id;
     }
-    if (scene !== "" && moved.has(id)) {
-      return moved.get(id);
+    if (scene !== "" && moved.has(scenePath(id))) {
+      return moved.get(scenePath(id));
     }
     const now = moved.get(chapter);
     return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;

@@ -34791,6 +34791,90 @@ var init_mutate_rename = __esm(() => {
   BEFORE_STORY_FIELDS = ["died-in", "since", "learned-in"];
 });
 
+// src/finding-ids.js
+function withCurrentIds(text, moved) {
+  return text.replace(CURRENT_ID, (id, filename, chapter, scene = "") => {
+    if (filename !== undefined) {
+      const destination = moved.get(id);
+      return destination && /^chapter-\d+-scene-\d+$/.test(destination) ? `scenes/${destination}.md` : id;
+    }
+    if (scene !== "" && moved.has(scenePath(id))) {
+      return moved.get(scenePath(id));
+    }
+    const now = moved.get(chapter);
+    return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;
+  });
+}
+function withChapterNumbers(code, text) {
+  const rule = CHAPTER_COUNTS[code];
+  return rule ? text.replace(...rule) : text;
+}
+function unmatched(current, earlier, moved, onMatch) {
+  let left = current;
+  let pool = earlier;
+  const variants = current[0]?.texts.length ?? 0;
+  for (let pass = 0;pass < variants * (moved.size ? 2 : 1); pass += 1) {
+    if (!left.length || !pool.length) {
+      break;
+    }
+    const index = pass % variants;
+    const flexible = pass >= variants;
+    const keyOf = ({ code, file, texts }, ids) => {
+      const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
+      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/[^/\r\n]+)\.md$/.test(file) ? withCurrentIds(file, ids) : file;
+      return [code, movedFile, text].join(`
+`);
+    };
+    const waiting = new Map;
+    for (const entry of pool) {
+      const key = keyOf(entry, moved);
+      if (waiting.has(key)) {
+        waiting.get(key).push(entry);
+      } else {
+        waiting.set(key, [entry]);
+      }
+    }
+    const matched = new Set;
+    left = left.filter((entry) => {
+      const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
+      const matches = (old) => old.tally >= entry.tally && (!flexible || !old.requireMappedReferences && sameReferences(old.texts[index], entry.texts[index], moved));
+      const kept = candidates.length > 1 ? candidates.findLastIndex((old) => old.file === entry.file && matches(old)) : -1;
+      const at = kept === -1 ? candidates.findLastIndex(matches) : kept;
+      if (at === -1) {
+        return true;
+      }
+      const [old] = candidates.splice(at, 1);
+      matched.add(old);
+      onMatch?.(old, entry);
+      return false;
+    });
+    pool = pool.filter((entry) => !matched.has(entry));
+  }
+  return { current: left, earlier: pool };
+}
+function sameReferences(old, current, moved) {
+  const ids = current.match(CHAPTER_OR_SCENE_ID) ?? [];
+  let index = 0;
+  const mapped = old.replace(CHAPTER_OR_SCENE_ID, (id) => ids[index++] === id ? id : withCurrentIds(id, moved));
+  return mapped === current;
+}
+var CHAPTER_OR_SCENE_ID, CURRENT_ID, scenePath = (id) => `scenes/${id}.md`, chapterOf2 = (number) => `chapter-${number.padStart(2, "0")}`, NAMED_CHAPTERS, CHAPTER_COUNTS, NOT_MOVED;
+var init_finding_ids = __esm(() => {
+  CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
+  CURRENT_ID = new RegExp(String.raw`(?<![\w/-])scenes/(?!chapter-\d+-scene-\d+\.md)([^/\r\n]+?)\.md(?![\w.-])|${CHAPTER_OR_SCENE_ID.source}`, "gu");
+  NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf2(number)];
+  CHAPTER_COUNTS = {
+    "clock-backward": NAMED_CHAPTERS,
+    "malformed-date": NAMED_CHAPTERS,
+    "malformed-time": NAMED_CHAPTERS,
+    "travel-too-fast": NAMED_CHAPTERS,
+    "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf2(from)} to ${chapterOf2(to)}`],
+    "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
+    "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"]
+  };
+  NOT_MOVED = new Map;
+});
+
 // src/mutate-move.js
 import fs20 from "node:fs";
 import path34 from "node:path";
@@ -34861,12 +34945,12 @@ function moveChapter(project, oldId, options, action = "move") {
   const moved = options.tracking?.moved;
   if (moved) {
     for (const scene of project.scenes) {
-      if (scene.chapter !== oldId && scene.id.startsWith(`${oldId}-scene-`) && !moved.has(scene.id)) {
-        moved.set(scene.id, scene.id);
+      if (scene.chapter !== oldId && scene.id.startsWith(`${oldId}-scene-`) && !moved.has(scenePath(scene.id))) {
+        moved.set(scenePath(scene.id), scene.id);
       }
     }
     for (const [index, scene] of scenes.entries()) {
-      moved.set(scene.id, path34.basename(sceneMoves[index].newFile, ".md"));
+      moved.set(scenePath(scene.id), path34.basename(sceneMoves[index].newFile, ".md"));
     }
   }
   const context = entityReferenceContext(project.root, "chapter", oldId);
@@ -34972,6 +35056,7 @@ function moveScene(project, oldId, options, action = "move") {
 }
 var KIND_PLURALS, LEVEL_ONE_HEADING, CHAPTER_NUMBER_HEADING;
 var init_mutate_move = __esm(() => {
+  init_finding_ids();
   init_chronology();
   init_progressions();
   init_frontmatter();
@@ -35460,12 +35545,12 @@ ${CHAPTER_TEXT}${split.second}`;
     setCurrentChapter(project.root, chapter.number, number);
     if (options.tracking) {
       for (const scene of scenes.slice(0, keep)) {
-        options.tracking.moved.set(scene.id, scene.id);
+        options.tracking.moved.set(scenePath(scene.id), scene.id);
       }
     }
     for (const [index, scene] of moving.entries()) {
       const result = moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split");
-      options.tracking?.moved.set(result.oldId, result.id);
+      options.tracking?.moved.set(scenePath(result.oldId), result.id);
       warnings.push(...result.warnings);
     }
   });
@@ -35488,6 +35573,7 @@ var CHAPTER_TEXT = `## Chapter Text
 
 `, SPLIT_COPIED_FIELDS;
 var init_mutate_split = __esm(() => {
+  init_finding_ids();
   init_frontmatter();
   init_files();
   init_markdown();
@@ -35556,7 +35642,7 @@ function mergeNow(root, options) {
   restructureWrites(project.root, () => {
     for (const [index, scene] of scenes.entries()) {
       const result = moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge");
-      options.tracking?.moved.set(result.oldId, result.id);
+      options.tracking?.moved.set(scenePath(result.oldId), result.id);
       warnings.push(...result.warnings);
     }
     const current = scanProject(project.root);
@@ -35872,6 +35958,7 @@ function mergedChapter(first, second, project, firstId, secondId) {
 }
 var MERGE_DERIVED_FIELDS, MERGE_SUMMED_FIELDS, CHAPTER_TEXT_HEADING, NOTE_SECTION_HEADING;
 var init_mutate_merge = __esm(() => {
+  init_finding_ids();
   init_continuity();
   init_chronology();
   init_progressions();
@@ -42733,90 +42820,6 @@ var init_json = __esm(() => {
   init_options();
 });
 
-// src/finding-ids.js
-function withCurrentIds(text, moved) {
-  return text.replace(CURRENT_ID, (id, filename, chapter, scene = "") => {
-    if (filename !== undefined) {
-      const destination = moved.get(filename);
-      return destination && /^chapter-\d+-scene-\d+$/.test(destination) ? `scenes/${destination}.md` : id;
-    }
-    if (scene !== "" && moved.has(id)) {
-      return moved.get(id);
-    }
-    const now = moved.get(chapter);
-    return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;
-  });
-}
-function withChapterNumbers(code, text) {
-  const rule = CHAPTER_COUNTS[code];
-  return rule ? text.replace(...rule) : text;
-}
-function unmatched(current, earlier, moved, onMatch) {
-  let left = current;
-  let pool = earlier;
-  const variants = current[0]?.texts.length ?? 0;
-  for (let pass = 0;pass < variants * (moved.size ? 2 : 1); pass += 1) {
-    if (!left.length || !pool.length) {
-      break;
-    }
-    const index = pass % variants;
-    const flexible = pass >= variants;
-    const keyOf = ({ code, file, texts }, ids) => {
-      const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
-      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/[^/\r\n]+)\.md$/.test(file) ? withCurrentIds(file, ids) : file;
-      return [code, movedFile, text].join(`
-`);
-    };
-    const waiting = new Map;
-    for (const entry of pool) {
-      const key = keyOf(entry, moved);
-      if (waiting.has(key)) {
-        waiting.get(key).push(entry);
-      } else {
-        waiting.set(key, [entry]);
-      }
-    }
-    const matched = new Set;
-    left = left.filter((entry) => {
-      const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
-      const matches = (old) => old.tally >= entry.tally && (!flexible || !old.requireMappedReferences && sameReferences(old.texts[index], entry.texts[index], moved));
-      const kept = candidates.length > 1 ? candidates.findLastIndex((old) => old.file === entry.file && matches(old)) : -1;
-      const at = kept === -1 ? candidates.findLastIndex(matches) : kept;
-      if (at === -1) {
-        return true;
-      }
-      const [old] = candidates.splice(at, 1);
-      matched.add(old);
-      onMatch?.(old, entry);
-      return false;
-    });
-    pool = pool.filter((entry) => !matched.has(entry));
-  }
-  return { current: left, earlier: pool };
-}
-function sameReferences(old, current, moved) {
-  const ids = current.match(CHAPTER_OR_SCENE_ID) ?? [];
-  let index = 0;
-  const mapped = old.replace(CHAPTER_OR_SCENE_ID, (id) => ids[index++] === id ? id : withCurrentIds(id, moved));
-  return mapped === current;
-}
-var CHAPTER_OR_SCENE_ID, CURRENT_ID, chapterOf2 = (number) => `chapter-${number.padStart(2, "0")}`, NAMED_CHAPTERS, CHAPTER_COUNTS, NOT_MOVED;
-var init_finding_ids = __esm(() => {
-  CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
-  CURRENT_ID = new RegExp(String.raw`(?<![\w/-])scenes/(?!chapter-\d+-scene-\d+\.md)([^/\r\n]+?)\.md(?![\w.-])|${CHAPTER_OR_SCENE_ID.source}`, "gu");
-  NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf2(number)];
-  CHAPTER_COUNTS = {
-    "clock-backward": NAMED_CHAPTERS,
-    "malformed-date": NAMED_CHAPTERS,
-    "malformed-time": NAMED_CHAPTERS,
-    "travel-too-fast": NAMED_CHAPTERS,
-    "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf2(from)} to ${chapterOf2(to)}`],
-    "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
-    "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"]
-  };
-  NOT_MOVED = new Map;
-});
-
 // src/impact.js
 function projectImpact(root, change, { overridesAt, strict = false }) {
   const tracking = { moved: new Map, footnotes: new Map };
@@ -42874,8 +42877,9 @@ function impactIdentifier(outcome, { moved, footnotes }) {
     moved.set(outcome.mergedId, outcome.id);
   }
   if (outcome.oldId && outcome.oldId !== outcome.id) {
-    const numbered = outcome.kind === "scene" ? /^chapter-\d+-scene-\d+$/ : /^chapter-\d+$/;
-    if (outcome.moved && numbered.test(outcome.oldId)) {
+    if (outcome.moved && outcome.kind === "scene") {
+      moved.set(scenePath(outcome.oldId), outcome.id);
+    } else if (outcome.moved && /^chapter-\d+$/.test(outcome.oldId)) {
       moved.set(outcome.oldId, outcome.id);
     } else {
       rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
@@ -43218,7 +43222,7 @@ function movedChapters(previous, current) {
     } else {
       moved.set(old.id, now.id);
       const first = byId.get(old.id)?.paragraphs;
-      if (first?.length && first.length < old.paragraphs.length && now.paragraphs.length < old.paragraphs.length && first.every((paragraph, index) => paragraph === old.paragraphs[index])) {
+      if (first?.length && first.length + now.paragraphs.length === old.paragraphs.length && first.every((paragraph, index) => paragraph === old.paragraphs[index]) && now.paragraphs.every((paragraph, index) => paragraph === old.paragraphs[first.length + index])) {
         retained.add(old.id);
       }
     }
@@ -43240,7 +43244,7 @@ function movedIds(old, project) {
     return byTitle;
   };
   const current = titles(project.scenes);
-  const scenes = [...titles(old.scenes)].map(([title, id]) => [id, current.get(title)]).filter(([id, now]) => id && now && withCurrentIds(id, moved) !== now);
+  const scenes = [...titles(old.scenes)].map(([title, id]) => [id, current.get(title)]).filter(([id, now]) => id && now && withCurrentIds(scenePath(id), moved) !== scenePath(now)).map(([id, now]) => [scenePath(id), now]);
   return { moved: new Map([...moved, ...scenes]), retained };
 }
 function listedLines2(finding) {

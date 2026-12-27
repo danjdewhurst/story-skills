@@ -679,3 +679,32 @@ test("since reports an appearance when died-in names a replacement chapter", () 
   edit(root, "characters/edran-vale.md", "died-in: chapter-02", "died-in: chapter-01");
   expect(since(root).err).toContain("chapter-03.md lists edran-vale, who died in chapter-01");
 });
+
+test("since distinguishes a shortened move from a split with the same opening", () => {
+  const root = book({
+    "characters/edran-vale.md": EDRAN.replace("chapter-02", "chapter-01"),
+    [chapterFile(1)]: chapterText(1, "One", "", "The river rises.\n\nEdran falls.\n\nThe mill burns.\n\nThe bells ring."),
+    [chapterFile(3)]: chapterText(3, "Three", "characters:\n  - edran-vale\n", "Edran Vale walks in.")
+  });
+  invoke(root, ["reindex"]);
+  commit(root);
+  expect(invoke(root, ["move", "chapter", "chapter-01", "--number", "2"]).code).toBe(0);
+  edit(root, chapterFile(2), "\n\nThe bells ring.", "");
+  write(root, { [chapterFile(1)]: chapterText(1, "Replacement", "", "The river rises.") });
+  edit(root, "characters/edran-vale.md", "died-in: chapter-02", "died-in: chapter-01");
+  expect(since(root).err).toContain("chapter-03.md lists edran-vale, who died in chapter-01");
+});
+
+test("since follows both a chapter and a repaired scene with the same id", () => {
+  const root = book({
+    [chapterFile(1)]: chapterText(1, "One", "", "The river rises.[^lost]"),
+    "scenes/chapter-01.md": "---\ntitle: Opening\nchapter: chapter-01\nscene: 1\nstatus: invalid\n---\n"
+  });
+  invoke(root, ["reindex"]);
+  commit(root);
+  expect(invoke(root, ["move", "chapter", "chapter-01", "--number", "2"]).code).toBe(0);
+  const result = since(root);
+  expect(result.err).not.toContain("unsupported value invalid");
+  expect(result.err).not.toContain("[^lost]");
+  expect(result.code).toBe(0);
+});
