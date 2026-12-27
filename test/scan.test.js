@@ -149,6 +149,8 @@ describe("link and URL scans", () => {
     expect(extractMarkdownLinkTargets("[a](one.md) [b](<two words.md>) [c](three.md \"Title\") []() [d](four.md#x) ](five.md")).toEqual(["one.md", "two words.md", "three.md", "four.md"]);
     expect(extractMarkdownLinkTargets(`[a](one.md "A (B)") [b](two.md (B)) [c](three.md 'C)') [d](Bad Name.md)`))
       .toEqual(["one.md", "two.md", "three.md", "Bad Name.md"]);
+    expect(extractMarkdownLinkTargets(`[Notes](notes (draft).md) [a](<a (b.md>) [b](b(c).md (Title)) [bad](oops( [ok](ok.md)`))
+      .toEqual(["notes (draft).md", "a (b.md", "b(c).md", "ok.md"]);
     expectLinearTime(extractMarkdownLinkTargets, (n) => "](".repeat(n / 2));
     expectLinearTime(extractMarkdownLinkTargets, (n) => `[a](a${" ".repeat(n)}b)`);
   });

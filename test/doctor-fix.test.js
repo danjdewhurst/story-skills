@@ -177,6 +177,8 @@ describe("story doctor --fix", () => {
   test.each([
     ["characters", "---\r\ncustom: keep\r\nbroken YAML\r\n---\r\n"],
     ["research", "---\ncustom: keep\n"],
+    ["plot", "---\ntype: plot\n---\n"],
+    ["plot", "---\ntype: plot\nstructure: '  '\n---\n"],
     ["plot", "# Keep the plot structure\n"]
   ])("blocks unrelated repairs before writing when the %s registry cannot be rebuilt safely", (dir, source) => {
     const root = newProject();
@@ -186,6 +188,7 @@ describe("story doctor --fix", () => {
     const bytes = Buffer.from(source + "Keep this note.\n");
     fs.writeFileSync(file, bytes);
     const before = readAll(root);
+    expect(invoke(root, ["doctor", "--fix", "--dry-run"]).out).toContain("- Stopped: Cannot fix");
     const result = invoke(root, ["doctor", "--fix"]);
     expect(fs.readFileSync(file)).toEqual(bytes);
     expect(readAll(root)).toEqual(before);

@@ -85,8 +85,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
 - `story validate` now flags stale registry rows and totals after manual edits or deletions so `story doctor --fix` can refresh them. ([#1080](https://github.com/danjdewhurst/story-skills/issues/1080))
 - `story doctor --fix` now restores a missing schema version or registry field and rebuilds registries without YAML headers except the plot registry. ([#1083](https://github.com/danjdewhurst/story-skills/issues/1083))
-  - This includes existing matter and research registries. Invalid registry YAML stops repairs before they write any files.
-- `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
+  - This includes existing matter and research registries. Invalid registry YAML or a missing structure in an existing plot registry stops repairs before they write any files.
+- `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. It keeps parentheses in filenames. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
 - `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))
