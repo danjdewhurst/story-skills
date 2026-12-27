@@ -267,7 +267,7 @@ describe("story impact", () => {
     expect(renamed.envelope.data.carried[0]).toMatchObject({ code: "posthumous-appearance", message: "chapters/chapter-04.md lists pike-valemont, who died in chapter-02; move posthumous appearances to mentions" });
     const text = invoke(root, ["impact", "rename", "character", "old-pike", "Pike", "Valemont"]);
     expect(text.out).not.toContain("Adds:\n");
-    expect(text.out).toContain("carries over 4 errors and 1 warning under new ids");
+    expect(text.out).toContain("carries over 4 errors and 1 warning");
 
     // Another character in the same cast after death is a new error: same
     // code and file, another message.
@@ -472,4 +472,12 @@ test("impact carries a footnote when moving a scene adds to the target cast", ()
   edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.[^lost]");
   const { envelope } = invokeJson(root, ["impact", "move", "scene", "chapter-04-scene-01", "--chapter", "chapter-01"]);
   expect(envelope.data.carried).toContainEqual(expect.objectContaining({ file: "chapters/chapter-01.md", code: "missing-footnote" }));
+});
+
+test("impact follows a missing footnote renumbered by merge", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.[^1]\n\n[^1]: First note.");
+  edit(root, "chapters/chapter-02.md", "The town waited.", "The town waited.[^1]");
+  const { envelope } = invokeJson(root, ["impact", "merge", "chapter-01", "chapter-02", "--strict"]);
+  expect(envelope.data.carried).toContainEqual(expect.objectContaining({ code: "missing-footnote", message: expect.stringContaining("[^2]") }));
 });

@@ -129,7 +129,7 @@ function mergeNow(root, options) {
     // moves can have changed both chapters by now, so the rerun that puts
     // them back comes before the writer's own fix.
     try {
-      refuseHiddenText(joinedBodies(kept, gone), files);
+      refuseHiddenText(joinedBodies(kept, gone, options.tracking?.footnotes), files);
     } catch (error) {
       throw Object.assign(error, { hint: "The scenes had moved by then: run the same command again before you edit anything, which puts them back and names the comment to close", resumable: true });
     }
@@ -455,8 +455,9 @@ function sceneBreakLine(body) {
 
 // The bodies of two chapters, with LF line ends and their footnotes kept
 // apart, and the body a merge joins them into.
-function joinedBodies(first, second) {
-  const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, "\n")));
+function joinedBodies(first, second, footnotes) {
+  const texts = [first.body, second.body].map((text) => text.replace(/\r\n/g, "\n"));
+  const bodies = separateFootnotes(texts, undefined, footnotes && ((key, label) => footnotes.set(key, label)));
   return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
 }
 

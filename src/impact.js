@@ -10,7 +10,7 @@ import { withoutLineNumbers } from "./finding-locations.js";
 import { warn, withoutReferenceHint } from "./findings.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { usageError } from "./exit-codes.js";
-import { escapeRegExp } from "./markdown.js";
+import { escapeRegExp, footnoteLabel } from "./markdown.js";
 import { chapterChronology } from "./chronology.js";
 import { idText } from "./continuity.js";
 import { sortProgressions } from "./progressions.js";
@@ -32,7 +32,7 @@ import { assertProjectParses, relative, requireKebabId, scanProject } from "./sc
 // makes an added warning fail the run as an added error does, as check
 // --strict fails on warnings.
 export function projectImpact(root, change, { overridesAt, strict = false }) {
-  const tracking = { moved: new Map() };
+  const tracking = { moved: new Map(), footnotes: new Map() };
   const { result, changes } = previewChanges(root, (copyRoot) => {
     const before = projectCheck(copyRoot, { overrides: overridesAt(copyRoot) });
     const outcome = change(copyRoot, tracking);
@@ -92,7 +92,7 @@ function findingKey(finding) {
 
 // Apply each move once, only to the old findings. Split and merge record
 // the chapters and individual scenes they moved during the simulation.
-function impactIdentifier(outcome, { moved }) {
+function impactIdentifier(outcome, { moved, footnotes }) {
   const chapters = outcome.renumbered !== undefined || (outcome.kind === "chapter" && outcome.moved);
   let rename;
   if (outcome.mergedId) {
@@ -109,6 +109,12 @@ function impactIdentifier(outcome, { moved }) {
     let file = finding.file ?? "";
     const message = withoutLineNumbers(finding);
     let text = chapters ? withChapterNumbers(finding.code, message) : message;
+    if (earlier && footnotes.size && file === `chapters/${outcome.mergedId}.md` && (finding.code === "missing-footnote" || finding.code === "unused-footnote")) {
+      text = text.replace(/\[\^([^\[\]\s]+)\]/g, (marker, label) => {
+        const renamed = footnotes.get(footnoteLabel(label));
+        return renamed ? `[^${renamed}]` : marker;
+      });
+    }
     if (earlier && rename) {
       file = file.replace(rename, outcome.id);
       text = text.replace(rename, outcome.id);

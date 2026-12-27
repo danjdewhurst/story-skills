@@ -18,7 +18,7 @@ const MAX_LABEL = 999;
 // marker uses in its own: joining the texts puts the note back. `start` is
 // where the prose starts in each text; left out, each is a chapter body and
 // it is found.
-export function separateFootnotes(texts, start) {
+export function separateFootnotes(texts, start, onRename) {
   const located = texts.map((text) => (text.includes("[^") ? locateFootnotes(text, start) : { definitions: [], markers: [] }));
   const taken = new Set(located.flatMap(({ definitions, markers }) => [...definitions, ...markers].map((entry) => footnoteLabel(entry.label))));
   let number = [...taken].reduce((highest, label) => (NUMERIC_LABEL.test(label) ? Math.max(highest, Number(label)) : highest), 0);
@@ -56,7 +56,9 @@ export function separateFootnotes(texts, start) {
     for (const [key, roles] of own) {
       const before = joined.get(key);
       if (before !== undefined && clashes(before, roles)) {
-        renamed.set(key, freeLabel(roles.label));
+        const label = freeLabel(roles.label);
+        renamed.set(key, label);
+        onRename?.(key, label);
       } else {
         joined.set(key, {
           defined: roles.defined || before?.defined === true,

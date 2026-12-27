@@ -1301,7 +1301,7 @@ function formatImpact(typed, impact, own) {
   const counted = ({ errors, warnings }) => (errors.length + warnings.length === 0 ? "nothing" : [errors.length > 0 ? plural(errors.length, "error") : "", warnings.length > 0 ? plural(warnings.length, "warning") : ""].filter(Boolean).join(" and "));
   const line = (severity, finding) => `  ${severity}: [${finding.check}] ${findingLine(finding)}\n`;
   const section = (title, found) => (found.errors.length + found.warnings.length === 0 ? "" : `${title}:\n${found.errors.map((finding) => line("error", finding)).join("")}${found.warnings.map((finding) => line("warning", finding)).join("")}`);
-  const carriedCount = ({ errors, warnings }) => (errors.length + warnings.length === 0 ? "" : `; carries over ${counted({ errors, warnings })} under new ids`);
+  const carriedCount = ({ errors, warnings }) => (errors.length + warnings.length === 0 ? "" : `; carries over ${counted({ errors, warnings })}`);
   const changes = impact.changes.length === 0
     ? "The change would make no changes\n"
     : `The change would make ${plural(impact.changes.length, "change")}:\n${impact.changes.map((change) => `  ${change.action.padEnd(7)} ${change.path}\n`).join("")}`;

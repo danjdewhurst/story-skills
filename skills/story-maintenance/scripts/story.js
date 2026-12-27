@@ -26624,7 +26624,7 @@ var init_config = __esm(() => {
 
 // src/footnotes.js
 import { Buffer as Buffer7 } from "node:buffer";
-function separateFootnotes(texts, start) {
+function separateFootnotes(texts, start, onRename) {
   const located = texts.map((text) => text.includes("[^") ? locateFootnotes(text, start) : { definitions: [], markers: [] });
   const taken = new Set(located.flatMap(({ definitions, markers }) => [...definitions, ...markers].map((entry) => footnoteLabel(entry.label))));
   let number = [...taken].reduce((highest, label) => NUMERIC_LABEL.test(label) ? Math.max(highest, Number(label)) : highest, 0);
@@ -26661,7 +26661,9 @@ function separateFootnotes(texts, start) {
     for (const [key, roles] of own) {
       const before = joined.get(key);
       if (before !== undefined && clashes(before, roles)) {
-        renamed.set(key, freeLabel(roles.label));
+        const label = freeLabel(roles.label);
+        renamed.set(key, label);
+        onRename?.(key, label);
       } else {
         joined.set(key, {
           defined: roles.defined || before?.defined === true,
@@ -35555,7 +35557,7 @@ function mergeNow(root, options) {
     const kept = readMarkdown(first.file, project.root);
     const gone = readMarkdown(second.file, project.root);
     try {
-      refuseHiddenText(joinedBodies(kept, gone), files);
+      refuseHiddenText(joinedBodies(kept, gone, options.tracking?.footnotes), files);
     } catch (error) {
       throw Object.assign(error, { hint: "The scenes had moved by then: run the same command again before you edit anything, which puts them back and names the comment to close", resumable: true });
     }
@@ -35824,9 +35826,10 @@ function sceneBreakLine(body) {
   const paragraph = proseParagraphs3(body).find((entry) => entry.sceneBreak);
   return paragraph ? maskMarkup(body).slice(paragraph.start, paragraph.end).trim() : null;
 }
-function joinedBodies(first, second) {
-  const bodies = separateFootnotes([first.body, second.body].map((text) => text.replace(/\r\n/g, `
-`)));
+function joinedBodies(first, second, footnotes) {
+  const texts = [first.body, second.body].map((text) => text.replace(/\r\n/g, `
+`));
+  const bodies = separateFootnotes(texts, undefined, footnotes && ((key, label) => footnotes.set(key, label)));
   return { first: bodies[0], second: bodies[1], joined: mergedChapterBody(...bodies, first.data.number, second.data.number) };
 }
 function refuseHiddenText(bodies, files, advice = "") {
@@ -42804,7 +42807,7 @@ var init_finding_ids = __esm(() => {
 
 // src/impact.js
 function projectImpact(root, change, { overridesAt, strict = false }) {
-  const tracking = { moved: new Map };
+  const tracking = { moved: new Map, footnotes: new Map };
   const { result, changes } = previewChanges(root, (copyRoot) => {
     const before = projectCheck(copyRoot, { overrides: overridesAt(copyRoot) });
     const outcome = change(copyRoot, tracking);
@@ -42852,7 +42855,7 @@ function findingKey(finding) {
   return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutReferenceHint(finding)].join(`
 `);
 }
-function impactIdentifier(outcome, { moved }) {
+function impactIdentifier(outcome, { moved, footnotes }) {
   const chapters = outcome.renumbered !== undefined || outcome.kind === "chapter" && outcome.moved;
   let rename;
   if (outcome.mergedId) {
@@ -42869,6 +42872,12 @@ function impactIdentifier(outcome, { moved }) {
     let file = finding.file ?? "";
     const message = withoutLineNumbers(finding);
     let text = chapters ? withChapterNumbers(finding.code, message) : message;
+    if (earlier && footnotes.size && file === `chapters/${outcome.mergedId}.md` && (finding.code === "missing-footnote" || finding.code === "unused-footnote")) {
+      text = text.replace(/\[\^([^\[\]\s]+)\]/g, (marker, label) => {
+        const renamed = footnotes.get(footnoteLabel(label));
+        return renamed ? `[^${renamed}]` : marker;
+      });
+    }
     if (earlier && rename) {
       file = file.replace(rename, outcome.id);
       text = text.replace(rename, outcome.id);
@@ -46920,7 +46929,7 @@ function formatImpact(typed, impact, own) {
 `;
   const section = (title, found) => found.errors.length + found.warnings.length === 0 ? "" : `${title}:
 ${found.errors.map((finding) => line("error", finding)).join("")}${found.warnings.map((finding) => line("warning", finding)).join("")}`;
-  const carriedCount = ({ errors, warnings }) => errors.length + warnings.length === 0 ? "" : `; carries over ${counted({ errors, warnings })} under new ids`;
+  const carriedCount = ({ errors, warnings }) => errors.length + warnings.length === 0 ? "" : `; carries over ${counted({ errors, warnings })}`;
   const changes = impact.changes.length === 0 ? `The change would make no changes
 ` : `The change would make ${plural(impact.changes.length, "change")}:
 ${impact.changes.map((change) => `  ${change.action.padEnd(7)} ${change.path}
