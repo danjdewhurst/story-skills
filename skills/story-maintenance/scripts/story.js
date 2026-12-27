@@ -33196,7 +33196,8 @@ function copyLinkTargets(context, targets, runRoot) {
   }
   const stage = (target) => {
     try {
-      stageLinkTarget(target, context, 0);
+      const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot) && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
+      stageLinkTarget(target, context, 0, besideAlias);
     } catch {}
   };
   targets.forEach(stage);
@@ -33228,7 +33229,7 @@ function linkSources(copyRoot) {
   }
   return files;
 }
-function stageLinkTarget(file, context, hops) {
+function stageLinkTarget(file, context, hops, besideAlias) {
   const { copyRoot, scratch } = context;
   if (!isPathInside(scratch, file) || file === scratch) {
     return null;
@@ -33239,7 +33240,7 @@ function stageLinkTarget(file, context, hops) {
     const next = path28.join(current, part);
     let stats = lstatIfExists(next);
     if (!stats) {
-      if (isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
+      if (!besideAlias && isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
         return null;
       }
       stats = fs14.lstatSync(next);
@@ -33248,7 +33249,7 @@ function stageLinkTarget(file, context, hops) {
       if (hops >= MAX_LINK_HOPS) {
         return null;
       }
-      current = stageLinkTarget(path28.resolve(path28.dirname(next), fs14.readlinkSync(next)), context, hops + 1);
+      current = stageLinkTarget(path28.resolve(path28.dirname(next), fs14.readlinkSync(next)), context, hops + 1, besideAlias);
       if (current === null) {
         return null;
       }

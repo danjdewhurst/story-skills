@@ -359,7 +359,11 @@ function copyLinkTargets(context, targets, runRoot) {
   }
   const stage = (target) => {
     try {
-      stageLinkTarget(target, context, 0);
+      // A link beside a nested alias is outside the requested book even
+      // when the physical copy contains its path in a skipped folder.
+      const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot)
+        && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
+      stageLinkTarget(target, context, 0, besideAlias);
     } catch {
       // A file where a folder would go: the link is reported as missing,
       // as in the real run.
@@ -409,7 +413,7 @@ function linkSources(copyRoot) {
 // the path reached, or null where the walk stops: something missing, a
 // symlink out of the scratch folder (to the real file, which the command
 // reads directly), or too many symlinks.
-function stageLinkTarget(file, context, hops) {
+function stageLinkTarget(file, context, hops, besideAlias) {
   const { copyRoot, scratch } = context;
   if (!isPathInside(scratch, file) || file === scratch) {
     return null;
@@ -420,7 +424,7 @@ function stageLinkTarget(file, context, hops) {
     const next = path.join(current, part);
     let stats = lstatIfExists(next);
     if (!stats) {
-      if (isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
+      if ((!besideAlias && isPathInside(copyRoot, next)) || !makeStandIn(next, file, context, index === parts.length - 1)) {
         return null;
       }
       stats = fs.lstatSync(next);
@@ -429,7 +433,7 @@ function stageLinkTarget(file, context, hops) {
       if (hops >= MAX_LINK_HOPS) {
         return null;
       }
-      current = stageLinkTarget(path.resolve(path.dirname(next), fs.readlinkSync(next)), context, hops + 1);
+      current = stageLinkTarget(path.resolve(path.dirname(next), fs.readlinkSync(next)), context, hops + 1, besideAlias);
       if (current === null) {
         return null;
       }
