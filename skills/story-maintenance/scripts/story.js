@@ -13070,6 +13070,17 @@ function inlineDestinations(source, blank) {
   }
   return ranges;
 }
+function uncarriedMarkup(chapter) {
+  const labels = new Set(linkDefinitions(chapter).map(([, , label]) => referenceLabel(label)));
+  return (text) => {
+    if (!/[#`<\[]/.test(text))
+      return false;
+    if (literalSpans(text).length || linkCuts(text).length || linkDefinitions(text).length)
+      return true;
+    const unescaped = text.replace(/\\[\\[\]<>#`]/g, " ");
+    return WORD_MARKUP.test(unescaped) || labels.size > 0 && [...unescaped.matchAll(REFERENCE_TEXT)].some((match) => labels.has(referenceLabel(match[1])));
+  };
+}
 function countedText(markdown) {
   return stripCountedMarkup(markdown, false);
 }
@@ -13622,7 +13633,7 @@ function samplePrefix(body, limit) {
 
 `);
 }
-var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
+var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, WORD_MARKUP, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
 var init_markdown = __esm(() => {
   init_entities();
   init_languages();
@@ -13790,6 +13801,7 @@ var init_markdown = __esm(() => {
   ATTRIBUTE = String.raw`\s+(?:[a-zA-Z_:][\w.:-]*\s*=\s*(?:"[^"<>]{0,1000}"|'[^'<>]{0,1000}'|[^\s"'=<>\x60]+)|(?:${BOOLEAN_ATTRIBUTES.replace(/ /g, "|")})(?=[\s/>]))`;
   HTML_TAG = String.raw`<(?:${ELEMENT}(?:${ATTRIBUTE}){0,100}\s*\/?|\/${ELEMENT}\s*)>`;
   FOOTNOTE = String.raw`\[\^[^[\]\s]{1,999}\]`;
+  WORD_MARKUP = new RegExp([HTML_TAG, FOOTNOTE, FULL_REFERENCE_LABEL, String.raw`<[!?]|^[ \t>]*#{1,6}(?:[ \t]|$)`].join("|"), "im");
   COUNTED_MARKUP = new RegExp([
     HTML_TAG,
     String.raw`(?<=^[ \t]{0,3})${FOOTNOTE}:`,
@@ -17592,8 +17604,14 @@ function verseLineCount(prose) {
   return markdownParagraphs(splitFootnotes(String(prose).replace(/\r\n?/g, `
 `)).text, false, true).filter((paragraph) => !paragraph.sceneBreak).reduce((sum, paragraph) => sum + paragraph.text.split(LINE_BREAK3).filter((line) => line.trim() !== "").length, 0);
 }
-function wordParagraphs(body, verse = false, defined = null) {
-  return bookBody(body, { ownIndent: true, defined, verse }).paragraphs.map((paragraph) => paragraph.sceneBreak ? { sceneBreak: true } : { quote: paragraph.quote, code: paragraph.code, runs: textRuns(paragraph.runs) });
+function wordParagraphs(body, verse = false, defined = null, images = null) {
+  return bookBody(body, { ownIndent: true, defined, verse, images }).paragraphs.map((paragraph) => {
+    if (paragraph.sceneBreak)
+      return { sceneBreak: true };
+    if (paragraph.figure)
+      return { figure: true };
+    return { quote: paragraph.quote, code: paragraph.code, runs: textRuns(paragraph.runs.filter((run) => run.image === undefined)) };
+  });
 }
 function textRuns(runs) {
   const joined = [];
@@ -26244,7 +26262,7 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   if (level > 0) {
     return `${"#".repeat(level)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
   }
-  const trim = (line, index) => preformatted || importing && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
+  const trim = (line, index) => preformatted || (importing || verse) && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK4).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
   if (preformatted) {
@@ -37507,14 +37525,19 @@ function buildBook(root, options = {}, scan = scanProject) {
   }
   return withIdWarnings({ outFile: output.outFile, chapters: manuscript.chapters.length, format, warnings: manuscript.warnings });
 }
-function wordBuild(project, { shunn = false } = {}) {
+function wordBuild(project, { shunn = false, imageProject = project } = {}) {
   const manuscript = manuscriptParts(project, "apply", { includePending: true, warnLeftOut: false });
   if (!shunn) {
-    withImages(project, manuscript);
+    withImages(project, manuscript, { imageProject });
   }
   const trace = [];
   const meta = shunn ? shunnMeta(project) : null;
   const entries = shunn ? shunnDocxEntries(manuscript, meta, DEFAULT_PAPER, trace) : docxEntries(manuscript, trace);
+  const pending = new Set(project.matter.filter(unclearedPermission).map((entry) => entry.id));
+  for (const { part } of trace) {
+    if (pending.has(part?.id))
+      part.pending = true;
+  }
   const part = (name) => entries.find((entry) => entry.name === name).content;
   const footnotes = entries.find((entry) => entry.name === "word/footnotes.xml")?.content ?? null;
   return { document: part("word/document.xml"), styles: part("word/styles.xml"), footnotes, trace, manuscript: shunn ? { ...manuscript, shunnMeta: meta } : manuscript };
@@ -38126,7 +38149,7 @@ function bookChapters(project, action = "build") {
   }
   return { meta, chapters, warnings };
 }
-function withImages(project, manuscript, { limit = MAX_ARCHIVE_IMAGE_BYTES, perUse = false } = {}) {
+function withImages(project, manuscript, { imageProject = project, limit = MAX_ARCHIVE_IMAGE_BYTES, perUse = false } = {}) {
   const placed = new Map;
   let total = 0;
   for (const entry of [...manuscript.front, ...manuscript.chapters, ...manuscript.back]) {
@@ -38153,7 +38176,7 @@ function withImages(project, manuscript, { limit = MAX_ARCHIVE_IMAGE_BYTES, perU
       }
       let image;
       try {
-        image = proseImage(project, file, destination);
+        image = proseImage(imageProject, file, destination);
       } catch (error) {
         images.set(destination, null);
         manuscript.warnings.push(warn("image-left-out", `${error.message}, so it is left out`, file));
@@ -42592,6 +42615,8 @@ function documentParagraphs(xml, styles, comments) {
       const kind = LEFT_OUT.get(name);
       if (kind !== undefined) {
         leaveOut(kind);
+        if (paragraph && kind === "images")
+          paragraph.drawing = true;
       }
       skip = { name, depth: 1 };
       continue;
@@ -43233,14 +43258,14 @@ function planApply(root, file, { cwd = process.cwd(), tracked, ref, snapshot } =
       if (baseProject.fileErrors.length > 0) {
         throw projectError(`Cannot read ${label}: ${baseProject.fileErrors[0].message}`);
       }
-      return { label, kind: hasRef ? "ref" : "snapshot", name: hasRef ? ref : snapshot, build: readBuild(baseProject, shunn) };
+      return { label, kind: hasRef ? "ref" : "snapshot", name: hasRef ? ref : snapshot, build: readBuild(baseProject, shunn, project) };
     }, "apply");
   }
   return applyPlan({ project, review, shown, hash, view, tracked: tracked ?? null, current, base });
 }
-function readBuild(project, shunn) {
+function readBuild(project, shunn, imageProject = project) {
   assertProjectParses(project, "apply");
-  const build = wordBuild(project, { shunn });
+  const build = wordBuild(project, { shunn, imageProject });
   const review = documentReview(build.document, build.styles);
   const items = itemsOf(review, "after");
   items.forEach((item, index) => {
@@ -43248,8 +43273,10 @@ function readBuild(project, shunn) {
   });
   const chapters = build.manuscript.chapters.map(() => []);
   for (const item of items) {
-    if (item.trace.part?.placement === "body" && (item.trace.kind === "paragraph" || item.trace.kind === "scene-break")) {
-      chapters[item.trace.part.chapter][item.trace.index] = item;
+    if (item.trace.part?.placement === "body" && (item.figure || item.trace.kind === "paragraph" || item.trace.kind === "scene-break")) {
+      const chapter = chapters[item.trace.part.chapter];
+      item.trace.index = chapter.length;
+      chapter.push(item);
     }
   }
   const files = project.chapters.map((chapter) => relative(project, chapter.file));
@@ -43273,10 +43300,14 @@ function itemsOf(review, view) {
       bold: level === 0 && (segment.bold ?? characterStyle(segment.style).bold ?? style.bold) === true
     }));
     const text = displayText(runs.map((run) => run.text === HARD_BREAK ? " " : run.text).join("")).trim();
+    const readKey = segments.some((segment) => segment.raised) ? displayText(runs.map((run, index) => segments[index].raised ? "\x00note" : run.text === HARD_BREAK ? " " : run.text).join("")) : null;
     const quote = level === 0 && style.quote === true;
+    const figure = text === "" && members.some((index) => paragraphs[index].drawing);
     const sceneBreak = level === 0 && isSceneBreak(text);
     return {
-      key: sceneBreak ? BREAK_KEY : text,
+      key: figure ? FIGURE_KEY : sceneBreak ? BREAK_KEY : text,
+      figure,
+      readKey,
       text,
       runs,
       quote,
@@ -43322,15 +43353,17 @@ function signatureOf(runs, quote) {
       characters.push(space ? [" ", 0] : [character, flags]);
     }
   }
-  while (blank(characters[0])) {
-    characters.shift();
+  let start = 0;
+  while (start < characters.length && characters[start][0].trim() === "") {
+    start += 1;
   }
-  while (blank(characters.at(-1))) {
+  while (characters.length > start && characters.at(-1)[0].trim() === "") {
     characters.pop();
   }
   let flags = 0;
   let signature = quote ? "q" : "";
-  for (const [character, own] of characters) {
+  for (let index = start;index < characters.length; index += 1) {
+    const [character, own] = characters[index];
     if (own !== flags) {
       signature += `\x00${own}`;
       flags = own;
@@ -43345,7 +43378,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   const warnings = [];
   const notWritten = [];
   const isDocHeading = (item) => isHeading(item, styled);
-  const listed = (item) => item.text !== "" || isDocHeading(item);
+  const listed = (item) => item.text !== "" || item.figure || isDocHeading(item);
   const allDocItems = itemsOf(review, view);
   const docItems = allDocItems.filter((item) => !item.table && listed(item));
   const tableKeys = new Set(allDocItems.filter((item) => item.table && item.text !== "" && !item.sceneBreak).map((item) => item.key));
@@ -43354,7 +43387,8 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   const chapterOf = (part) => part?.placement === "body" ? part.chapter : null;
   const chapterMap = mapChapters(sent, current, base !== null);
   const sentFile = (sentChapter) => chapterMap[sentChapter] === null ? sent.files[sentChapter] : current.files[chapterMap[sentChapter]];
-  const pairs = pairSections(sentSections, docSections);
+  const withoutFigures = (section) => ({ ...section, body: section.body.filter((item) => !item.figure) });
+  const pairs = pairSections(sentSections.map(withoutFigures), docSections.map(withoutFigures));
   const pairedSent = new Set(pairs.map(([sentIndex]) => sentIndex));
   const bodies = pairs.map(([, docIndex]) => docSections[docIndex].body.slice());
   const pairOfDoc = new Map(pairs.map(([, docIndex], pair) => [docIndex, pair]));
@@ -43381,9 +43415,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   let cells = 0;
   let order = 0;
   const aligned = pairs.map(([sentIndex], pair) => {
-    const left = sentSections[sentIndex].body;
-    const right = bodies[pair];
-    const ops = alignItems(left, right);
+    const { left, right, ops, mismatch, presentMatter } = alignBody(sentSections[sentIndex], bodies[pair], sent.manuscript.chapters);
     const events = [];
     const stats = { sent: 0, doc: 0, aligned: 0, chapter: false, added: [] };
     const matchedHeadings = new Set;
@@ -43430,7 +43462,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
       if (op.type === "insert") {
         add({ type: "insert", place: insertPlace(anchor, nextSent[position]), doc: docItem, before: right[op.right - 1] ?? null, early: op.right <= lostAt });
         if (!docItem.sceneBreak) {
-          stats.added.push(docItem.key);
+          stats.added.push(docItem);
         }
         return;
       }
@@ -43452,11 +43484,13 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
         }
       } else if (op.type === "change") {
         add(prose ? { type: "change", chapter, index: sentItem.trace.index, sent: sentItem, doc: docItem } : { type: "outside", sent: sentItem, doc: docItem });
+      } else if (!prose && base !== null && (!sentItem.trace.part?.pending || presentMatter.has(sentItem.trace.part))) {
+        add({ type: "outside", cut: true, sent: sentItem, doc: { text: "" } });
       } else if (prose) {
         add({ type: "cut", chapter, index: sentItem.trace.index, sent: sentItem, evidence: takeOne(trackedCuts, sentItem.key) || takeOne(trackedJoins, sentItem.key) });
       }
     });
-    return { events, stats, matchedHeadings, lastGap: gap };
+    return { events, stats, matchedHeadings, lastGap: gap, mismatch };
   });
   for (const run of runs) {
     const whole = run.events.some((event) => event.type === "cut") && run.events.some((event) => event.type === "insert");
@@ -43466,17 +43500,22 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
     }
   }
   const total = aligned.reduce((sum, { stats }) => ({ sent: sum.sent + stats.sent, doc: sum.doc + stats.doc, aligned: sum.aligned + stats.aligned }), { sent: 0, doc: 0, aligned: 0 });
-  const unpaired = new Map;
-  sentSections.forEach((section, index) => {
-    if (!pairedSent.has(index)) {
-      const own = section.body.filter((item) => !item.sceneBreak && item.trace.kind === "paragraph");
-      total.sent += own.length;
-      for (const item of own) {
-        addOne(unpaired, item.key);
+  const unpaired = sentSections.flatMap((section, index) => pairedSent.has(index) ? [] : section.body.filter((item) => !item.sceneBreak && item.trace.kind === "paragraph"));
+  total.sent += unpaired.length;
+  if (unpaired.length > 0) {
+    const remaining = keyCounts(unpaired);
+    const added = aligned.flatMap(({ stats }) => stats.added);
+    const extra = added.filter((item) => !takeOne(remaining, item.key));
+    total.aligned += added.length - extra.length;
+    if (!corresponds(total) && extra.length > 0) {
+      const missing = unpaired.filter((item) => takeOne(remaining, item.key));
+      for (const op of pairGap(missing, extra, 0, missing.length, 0, extra.length)) {
+        if (op.type === "change" && alike(missing[op.left], extra[op.right])) {
+          total.aligned += 1;
+        }
       }
     }
-  });
-  total.aligned += aligned.reduce((sum, { stats }) => sum + stats.added.filter((key) => takeOne(unpaired, key)).length, 0);
+  }
   const matches = corresponds(total) && (docItems.length > 0 || total.sent === 0);
   if (!matches) {
     warnings.push(warn("apply-section-unplaced", `Only ${total.aligned} of the ${count3(total.sent, "paragraph")} of this book's chapters and matter line up with ${shown}, which has ${count3(total.doc, "paragraph")}, so nothing was written; check that it was built from this book (story build . --format docx)`));
@@ -43485,7 +43524,14 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
     if (!matches) {
       return false;
     }
-    const { stats } = aligned[pair];
+    const { stats, mismatch } = aligned[pair];
+    if (mismatch) {
+      const heading = sentSections[sentIndex].heading;
+      const pages = new Set(sentSections[sentIndex].body.filter((item) => item.figure && item.trace.part?.pending).map((item) => item.trace.part.id));
+      const pending = pages.size === 0 ? "" : ` Check whether the document included the pending matter ${pages.size === 1 ? "page" : "pages"} ${joinList([...pages].map((id) => `"${quote3(id)}"`))}. If the images cannot be distinguished, apply the section by hand.`;
+      warnings.push(warn("apply-section-unplaced", `The standalone images in ${shown} ${heading ? `under "${quote3(heading.text)}"` : "before its first heading"} cannot be matched safely to the rebuilt manuscript, so none of that section's edits were written. Check that the images in the version sent are still available at their original paths in the project, then try again.${pending}`));
+      return false;
+    }
     if (!stats.chapter || corresponds(stats)) {
       return true;
     }
@@ -43509,6 +43555,8 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   for (const section of missingSections) {
     if (section.heading.trace.kind === "heading" && chapterOf(section.heading.trace.part) !== null) {
       missingChapters.add(chapterOf(section.heading.trace.part));
+    } else if (base !== null && section.heading.trace.kind === "heading" && !section.heading.trace.part.pending) {
+      notWritten.push({ type: "cut", reason: "outside", file: null, label: "matter page", before: section.heading.text, text: "", sceneBreak: false, to: null, with: null });
     }
   }
   const ordered = pairs.filter((pair, index) => passing[index]).sort((left, right) => left[1] - right[1]);
@@ -43544,7 +43592,11 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   for (const run of runs) {
     const cuts = run.events.filter((event) => event.type === "cut");
     const by = new Map;
-    for (const event of run.events.filter((entry) => entry.sent === undefined)) {
+    const inserts = run.events.filter((entry) => entry.sent === undefined);
+    const opening = inserts[0]?.before === null ? inserts.map((event) => event.doc.key) : null;
+    for (const [index, event] of inserts.entries()) {
+      if (opening !== null)
+        event.opening = { keys: opening, index };
       const unit = unitOf(event);
       if (!by.has(unit)) {
         by.set(unit, [run.before, ...cuts, run.after].filter((entry) => entry !== null && unitOf(entry) === unit));
@@ -43695,11 +43747,14 @@ function pairSections(sent, doc) {
     pair(1, 1);
   }
   const sectionsByKey = new Map;
+  const paragraphCounts = new Map;
   sent.forEach((section, sentIndex) => {
     if (usedSent.has(sentIndex)) {
       return;
     }
-    for (const [key, times] of keyCounts(section.body)) {
+    const counts = keyCounts(section.body);
+    paragraphCounts.set(sentIndex, section.body.length - (counts.get(BREAK_KEY) ?? 0));
+    for (const [key, times] of counts) {
       if (key !== BREAK_KEY) {
         listOf2(sectionsByKey, key).push([sentIndex, times]);
       }
@@ -43717,7 +43772,7 @@ function pairSections(sent, doc) {
       }
     }
     for (const [sentIndex, number] of shared) {
-      const share = number / sent[sentIndex].body.length;
+      const share = number / paragraphCounts.get(sentIndex);
       if (share >= SECTION_SHARE) {
         candidates.push({ sentIndex, docIndex, share });
       }
@@ -43939,10 +43994,106 @@ function insertPlace(anchor, next) {
     const after = anchor.trace.kind === "heading" || anchor.trace.kind === "byline" ? 0 : anchor.trace.index + 1;
     return { chapter: part(anchor), position: after };
   }
-  if (next !== null && part(next) !== null && (next.trace.kind === "paragraph" || next.trace.kind === "scene-break")) {
+  if (next !== null && part(next) !== null && (next.figure || next.trace.kind === "paragraph" || next.trace.kind === "scene-break")) {
     return { chapter: part(next), position: next.trace.index };
   }
   return null;
+}
+function missingFigure(chapter, placed) {
+  const missing = [...chapter.images].filter(([path, image]) => image === null && !remoteImage(path));
+  if (missing.length === 0)
+    return false;
+  const images = new Map(chapter.images);
+  for (const [path] of missing)
+    images.set(path, {});
+  return wordParagraphs(chapter.body, chapter.verse, null, images).filter((item) => item.figure).length > placed;
+}
+function alignBody({ heading, body }, document, chapters) {
+  const figures = (items) => items.flatMap((item, index) => item.figure ? [index] : []);
+  const docFigures = figures(document);
+  const compare = (sent, positions) => {
+    const mismatch = positions === null;
+    const left = mismatch ? sent.filter((item) => !item.figure) : sent;
+    const right = mismatch ? document.filter((item) => !item.figure) : document;
+    const ops = mismatch ? alignItems(left, right) : alignSection(left, right, positions, docFigures);
+    const presentMatter = new Set([heading?.trace.part]);
+    for (const op of ops) {
+      if (op.left !== undefined && op.right !== undefined)
+        presentMatter.add(left[op.left].trace.part);
+    }
+    return { left, right, ops, mismatch, presentMatter };
+  };
+  const sentFigures = figures(body);
+  const full = sentFigures.length === docFigures.length;
+  const pendingFigures = sentFigures.filter((index) => body[index].trace.part?.pending);
+  if (!pendingFigures.length)
+    return compare(body, full ? sentFigures : null);
+  const report = compare(body, null);
+  const chapter = chapters[heading?.trace.part?.chapter];
+  if (full && chapter) {
+    const placed = sentFigures.filter((index) => body[index].trace.part?.placement === "body").length;
+    if (missingFigure(chapter, placed))
+      return report;
+  }
+  if (!full && ([...report.presentMatter].some((part) => part?.pending) || sentFigures.length - pendingFigures.length !== docFigures.length))
+    return report;
+  let sent = 0;
+  let returned = 0;
+  const clearGap = (left, right) => {
+    let count = 0;
+    let pending = false;
+    while (sent < body.length && body[sent] !== left) {
+      const item = body[sent++];
+      if (!full && item.figure && item.trace.part?.pending)
+        pending = true;
+      else if (item.figure)
+        count += 1;
+    }
+    if (pending && count > 0)
+      return false;
+    while (returned < document.length && document[returned] !== right) {
+      if (document[returned++].figure)
+        count -= 1;
+    }
+    return count === 0;
+  };
+  for (const op of report.ops) {
+    if (op.left === undefined || op.right === undefined)
+      continue;
+    if (!clearGap(report.left[op.left], report.right[op.right]))
+      return report;
+    sent += 1;
+    returned += 1;
+  }
+  if (!clearGap(null, null))
+    return report;
+  if (full)
+    return compare(body, sentFigures);
+  const standard = body.filter((item) => !item.figure || !item.trace.part?.pending);
+  return compare(standard, figures(standard));
+}
+function alignSection(left, right, sentFigures, docFigures) {
+  if (sentFigures.length === 0)
+    return alignItems(left, right);
+  const ops = [];
+  let leftStart = 0;
+  let rightStart = 0;
+  for (let index = 0;index <= sentFigures.length; index += 1) {
+    const leftEnd = sentFigures[index] ?? left.length;
+    const rightEnd = docFigures[index] ?? right.length;
+    for (const op of alignItems(left.slice(leftStart, leftEnd), right.slice(rightStart, rightEnd))) {
+      if (op.left !== undefined)
+        op.left += leftStart;
+      if (op.right !== undefined)
+        op.right += rightStart;
+      ops.push(op);
+    }
+    if (index < sentFigures.length)
+      ops.push({ type: "same", left: leftEnd, right: rightEnd });
+    leftStart = leftEnd + 1;
+    rightStart = rightEnd + 1;
+  }
+  return ops;
 }
 function alignItems(left, right) {
   const pairs = matchKeys(left.map((item) => item.key), right.map((item) => item.key));
@@ -44070,7 +44221,7 @@ function tableMatch(left, right) {
 function pairGap(left, right, leftStart, leftEnd, rightStart, rightEnd) {
   const rows = leftEnd - leftStart;
   const columns = rightEnd - rightStart;
-  const compatible = (a, b) => a.sceneBreak === b.sceneBreak;
+  const compatible = (a, b) => a.sceneBreak === b.sceneBreak && a.figure === b.figure;
   const similar = (a, b) => compatible(a, b) && likeness(wordBag(a.text), wordBag(b.text)) > 0;
   let paired;
   if (rows === 0 || columns === 0) {
@@ -44169,12 +44320,12 @@ function mapChapters(sent, current, hasBase) {
   }
   const holders = new Map;
   current.chapters.forEach((items, index) => {
-    for (const [key, times] of keyCounts(items.filter((item) => !item.sceneBreak))) {
+    for (const [key, times] of keyCounts(items.filter((item) => !item.sceneBreak && !item.figure))) {
       listOf2(holders, key).push([index, times]);
     }
   });
   return sent.chapters.map((items, sentChapter) => {
-    const own = items.filter((item) => !item.sceneBreak);
+    const own = items.filter((item) => !item.sceneBreak && !item.figure);
     const id = sent.ids[sentChapter];
     if (own.length === 0) {
       const index = current.ids.indexOf(id);
@@ -44210,7 +44361,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
   const holders = new Map;
   current.chapters.forEach((items, index) => {
     for (const item of items) {
-      if (!item.sceneBreak) {
+      if (!item.sceneBreak && !item.figure) {
         listOf2(holders, item.key).push(index);
       }
     }
@@ -44242,7 +44393,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       return { outcome: "quiet" };
     }
     if (event.type === "outside") {
-      return { outcome: "blocked", reason: "outside", bucket: 0, info: sentInfo(event, null) };
+      return { outcome: "blocked", reason: "outside", bucket: 0, info: sentInfo(event.cut ? { ...event, type: "cut" } : event, null) };
     }
     if (event.type === "refused") {
       return { outcome: "blocked", reason: event.gap.refuse ?? event.refused, bucket: 1, info: sentInfo({ ...event, type: "insert" }, null) };
@@ -44258,6 +44409,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
     const resolved = { context, ...event.type === "change" ? resolveChange(context, event, hasBase) : event.type === "cut" ? resolveCut(context, event, hasBase) : resolveInsert(context, event, hasBase, authorAdded) };
     return event.gap.refuse === "section" && resolved.outcome !== "done" ? { ...resolved, outcome: "blocked", reason: "section", ops: [] } : resolved;
   };
+  const placedOpenings = new Map;
   const resolveMove = (move) => {
     const { cut, insert } = move;
     const from = contextOf(cut.chapter);
@@ -44281,8 +44433,20 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       return refuse("section");
     }
     const standing = present ? { context: from, position: now.current } : now.type === "elsewhere" ? { context: contexts.get(now.chapter) ?? null, position: now.position } : null;
-    if (standing !== null && standing.context === to && (insert.before === null ? standing.position === 0 : standing.position > 0 && to.currentItems[standing.position - 1].key === insert.before.key)) {
-      return { outcome: "done" };
+    if (standing?.context === to) {
+      if (insert.opening && to.offsets.get(insert.place.chapter) > 0) {
+        const { keys, index } = insert.opening;
+        const start = step.place?.sure ? step.place.position - keys.length : null;
+        if (start !== null && standing.position === start + index) {
+          if (!placedOpenings.has(keys)) {
+            placedOpenings.set(keys, keys.every((key, offset) => to.currentItems[start + offset]?.key === key));
+          }
+          if (placedOpenings.get(keys))
+            return { outcome: "done" };
+        }
+      } else if (insert.before === null ? standing.position === 0 : standing.position > 0 && to.currentItems[standing.position - 1].key === insert.before.key) {
+        return { outcome: "done" };
+      }
     }
     if (now.type !== "same" || now.moved) {
       return {
@@ -44309,7 +44473,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
     }
     const label = from.labels[now.current];
     const where = place.position === 0 ? `start of ${to.key}` : `after ${to.labels[place.position - 1]}`;
-    const text = from.currentItems[now.current].text;
+    const { text, readKey, key } = from.currentItems[now.current];
     return {
       ...step,
       outcome: "write",
@@ -44317,7 +44481,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       anchor: place.anchor === null ? null : { context: to, ...place.anchor },
       ops: [
         { kind: "remove", context: from, position: now.current, whole: true, edit: { type: "cut", label, after: null, before: text, text: "", sceneBreak: false, move: { from: label, to: where } }, moveCut: true },
-        { kind: "insert", context: to, position: place.position, slot, order: insert.order, text: from.source.raw.slice(block.moveStart, block.moveEnd), planned: { key: from.currentItems[now.current].key, code: false, quote: from.source.quotes[now.current] }, edit: { type: "added", label: null, after: place.position > 0 ? to.labels[place.position - 1] : null, before: "", text, sceneBreak: false, move: { from: label, to: where } } }
+        { kind: "insert", context: to, position: place.position, slot, order: insert.order, text: from.source.raw.slice(block.moveStart, block.moveEnd), planned: { key: readKey ?? key, code: false, quote: from.source.quotes[now.current] }, edit: { type: "added", label: null, after: place.position > 0 ? to.labels[place.position - 1] : null, before: "", text, sceneBreak: false, move: { from: label, to: where } } }
       ]
     };
   };
@@ -44638,7 +44802,7 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
     sentItems.push(...sent.chapters[sentChapter]);
   }
   const elsewhere = (item) => {
-    const other = item.sceneBreak ? undefined : (holders.get(item.key) ?? []).find((chapterIndex) => chapterIndex !== index);
+    const other = item.sceneBreak || item.figure ? undefined : (holders.get(item.key) ?? []).find((chapterIndex) => chapterIndex !== index);
     if (other === undefined) {
       return null;
     }
@@ -44647,7 +44811,15 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
     return { chapter: other, position, label: itemLabels(items, current.manuscript.chapters[other].key)[position] };
   };
   const status = statusOf(sentItems, currentItems, hasBase, elsewhere);
-  const source = chapterSource(project, chapter, current.manuscript.chapters[index].body);
+  const openings = new Map;
+  if (sentChapters.length > 1) {
+    status.forEach((entry, at) => {
+      const chapter = sentItems[at].trace.part.chapter;
+      if (entry.current !== undefined && !openings.has(chapter))
+        openings.set(chapter, at);
+    });
+  }
+  const source = chapterSource(project, chapter, current.manuscript.chapters[index]);
   const runs = hasBase ? addedRuns(status, currentItems) : null;
   const sentPosition = (event) => offsets.has(event.chapter) ? offsets.get(event.chapter) + event.index : null;
   const spans = new Map;
@@ -44687,6 +44859,11 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
       }
       if (at === 0) {
         return status.length > 0 && status[0].type === "elsewhere" ? null : { position: 0, sure: true, anchor: null };
+      }
+      if (event.place.position === 0) {
+        const first = openings.get(event.place.chapter);
+        const entry = status[first];
+        return entry?.current === undefined ? null : { position: entry.current, sure: !entry.moved, anchor: { at: first, current: entry.current } };
       }
       const previous = status[at - 1];
       return previous.type === "same" || previous.type === "changed" ? { position: previous.current + 1, sure: !previous.moved, anchor: { at: at - 1, current: previous.current } } : null;
@@ -44773,6 +44950,8 @@ function readsAlone(source, text, key, manuscript) {
 function itemLabels(items, key) {
   let number = 0;
   return items.map((item) => {
+    if (item.figure)
+      return number === 0 ? `image at the start of ${key}` : `image after ${key}-p${number}`;
     if (!item.sceneBreak) {
       number += 1;
     }
@@ -44797,7 +44976,7 @@ function plannedKeys(context, ops) {
   currentItems.forEach((item, position) => {
     keys.push(...(insertsAt.get(position) ?? []).map(plannedKey));
     if (!removed.has(position)) {
-      keys.push(plannedKey(replaced.get(position) ?? { key: item.key, code: source.codes[position], quote: source.quotes[position] }));
+      keys.push(plannedKey(replaced.get(position) ?? { key: item.readKey ?? item.key, code: source.codes[position], quote: source.quotes[position] }));
     }
   });
   keys.push(...(insertsAt.get(currentItems.length) ?? []).map(plannedKey));
@@ -44806,7 +44985,7 @@ function plannedKeys(context, ops) {
 function plannedKey({ key, code, quote }) {
   return `${key}\x00${code ? "code" : "text"}\x00${quote ? "quote" : ""}`;
 }
-function chapterSource(project, chapter, builtBody) {
+function chapterSource(project, chapter, { body: builtBody, images }) {
   const raw = readTextFile(chapter.file);
   const { body } = parseFrontmatter(raw, chapter.file);
   const bodyStart = raw.length - body.length;
@@ -44867,8 +45046,9 @@ function chapterSource(project, chapter, builtBody) {
     }
   }
   const verse = chapter.verse === true;
-  const expected = wordParagraphs(builtBody, verse);
+  const expected = wordParagraphs(builtBody, verse, null, images);
   const defined = splitFootnotes(builtBody).notes;
+  const holdsMarkup = uncarriedMarkup(stripped);
   const blocks = [];
   const itemBlock = [];
   const printed = [];
@@ -44885,16 +45065,16 @@ function chapterSource(project, chapter, builtBody) {
 `);
     const items = wordParagraphs(code ? `${fence}
 ${strippedText}
-${fence}` : prose, verse, defined);
+${fence}` : prose, verse, defined, images);
     const start = proseOffset + offsets[first.start];
     const end = proseOffset + offsets[last.start + last.text.length - 1] + 1;
     const text = raw.slice(start, end);
-    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : UNCARRIED_MARKUP.test(text) ? "markup" : null;
+    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : holdsMarkup(text) ? "markup" : null;
     for (let item = 0;item < items.length; item += 1) {
       itemBlock.push(blocks.length);
     }
     printed.push(...items);
-    blocks.push({ start, end, why, ...lineComments(raw, proseOffset, comments, start, end) });
+    blocks.push({ start, end, why, quote: !code && /^[ \t]*>/.test(first.shown), ...lineComments(raw, proseOffset, comments, start, end) });
   }
   const proseBlocks = blocks.filter((block, index) => block.why === null && !printed[itemBlock.indexOf(index)].sceneBreak);
   const indents = keyCounts(proseBlocks.map((block) => ({ key: typedIndent(raw.slice(block.start, block.end)) })));
@@ -44902,6 +45082,7 @@ ${fence}` : prose, verse, defined);
   return {
     raw,
     path: chapter.file,
+    images,
     verse,
     proseOffset,
     mapped: sameKeys2(printed, expected),
@@ -44974,7 +45155,11 @@ function editedText2(source, ops) {
     const head = raw.slice(0, source.proseOffset) + raw.slice(source.proseOffset).replace(/\s+$/, "");
     return `${head}${separator}${after.get(null).join(separator)}${eol}`;
   }
+  const marker = (gap) => gap.includes(">") && /^[ \t\r\n>]+$/.test(gap);
   const merged = (gaps, last) => {
+    if (cutQuote) {
+      gaps = gaps.map((gap) => marker(gap) ? separator : gap);
+    }
     if (gaps.every((gap) => gap.trim() === "")) {
       return last ? gaps.at(-1) : gaps[0];
     }
@@ -44983,6 +45168,9 @@ function editedText2(source, ops) {
     return `${lead}${gaps.map((gap) => gap.trim()).filter((gap) => gap !== "").join(separator)}${trail}`;
   };
   const between = (gaps, newBefore, newAfter) => {
+    if (cutQuote && !newBefore && !newAfter && gaps.every(marker)) {
+      return gaps[0];
+    }
     let gap = merged(gaps, false);
     const loose = gaps.length > 1;
     if ((newBefore || loose) && !/^[ \t\r]*\n[ \t\r]*\n/.test(gap)) {
@@ -44995,6 +45183,7 @@ function editedText2(source, ops) {
   };
   let text = "";
   let wrote = false;
+  let cutQuote = false;
   let lastNew = false;
   let pending = [raw.slice(source.proseOffset, startOf(0))];
   blocks.forEach((block, index) => {
@@ -45002,6 +45191,8 @@ function editedText2(source, ops) {
     const fresh = (texts) => (texts ?? []).map((entry) => ({ text: entry, fresh: true }));
     const content = [...fresh(before.get(index)), ...own, ...fresh(after.get(index))];
     const gapAfter = index === blocks.length - 1 ? raw.slice(endOf(index)) : raw.slice(endOf(index), startOf(index + 1));
+    const removedQuote = removed.has(index) && block.quote;
+    cutQuote ||= removedQuote;
     if (content.length === 0) {
       pending.push(gapAfter);
       return;
@@ -45010,6 +45201,7 @@ function editedText2(source, ops) {
     text += content.map((entry) => entry.text).join(separator);
     wrote = true;
     lastNew = content.at(-1).fresh;
+    cutQuote = removedQuote;
     pending = [gapAfter];
   });
   return raw.slice(0, source.proseOffset) + text + merged(pending, true);
@@ -45036,8 +45228,12 @@ function paragraphText(source, doc, indent, quote) {
   if (doc.sceneBreak) {
     return source.sceneBreak;
   }
-  const text = paragraphMarkdown(doc.runs, { quote, verse: source.verse }).split(`
-`).map(escapeLineStart).join(source.eol);
+  const lines = paragraphMarkdown(doc.runs, { quote, verse: source.verse }).split(`
+`).map(escapeLineStart);
+  if (source.verse && lines.length > 1) {
+    lines[lines.length - 1] = lines.at(-1).replace(/^(> )?\\-(?=--+$)/, "$1&#45;");
+  }
+  const text = lines.join(source.eol);
   return quote ? text : `${indent}${text}`;
 }
 function escapeLineStart(line) {
@@ -45047,18 +45243,18 @@ function readsBack(text, source, planned, manuscript) {
   const { raw, proseOffset } = source;
   const body = () => parseFrontmatter(text, "chapter").body;
   return text.slice(0, proseOffset) === raw.slice(0, proseOffset) && text.length - body().length + proseStart(body()) === proseOffset && sameKeys2(printedKeys(trimBlankLines(chapterProse(body()).replace(/\r\n?/g, `
-`)), manuscript, source.verse), planned);
+`)), manuscript, source.verse, source.images), planned);
 }
-function printedKeys(body, manuscript, verse = false) {
-  const paragraphs = wordParagraphs(body, verse);
-  return readKeys(body, manuscript, verse).map((key, index) => plannedKey({ key, code: paragraphs[index]?.code === true, quote: paragraphs[index]?.quote === true }));
+function printedKeys(body, manuscript, verse, images) {
+  const paragraphs = wordParagraphs(body, verse, null, images);
+  return readKeys(body, manuscript, verse, images).map((key, index) => plannedKey({ key, code: paragraphs[index]?.code === true, quote: paragraphs[index]?.quote === true }));
 }
-function readKeys(body, manuscript, verse = false) {
+function readKeys(body, manuscript, verse = false, images = null) {
   const trace = [];
-  const book = { ...manuscript, front: [], back: [], chapters: [{ heading: "Chapter", body, byline: "", verse }] };
+  const book = { ...manuscript, front: [], back: [], chapters: [{ heading: "Chapter", body, byline: "", verse, images }] };
   const entries = manuscript.shunnMeta ? shunnDocxEntries(book, manuscript.shunnMeta, DEFAULT_PAPER, trace) : docxEntries(book, trace);
   const part = (name) => entries.find((entry) => entry.name === name).content;
-  return itemsOf(documentReview(part("word/document.xml"), part("word/styles.xml")), "after").filter((item, index) => trace[index].kind === "paragraph" || trace[index].kind === "scene-break").map((item) => item.key);
+  return itemsOf(documentReview(part("word/document.xml"), part("word/styles.xml")), "after").filter((item, index) => item.figure || trace[index].kind === "paragraph" || trace[index].kind === "scene-break").map((item) => item.readKey ?? item.key);
 }
 function sameKeys2(left, right) {
   return JSON.stringify(left) === JSON.stringify(right);
@@ -45085,6 +45281,11 @@ function notWrittenWhy(entry) {
 function notWrittenMessage(entry, shown) {
   const where = entry.file === null ? `in ${shown}` : `in ${entry.file}`;
   const linked = entry.with === null ? null : linkedWhy(entry);
+  if (entry.type === "cut" && entry.reason === "outside") {
+    if (entry.label === "matter page")
+      return `${shown} has no section for the matter page "${quote3(entry.before)}", so it was left as it is`;
+    return `${shown} cuts text outside the chapters, which story apply does not write. Check the cut by hand: "${quote3(entry.before)}"`;
+  }
   if (entry.type === "cut") {
     return `${entry.label ?? "A paragraph"} ${where} was not cut, though ${shown} cuts it: ${linked ?? CUT_REASONS[entry.reason]}. Cut it by hand if you want it: "${quote3(entry.before)}"`;
   }
@@ -45142,6 +45343,10 @@ function formatApply(result, where = ".") {
   if (result.conflicts.length > 0) {
     lines.push("## Conflicts: the project's text was kept", "");
     for (const conflict of result.conflicts) {
+      if (conflict.base === null) {
+        lines.push(`**${conflict.label}** · ${inline2(conflict.file)} · ${conflict.reason}`, `> Added: ${oneLine4(conflict.document)}`, "");
+        continue;
+      }
       lines.push(`**${conflict.label ?? (conflict.project === "" ? "(cut in the project)" : "(moved to another chapter in the project)")}** · ${inline2(conflict.file)} · ${conflict.reason}`, `> Project: ${conflict.project === "" ? "(cut)" : oneLine4(conflict.project)}`, `> Document: ${conflict.document === "" ? "(cut)" : oneLine4(conflict.document)}`, "");
     }
   }
@@ -45200,7 +45405,7 @@ function spanOf(before, after) {
 function oneLine4(text) {
   return visible(displayText(String(text).replace(/[\u0000-\u001f\u007f]/g, " ")));
 }
-var TRACKED_CHOICES, PAIR_SHARE = 0.3, CONTAINED_WORDS = 4, CONTAINED_SHARE = 0.6, MAX_ALIGN_CELLS = 4000000, MAX_PAIR_CELLS = 250000, SECTION_SHARE = 0.5, CORRESPOND_SHARE = 0.5, ALIKE_SHARE = 0.5, CHAPTER_SHARE = 0.5, MAX_SECTION_WARNINGS = 20, BREAK_KEY = "\x00break", UNCARRIED_MARKUP, PRIVATE_MARKS, INVISIBLE, LEFT_OUT_NAMES, NOT_WRITTEN_REASONS, CUT_REASONS, MOVE_REASONS, LINKED_REASONS;
+var TRACKED_CHOICES, PAIR_SHARE = 0.3, CONTAINED_WORDS = 4, CONTAINED_SHARE = 0.6, MAX_ALIGN_CELLS = 4000000, MAX_PAIR_CELLS = 250000, SECTION_SHARE = 0.5, CORRESPOND_SHARE = 0.5, ALIKE_SHARE = 0.5, CHAPTER_SHARE = 0.5, MAX_SECTION_WARNINGS = 20, BREAK_KEY = "\x00break", FIGURE_KEY = "\x00figure", PRIVATE_MARKS, INVISIBLE, LEFT_OUT_NAMES, NOT_WRITTEN_REASONS, CUT_REASONS, MOVE_REASONS, LINKED_REASONS;
 var init_apply = __esm(() => {
   init_build();
   init_compare();
@@ -45219,7 +45424,6 @@ var init_apply = __esm(() => {
   init_story();
   init_undo();
   TRACKED_CHOICES = ["accept", "reject"];
-  UNCARRIED_MARKUP = /`|\[|\]|<[A-Za-z/!?]|^[ \t>]*#{1,6}(?:[ \t]|$)/m;
   PRIVATE_MARKS = /[\ue000\ue001\ue010\ue011]/g;
   INVISIBLE = /(\u{1F3F4}[\u{E0020}-\u{E007E}]+\u{E007F})|[\u{E0000}-\u{E007F}\u2060-\u2064\uFEFF]/gu;
   LEFT_OUT_NAMES = { symbols: "symbols with no known plain character", footnotes: "footnotes or endnotes", images: "images or drawings", tables: "tables", "text-boxes": "text boxes" };
@@ -45242,6 +45446,7 @@ var init_apply = __esm(() => {
     repeats: "holds text the project already has in a paragraph this edit does not change, which writing it would leave there twice"
   };
   CUT_REASONS = {
+    outside: "it is not chapter text, which story apply does not write",
     missing: "it is in a chapter the project no longer has, or that has changed too much since the version sent to tell where it is",
     section: "it is in a section of the document that does not line up with its chapter as sent, so none of that section's edits was written",
     table: "the document has its text in a table, which story apply does not read as prose",

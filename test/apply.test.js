@@ -89,7 +89,7 @@ function sentBook({ example = null, whole = false, args = [], files = filesOf(ex
   } else {
     fs.writeFileSync(sent, bytes);
   }
-  const entries = [...zipEntries(bytes).values()].map((entry) => ({ name: entry.name, content: xmlText(bytes, entry) }));
+  const entries = [...zipEntries(bytes).values()].filter((entry) => !entry.name.startsWith("word/media/")).map((entry) => ({ name: entry.name, content: xmlText(bytes, entry) }));
   const xml = entries.find((entry) => entry.name === "word/document.xml").content;
   const paragraphs = [...xml.matchAll(/<w:p>(?:(?!<\/w:p>).)*<\/w:p>/gs)].map((match) => match[0]);
   const body = paragraphs.filter((paragraph) => (args.includes("--shunn")
@@ -1707,7 +1707,7 @@ describeTextRules("story apply: untrusted text in the report and the chapters", 
   });
 
   test("markdown the Word text cannot carry, inline code and inline HTML, is left as written", () => {
-    for (const written of ["You call for `Tobias Wren`.", "You call for <b>Tobias</b> Wren."]) {
+    for (const written of ["You call for `Tobias Wren`.", "You call for <b>Tobias</b> Wren.", "You call for <B>Tobias</B> Wren.", "You call for <mailto:tobias@example.com>.", "You call for [Tobias].\n\n[Tobias]: crew.md", "You call for Tobias Wren.[^1]\n\n[^1]: The keeper."]) {
       const book = sentEdited(proseOf(BOAT, written, DOOR));
       const before = treeSnapshot(book.root);
       const call = book.paragraphs.find((paragraph) => textIn(paragraph).startsWith("You call for"));
@@ -1717,6 +1717,278 @@ describeTextRules("story apply: untrusted text in the report and the chapters", 
       expect(treeSnapshot(book.root)).toEqual(before);
       expect(json.data.notWritten.map((entry) => entry.reason)).toEqual(["markup"]);
     }
+  });
+});
+
+describeTextRules("story apply: returned Word placement", () => {
+  const boat = "The boat left the harbour at dawn.";
+  const bay = "The bay was empty by noon.";
+  const wall = "The orchard wall was warm in the sun.";
+  const gate = "The gate stood open all night.";
+
+  for (const move of [false, true]) {
+    test(`a merged chapter opens after its scene break with a paragraph the editor ${move ? "moved" : "added"}`, () => {
+      const book = sentProse({ 1: [boat, bay], 2: [wall, gate] });
+      keepSnapshot(book);
+      fs.appendFileSync(chapterPath(book, 1), `\n* * *\n\n${wall}\n\n${gate}\n`);
+      renumber(book, 3, 2);
+      const opening = move ? boat : "An owl called twice.";
+      const file = returned(book, (xml) => xml.replace(plain(boat), move ? "" : plain(boat)).replace(plain(wall), plain(opening) + plain(wall)));
+      const { json } = applyJson(book, file, "--snapshot", "sent");
+      expect(json.data.notWritten).toEqual([]);
+      expect(chapter(book, 1)).toContain([bay, "* * *", opening, wall].join("\n\n"));
+      expect(chapter(book, 1).split(opening)).toHaveLength(2);
+      expect(applyJson(book, file, "--snapshot", "sent").json.data.edits).toEqual([]);
+    });
+  }
+
+  for (const secondMove of [true, false]) {
+    test(`reapplying a merged opening preserves a move followed by ${secondMove ? "another move" : "an addition"}`, () => {
+      const last = "Three bells rang at dusk.";
+      const book = sentProse({ 1: [boat, bay, last], 2: [wall, gate] });
+      keepSnapshot(book);
+      fs.appendFileSync(chapterPath(book, 1), `\n* * *\n\n${wall}\n\n${gate}\n`);
+      renumber(book, 3, 2);
+      const second = secondMove ? bay : "An owl called.";
+      const file = returned(book, (xml) => xml.replace(plain(boat), "").replace(plain(bay), secondMove ? "" : plain(bay))
+        .replace(plain(wall), plain(boat) + plain(second) + plain(wall)));
+      const apply = () => applyJson(book, file, "--snapshot", "sent").json.data;
+      expect(apply().notWritten).toEqual([]);
+      const first = chapter(book, 1);
+      expect(first).toContain([last, "* * *", boat, second, wall, gate].join("\n\n"));
+      expect(apply()).toMatchObject({ edits: [], conflicts: [], notWritten: [] });
+      expect(chapter(book, 1)).toBe(first);
+    });
+  }
+
+  test("a merged opening follows the break when the author cut the original opening", () => {
+    const book = sentProse({ 1: [boat, bay], 2: [wall, gate] });
+    keepSnapshot(book);
+    fs.appendFileSync(chapterPath(book, 1), `\n* * *\n\n${gate}\n`);
+    renumber(book, 3, 2);
+    const file = returned(book, (xml) => xml.replace(plain(wall), plain("An owl called.") + plain(wall)));
+    expect(applyJson(book, file, "--snapshot", "sent").json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).toContain([bay, "* * *", "An owl called.", gate].join("\n\n"));
+  });
+
+  test("a merged opening follows the break when the author moved the original opening elsewhere", () => {
+    const book = sentProse({ 1: [boat, bay], 2: [wall, gate, "Another bell."] });
+    keepSnapshot(book);
+    fs.appendFileSync(chapterPath(book, 1), `\n* * *\n\n${gate}\n\nAnother bell.\n`);
+    renumber(book, 3, 2);
+    fs.appendFileSync(chapterPath(book, 2), `\n\n${wall}\n`);
+    const file = returned(book, (xml) => xml.replace(plain(wall), plain("An owl called.") + plain(wall)));
+    expect(applyJson(book, file, "--snapshot", "sent").json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).toContain([bay, "* * *", "An owl called.", gate].join("\n\n"));
+  });
+
+  test("a repeated chapter with no surviving text of its own cannot place an opening", () => {
+    const book = sentProse({ 1: [boat, bay], 2: [wall, bay] });
+    keepSnapshot(book);
+    renumber(book, 3, 2);
+    const before = treeSnapshot(book.root);
+    const file = returned(book, (xml) => xml.replace(plain(wall), plain("An owl called.") + plain(wall)));
+    expect(applyJson(book, file, "--snapshot", "sent").json.data.notWritten).toMatchObject([{ reason: "anchor" }]);
+    expect(treeSnapshot(book.root)).toEqual(before);
+  });
+
+  test("Shunn note numbers can change after a cut without losing an independent edit", () => {
+    const book = sentProse({ 1: [boat + "[^1]", bay + "[^2]", wall, gate, "[^1]: A boat.", "[^2]: A bay."] }, { args: ["--shunn"] });
+    keepSnapshot(book);
+    const file = returned(book, (xml) => xml.replace(paragraphWith(book, boat), "").replace("warm in", "cool in"));
+    const { json } = applyJson(book, file, "--snapshot", "sent");
+    expect(json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).not.toContain(boat);
+    expect(chapter(book, 1)).toContain(bay + "[^2]\n\n" + wall.replace("warm", "cool"));
+  });
+
+  test("literal punctuation and angle-bracket speech stay editable across rounds", () => {
+    const book = sentProse({ 1: [String.raw`He wrote \[sic\] beside the entry and went home.`, "<I hear you,> said the voice in her skull.", "She drew a [ beside his name.", gate] });
+    const file = returned(book, (xml) => xml.replace("went home", "walked home").replace("her skull", "her head").replace("his name", "her name"));
+    expect(applyJson(book, file).json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).toContain("her head.");
+    expect(chapter(book, 1)).toContain("her name.");
+    const again = sentBook({ files: book.files.map(([name, bytes]) => [name, name.endsWith("chapter-01.md") ? chapter(book, 1) : bytes]) });
+    const next = returned(again, (xml) => xml.replace("walked home", "ran home"));
+    expect(applyJson(again, next).json.data.notWritten).toEqual([]);
+    expect(chapter(again, 1)).toContain(String.raw`\[sic\] beside the entry and ran home.`);
+  });
+
+  for (const heading of [true, false]) {
+    test(`a pending matter page with heading ${heading} is not an editor cut when omitted from a default build`, () => {
+      const edits = { "matter/acknowledgements.md": (text) => text.replace("heading: true", `heading: ${heading}\npermission: pending`) };
+      const book = sentWith(edits, { example: "salt-and-lantern" });
+      keepSnapshot(book);
+      expect(book.xml).not.toContain("Harbour Review");
+      expect(applyJson(book, book.sent, "--snapshot", "sent").json.data.notWritten).toEqual([]);
+      const proof = sentWith(edits, { example: "salt-and-lantern", args: ["--include-pending"] });
+      keepSnapshot(proof);
+      const line = paragraphWith(proof, "first appeared in Harbour Review");
+      const file = returned(proof, (xml) => xml.replace(line, ""));
+      expect(applyJson(proof, file, "--snapshot", "sent").json.data.notWritten).toMatchObject([{ type: "cut", before: textIn(line) }]);
+    });
+  }
+
+  for (const whole of [false, true]) {
+    test(`reports a cut matter ${whole ? "page" : "paragraph"} with a base`, () => {
+      const book = sentBook({ example: "salt-and-lantern" });
+      keepSnapshot(book);
+      const before = treeSnapshot(book.root);
+      const heading = book.paragraphs.find((p) => textIn(p) === "Acknowledgements");
+      const line = paragraphWith(book, "first appeared in Harbour Review");
+      const file = returned(book, (xml) => whole ? xml.slice(0, xml.indexOf(heading)) + xml.slice(xml.indexOf("<w:sectPr")) : xml.replace(line, ""));
+      const { json } = applyJson(book, file, "--snapshot", "sent");
+      expect(json.data.notWritten).toMatchObject([{ type: "cut", reason: "outside", before: textIn(whole ? heading : line) }]);
+      expect(treeSnapshot(book.root)).toEqual(before);
+    });
+  }
+
+  const map = "![A map](../assets/map.png)";
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  function illustrated(chapters = { 1: [boat, map, bay, map] }) {
+    const files = filesOf().map(([name, bytes]) => {
+      const blocks = chapters[Number(/chapter-(\d+)/.exec(name)?.[1])];
+      return [name, blocks ? proseOf(...blocks)(bytes.toString()) : bytes];
+    });
+    files.push(["assets/map.png", png]);
+    const book = sentBook({ files });
+    const figures = book.paragraphs.filter((p) => p.includes("<w:drawing>"));
+    expect(figures).toHaveLength(2);
+    return { book, figures };
+  }
+
+  for (const { pages, tracked } of [
+    { pages: ["credits"] },
+    { pages: ["credits", "sources"] },
+    { pages: ["credits"], tracked: true }
+  ]) {
+    test(`a missing chapter asset cannot be replaced by pending images from ${pages.join(" and ")} (${tracked ? "tracked accept without a base" : "snapshot"})`, () => {
+      const files = filesOf().map(([name, bytes]) => [name, name.endsWith("chapter-03.md") ? proseOf(boat, map, bay)(bytes.toString()) : bytes]);
+      pages.forEach((id, index) => files.push([`matter/${id}.md`, `---\ntitle: ${id}\nplacement: back\norder: ${index + 1}\nheading: false\npermission: pending\n---\n\n# ${id}\n\n![Portrait](../assets/portrait.png)\n`]));
+      const book = sentBook({ files: [...files, ["assets/map.png", png], ["assets/portrait.png", png]] });
+      if (!tracked) keepSnapshot(book, "sent", files);
+      const asset = path.join(book.root, "assets/map.png");
+      fs.renameSync(asset, asset + ".saved");
+      const before = treeSnapshot(book.root);
+      const rewrite = "Storm clouds gathered over the distant hills.";
+      const original = paragraphWith(book, bay);
+      const replacement = tracked
+        ? cutParagraph(original) + `<w:p><w:ins w:id="42" ${EDITOR}><w:r><w:t>${rewrite}</w:t></w:r></w:ins></w:p>`
+        : plain(rewrite);
+      const file = returned(book, (xml) => xml.replace(original, replacement));
+      const result = story(book.dir, "apply", file, "--path", "book", ...(tracked ? ["--tracked", "accept"] : ["--snapshot", "sent"]));
+      expect(chapter(book, 3)).toContain(bay);
+      expect(treeSnapshot(book.root)).toEqual(before);
+      expect(codes(result.stderr)).toContain("apply-section-unplaced");
+      expect(result.stderr).toContain("original paths");
+      for (const page of pages) expect(result.stderr).toContain(`"${page}"`);
+    });
+  }
+
+  test("proof figures must line up with the prose even when the counts match", () => {
+    const files = filesOf().map(([name, bytes]) => [name, name.endsWith("chapter-03.md") ? proseOf(boat, map, bay, "A small ![star](missing.png) appeared.")(bytes.toString()) : bytes]);
+    files.push(["matter/credits.md", `---\ntitle: Credits\nplacement: back\norder: 1\nheading: false\npermission: pending\n---\n\n# Credits\n\n${map}\n`]);
+    const book = sentBook({ files: [...files, ["assets/map.png", png]], args: ["--include-pending"] });
+    keepSnapshot(book, "sent", files);
+    const [first, last] = book.paragraphs.filter((p) => p.includes("<w:drawing>"));
+    const before = treeSnapshot(book.root);
+    const misplaced = returned(book, (xml) => xml.replace(first, "").replace(last, first + last).replace("by noon", "by dusk"));
+    const apply = (file) => story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+    expect(codes(apply(misplaced).stderr)).toContain("apply-section-unplaced");
+    expect(treeSnapshot(book.root)).toEqual(before);
+    // An unresolved inline image is not a missing placement boundary.
+    expect(apply(returned(book, (xml) => xml.replace("by noon", "by dusk"))).stderr).toContain("0 errors, 0 warnings");
+    expect(chapter(book, 3)).toContain("by dusk");
+  });
+
+  test("an ambiguous final image names the pending page and leaves prose alone", () => {
+    const files = filesOf().map(([name, bytes]) => [name, name.endsWith("chapter-03.md") ? proseOf(boat, bay, map)(bytes.toString()) : bytes]);
+    files.push(["matter/credits.md", `---\ntitle: Credits\nplacement: back\norder: 1\nheading: false\npermission: pending\n---\n\n# Credits\n\n${map}\n`]);
+    const book = sentBook({ files: [...files, ["assets/map.png", png]] });
+    keepSnapshot(book, "sent", files);
+    const before = treeSnapshot(book.root);
+    const file = returned(book, (xml) => xml.replace("by noon", "by dusk"));
+    const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+    expect(result.stderr).toContain('pending matter page "credits"');
+    expect(treeSnapshot(book.root)).toEqual(before);
+  });
+
+  test("an image-only pending page cannot stand in for a deleted chapter image", () => {
+    const files = filesOf().map(([name, bytes]) => [name, name.endsWith("chapter-03.md") ? proseOf(boat, map, bay)(bytes.toString()) : bytes]);
+    files.push(["matter/credits.md", `---\ntitle: Credits\nplacement: back\norder: 1\nheading: false\npermission: pending\n---\n\n# Credits\n\n${map}\n`]);
+    const book = sentBook({ files: [...files, ["assets/map.png", png]], args: ["--include-pending"] });
+    keepSnapshot(book, "sent", files);
+    const figures = book.paragraphs.filter((p) => p.includes("<w:drawing>"));
+    expect(figures).toHaveLength(2);
+    const before = treeSnapshot(book.root);
+    const file = returned(book, (xml) => xml.replace(figures[0], ""));
+    const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+    expect(codes(result.stderr)).toContain("apply-section-unplaced");
+    expect(treeSnapshot(book.root)).toEqual(before);
+  });
+
+  for (const includePending of [false, true]) {
+    test(`pending matter figures preserve last-chapter placement and reject missing images (includePending=${includePending})`, () => {
+      const files = filesOf().map(([name, bytes]) => [name, name.endsWith("chapter-03.md") ? proseOf(boat, map, bay)(bytes.toString()) : bytes]);
+      files.push(["matter/credits.md", `---\ntitle: Credits\nplacement: back\norder: 1\nheading: false\npermission: pending\n---\n\n# Credits\n\n${map}\n\nMap courtesy of the port authority.\n`]);
+      const book = sentBook({ files: [...files, ["assets/map.png", png]], args: includePending ? ["--include-pending"] : [] });
+      keepSnapshot(book, "sent", files);
+      const figures = book.paragraphs.filter((p) => p.includes("<w:drawing>"));
+      expect(figures).toHaveLength(includePending ? 2 : 1);
+      const edit = (xml) => xml.replace("by noon", "by dusk").replace(plain(boat), plain(boat) + plain("A new line."));
+      const apply = (file) => story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+      const before = treeSnapshot(book.root);
+      const missing = returned(book, (xml) => edit(xml).replace(figures[0], ""));
+      expect(codes(apply(missing).stderr)).toContain("apply-section-unplaced");
+      expect(treeSnapshot(book.root)).toEqual(before);
+      const result = apply(returned(book, edit));
+      expect(result.stderr).toBe("Edits applied: 0 errors, 0 warnings, 0 dismissed\n");
+      expect(chapter(book, 3)).toContain([boat, "A new line.", map, bay.replace("noon", "dusk")].join("\n\n"));
+    });
+  }
+
+  test("a renamed asset explains why the section cannot be placed", () => {
+    const { book } = illustrated();
+    keepSnapshot(book, "sent", book.files.filter(([name]) => name.endsWith(".md")));
+    fs.renameSync(path.join(book.root, "assets/map.png"), path.join(book.root, "assets/plan.png"));
+    const before = treeSnapshot(book.root);
+    const file = returned(book, (xml) => xml.replace("by noon", "by dusk"));
+    const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+    expect(codes(result.stderr)).toContain("apply-section-unplaced");
+    expect(result.stderr).toContain("original paths");
+    expect(treeSnapshot(book.root)).toEqual(before);
+  });
+
+  test("an opening image removed by the author is unrelated to another chapter's image", () => {
+    const { book, figures } = illustrated({ 1: [map, boat, bay], 2: [wall, map, gate] });
+    keepSnapshot(book, "sent", book.files.filter(([name]) => name.endsWith(".md")));
+    fs.writeFileSync(chapterPath(book, 1), proseOf(boat, bay)(chapter(book, 1)));
+    const file = returned(book, (xml) => xml.replace(figures[0], plain("An owl called.") + figures[0]));
+    expect(applyJson(book, file, "--snapshot", "sent").json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).toContain(["An owl called.", boat, bay].join("\n\n"));
+  });
+
+  test("a paragraph can move across a fixed image", () => {
+    const { book, figures } = illustrated();
+    const file = returned(book, (xml) => xml.replace(plain(boat), "").replace(figures[0], figures[0] + plain(boat)));
+    expect(applyJson(book, file).json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).toContain([map, boat, bay, map].join("\n\n"));
+  });
+
+  test("a missing image makes the section unsafe to place", () => {
+    const { book, figures } = illustrated();
+    const before = treeSnapshot(book.root);
+    const file = returned(book, (xml) => xml.replace(figures[0], plain("A caption.")));
+    const result = story(book.dir, "apply", file, "--path", "book");
+    expect(codes(result.stderr)).toContain("apply-section-unplaced");
+    expect(treeSnapshot(book.root)).toEqual(before);
+  });
+
+  test("paragraphs stay on their side of middle and final images", () => {
+    const { book, figures } = illustrated();
+    const file = returned(book, (xml) => figures.reduce((text, figure, i) => text.replace(figure, plain("Above " + i) + figure + plain("Below " + i)), xml));
+    expect(applyJson(book, file).json.data.notWritten).toEqual([]);
+    expect(chapter(book, 1)).toContain([boat, "Above 0", map, "Below 0", bay, "Above 1", map, "Below 1"].join("\n\n"));
   });
 });
 
@@ -2457,5 +2729,145 @@ describeTextRules("story apply: edits that go together are written together or n
         { type: "cut", reason: "markup", label: "ch01-p3", goesWith: null }
       ]);
     }
+  });
+});
+
+describeTextRules("story apply: returned Word edits", () => {
+  test("scene breaks do not count against a reworded heading", () => {
+    const book = sentEdited(proseOf(BOAT, "* * *", CALL, "* * *", DOOR));
+    keepSnapshot(book);
+    const original = chapter(book, 1);
+    const file = returned(book, (xml) => xml.replace("Chapter 1: The Landing", "Chapter 1: Landfall").replace("boat backs", "ship backs"));
+    const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+    expect(codes(result.stderr)).toEqual(["apply-heading-changed"]);
+    expect(chapter(book, 1)).toBe(original.replace("boat backs", "ship backs"));
+  });
+
+  test("sent images count with a markdown snapshot or git ref, extra drawings still warn", () => {
+    const files = filesOf().map(([name, bytes]) => [name, name === "chapters/chapter-01.md" ? proseOf(BOAT, "![Map](../assets/map.png)")(bytes.toString()) : bytes]);
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const book = sentBook({ files: [...files, ["assets/map.png", png]] });
+    expect(book.xml).toContain("<w:drawing>");
+    keepSnapshot(book, "sent", files);
+    commitFiles(book, "sent");
+    const extra = returned(book, (xml) => xml.replace(/<w:drawing>.*?<\/w:drawing>/, "$&$&"), { parts: [{ name: "word/media/image1.png", content: png }] });
+    for (const flag of ["--snapshot", "--ref"]) {
+      const run = (file) => story(book.dir, "apply", file, "--path", "book", flag, "sent", "--dry-run").stderr;
+      expect(run(book.sent)).toContain("0 errors, 0 warnings");
+      expect(codes(run(extra))).toEqual(["apply-content-left-out"]);
+    }
+  });
+
+  test("Unicode spaces at paragraph edges do not change formatting", () => {
+    const book = sentBook();
+    const file = returned(book, (xml) => xml.replace(BOAT, `　${BOAT}\u00a0`).replace(CALL, `\u00a0${CALL}　`));
+    expect(story(book.dir, "apply", file, "--path", "book", "--dry-run").stderr).toContain("0 errors, 0 warnings");
+  });
+
+  test("cutting part or all of a quote removes its unused separator", () => {
+    const quote = "> First letter.\n>\n> Second letter.";
+    for (const keep of ["", "> First letter.", "> Second letter."]) {
+      const book = sentEdited(proseOf(BOAT, quote, DOOR));
+      keepSnapshot(book);
+      const original = chapter(book, 1);
+      const file = returned(book, (xml) => book.paragraphs.filter((p) => p.includes("letter.") && !keep.includes(textIn(p))).reduce((text, p) => text.replace(p, ""), xml));
+      expect(story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent").code).toBe(0);
+      expect(chapter(book, 1)).toBe(original.replace(quote + "\n\n", keep ? keep + "\n\n" : ""));
+    }
+  });
+
+  test("cutting the middle of a quote keeps one separator", () => {
+    const book = sentEdited(proseOf(BOAT, "> First letter.\n>\n> Second letter.\n>\n> Third letter.", DOOR));
+    keepSnapshot(book);
+    const original = chapter(book, 1);
+    const file = returned(book, (xml) => xml.replace(book.paragraphs.find((p) => p.includes("Second letter.")), ""));
+    expect(story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent").code).toBe(0);
+    expect(chapter(book, 1)).toBe(original.replace("> Second letter.\n>\n", ""));
+  });
+
+  test("a conflicting replacement reports the document's addition", () => {
+    const book = sentBook();
+    keepSnapshot(book);
+    fs.writeFileSync(chapterPath(book, 1), chapter(book, 1).replace("You call", "You shout"));
+    const added = "Rain hammered every roof while nobody spoke.";
+    const file = returned(book, (xml) => xml.replace(CALL, added));
+    const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent", "--dry-run");
+    expect(result.stdout).toContain(`> Added: ${added}`);
+    expect(result.stdout).not.toContain("> Project: (cut)");
+    expect(result.stdout).toContain("> Document: (cut)");
+  });
+
+  test("edited verse keeps a second line's no-break indent", () => {
+    const book = sentEdited((text) => text.replace("\nand face", "\n\u00a0\u00a0\u00a0and face"), { example: "tide-tables", chapterFile: "chapter-02.md" });
+    const original = chapter(book, 2);
+    expect(book.xml).toContain("\u00a0\u00a0\u00a0and face");
+    const file = returned(book, (xml) => xml.replace("no way", "one way"));
+    expect(story(book.dir, "apply", file, "--path", "book").code).toBe(0);
+    expect(chapter(book, 2)).toBe(original.replace("no way", "one way"));
+  });
+
+  test("light edits under a lost heading count only towards the book match", () => {
+    const files = filesOf().filter(([name]) => !name.endsWith("03.md")).map(([name, bytes]) => {
+      if (name.endsWith("01.md")) return [name, proseOf(BOAT)(bytes.toString())];
+      if (name.endsWith("02.md")) return [name, proseOf(CALL, DOOR, "The gate stood open all night.")(bytes.toString())];
+      return [name, bytes];
+    });
+    const book = sentBook({ files });
+    keepSnapshot(book);
+    const one = chapter(book, 1);
+    const two = chapter(book, 2);
+    const heading = book.paragraphs.find((p) => textIn(p).startsWith("Chapter 2:"));
+    // Even repeated copies of one paragraph cannot stand for two lost ones.
+    const repeated = returned(book, (xml) => xml.replace(heading, plain(textIn(heading))).replace(BOAT, "Entirely unrelated.").replace(DOOR, CALL).replace("The gate stood open all night.", CALL));
+    const refused = story(book.dir, "apply", repeated, "--path", "book", "--snapshot", "sent", "--dry-run");
+    expect(refused.stderr).toContain("Only 1 of the 4 paragraphs");
+    const file = returned(book, (xml) => xml.replace(heading, plain(textIn(heading))).replace("boat backs", "ship backs").replace("You call", "You shout").replace("tower door", "tower gate").replace("all night", "all day"));
+    const result = story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent");
+    expect(codes(result.stderr)).toContain("apply-chapter-missing");
+    expect(chapter(book, 1)).toBe(one.replace("boat backs", "ship backs"));
+    expect(chapter(book, 2)).toBe(two);
+  });
+});
+
+describeTextRules("story apply: verse and quote boundaries", () => {
+  for (const [line, escaped] of [["# Foo", "\\# Foo"], ["- item", "\\- item"], ["1. x", "1\\. x"], ["> x", "\\> x"], ["---", "&#45;--"]]) {
+    test(`verse escapes an indented ${line}`, () => {
+      const book = sentBook({ example: "tide-tables" });
+      const file = returned(book, (xml) => xml.replace("and face no way in particular.", " " + xmlEscape(line)));
+      const result = story(book.dir, "apply", file, "--path", "book");
+      expect(result.code).toBe(0);
+      expect(chapter(book, 2)).toContain(`on their ropes${line === "---" ? "\\" : ""}\n${escaped}\n`);
+    });
+  }
+
+  for (const [tag, marker] of [["i", "*"], ["b", "**"]]) {
+    test(`verse keeps the indent outside ${tag} emphasis`, () => {
+      const book = sentBook({ example: "tide-tables" });
+      const stanza = paragraphWith(book, "The boats swing round");
+      const changed = stanza.replace("<w:r>", `<w:r><w:rPr><w:${tag}/></w:rPr>`).replace("and face no way", "\u00a0\u00a0and face one way");
+      const file = returned(book, (xml) => xml.replace(stanza, changed));
+      expect(story(book.dir, "apply", file, "--path", "book").code).toBe(0);
+      expect(chapter(book, 2)).toContain(`${marker}The boats swing round on their ropes${marker}\n\u00a0\u00a0${marker}and face one way in particular.${marker}`);
+    });
+  }
+
+  test("cutting a quoted scene break keeps one quote separator", () => {
+    const book = sentEdited(proseOf(BOAT, "> First letter.\n>\n> ***\n>\n> Second letter.", DOOR));
+    keepSnapshot(book);
+    const original = chapter(book, 1);
+    const scene = book.paragraphs.find((p) => ["* * *", "***"].includes(textIn(p)));
+    const file = returned(book, (xml) => xml.replace(scene, ""));
+    expect(story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent").code).toBe(0);
+    expect(chapter(book, 1)).toBe(original.replace("> ***\n>\n", ""));
+  });
+
+  test("replacing the end of a quote with plain text removes the separator", () => {
+    const book = sentEdited(proseOf(BOAT, "> First letter.\n>\n> Second letter.", DOOR));
+    keepSnapshot(book);
+    const original = chapter(book, 1);
+    const added = "Rain hammered every roof while nobody spoke.";
+    const file = returned(book, (xml) => xml.replace(book.paragraphs.find((p) => p.includes("Second letter.")), plain(added)));
+    expect(story(book.dir, "apply", file, "--path", "book", "--snapshot", "sent").code).toBe(0);
+    expect(chapter(book, 1)).toBe(original.replace(">\n> Second letter.", "\n" + added));
   });
 });

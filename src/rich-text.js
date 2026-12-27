@@ -128,7 +128,7 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   // A preformatted line keeps the no-break spaces that indent it (the
   // reader turns every space that opens a line into one), and loses only
   // the white space that ends it, which shows nothing.
-  const trim = (line, index) => preformatted || (importing && index > 0) ? trimSourceSpace(line).trimEnd() : line.trim();
+  const trim = (line, index) => preformatted || ((importing || verse) && index > 0) ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
   // In an EPUB pre block these are literal lines of the passage. A

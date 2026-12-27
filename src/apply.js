@@ -53,12 +53,12 @@ import { EXIT_CODES, exitCodeFor, projectError, usageError } from "./exit-codes.
 import { readTextFile, writeFile, withUndoLog } from "./files.js";
 import { warn } from "./findings.js";
 import { parseFrontmatter } from "./frontmatter.js";
-import { breaksParagraph, chapterProse, footnoteDefinitionLines, commentCuts, commentRanges, flattenHeadings, isSceneBreak, isSceneBreakLine, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
+import { uncarriedMarkup, breaksParagraph, chapterProse, footnoteDefinitionLines, commentCuts, commentRanges, flattenHeadings, isSceneBreak, isSceneBreakLine, proseStart, quotedFenceLines, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
 import { assertWritable, undoCommand } from "./mutate-writes.js";
 import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, readReturnedFile, span } from "./notes.js";
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
 import { shellWord } from "./report.js";
-import { assertProjectParses, relative, scanProject } from "./scan.js";
+import { assertProjectParses, relative, remoteImage, scanProject } from "./scan.js";
 import { nextSnapshotId, snapshotPathFlag, snapshotProject } from "./snapshots.js";
 import { withBaseProject } from "./story.js";
 import { assertNoInterruptedChange, interruptedChange, undoInterruptedChange } from "./undo.js";
@@ -91,10 +91,7 @@ const CHAPTER_SHARE = 0.5;
 const MAX_SECTION_WARNINGS = 20;
 // The key every scene break shares, so `* * *` and `#` align.
 const BREAK_KEY = "\u0000break";
-// Markdown a changed paragraph cannot carry over from the Word text: code,
-// a link or image, a footnote, inline HTML or an autolink, or a heading
-// line. A paragraph that holds any is left as written.
-const UNCARRIED_MARKUP = /`|\[|\]|<[A-Za-z/!?]|^[ \t>]*#{1,6}(?:[ \t]|$)/m;
+const FIGURE_KEY = "\u0000figure";
 // The private-use marks the readers and builds use for breaks and links:
 // never the editor's text.
 const PRIVATE_MARKS = /[\ue000\ue001\ue010\ue011]/g;
@@ -237,7 +234,7 @@ export function planApply(root, file, { cwd = process.cwd(), tracked, ref, snaps
       if (baseProject.fileErrors.length > 0) {
         throw projectError(`Cannot read ${label}: ${baseProject.fileErrors[0].message}`);
       }
-      return { label, kind: hasRef ? "ref" : "snapshot", name: hasRef ? ref : snapshot, build: readBuild(baseProject, shunn) };
+      return { label, kind: hasRef ? "ref" : "snapshot", name: hasRef ? ref : snapshot, build: readBuild(baseProject, shunn, project) };
     }, "apply");
   }
   return applyPlan({ project, review, shown, hash, view, tracked: tracked ?? null, current, base });
@@ -246,9 +243,9 @@ export function planApply(root, file, { cwd = process.cwd(), tracked, ref, snaps
 // A Word build of `project` read back as the returned file is read: its
 // items (see itemsOf) with what the build put in each, per chapter the items
 // of its prose in order, and each chapter's file relative to the project.
-function readBuild(project, shunn) {
+function readBuild(project, shunn, imageProject = project) {
   assertProjectParses(project, "apply");
-  const build = wordBuild(project, { shunn });
+  const build = wordBuild(project, { shunn, imageProject });
   const review = documentReview(build.document, build.styles);
   // The reader gives one item per paragraph the build wrote, in order. A
   // paragraph the trace does not name counts as outside the chapters.
@@ -258,8 +255,11 @@ function readBuild(project, shunn) {
   });
   const chapters = build.manuscript.chapters.map(() => []);
   for (const item of items) {
-    if (item.trace.part?.placement === "body" && (item.trace.kind === "paragraph" || item.trace.kind === "scene-break")) {
-      chapters[item.trace.part.chapter][item.trace.index] = item;
+    if (item.trace.part?.placement === "body" && (item.figure || item.trace.kind === "paragraph" || item.trace.kind === "scene-break")) {
+      // Keep figures in the placement order, without giving them prose labels.
+      const chapter = chapters[item.trace.part.chapter];
+      item.trace.index = chapter.length;
+      chapter.push(item);
     }
   }
   const files = project.chapters.map((chapter) => relative(project, chapter.file));
@@ -300,10 +300,18 @@ function itemsOf(review, view) {
     // The builds drop a paragraph's opening indent, and markdown its
     // closing spaces, so neither is part of the text compared.
     const text = displayText(runs.map((run) => (run.text === HARD_BREAK ? " " : run.text)).join("")).trim();
+    // Only our own builds use this key, never the returned document.
+    // Shunn prints note numbers as raised digits. A cut can renumber them.
+    const readKey = segments.some((segment) => segment.raised)
+      ? displayText(runs.map((run, index) => segments[index].raised ? "\u0000note" : run.text === HARD_BREAK ? " " : run.text).join(""))
+      : null;
     const quote = level === 0 && style.quote === true;
+    const figure = text === "" && members.some((index) => paragraphs[index].drawing);
     const sceneBreak = level === 0 && isSceneBreak(text);
     return {
-      key: sceneBreak ? BREAK_KEY : text,
+      key: figure ? FIGURE_KEY : sceneBreak ? BREAK_KEY : text,
+      figure,
+      readKey,
       text,
       runs,
       quote,
@@ -363,15 +371,19 @@ function signatureOf(runs, quote) {
       characters.push(space ? [" ", 0] : [character, flags]);
     }
   }
-  while (blank(characters[0])) {
-    characters.shift();
+  // Match the Unicode trim in itemsOf without collapsing typed spaces
+  // inside a paragraph or shifting a long indent one character at a time.
+  let start = 0;
+  while (start < characters.length && characters[start][0].trim() === "") {
+    start += 1;
   }
-  while (blank(characters.at(-1))) {
+  while (characters.length > start && characters.at(-1)[0].trim() === "") {
     characters.pop();
   }
   let flags = 0;
   let signature = quote ? "q" : "";
-  for (const [character, own] of characters) {
+  for (let index = start; index < characters.length; index += 1) {
+    const [character, own] = characters[index];
     if (own !== flags) {
       signature += `\u0000${own}`;
       flags = own;
@@ -390,7 +402,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   const warnings = [];
   const notWritten = [];
   const isDocHeading = (item) => isHeading(item, styled);
-  const listed = (item) => item.text !== "" || isDocHeading(item);
+  const listed = (item) => item.text !== "" || item.figure || isDocHeading(item);
   const allDocItems = itemsOf(review, view);
   const docItems = allDocItems.filter((item) => !item.table && listed(item));
   // Text the document has in table cells, which is never written, so no
@@ -408,7 +420,9 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   // chapter's (a heading the editor added inside a chapter, or a paragraph
   // that opens with a page break in a Shunn file). What the folded section
   // has that the chapter does not is never written.
-  const pairs = pairSections(sentSections, docSections);
+  // Drawings can place text within a section, never identify a chapter.
+  const withoutFigures = (section) => ({ ...section, body: section.body.filter((item) => !item.figure) });
+  const pairs = pairSections(sentSections.map(withoutFigures), docSections.map(withoutFigures));
   const pairedSent = new Set(pairs.map(([sentIndex]) => sentIndex));
   const bodies = pairs.map(([, docIndex]) => docSections[docIndex].body.slice());
   const pairOfDoc = new Map(pairs.map(([, docIndex], pair) => [docIndex, pair]));
@@ -444,9 +458,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   let cells = 0;
   let order = 0;
   const aligned = pairs.map(([sentIndex], pair) => {
-    const left = sentSections[sentIndex].body;
-    const right = bodies[pair];
-    const ops = alignItems(left, right);
+    const { left, right, ops, mismatch, presentMatter } = alignBody(sentSections[sentIndex], bodies[pair], sent.manuscript.chapters);
     const events = [];
     const stats = { sent: 0, doc: 0, aligned: 0, chapter: false, added: [] };
     const matchedHeadings = new Set();
@@ -502,7 +514,7 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
       if (op.type === "insert") {
         add({ type: "insert", place: insertPlace(anchor, nextSent[position]), doc: docItem, before: right[op.right - 1] ?? null, early: op.right <= lostAt });
         if (!docItem.sceneBreak) {
-          stats.added.push(docItem.key);
+          stats.added.push(docItem);
         }
         return;
       }
@@ -524,11 +536,13 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
         }
       } else if (op.type === "change") {
         add(prose ? { type: "change", chapter, index: sentItem.trace.index, sent: sentItem, doc: docItem } : { type: "outside", sent: sentItem, doc: docItem });
+      } else if (!prose && base !== null && (!sentItem.trace.part?.pending || presentMatter.has(sentItem.trace.part))) {
+        add({ type: "outside", cut: true, sent: sentItem, doc: { text: "" } });
       } else if (prose) {
         add({ type: "cut", chapter, index: sentItem.trace.index, sent: sentItem, evidence: takeOne(trackedCuts, sentItem.key) || takeOne(trackedJoins, sentItem.key) });
       }
     });
-    return { events, stats, matchedHeadings, lastGap: gap };
+    return { events, stats, matchedHeadings, lastGap: gap, mismatch };
   });
   for (const run of runs) {
     const whole = run.events.some((event) => event.type === "cut") && run.events.some((event) => event.type === "insert");
@@ -546,17 +560,24 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   // The paragraphs of sections that pair with nothing line up only where
   // the document has them as added paragraphs (under a heading that lost its
   // style or its page break, say).
-  const unpaired = new Map();
-  sentSections.forEach((section, index) => {
-    if (!pairedSent.has(index)) {
-      const own = section.body.filter((item) => !item.sceneBreak && item.trace.kind === "paragraph");
-      total.sent += own.length;
-      for (const item of own) {
-        addOne(unpaired, item.key);
+  const unpaired = sentSections.flatMap((section, index) => pairedSent.has(index) ? [] : section.body.filter((item) => !item.sceneBreak && item.trace.kind === "paragraph"));
+  total.sent += unpaired.length;
+  if (unpaired.length > 0) {
+    // Reserve exact matches first, even out of order. Only the book-wide
+    // check can use the remaining pairs, never placement or section edits.
+    const remaining = keyCounts(unpaired);
+    const added = aligned.flatMap(({ stats }) => stats.added);
+    const extra = added.filter((item) => !takeOne(remaining, item.key));
+    total.aligned += added.length - extra.length;
+    if (!corresponds(total) && extra.length > 0) {
+      const missing = unpaired.filter((item) => takeOne(remaining, item.key));
+      for (const op of pairGap(missing, extra, 0, missing.length, 0, extra.length)) {
+        if (op.type === "change" && alike(missing[op.left], extra[op.right])) {
+          total.aligned += 1;
+        }
       }
     }
-  });
-  total.aligned += aligned.reduce((sum, { stats }) => sum + stats.added.filter((key) => takeOne(unpaired, key)).length, 0);
+  }
   const matches = corresponds(total) && (docItems.length > 0 || total.sent === 0);
   if (!matches) {
     warnings.push(warn("apply-section-unplaced", `Only ${total.aligned} of the ${count(total.sent, "paragraph")} of this book's chapters and matter line up with ${shown}, which has ${count(total.doc, "paragraph")}, so nothing was written; check that it was built from this book (story build . --format docx)`));
@@ -565,7 +586,14 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
     if (!matches) {
       return false;
     }
-    const { stats } = aligned[pair];
+    const { stats, mismatch } = aligned[pair];
+    if (mismatch) {
+      const heading = sentSections[sentIndex].heading;
+      const pages = new Set(sentSections[sentIndex].body.filter((item) => item.figure && item.trace.part?.pending).map((item) => item.trace.part.id));
+      const pending = pages.size === 0 ? "" : ` Check whether the document included the pending matter ${pages.size === 1 ? "page" : "pages"} ${joinList([...pages].map((id) => `"${quote(id)}"`))}. If the images cannot be distinguished, apply the section by hand.`;
+      warnings.push(warn("apply-section-unplaced", `The standalone images in ${shown} ${heading ? `under "${quote(heading.text)}"` : "before its first heading"} cannot be matched safely to the rebuilt manuscript, so none of that section's edits were written. Check that the images in the version sent are still available at their original paths in the project, then try again.${pending}`));
+      return false;
+    }
     if (!stats.chapter || corresponds(stats)) {
       return true;
     }
@@ -591,6 +619,8 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   for (const section of missingSections) {
     if (section.heading.trace.kind === "heading" && chapterOf(section.heading.trace.part) !== null) {
       missingChapters.add(chapterOf(section.heading.trace.part));
+    } else if (base !== null && section.heading.trace.kind === "heading" && !section.heading.trace.part.pending) {
+      notWritten.push({ type: "cut", reason: "outside", file: null, label: "matter page", before: section.heading.text, text: "", sceneBreak: false, to: null, with: null });
     }
   }
   // Headings the editor changed, and sections in another order.
@@ -633,7 +663,12 @@ function applyPlan({ project, review, shown, hash, view, tracked, current, base 
   for (const run of runs) {
     const cuts = run.events.filter((event) => event.type === "cut");
     const by = new Map();
-    for (const event of run.events.filter((entry) => entry.sent === undefined)) {
+    const inserts = run.events.filter((entry) => entry.sent === undefined);
+    // A run at a merged opening must be checked as a whole. Two moves
+    // can already be neighbours in their old chapter.
+    const opening = inserts[0]?.before === null ? inserts.map((event) => event.doc.key) : null;
+    for (const [index, event] of inserts.entries()) {
+      if (opening !== null) event.opening = { keys: opening, index };
       const unit = unitOf(event);
       if (!by.has(unit)) {
         by.set(unit, [run.before, ...cuts, run.after].filter((entry) => entry !== null && unitOf(entry) === unit));
@@ -816,11 +851,14 @@ function pairSections(sent, doc) {
   // Each paragraph text of the sections left, with the sections that have
   // it and how often. Scene breaks share one key, so they pair nothing.
   const sectionsByKey = new Map();
+  const paragraphCounts = new Map();
   sent.forEach((section, sentIndex) => {
     if (usedSent.has(sentIndex)) {
       return;
     }
-    for (const [key, times] of keyCounts(section.body)) {
+    const counts = keyCounts(section.body);
+    paragraphCounts.set(sentIndex, section.body.length - (counts.get(BREAK_KEY) ?? 0));
+    for (const [key, times] of counts) {
       if (key !== BREAK_KEY) {
         listOf(sectionsByKey, key).push([sentIndex, times]);
       }
@@ -838,7 +876,7 @@ function pairSections(sent, doc) {
       }
     }
     for (const [sentIndex, number] of shared) {
-      const share = number / sent[sentIndex].body.length;
+      const share = number / paragraphCounts.get(sentIndex);
       if (share >= SECTION_SHARE) {
         candidates.push({ sentIndex, docIndex, share });
       }
@@ -1115,13 +1153,106 @@ function insertPlace(anchor, next) {
     const after = anchor.trace.kind === "heading" || anchor.trace.kind === "byline" ? 0 : anchor.trace.index + 1;
     return { chapter: part(anchor), position: after };
   }
-  if (next !== null && part(next) !== null && (next.trace.kind === "paragraph" || next.trace.kind === "scene-break")) {
+  if (next !== null && part(next) !== null && (next.figure || next.trace.kind === "paragraph" || next.trace.kind === "scene-break")) {
     return { chapter: part(next), position: next.trace.index };
   }
   return null;
 }
 
 // --- Alignment ---------------------------------------------------------
+
+// A missing local file can remove a standalone figure from the rebuilt
+// chapter. Count the figures with those paths present, without loading
+// assets or treating an inline image or a remote URL as a missing figure.
+function missingFigure(chapter, placed) {
+  const missing = [...chapter.images].filter(([path, image]) => image === null && !remoteImage(path));
+  if (missing.length === 0) return false;
+  const images = new Map(chapter.images);
+  for (const [path] of missing) images.set(path, {});
+  return wordParagraphs(chapter.body, chapter.verse, null, images).filter((item) => item.figure).length > placed;
+}
+
+// A headingless pending page shares its section with the preceding text.
+// Align prose first in these sections. Even equal totals can pair a
+// missing chapter image with a pending image in a different gap.
+function alignBody({ heading, body }, document, chapters) {
+  const figures = (items) => items.flatMap((item, index) => item.figure ? [index] : []);
+  const docFigures = figures(document);
+  const compare = (sent, positions) => {
+    const mismatch = positions === null;
+    const left = mismatch ? sent.filter((item) => !item.figure) : sent;
+    const right = mismatch ? document.filter((item) => !item.figure) : document;
+    const ops = mismatch ? alignItems(left, right) : alignSection(left, right, positions, docFigures);
+    const presentMatter = new Set([heading?.trace.part]);
+    for (const op of ops) {
+      if (op.left !== undefined && op.right !== undefined) presentMatter.add(left[op.left].trace.part);
+    }
+    return { left, right, ops, mismatch, presentMatter };
+  };
+  const sentFigures = figures(body);
+  const full = sentFigures.length === docFigures.length;
+  const pendingFigures = sentFigures.filter((index) => body[index].trace.part?.pending);
+  if (!pendingFigures.length) return compare(body, full ? sentFigures : null);
+  const report = compare(body, null);
+  const chapter = chapters[heading?.trace.part?.chapter];
+  if (full && chapter) {
+    const placed = sentFigures.filter((index) => body[index].trace.part?.placement === "body").length;
+    if (missingFigure(chapter, placed)) return report;
+  }
+  // Default builds omit every pending page. A heading or an aligned
+  // paragraph of any such page rules out that explanation.
+  if (!full && ([...report.presentMatter].some((part) => part?.pending) || sentFigures.length - pendingFigures.length !== docFigures.length)) return report;
+  // Require matching counts between aligned prose anchors. When assuming
+  // the default build, never choose between two images in the same gap.
+  let sent = 0;
+  let returned = 0;
+  const clearGap = (left, right) => {
+    let count = 0;
+    let pending = false;
+    while (sent < body.length && body[sent] !== left) {
+      const item = body[sent++];
+      if (!full && item.figure && item.trace.part?.pending) pending = true;
+      else if (item.figure) count += 1;
+    }
+    if (pending && count > 0) return false;
+    while (returned < document.length && document[returned] !== right) {
+      if (document[returned++].figure) count -= 1;
+    }
+    return count === 0;
+  };
+  for (const op of report.ops) {
+    if (op.left === undefined || op.right === undefined) continue;
+    if (!clearGap(report.left[op.left], report.right[op.right])) return report;
+    sent += 1;
+    returned += 1;
+  }
+  if (!clearGap(null, null)) return report;
+  if (full) return compare(body, sentFigures);
+  const standard = body.filter((item) => !item.figure || !item.trace.part?.pending);
+  return compare(standard, figures(standard));
+}
+
+// A standalone drawing is a fixed boundary. Align the text between each
+// pair separately, so a paragraph crossing a drawing is a move.
+function alignSection(left, right, sentFigures, docFigures) {
+  if (sentFigures.length === 0) return alignItems(left, right);
+  const ops = [];
+  let leftStart = 0;
+  let rightStart = 0;
+  for (let index = 0; index <= sentFigures.length; index += 1) {
+    const leftEnd = sentFigures[index] ?? left.length;
+    const rightEnd = docFigures[index] ?? right.length;
+    for (const op of alignItems(left.slice(leftStart, leftEnd), right.slice(rightStart, rightEnd))) {
+      if (op.left !== undefined) op.left += leftStart;
+      if (op.right !== undefined) op.right += rightStart;
+      ops.push(op);
+    }
+    if (index < sentFigures.length) ops.push({ type: "same", left: leftEnd, right: rightEnd });
+    leftStart = leftEnd + 1;
+    rightStart = rightEnd + 1;
+  }
+  return ops;
+}
 
 // Aligns two lists of items by key: the longest run of the same keys in
 // order, and between those, the unmatched items paired as changes by how
@@ -1270,7 +1401,7 @@ function tableMatch(left, right) {
 function pairGap(left, right, leftStart, leftEnd, rightStart, rightEnd) {
   const rows = leftEnd - leftStart;
   const columns = rightEnd - rightStart;
-  const compatible = (a, b) => a.sceneBreak === b.sceneBreak;
+  const compatible = (a, b) => a.sceneBreak === b.sceneBreak && a.figure === b.figure;
   const similar = (a, b) => compatible(a, b) && likeness(wordBag(a.text), wordBag(b.text)) > 0;
   let paired;
   if (rows === 0 || columns === 0) {
@@ -1387,12 +1518,12 @@ function mapChapters(sent, current, hasBase) {
   }
   const holders = new Map();
   current.chapters.forEach((items, index) => {
-    for (const [key, times] of keyCounts(items.filter((item) => !item.sceneBreak))) {
+    for (const [key, times] of keyCounts(items.filter((item) => !item.sceneBreak && !item.figure))) {
       listOf(holders, key).push([index, times]);
     }
   });
   return sent.chapters.map((items, sentChapter) => {
-    const own = items.filter((item) => !item.sceneBreak);
+    const own = items.filter((item) => !item.sceneBreak && !item.figure);
     const id = sent.ids[sentChapter];
     if (own.length === 0) {
       const index = current.ids.indexOf(id);
@@ -1445,7 +1576,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
   const holders = new Map();
   current.chapters.forEach((items, index) => {
     for (const item of items) {
-      if (!item.sceneBreak) {
+      if (!item.sceneBreak && !item.figure) {
         listOf(holders, item.key).push(index);
       }
     }
@@ -1485,7 +1616,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       return { outcome: "quiet" };
     }
     if (event.type === "outside") {
-      return { outcome: "blocked", reason: "outside", bucket: 0, info: sentInfo(event, null) };
+      return { outcome: "blocked", reason: "outside", bucket: 0, info: sentInfo(event.cut ? { ...event, type: "cut" } : event, null) };
     }
     if (event.type === "refused") {
       return { outcome: "blocked", reason: event.gap.refuse ?? event.refused, bucket: 1, info: sentInfo({ ...event, type: "insert" }, null) };
@@ -1502,6 +1633,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
     // A section that does not line up writes nothing.
     return event.gap.refuse === "section" && resolved.outcome !== "done" ? { ...resolved, outcome: "blocked", reason: "section", ops: [] } : resolved;
   };
+  const placedOpenings = new Map();
   const resolveMove = (move) => {
     const { cut, insert } = move;
     const from = contextOf(cut.chapter);
@@ -1528,8 +1660,19 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
     // after the paragraph it follows in the document, or first when it opens
     // the section.
     const standing = present ? { context: from, position: now.current } : now.type === "elsewhere" ? { context: contexts.get(now.chapter) ?? null, position: now.position } : null;
-    if (standing !== null && standing.context === to && (insert.before === null ? standing.position === 0 : standing.position > 0 && to.currentItems[standing.position - 1].key === insert.before.key)) {
-      return { outcome: "done" };
+    if (standing?.context === to) {
+      if (insert.opening && to.offsets.get(insert.place.chapter) > 0) {
+        const { keys, index } = insert.opening;
+        const start = step.place?.sure ? step.place.position - keys.length : null;
+        if (start !== null && standing.position === start + index) {
+          if (!placedOpenings.has(keys)) {
+            placedOpenings.set(keys, keys.every((key, offset) => to.currentItems[start + offset]?.key === key));
+          }
+          if (placedOpenings.get(keys)) return { outcome: "done" };
+        }
+      } else if (insert.before === null ? standing.position === 0 : standing.position > 0 && to.currentItems[standing.position - 1].key === insert.before.key) {
+        return { outcome: "done" };
+      }
     }
     if (now.type !== "same" || now.moved) {
       return {
@@ -1561,7 +1704,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
     }
     const label = from.labels[now.current];
     const where = place.position === 0 ? `start of ${to.key}` : `after ${to.labels[place.position - 1]}`;
-    const text = from.currentItems[now.current].text;
+    const { text, readKey, key } = from.currentItems[now.current];
     return {
       ...step,
       outcome: "write",
@@ -1569,7 +1712,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       anchor: place.anchor === null ? null : { context: to, ...place.anchor },
       ops: [
         { kind: "remove", context: from, position: now.current, whole: true, edit: { type: "cut", label, after: null, before: text, text: "", sceneBreak: false, move: { from: label, to: where } }, moveCut: true },
-        { kind: "insert", context: to, position: place.position, slot, order: insert.order, text: from.source.raw.slice(block.moveStart, block.moveEnd), planned: { key: from.currentItems[now.current].key, code: false, quote: from.source.quotes[now.current] }, edit: { type: "added", label: null, after: place.position > 0 ? to.labels[place.position - 1] : null, before: "", text, sceneBreak: false, move: { from: label, to: where } } }
+        { kind: "insert", context: to, position: place.position, slot, order: insert.order, text: from.source.raw.slice(block.moveStart, block.moveEnd), planned: { key: readKey ?? key, code: false, quote: from.source.quotes[now.current] }, edit: { type: "added", label: null, after: place.position > 0 ? to.labels[place.position - 1] : null, before: "", text, sceneBreak: false, move: { from: label, to: where } } }
       ]
     };
   };
@@ -1941,7 +2084,7 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
   // Where a sent paragraph the chapter lost is now, when another chapter
   // has its text.
   const elsewhere = (item) => {
-    const other = item.sceneBreak ? undefined : (holders.get(item.key) ?? []).find((chapterIndex) => chapterIndex !== index);
+    const other = item.sceneBreak || item.figure ? undefined : (holders.get(item.key) ?? []).find((chapterIndex) => chapterIndex !== index);
     if (other === undefined) {
       return null;
     }
@@ -1950,7 +2093,16 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
     return { chapter: other, position, label: itemLabels(items, current.manuscript.chapters[other].key)[position] };
   };
   const status = statusOf(sentItems, currentItems, hasBase, elsewhere);
-  const source = chapterSource(project, chapter, current.manuscript.chapters[index].body);
+  // Only a joined chapter's own surviving text can place its opening.
+  // Find it once even when the editor added many paragraphs there.
+  const openings = new Map();
+  if (sentChapters.length > 1) {
+    status.forEach((entry, at) => {
+      const chapter = sentItems[at].trace.part.chapter;
+      if (entry.current !== undefined && !openings.has(chapter)) openings.set(chapter, at);
+    });
+  }
+  const source = chapterSource(project, chapter, current.manuscript.chapters[index]);
   const runs = hasBase ? addedRuns(status, currentItems) : null;
   const sentPosition = (event) => (offsets.has(event.chapter) ? offsets.get(event.chapter) + event.index : null);
   // The positions of the paragraphs as sent each added paragraph is placed
@@ -2009,6 +2161,12 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
       }
       if (at === 0) {
         return status.length > 0 && status[0].type === "elsewhere" ? null : { position: 0, sure: true, anchor: null };
+      }
+      // The opening follows the scene break the author added at the join.
+      if (event.place.position === 0) {
+        const first = openings.get(event.place.chapter);
+        const entry = status[first];
+        return entry?.current === undefined ? null : { position: entry.current, sure: !entry.moved, anchor: { at: first, current: entry.current } };
       }
       const previous = status[at - 1];
       return previous.type === "same" || previous.type === "changed" ? { position: previous.current + 1, sure: !previous.moved, anchor: { at: at - 1, current: previous.current } } : null;
@@ -2119,6 +2277,7 @@ function readsAlone(source, text, key, manuscript) {
 function itemLabels(items, key) {
   let number = 0;
   return items.map((item) => {
+    if (item.figure) return number === 0 ? `image at the start of ${key}` : `image after ${key}-p${number}`;
     if (!item.sceneBreak) {
       number += 1;
     }
@@ -2147,7 +2306,7 @@ function plannedKeys(context, ops) {
   currentItems.forEach((item, position) => {
     keys.push(...(insertsAt.get(position) ?? []).map(plannedKey));
     if (!removed.has(position)) {
-      keys.push(plannedKey(replaced.get(position) ?? { key: item.key, code: source.codes[position], quote: source.quotes[position] }));
+      keys.push(plannedKey(replaced.get(position) ?? { key: item.readKey ?? item.key, code: source.codes[position], quote: source.quotes[position] }));
     }
   });
   keys.push(...(insertsAt.get(currentItems.length) ?? []).map(plannedKey));
@@ -2170,7 +2329,7 @@ function plannedKey({ key, code, quote }) {
 // code. `mapped` is false when the blocks do not print exactly the
 // chapter's paragraphs: then nothing in it is rewritten. `codes` and
 // `quotes` say which paragraphs are code and which block quotes.
-function chapterSource(project, chapter, builtBody) {
+function chapterSource(project, chapter, { body: builtBody, images }) {
   const raw = readTextFile(chapter.file);
   const { body } = parseFrontmatter(raw, chapter.file);
   const bodyStart = raw.length - body.length;
@@ -2235,10 +2394,11 @@ function chapterSource(project, chapter, builtBody) {
   }
   // A verse chapter prints every line break (see isVerseChapter).
   const verse = chapter.verse === true;
-  const expected = wordParagraphs(builtBody, verse);
+  const expected = wordParagraphs(builtBody, verse, null, images);
   // A block read alone still knows the chapter's footnotes, so a marker in
   // it is no text, as in the whole chapter.
   const defined = splitFootnotes(builtBody).notes;
+  const holdsMarkup = uncarriedMarkup(stripped);
   const blocks = [];
   const itemBlock = [];
   const printed = [];
@@ -2259,16 +2419,16 @@ function chapterSource(project, chapter, builtBody) {
     const prose = split
       ? blockLines.map((line) => (line.quotedCode === undefined || breaksParagraph(line.quotedCode) ? line.text : `> ${line.quotedCode.replace(/^([ \t]*)([#>])/, "$1\\$2")}`)).join("\n")
       : strippedText.replace(/\r\n?/g, "\n");
-    const items = wordParagraphs(code ? `${fence}\n${strippedText}\n${fence}` : prose, verse, defined);
+    const items = wordParagraphs(code ? `${fence}\n${strippedText}\n${fence}` : prose, verse, defined, images);
     const start = proseOffset + offsets[first.start];
     const end = proseOffset + offsets[last.start + last.text.length - 1] + 1;
     const text = raw.slice(start, end);
-    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : UNCARRIED_MARKUP.test(text) ? "markup" : null;
+    const why = code || quoted.length > 0 ? "code" : items.length !== 1 ? "block" : text.includes("<!--") ? "comment" : holdsMarkup(text) ? "markup" : null;
     for (let item = 0; item < items.length; item += 1) {
       itemBlock.push(blocks.length);
     }
     printed.push(...items);
-    blocks.push({ start, end, why, ...lineComments(raw, proseOffset, comments, start, end) });
+    blocks.push({ start, end, why, quote: !code && /^[ \t]*>/.test(first.shown), ...lineComments(raw, proseOffset, comments, start, end) });
   }
   // The typed indent most prose blocks open with, if any.
   const proseBlocks = blocks.filter((block, index) => block.why === null && !printed[itemBlock.indexOf(index)].sceneBreak);
@@ -2277,6 +2437,7 @@ function chapterSource(project, chapter, builtBody) {
   return {
     raw,
     path: chapter.file,
+    images,
     verse,
     proseOffset,
     mapped: sameKeys(printed, expected),
@@ -2369,7 +2530,11 @@ function editedText(source, ops) {
   // at the end of the file) when they are only blank lines, else what each
   // holds (a comment between paragraphs is never lost), a blank line apart,
   // between the first gap's leading white space and the last's trailing.
+  const marker = (gap) => gap.includes(">") && /^[ \t\r\n>]+$/.test(gap);
   const merged = (gaps, last) => {
+    if (cutQuote) {
+      gaps = gaps.map((gap) => marker(gap) ? separator : gap);
+    }
     if (gaps.every((gap) => gap.trim() === "")) {
       return last ? gaps.at(-1) : gaps[0];
     }
@@ -2378,6 +2543,10 @@ function editedText(source, ops) {
     return `${lead}${gaps.map((gap) => gap.trim()).filter((gap) => gap !== "").join(separator)}${trail}`;
   };
   const between = (gaps, newBefore, newAfter) => {
+    // Keep one separator when only the middle of a quote goes.
+    if (cutQuote && !newBefore && !newAfter && gaps.every(marker)) {
+      return gaps[0];
+    }
     let gap = merged(gaps, false);
     const loose = gaps.length > 1;
     if ((newBefore || loose) && !/^[ \t\r]*\n[ \t\r]*\n/.test(gap)) {
@@ -2390,6 +2559,7 @@ function editedText(source, ops) {
   };
   let text = "";
   let wrote = false;
+  let cutQuote = false;
   let lastNew = false;
   let pending = [raw.slice(source.proseOffset, startOf(0))];
   blocks.forEach((block, index) => {
@@ -2397,6 +2567,10 @@ function editedText(source, ops) {
     const fresh = (texts) => (texts ?? []).map((entry) => ({ text: entry, fresh: true }));
     const content = [...fresh(before.get(index)), ...own, ...fresh(after.get(index))];
     const gapAfter = index === blocks.length - 1 ? raw.slice(endOf(index)) : raw.slice(endOf(index), startOf(index + 1));
+    // A replacement can fill a removed block's slot. Both neighbouring
+    // gaps still belong to the old quote.
+    const removedQuote = removed.has(index) && block.quote;
+    cutQuote ||= removedQuote;
     if (content.length === 0) {
       pending.push(gapAfter);
       return;
@@ -2405,6 +2579,7 @@ function editedText(source, ops) {
     text += content.map((entry) => entry.text).join(separator);
     wrote = true;
     lastNew = content.at(-1).fresh;
+    cutQuote = removedQuote;
     pending = [gapAfter];
   });
   return raw.slice(0, source.proseOffset) + text + merged(pending, true);
@@ -2444,7 +2619,14 @@ function paragraphText(source, doc, indent, quote) {
   if (doc.sceneBreak) {
     return source.sceneBreak;
   }
-  const text = paragraphMarkdown(doc.runs, { quote, verse: source.verse }).split("\n").map(escapeLineStart).join(source.eol);
+  const lines = paragraphMarkdown(doc.runs, { quote, verse: source.verse }).split("\n").map(escapeLineStart);
+  // Even a backslash-escaped row of hyphens starts a scene in a build.
+  // Encode the first hyphen on a stanza's last line, which has no
+  // trailing hard-break backslash to distinguish it from a scene.
+  if (source.verse && lines.length > 1) {
+    lines[lines.length - 1] = lines.at(-1).replace(/^(> )?\\-(?=--+$)/, "$1&#45;");
+  }
+  const text = lines.join(source.eol);
   return quote ? text : `${indent}${text}`;
 }
 
@@ -2463,27 +2645,27 @@ function readsBack(text, source, planned, manuscript) {
   const body = () => parseFrontmatter(text, "chapter").body;
   return text.slice(0, proseOffset) === raw.slice(0, proseOffset)
     && text.length - body().length + proseStart(body()) === proseOffset
-    && sameKeys(printedKeys(trimBlankLines(chapterProse(body()).replace(/\r\n?/g, "\n")), manuscript, source.verse), planned);
+    && sameKeys(printedKeys(trimBlankLines(chapterProse(body()).replace(/\r\n?/g, "\n")), manuscript, source.verse, source.images), planned);
 }
 
 // The keys a chapter body's paragraphs read back as, each marked as code or
 // text and as a block quote or not, as plannedKeys marks them.
-function printedKeys(body, manuscript, verse = false) {
-  const paragraphs = wordParagraphs(body, verse);
-  return readKeys(body, manuscript, verse).map((key, index) => plannedKey({ key, code: paragraphs[index]?.code === true, quote: paragraphs[index]?.quote === true }));
+function printedKeys(body, manuscript, verse, images) {
+  const paragraphs = wordParagraphs(body, verse, null, images);
+  return readKeys(body, manuscript, verse, images).map((key, index) => plannedKey({ key, code: paragraphs[index]?.code === true, quote: paragraphs[index]?.quote === true }));
 }
 
 // The keys of the paragraphs a chapter body prints, as a Word build of it
 // is read back: a Shunn one for a Shunn manuscript (`shunnMeta`), which
 // prints a footnote marker as its number.
-function readKeys(body, manuscript, verse = false) {
+function readKeys(body, manuscript, verse = false, images = null) {
   const trace = [];
-  const book = { ...manuscript, front: [], back: [], chapters: [{ heading: "Chapter", body, byline: "", verse }] };
+  const book = { ...manuscript, front: [], back: [], chapters: [{ heading: "Chapter", body, byline: "", verse, images }] };
   const entries = manuscript.shunnMeta ? shunnDocxEntries(book, manuscript.shunnMeta, DEFAULT_PAPER, trace) : docxEntries(book, trace);
   const part = (name) => entries.find((entry) => entry.name === name).content;
   return itemsOf(documentReview(part("word/document.xml"), part("word/styles.xml")), "after")
-    .filter((item, index) => trace[index].kind === "paragraph" || trace[index].kind === "scene-break")
-    .map((item) => item.key);
+    .filter((item, index) => item.figure || trace[index].kind === "paragraph" || trace[index].kind === "scene-break")
+    .map((item) => item.readKey ?? item.key);
 }
 
 function sameKeys(left, right) {
@@ -2514,6 +2696,7 @@ const NOT_WRITTEN_REASONS = {
 
 // Why a cut the document makes was not made.
 const CUT_REASONS = {
+  outside: "it is not chapter text, which story apply does not write",
   missing: "it is in a chapter the project no longer has, or that has changed too much since the version sent to tell where it is",
   section: "it is in a section of the document that does not line up with its chapter as sent, so none of that section's edits was written",
   table: "the document has its text in a table, which story apply does not read as prose",
@@ -2589,6 +2772,10 @@ function notWrittenWhy(entry) {
 function notWrittenMessage(entry, shown) {
   const where = entry.file === null ? `in ${shown}` : `in ${entry.file}`;
   const linked = entry.with === null ? null : linkedWhy(entry);
+  if (entry.type === "cut" && entry.reason === "outside") {
+    if (entry.label === "matter page") return `${shown} has no section for the matter page "${quote(entry.before)}", so it was left as it is`;
+    return `${shown} cuts text outside the chapters, which story apply does not write. Check the cut by hand: "${quote(entry.before)}"`;
+  }
   if (entry.type === "cut") {
     return `${entry.label ?? "A paragraph"} ${where} was not cut, though ${shown} cuts it: ${linked ?? CUT_REASONS[entry.reason]}. Cut it by hand if you want it: "${quote(entry.before)}"`;
   }
@@ -2663,6 +2850,10 @@ export function formatApply(result, where = ".") {
   if (result.conflicts.length > 0) {
     lines.push("## Conflicts: the project's text was kept", "");
     for (const conflict of result.conflicts) {
+      if (conflict.base === null) {
+        lines.push(`**${conflict.label}** · ${inline(conflict.file)} · ${conflict.reason}`, `> Added: ${oneLine(conflict.document)}`, "");
+        continue;
+      }
       lines.push(`**${conflict.label ?? (conflict.project === "" ? "(cut in the project)" : "(moved to another chapter in the project)")}** · ${inline(conflict.file)} · ${conflict.reason}`, `> Project: ${conflict.project === "" ? "(cut)" : oneLine(conflict.project)}`, `> Document: ${conflict.document === "" ? "(cut)" : oneLine(conflict.document)}`, "");
     }
   }

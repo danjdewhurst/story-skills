@@ -1610,6 +1610,19 @@ const BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked con
 const ATTRIBUTE = String.raw`\s+(?:[a-zA-Z_:][\w.:-]*\s*=\s*(?:"[^"<>]{0,1000}"|'[^'<>]{0,1000}'|[^\s"'=<>\x60]+)|(?:${BOOLEAN_ATTRIBUTES.replace(/ /g, "|")})(?=[\s/>]))`;
 const HTML_TAG = String.raw`<(?:${ELEMENT}(?:${ATTRIBUTE}){0,100}\s*\/?|\/${ELEMENT}\s*)>`;
 const FOOTNOTE = String.raw`\[\^[^[\]\s]{1,999}\]`;
+// A Word replacement cannot restore these constructs. Look up shortcut
+// references across the chapter, but test each block before replacing it.
+const WORD_MARKUP = new RegExp([HTML_TAG, FOOTNOTE, FULL_REFERENCE_LABEL, String.raw`<[!?]|^[ \t>]*#{1,6}(?:[ \t]|$)`].join("|"), "im");
+export function uncarriedMarkup(chapter) {
+  const labels = new Set(linkDefinitions(chapter).map(([, , label]) => referenceLabel(label)));
+  return (text) => {
+    if (!/[#`<\[]/.test(text)) return false;
+    if (literalSpans(text).length || linkCuts(text).length || linkDefinitions(text).length) return true;
+    const unescaped = text.replace(/\\[\\[\]<>#`]/g, " ");
+    return WORD_MARKUP.test(unescaped) || (labels.size > 0 && [...unescaped.matchAll(REFERENCE_TEXT)].some((match) => labels.has(referenceLabel(match[1]))));
+  };
+}
+
 // Markup syntax that counts leave out: an HTML tag, a footnote marker
 // (`[^1]`, with its colon where it opens the note), and an HTML entity,
 // which counts as the character it stands for.
