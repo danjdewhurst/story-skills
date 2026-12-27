@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { scenePath } from "./finding-ids.js";
 import { idText } from "./continuity.js";
-import { chapterChronology, linearChapterChronology } from "./chronology.js";
+import { linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, removeFile } from "./files.js";
@@ -123,10 +123,9 @@ function mergeNow(root, options) {
     warnings.push(warn("merge-conflicts", `${STYLE_SHEET_FILE} samples listed ${firstSampled ? first.id : second.id} but not ${firstSampled ? second.id : first.id}, and now lists the merged ${first.id}, with the text of both: take it out if ${firstSampled ? second.id : first.id}'s text should not be a sample`, STYLE_SHEET_FILE));
   }
   // Moving scenes can change the dates inferred for both chapters.
-  // Match custody checks, which ignore inherited path dates when either
-  // chapter is unreachable.
-  const chronology = chapterChronology(project);
-  const entryAfter = chronology.objectEntryAfter ?? chronology.after;
+  // In branching books the guard above forbids choices into the second
+  // chapter. Custody uses linear order for such unreachable chapters.
+  const entryAfter = linearChapterChronology(project).after;
   const [earlier, later] = entryAfter(first.id, second.id) ? [second.id, first.id] : [first.id, second.id];
   restructureWrites(project.root, () => {
     // The scenes go first, so the chapter they leave is the only file that
