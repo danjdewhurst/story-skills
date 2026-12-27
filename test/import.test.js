@@ -7,6 +7,8 @@ import { runCli } from "../src/cli.js";
 import { compareImportNames, extractNameCandidates, importManuscript } from "../src/import.js";
 import { lstatIfExists } from "../src/files.js";
 import { cleanHeadingText } from "../src/packaging.js";
+import { languagePack } from "../src/languages/index.js";
+import { withStyleLists } from "../src/languages/style.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { exportManuscript, scanProject, validateProject } from "../src/story.js";
 import { validateProjectOf } from "../src/validate.js";
@@ -1773,5 +1775,24 @@ describe("import manuscript boundaries", () => {
       const copy = importManuscript({ cwd, source, title: "Copy" });
       expect(titles(scanProject(copy.root))).toEqual(["[Redacted]"]);
     });
+  }
+});
+
+test("import matches style lists and names across accent encodings", () => {
+  const pack = withStyleLists(languagePack("de"), {
+    "add-words": [
+      { determiners: "dé".normalize("NFD") },
+      { "relative-words": "dé".normalize("NFD") },
+      { "noun-suffixes": "ité".normalize("NFD") },
+      { "title-words": "pré".normalize("NFD") },
+      { "candidate-stopwords": "Pré".normalize("NFD") }
+    ]
+  });
+  for (const form of ["NFC", "NFD"]) {
+    expect(extractNameCandidates("mit dé alten Baum. ".repeat(3).normalize(form), pack)).toEqual([]);
+    expect(extractNameCandidates(("Dé Cité. " + "mit Cité. ".repeat(4)).normalize(form), pack)).toEqual([]);
+    expect(extractNameCandidates("hier, dé Baum. ".repeat(3).normalize(form), pack)).toEqual([{ name: "Baum", count: 3 }]);
+    expect(extractNameCandidates(("Pré Baum. " + "dé Baum. ".repeat(3)).normalize(form), pack)).toEqual([{ name: "Baum", count: 4 }]);
+    expect(extractNameCandidates("mit Émile. ".repeat(3).normalize(form), pack)).toEqual([{ name: "Émile", count: 3 }]);
   }
 });
