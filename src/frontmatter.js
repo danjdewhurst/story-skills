@@ -1059,14 +1059,18 @@ const YAML_LINE_PATTERN = /^(?:\s*$|\s*#|\s*-\s|\s*-$|\s+\S|(?:[\p{L}\p{N}_][\p{
 // such as nested maps from Pandoc or Obsidian. A leading `---` scene break is
 // kept: a block that opens with a blank line, or has a line that is not YAML
 // (a key with spaces, a sentence), is prose. Indentation alone does not
-// establish metadata. Require a top-level key among the YAML lines.
+// establish metadata. Require a mapping key, even when the whole block is indented.
 export function withoutLeadingFrontmatter(text) {
   const match = FRONTMATTER_BLOCK_PATTERN.exec(text);
   if (!match) {
     return text;
   }
   const lines = match[1].split(/\r?\n/);
-  if (lines[0].trim() === "" || !lines.some((line) => /^[^\s#-]/.test(line)) || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
+  const hasKey = lines.some((line) => {
+    const key = line.replace(/^ +/, "");
+    return /^[^\s#-]/.test(key) && YAML_LINE_PATTERN.test(key);
+  });
+  if (lines[0].trim() === "" || !hasKey || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
     return text;
   }
   return text.slice(match[0].length);
