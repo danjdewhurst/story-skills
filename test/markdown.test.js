@@ -18,6 +18,7 @@ import {
   maskMarkup,
   outlineRunsIntoProse,
   plainLinks,
+  proseStart,
   separateSceneBreaks,
   setextSceneBreakLines,
   softBreak,
@@ -724,6 +725,32 @@ describe("#225 an outline without its divider", () => {
       expect(outlineRunsIntoProse(body)).toBe(true);
       expect(computeWordCounts(root).total).toBe(next === "# Arrival" ? 6 : 5);
       expect(build(root, "html")).toContain("Station log");
+    }
+  });
+
+  test("a multiline outline comment stays hidden before standalone code", () => {
+    for (const quote of ["", "> "]) {
+      for (const divider of ["", "---"]) {
+        const root = newProject();
+        const code = ["```text", "Station log", "```"].map((line) => quote + line);
+        const prose = [...code, divider, "She came home."].join("\n");
+        const body = `## Outline\n- Arrival <!--\nPrivate drafting note\n-->\n\n${prose}`;
+        writeChapter(root, body);
+        expect(chapterProse(body).trim()).toBe(prose);
+        expect(body.slice(proseStart(body, maskMarkup(body))).trim()).toBe(prose);
+        expect(computeWordCounts(root).total).toBe(5);
+        const html = build(root, "html");
+        expect(html).toContain("Station log");
+        expect(html).not.toContain("Private drafting note");
+        expect(html).not.toContain("--&gt;");
+      }
+    }
+  });
+
+  test("prose starts just after a comment spanning the chapter boundary", () => {
+    for (const boundary of ["## Outline\n- Beat", "## Outline\n- Beat\n---", "## Chapter Text", "# Title"]) {
+      const body = `${boundary} <!--\nPrivate note\n-->Visible prose.`.replaceAll("\n", "\r\n");
+      expect(chapterProse(body)).toBe("Visible prose.");
     }
   });
 
