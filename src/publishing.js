@@ -28,8 +28,8 @@ export function contactLines(values) {
     if (typeof value !== "string") return [value];
     // Keep wrapped placeholders together. YAML's final newline ends the
     // last address line without starting another paragraph.
-    const text = value.replace(/^[ \t]*\[TODO\b[^\[\]]*\]/gim, "[TODO]");
-    return text.replace(/[\r\n]+$/, "").split(/\r?\n/);
+    const text = value.replace(/^[ \t]*\[TODO\b(?:[^\[\]]|\[[^\[\]]*\])*\]/gim, "[TODO]");
+    return text.split(/\r?\n/).filter((line) => line.trim() !== "");
   });
 }
 
