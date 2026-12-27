@@ -32983,11 +32983,18 @@ function previewChanges(root, run) {
   const projectRoot = realPath3(requested);
   return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
+    const alias = mirror(requested);
+    const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    if (useAlias) {
+      fs14.mkdirSync(path28.dirname(alias), { recursive: true });
+      fs14.symlinkSync(copyRoot, alias, "junction");
+    }
     copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-  }, requested);
+    return { runRoot: useAlias ? alias : copyRoot };
+  });
 }
 function withProjectVersion(root, version, read) {
   const projectRoot = path28.resolve(root);
@@ -33043,7 +33050,7 @@ function previewNewProject(root, run) {
     }
   });
 }
-function inScratch(target, run, prepare, requested = target) {
+function inScratch(target, run, prepare) {
   const scratch = fs14.realpathSync(fs14.mkdtempSync(path28.join(os3.tmpdir(), "story-dry-run-")));
   const fsRoot = path28.parse(target).root;
   const atRoot = target === fsRoot;
@@ -33053,20 +33060,19 @@ function inScratch(target, run, prepare, requested = target) {
   };
   const copyRoot = atRoot ? path28.join(scratch, "project") : mirror(target);
   const [from, to] = atRoot ? [copyRoot, target] : [mirror(fsRoot), fsRoot.replace(/[\\/]+$/, "")];
-  const paths = requested === target ? [[from, to]] : [[copyRoot, requested], [from, to]];
   try {
-    const { isCurrent = () => true, targets = [] } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
       const realOf = (file, target) => {
         const real = (copy) => isPathInside(from, copy) ? to + copy.slice(from.length) : null;
         return real(target) !== null && isCurrent(real(target)) ? real(file) : null;
       };
-      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets);
+      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
     }
-    const { result, changes } = recordChanges(copyRoot, () => run(copyRoot));
-    return { result: mapPaths(result, paths), changes };
+    const { result, changes } = recordChanges(runRoot, () => run(runRoot));
+    return { result: mapPaths(result, from, to), changes };
   } catch (error) {
-    throw toProjectError(error, paths);
+    throw toProjectError(error, from, to);
   } finally {
     removeScratch(scratch);
   }
@@ -33162,7 +33168,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
     }
   }
 }
-function copyLinkTargets(context, targets) {
+function copyLinkTargets(context, targets, runRoot) {
   const { copyRoot } = context;
   if (!lstatIfExists(copyRoot)?.isDirectory()) {
     return;
@@ -33173,7 +33179,7 @@ function copyLinkTargets(context, targets) {
     } catch {}
   };
   targets.forEach(stage);
-  for (const file of linkSources(copyRoot)) {
+  for (const file of linkSources(runRoot)) {
     let body;
     try {
       body = readTextFile(file);
@@ -33393,27 +33399,25 @@ function makeWritable(directory) {
     }
   } catch {}
 }
-function mapPaths(value, paths) {
+function mapPaths(value, from, to) {
   if (typeof value === "string") {
-    for (const [from, to] of paths)
-      value = value.split(from).join(to);
-    return value;
+    return value.split(from).join(to);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => mapPaths(item, paths));
+    return value.map((item) => mapPaths(item, from, to));
   }
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, paths)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, from, to)]));
   }
   return value;
 }
-function toProjectError(error, paths) {
+function toProjectError(error, from, to) {
   if (!error || typeof error !== "object") {
     return error;
   }
   for (const key of ["message", "hint", "path"]) {
     if (typeof error[key] === "string") {
-      error[key] = mapPaths(error[key], paths);
+      error[key] = mapPaths(error[key], from, to);
     }
   }
   return error;

@@ -28,16 +28,23 @@ import { translationSourceToCopy } from "./translation.js";
 export function previewChanges(root, run) {
   const requested = path.resolve(root);
   requireStoryFile(requested);
-  // Series links and backlink suggestions use the physical path. Mirror
-  // that same path even when an ancestor is a symlink (macOS /var).
   const projectRoot = realPath(requested);
   return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs.mkdirSync(path.dirname(copyRoot), { recursive: true });
+    // Mirror the physical folder for series backlinks. Use the caller's
+    // alias for folder-derived ids, Markdown targets and reported paths.
+    const alias = mirror(requested);
+    const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    if (useAlias) {
+      fs.mkdirSync(path.dirname(alias), { recursive: true });
+      fs.symlinkSync(copyRoot, alias, "junction");
+    }
     copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-  }, requested);
+    return { runRoot: useAlias ? alias : copyRoot };
+  });
 }
 
 // Runs `read(copyRoot)` on another version of the project at `root` and
@@ -134,7 +141,7 @@ export function previewNewProject(root, run) {
 // removes the folder afterwards. `prepare` may return `isCurrent(path)`,
 // false for a real path the copy must not take from the disk, and `targets`,
 // more scratch paths to stage as link targets are.
-function inScratch(target, run, prepare, requested = target) {
+function inScratch(target, run, prepare) {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "story-dry-run-")));
   const fsRoot = path.parse(target).root;
   const atRoot = target === fsRoot;
@@ -148,11 +155,8 @@ function inScratch(target, run, prepare, requested = target) {
   // Every path into the scratch folder maps back to the path it copies, so a
   // finding about a linked book names the real book too.
   const [from, to] = atRoot ? [copyRoot, target] : [mirror(fsRoot), fsRoot.replace(/[\\/]+$/, "")];
-  // Preserve the caller's spelling for paths inside the project, while
-  // still translating other mirrored paths (for example linked books).
-  const paths = requested === target ? [[from, to]] : [[copyRoot, requested], [from, to]];
   try {
-    const { isCurrent = () => true, targets = [] } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
       // The real path a scratch path mirrors; null for another drive's, and
       // for one the copy must not take from the disk.
@@ -161,12 +165,12 @@ function inScratch(target, run, prepare, requested = target) {
         const real = (copy) => (isPathInside(from, copy) ? to + copy.slice(from.length) : null);
         return real(target) !== null && isCurrent(real(target)) ? real(file) : null;
       };
-      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets);
+      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
     }
-    const { result, changes } = recordChanges(copyRoot, () => run(copyRoot));
-    return { result: mapPaths(result, paths), changes };
+    const { result, changes } = recordChanges(runRoot, () => run(runRoot));
+    return { result: mapPaths(result, from, to), changes };
   } catch (error) {
-    throw toProjectError(error, paths);
+    throw toProjectError(error, from, to);
   } finally {
     removeScratch(scratch);
   }
@@ -313,7 +317,7 @@ const MAX_LINK_HOPS = 40;
 // in the copy are followed, so an in-project link that leads outside the
 // project is staged too. The dry run then reports each link as the real run
 // does rather than as a broken link.
-function copyLinkTargets(context, targets) {
+function copyLinkTargets(context, targets, runRoot) {
   const { copyRoot } = context;
   if (!lstatIfExists(copyRoot)?.isDirectory()) {
     return;
@@ -327,7 +331,7 @@ function copyLinkTargets(context, targets) {
     }
   };
   targets.forEach(stage);
-  for (const file of linkSources(copyRoot)) {
+  for (const file of linkSources(runRoot)) {
     // A file validate refuses to read has no links it checks: a symlink, a
     // folder, text that is not UTF-8, or an oversized file (a blank sparse
     // copy here).
@@ -633,27 +637,26 @@ function makeWritable(directory) {
   }
 }
 
-function mapPaths(value, paths) {
+function mapPaths(value, from, to) {
   if (typeof value === "string") {
-    for (const [from, to] of paths) value = value.split(from).join(to);
-    return value;
+    return value.split(from).join(to);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => mapPaths(item, paths));
+    return value.map((item) => mapPaths(item, from, to));
   }
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, paths)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, from, to)]));
   }
   return value;
 }
 
-function toProjectError(error, paths) {
+function toProjectError(error, from, to) {
   if (!error || typeof error !== "object") {
     return error;
   }
   for (const key of ["message", "hint", "path"]) {
     if (typeof error[key] === "string") {
-      error[key] = mapPaths(error[key], paths);
+      error[key] = mapPaths(error[key], from, to);
     }
   }
   return error;

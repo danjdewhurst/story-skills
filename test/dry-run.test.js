@@ -7,6 +7,7 @@ import { runCli } from "../src/cli.js";
 import { recordChanges, removeFile, writeFile } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { previewChanges } from "../src/preview.js";
+import { scanProject } from "../src/scan.js";
 import { createEntity, validateProject } from "../src/story.js";
 import { MAX_SERIES_BOOKS } from "../src/series.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
@@ -426,6 +427,23 @@ describe("--dry-run", () => {
     expect(snapshot(sibling)).toEqual(siblingBefore);
   });
 
+  test("a symlinked book keeps its alias for generated ids and Markdown links", () => {
+    const book = castBook();
+    const desk = makeTempDir();
+    const alias = path.join(desk, "desk-book");
+    fs.symlinkSync(book, alias, "junction");
+    fs.writeFileSync(path.join(desk, "notes.md"), "Notes");
+    writeMarkdown(path.join(book, "plot/timeline.md"), "type: timeline\nstory: desk-book", "[Notes](../../notes.md)\n");
+    const story = path.join(book, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
+    expect(previewChanges(alias, (copy) => scanProject(copy).storyId).result).toBe("desk-book");
+    const preview = invokeJson(alias, ["doctor", "--fix", "--dry-run", "--json"]);
+    const real = invokeJson(alias, ["doctor", "--fix", "--json"]);
+    expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
+    expect(preview.envelope.data.checks).toEqual(real.envelope.data.checks);
+    expect(real.envelope.diagnostics.some((entry) => entry.code === "link-outside-project")).toBe(true);
+  });
+
   test("a dry run finds linked books through symlinks and outside the parent folder as the real run does", () => {
     const parent = makeTempDir();
     copyExample("the-last-ember", ["story.md"], parent);
@@ -569,7 +587,7 @@ describe("--dry-run", () => {
     const linked = path.join(makeTempDir(), "linked");
     fs.symlinkSync(fs.realpathSync(parent), linked, "junction");
     for (const folder of [fs.realpathSync(parent), linked]) {
-      const { result } = previewChanges(path.join(folder, "book-0"), (copy) => fs.readdirSync(path.dirname(copy)).length);
+      const { result } = previewChanges(path.join(folder, "book-0"), (copy) => fs.readdirSync(path.dirname(fs.realpathSync(copy))).length);
       expect(result).toBe(MAX_SERIES_BOOKS + 1);
     }
   });
