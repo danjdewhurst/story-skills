@@ -97,9 +97,9 @@ function exportManuscriptOf(project, options) {
   for (const chapter of manuscript.chapters) {
     // Encode literal markup before comment, dash and attribute handling.
     // Import decodes character references last, after all three.
-    const heading = cleanHeadingText(chapter.heading) === chapter.heading && !chapter.heading.includes("<!--")
+    const heading = cleanHeadingText(chapter.heading) === chapter.heading && !chapter.heading.includes("--")
       ? chapter.heading
-      : chapter.heading.replace(/[\\`*_&<#{-]/g, (char) => `&#${char.charCodeAt(0)};`);
+      : chapter.heading.replace(/[\\`*_&<#{\[\]-]/g, (char) => `&#${char.charCodeAt(0)};`);
     lines.push(`# ${heading}`, "", ...(chapter.byline === "" ? [] : [`*${chapter.byline}*`, ""]), chapter.body, "");
   }
   manuscript.back.forEach(pushMatter);

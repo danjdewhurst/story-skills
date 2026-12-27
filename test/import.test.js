@@ -5,10 +5,11 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { compareImportNames, extractNameCandidates, importManuscript } from "../src/import.js";
 import { lstatIfExists } from "../src/files.js";
+import { cleanHeadingText } from "../src/packaging.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { exportManuscript, scanProject, validateProject } from "../src/story.js";
 import { validateProjectOf } from "../src/validate.js";
-import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, messages, reusableFixture, SYMLINKS_SUPPORTED, treeDiff, treeSnapshot, whileWriting, writeMarkdown, expectLinearGrowth } from "./helpers.js";
+import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, messages, reusableFixture, SYMLINKS_SUPPORTED, treeDiff, treeSnapshot, whileWriting, writeMarkdown, expectLinearGrowth, expectLinearTime } from "./helpers.js";
 
 const PROSE = [
   "Mara Quill walked The Long Pier at dawn. The gulls followed Mara Quill past the locked door,",
@@ -796,6 +797,7 @@ describe("import chapter authors", () => {
     ["# Salt\n\n*by Ada Writer*\n\nSalt dried on the rail.\n", "Ada Writer", "Salt dried on the rail."],
     ["    BY: Cara Third\n\nSmoke rose.\n", "Cara Third", "Smoke rose.", "txt"],
     ['---\ntítulo: Sal\nauthor: "bad\n---\n# Salt\n\nA.', undefined, "A."],
+    ["# Chapter 1: Bell\n\n　<!-- editor note -->\n\nBy Ana Writer\n\nA.", "Ana Writer", "<!-- editor note -->\n\nA."],
     ["<!-- draft -->\n\nBy Ana Writer\n\nA. <!-- end -->", "Ana Writer", "<!-- draft -->\n\nA. <!-- end -->"],
     ["---\ntítulo: Sal\n---\n# Salt\n\nA.", undefined, "A."],
     ["---\nauthor: Dev Fourth\n---\n# Wake\n\nThe wake spread.\n", "Dev Fourth", "The wake spread."],
@@ -1454,6 +1456,17 @@ describe("import manuscript boundaries", () => {
     expect(result.warnings[0].message).toContain("Keep this sentence.");
   });
 
+  test("a single heading after an opening outline supplies missing chapter fields", () => {
+    const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Prologue\n\nA.");
+    expect(scanProject(root).chapters[0].frontmatter).toMatchObject({ title: "Prologue", numbered: false });
+    expect(chapterText(root, 1).trim()).toBe("A.");
+  });
+
+  test("keeps indented opening prose between a scene break and ellipsis", () => {
+    const { root } = draft("---\n　The bell rang.\n...\n\nA.");
+    expect(chapterText(root, 1)).toContain("　The bell rang.");
+  });
+
   test("splits chapters after an opening outline with chapter metadata", () => {
     const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Chapter 1: Bell\nA.\n# Chapter 2: Salt\nB.");
     expect(titles(scanProject(root))).toEqual(["Bell", "Salt"]);
@@ -1528,12 +1541,17 @@ describe("import manuscript boundaries", () => {
     });
   }
 
-  for (const title of ["The *Real* One __init__ C:\\[x] &amp;", "Bell <!-- x -->", "Bell #", "Bell {#x}", "Bell {.unnumbered}"]) {
+  test("cleaning heading hashes scales with internal whitespace", () => {
+    expectLinearTime(cleanHeadingText, (length) => "Bell" + " ".repeat(length) + "Salt");
+  });
+
+  for (const title of ["Bell--Salt", "Bell---Salt", "\\[Redacted](https://example.test)", "The *Real* One __init__ C:\\[x] &amp;", "Bell <!-- x -->", "Bell #", "Bell {#x}", "Bell {.unnumbered}"]) {
     test(`round-trips literal Markdown chapter title ${title} through export`, () => {
       const { root } = draft("# Chapter 1: Bell\n\nA.");
       const file = path.join(root, "chapters", "chapter-01.md");
       fs.writeFileSync(file, chapterFile(root, 1).replace("title: Bell", "title: " + JSON.stringify(title)));
       const { outFile } = exportManuscript(root);
+      if (title.includes("Redacted")) expect(fs.readFileSync(outFile, "utf8")).not.toContain("[Redacted](");
       const copy = importManuscript({ cwd: path.dirname(root), source: outFile, title: "Copy" });
       const project = scanProject(copy.root);
       expect(titles(project)).toEqual([title]);
