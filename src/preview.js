@@ -49,11 +49,11 @@ export function previewChanges(root, run) {
       fs.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
     // The editor keys unsaved buffers by the path it opened.
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, alias, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-    // A nested alias such as current -> . is already part of the copy.
+    // A nested alias such as current -> . may be part of the copy.
     // Use it only when it resolves to the scratch project itself.
     if (!useAlias && alias !== copyRoot && realPath(alias) === copyRoot) return { runRoot: alias };
     return { runRoot };
@@ -488,6 +488,11 @@ function copyProject(source, target, roots, depth = 0) {
     if (entry.isDirectory()) {
       if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs.existsSync(path.join(from, "story.md"))) {
         copyProject(from, to, roots, depth + 1);
+      } else if (roots.alias && isPathInside(to, roots.alias)) {
+        // Keep only the requested route through a skipped folder. This
+        // subtree is new, so no copied link can redirect these writes.
+        fs.mkdirSync(path.dirname(roots.alias), { recursive: true });
+        fs.symlinkSync(roots.copyRoot, roots.alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
       // Typed as its target is: on Windows a folder link made before its

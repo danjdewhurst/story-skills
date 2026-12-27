@@ -32994,7 +32994,7 @@ function previewChanges(root, run) {
       fs14.mkdirSync(path28.dirname(link), { recursive: true });
       fs14.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, alias, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -33298,6 +33298,9 @@ function copyProject(source, target, roots, depth = 0) {
     if (entry.isDirectory()) {
       if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs14.existsSync(path28.join(from, "story.md"))) {
         copyProject(from, to, roots, depth + 1);
+      } else if (roots.alias && isPathInside(to, roots.alias)) {
+        fs14.mkdirSync(path28.dirname(roots.alias), { recursive: true });
+        fs14.symlinkSync(roots.copyRoot, roots.alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
