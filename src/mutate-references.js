@@ -170,11 +170,15 @@ export function followExemptionEntry(entry, kind, oldId, newId) {
 // follow, so a dismissal stays with its finding instead of resurfacing, or
 // later dismissing whatever takes the old id.
 export function followExemptionPatterns(root, plan, kind, oldId, newId) {
+  followMovedExemptions(root, plan, kind, new Map([[oldId, newId]]));
+}
+
+export function followMovedExemptions(root, plan, kind, ids) {
   const filePath = path.join(root, EXEMPTIONS_FILE);
   if (!plan.has(filePath) && !lstatIfExists(filePath)) {
     return;
   }
-  const text = plan.get(filePath) ?? readTextFile(filePath);
+  const text = plan.get(filePath) ?? plan.originals?.get(filePath) ?? readTextFile(filePath);
   // The plan already parsed it: a broken exemptions file stops the command.
   const data = parseFrontmatter(text, filePath).data;
   if (!Array.isArray(data.exemptions)) {
@@ -185,7 +189,13 @@ export function followExemptionPatterns(root, plan, kind, oldId, newId) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       return entry;
     }
-    const renamed = followExemptionEntry(entry, kind, oldId, newId);
+    let renamed = entry;
+    for (const [oldId, newId] of ids) {
+      renamed = followExemptionEntry(renamed, kind, oldId, newId);
+    }
+    // The ordinary reference pass already mapped chapter once. Only
+    // patterns and paths still need to follow a chapter shift.
+    if (kind === "chapter" && Object.hasOwn(entry, "chapter")) renamed.chapter = entry.chapter;
     changed ||= EXEMPTION_TEXT_KEYS.some((key) => renamed[key] !== entry[key]);
     return renamed;
   });
@@ -200,11 +210,15 @@ export function followExemptionPatterns(root, plan, kind, oldId, newId) {
 // A chapter move changes its scenes' ids too. Apply all changes to the
 // same parsed story.md, preserving the rest of each filter as written.
 export function followQueryFilters(root, plan, kind, oldId, newId, sceneMoves = []) {
+  const moves = [{ context: entityReferenceContext(root, kind, oldId), newId }, ...sceneMoves];
+  followMovedFilters(root, plan, moves);
+}
+
+export function followMovedFilters(root, plan, moves) {
   const filePath = path.join(root, "story.md");
-  const text = plan.get(filePath) ?? readTextFile(filePath);
+  const text = plan.get(filePath) ?? plan.originals?.get(filePath) ?? readTextFile(filePath);
   // The plan already parsed it: a broken story.md stops the command.
   const data = parseFrontmatter(text, filePath).data;
-  const moves = [{ context: entityReferenceContext(root, kind, oldId), newId }, ...sceneMoves];
   let changed = false;
   for (const items of [data.queries, data.checks]) {
     for (const move of moves) {
@@ -242,26 +256,40 @@ function namesChapterFile(root, entry, id) {
 // story prose never takes whichever chapter has the old number for the
 // writer's own. An entry whose new file is listed already goes.
 export function followSamples(root, plan, oldId, newId) {
+  followMovedSamples(root, plan, new Map([[oldId, newId]]));
+}
+
+export function followMovedSamples(root, plan, ids) {
   const filePath = path.join(root, STYLE_SHEET_FILE);
   if (!lstatIfExists(filePath)) {
     return;
   }
-  const text = plan.get(filePath) ?? readTextFile(filePath);
+  const text = plan.get(filePath) ?? plan.originals?.get(filePath) ?? readTextFile(filePath);
   // The plan already parsed it: a broken style sheet stops the command.
   const data = parseFrontmatter(text, filePath).data;
-  if (!samplesChapter(root, data.samples, oldId)) {
-    return;
+  if (!Array.isArray(data.samples)) return;
+  const targets = new Map();
+  for (const [id, newId] of ids) {
+    targets.set(samplePath(path.join(root, "chapters", `${id}.md`)), newId);
   }
-  let listed = samplesChapter(root, data.samples, newId);
+  const keys = data.samples.map((entry) => typeof entry === "string" && !path.isAbsolute(entry.trim())
+    ? samplePath(path.resolve(root, entry.trim())) : null);
+  const listed = new Set(keys.filter((key) => !targets.has(key)));
   const samples = [];
-  for (const entry of data.samples) {
-    if (!namesChapterFile(root, entry, oldId)) {
+  let changed = false;
+  for (const [index, entry] of data.samples.entries()) {
+    const newId = targets.get(keys[index]);
+    if (!newId) {
       samples.push(entry);
-    } else if (!listed) {
-      samples.push(`chapters/${newId}.md`);
-      listed = true;
+      continue;
     }
+    changed = true;
+    const name = `chapters/${newId}.md`;
+    const key = samplePath(path.join(root, name));
+    if (!listed.has(key)) samples.push(name);
+    listed.add(key);
   }
+  if (!changed) return;
   if (!plan.has(filePath)) {
     plan.originals.set(filePath, text);
   }
@@ -502,6 +530,23 @@ export function rewriteLinkTargets(body, lookup) {
     const start = match.length - target.length;
     return `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
   });
+}
+
+// Chapter shifts and their writable-file probes use the same lookup.
+// A bare scene id follows its chapter even without a scene record. A link
+// follows only a file that actually moves.
+export function numberedBodyRenamer(root, moves, ids) {
+  const destinations = new Map(moves.map(({ context, newId }) => [context.entityFile, { id: context.id, newId }]));
+  const token = idTokenPattern("[a-z0-9]+(?:-[a-z0-9]+)*");
+  const rename = (text) => text.replace(token, (id) => {
+    if (ids.has(id)) return ids.get(id);
+    const scene = /^(.+)(-scene-\d+)$/.exec(id);
+    return scene && ids.has(scene[1]) ? ids.get(scene[1]) + scene[2] : id;
+  });
+  return (body, file) => {
+    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)));
+    return renameIdTokens(root, file, linked, null, null, rename);
+  };
 }
 
 export function replaceEntityReferences(root, kind, oldId, newId, overrides) {

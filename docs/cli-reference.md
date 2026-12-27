@@ -3197,7 +3197,7 @@ As with `rename`, every file is parsed before anything is written, so a file tha
 story split <chapter-id> --at <marker> [--title <name>] [--dry-run] [--json] [--path <project>]
 ```
 
-Splits a chapter in two. The text before `--at` stays in the chapter; the rest becomes a new chapter numbered one after it, and the chapters after it move up one with [`move chapter`](#move), from the highest down, so every reference to them follows. The run of chapters that moves stops at the first gap in the numbering, so the rest of the book keeps its numbers.
+Splits a chapter in two. The text before `--at` stays in the chapter; the rest becomes a new chapter numbered one after it, and the chapters after it move up one. The command updates references for the whole run together, so each reference follows its original chapter. The run of chapters that moves stops at the first gap in the numbering, so the rest of the book keeps its numbers.
 
 `--at` says where to split, in the chapter text (the outline and notes before `## Chapter Text` stay with the first chapter):
 
@@ -3261,7 +3261,7 @@ Like [`move`](#move), `split` parses every file and checks, before it writes any
 story merge <chapter-id> <next-chapter-id> [--dry-run] [--json] [--path <project>]
 ```
 
-Merges a chapter into the one before it. The two must be neighbours in chapter order, the earlier one first: `story merge chapter-02 chapter-03` keeps `chapter-02` and folds `chapter-03` into it. The chapters after them move down one with [`move chapter`](#move), from the lowest up, as far as the first gap in the numbering.
+Merges a chapter into the one before it. The two must be neighbours in chapter order, the earlier one first: `story merge chapter-02 chapter-03` keeps `chapter-02` and folds `chapter-03` into it. The chapters after them move down one as far as the first gap in the numbering. As with [`split`](#split), the command updates references for the whole run together, including in a dry run.
 
 The merged chapter keeps the first chapter's heading, title, and frontmatter, and gains:
 

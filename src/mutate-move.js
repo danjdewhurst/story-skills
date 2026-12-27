@@ -89,9 +89,7 @@ export function assertSceneNumbers(root, scenes) {
   }
 }
 
-// `action` names the command for the adopted-references warning: split and
-// merge renumber chapters through here too.
-export function moveChapter(project, oldId, options, action = "move") {
+function moveChapter(project, oldId, options) {
   const chapter = project.chapters.find((entry) => entry.id === oldId);
   if (!chapter) {
     throw usageError(`chapter ${oldId} does not exist`);
@@ -108,12 +106,7 @@ export function moveChapter(project, oldId, options, action = "move") {
   const taken = project.chapters.find((entry) => entry.number === number && entry.id !== oldId);
 
   const markdown = readMarkdown(chapter.file, project.root);
-  const data = { ...markdown.data, number };
-  // Import gives untitled chapters a placeholder based on their file number.
-  if (data.numbered !== false && data.title === `Chapter ${chapter.number}`) {
-    data.title = `Chapter ${number}`;
-  }
-  const renumbered = replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
+  const renumbered = renumberChapter(markdown, chapter, number);
   const scenes = project.scenes.filter((scene) => scene.chapter === oldId);
   assertSceneNumbers(project.root, scenes);
   const sceneMoves = scenes.map((scene) => ({
@@ -166,10 +159,19 @@ export function moveChapter(project, oldId, options, action = "move") {
   if (taken && !interruptedMove(plan, moves)) {
     throw refusedError(`${newId} already exists: move it first. To make room, renumber from the highest chapter down`);
   }
-  const warnings = taken ? [] : adoptedReferenceWarnings(project.root, "chapter", newId, chapter.file, action);
+  const warnings = taken ? [] : adoptedReferenceWarnings(project.root, "chapter", newId, chapter.file, "move");
   commitMoves(project.root, plan, moves);
   const reindexed = reindexProject(project.root);
   return { kind: "chapter", oldId, id: newId, file: newFile, moved: moves.length, changed: moves.map((move) => move.newFile).concat(reindexed.changed), warnings };
+}
+
+export function renumberChapter(markdown, chapter, number) {
+  const data = { ...markdown.data, number };
+  // Import gives untitled chapters a placeholder based on their file number.
+  if (data.numbered !== false && data.title === `Chapter ${chapter.number}`) {
+    data.title = `Chapter ${number}`;
+  }
+  return replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
 }
 
 // A level-1 ATX heading line, found in masked text.
