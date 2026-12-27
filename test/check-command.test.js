@@ -92,11 +92,12 @@ describe("story check", () => {
     const root = project({ pov: "nobody-here" });
     const { envelope } = invokeJson(root, ["check", "--json"]);
     expect(envelope.diagnostics.map(({ check, severity, code }) => [check, severity, code])).toEqual([
+      ["validate", "warning", "stale-registry"],
       ["validate", "warning", "no-scene-records"],
       ["links", "error", "missing-reference"],
       ["continuity", "warning", "pov-not-in-cast"]
     ]);
-    expect(findingLines(invoke(root, ["check"]).err).map((line) => line.split(":")[0])).toEqual(["error", "warning", "warning"]);
+    expect(findingLines(invoke(root, ["check"]).err).map((line) => line.split(":")[0])).toEqual(["error", "warning", "warning", "warning"]);
 
     // Exercise all three severities within the same check.
     const copy = makeTempDir();

@@ -974,7 +974,7 @@ The arc body's `## Setup`, `## Rising Action`, `## Climax`, and `## Resolution` 
 |------|-------|-----|---------|
 ```
 
-`story reindex` never rewrites the timeline body; it only corrects the `story` field. `story links` checks every `chapter-NN` token and `.md` link in it, except links to an `_index.md` registry or containing a `*` wildcard. Each link must point at an existing entity file inside the project; a link to `story.md` or `style-sheet.md` is reported as missing. For a timeline computed from scene dates, use `story timeline` (see [Continuity and analysis](continuity.md#story-timeline)).
+`story reindex` never rewrites the timeline body; it only corrects the `story` field. `story links` checks every `chapter-NN` token and `.md` link in it, except links to an `_index.md` registry or containing a `*` wildcard. Inline links can have a quoted title containing parentheses or a title in parentheses, such as `[Bram](../characters/bram.md (the elder))`. Each link must point at an existing entity file inside the project; a link to `story.md` or `style-sheet.md` is reported as missing. For a timeline computed from scene dates, use `story timeline` (see [Continuity and analysis](continuity.md#story-timeline)).
 
 ## Chapters
 

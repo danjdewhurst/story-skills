@@ -472,7 +472,7 @@ describe("undo logs (#604)", () => {
     expect(posthumous.every((finding) => !("locations" in finding))).toBe(true);
     const { repairs, stopped: why } = preview.data.fix;
     expect(why).toBeNull();
-    expect(repairs.map((repair) => [repair.command, repair.codes])).toEqual([["undo", ["interrupted-change"]]]);
+    expect(repairs.map((repair) => [repair.command, repair.codes])).toEqual([["undo", ["interrupted-change"]], ["reindex", ["stale-registry"]]]);
     expect(repairs[0].changes.length).toBeGreaterThan(0);
     expect(repairs[0].changes.map((change) => change.path)).not.toContain(UNDO_LOG);
     expect(snapshot(root)).toEqual(edited);

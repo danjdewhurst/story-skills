@@ -10,6 +10,7 @@ import { usageError } from "./exit-codes.js";
 import { oneLine } from "./unicode.js";
 import { RESEARCH_RISKS, entityConfig } from "./scan-schema.js";
 import {
+  isKebabId,
   requireKebabId,
   requestedEntityId,
   undeducibleIdMessage,
@@ -51,10 +52,14 @@ export function buildEntity(project, kind, name, options) {
   }
 
   switch (kind) {
-    case "character":
-      return entityResult(project, kind, id, characterFile(name, options, project.calendar));
-    case "location":
-      return entityResult(project, kind, id, locationFile(name, options));
+    case "character": {
+      const locations = (project.locations ?? []).filter((item) => item.notableCharacters.includes(id));
+      return entityResult(project, kind, id, characterFile(name, options, project.calendar, locations));
+    }
+    case "location": {
+      const characters = (project.characters ?? []).filter((item) => item.locations.includes(id));
+      return entityResult(project, kind, id, locationFile(name, options, characters));
+    }
     case "system":
       return entityResult(project, kind, id, systemFile(name, options));
     case "faction":
@@ -83,7 +88,12 @@ function entityResult(project, kind, id, markdown) {
   return { id, markdown, file: path.join(project.root, config.dir, `${id}.md`) };
 }
 
-function characterFile(name, options, calendar = null) {
+// Include forward references in the first write so a retry builds the same file.
+function withBacklinks(explicit, sources) {
+  return [...new Set([...explicit, ...sources.map((item) => item.id).filter(isKebabId)])];
+}
+
+function characterFile(name, options, calendar, locations) {
   const bornError = bornProblem(options.born, calendar);
   if (bornError) {
     throw usageError(`born ${bornError}`);
@@ -96,7 +106,7 @@ function characterFile(name, options, calendar = null) {
     ...(born === "" ? {} : { born }),
     aliases: [],
     relationships: [],
-    locations: listOption(options, "locations", "location"),
+    locations: withBacklinks(listOption(options, "locations", "location"), locations),
     tags: [],
     arc: options.arc ?? ""
   })}# ${name}
@@ -135,7 +145,7 @@ Add 2-3 example lines.
 `;
 }
 
-function locationFile(name, options) {
+function locationFile(name, options, characters) {
   const coordinates = coordinatesOption(options.coordinates);
   return `${stringifyFrontmatter({
     name,
@@ -143,7 +153,7 @@ function locationFile(name, options) {
     region: options.region ?? "",
     population: options.population ?? "",
     "controlled-by": options["controlled-by"] ?? "",
-    "notable-characters": listOption(options, "characters", "character"),
+    "notable-characters": withBacklinks(listOption(options, "characters", "character"), characters),
     tags: [],
     status: options.status ?? "unknown",
     ...(coordinates === undefined ? {} : { coordinates })

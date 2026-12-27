@@ -11787,7 +11787,7 @@ function extractMarkdownLinkTargets(body) {
     }
     const inner = body.slice(open + 2, close).trim();
     const bracketed = /^<([^>]*)>/.exec(inner);
-    const target = (bracketed ? bracketed[1] : inner.replace(/(?<!\s)\s+(?:"[^"]*"|'[^']*')$/, "")).trim();
+    const target = (bracketed ? bracketed[1] : inner.split(/(?<!\s)\s+["'(]/, 1)[0]).trim();
     if (target && !/^(https?:|mailto:|#)/i.test(target)) {
       targets.push(target.split("#")[0].split("?")[0]);
     }
@@ -17967,10 +17967,14 @@ function buildEntity(project, kind, name, options) {
     throw usageError(undeducibleIdMessage(kind, name));
   }
   switch (kind) {
-    case "character":
-      return entityResult(project, kind, id, characterFile(name, options, project.calendar));
-    case "location":
-      return entityResult(project, kind, id, locationFile(name, options));
+    case "character": {
+      const locations = (project.locations ?? []).filter((item) => item.notableCharacters.includes(id));
+      return entityResult(project, kind, id, characterFile(name, options, project.calendar, locations));
+    }
+    case "location": {
+      const characters = (project.characters ?? []).filter((item) => item.locations.includes(id));
+      return entityResult(project, kind, id, locationFile(name, options, characters));
+    }
     case "system":
       return entityResult(project, kind, id, systemFile(name, options));
     case "faction":
@@ -17997,7 +18001,10 @@ function entityResult(project, kind, id, markdown) {
   const config = entityConfig(kind);
   return { id, markdown, file: path12.join(project.root, config.dir, `${id}.md`) };
 }
-function characterFile(name, options, calendar = null) {
+function withBacklinks(explicit, sources) {
+  return [...new Set([...explicit, ...sources.map((item) => item.id).filter(isKebabId)])];
+}
+function characterFile(name, options, calendar, locations) {
   const bornError = bornProblem(options.born, calendar);
   if (bornError) {
     throw usageError(`born ${bornError}`);
@@ -18010,7 +18017,7 @@ function characterFile(name, options, calendar = null) {
     ...born === "" ? {} : { born },
     aliases: [],
     relationships: [],
-    locations: listOption(options, "locations", "location"),
+    locations: withBacklinks(listOption(options, "locations", "location"), locations),
     tags: [],
     arc: options.arc ?? ""
   })}# ${name}
@@ -18048,7 +18055,7 @@ Add 2-3 example lines.
 | | | |
 `;
 }
-function locationFile(name, options) {
+function locationFile(name, options, characters) {
   const coordinates = coordinatesOption(options.coordinates);
   return `${stringifyFrontmatter({
     name,
@@ -18056,7 +18063,7 @@ function locationFile(name, options) {
     region: options.region ?? "",
     population: options.population ?? "",
     "controlled-by": options["controlled-by"] ?? "",
-    "notable-characters": listOption(options, "characters", "character"),
+    "notable-characters": withBacklinks(listOption(options, "characters", "character"), characters),
     tags: [],
     status: options.status ?? "unknown",
     ...coordinates === undefined ? {} : { coordinates }
@@ -28770,6 +28777,309 @@ var init_passes = __esm(() => {
   DEFAULTS = new Map(DEFAULT_PASSES.map((entry) => [entry.pass, entry]));
 });
 
+// src/registry-content.js
+function registryBuilders(project, plotStructure) {
+  return new Map([
+    ["characters/_index.md", (existing) => characterIndex(project.storyId, project.characters, extractSection(existing, "Relationship Map"), extractSection(existing, "Family Trees"))],
+    ["worldbuilding/_index.md", (existing) => worldIndex(project.storyId, project.locations, project.systems, project.factions, project.artifacts, extractSection(existing, "World Overview"))],
+    ["plot/_index.md", (existing) => plotIndex(project.storyId, plotStructure, project.arcs, extractSection(existing, "Story Structure"), extractSection(existing, "Theme Tracking"))],
+    ["chapters/_index.md", () => chapterIndex(project.storyId, project.chapters, project.unit)],
+    ["scenes/_index.md", () => sceneIndex(project.storyId, project.scenes)],
+    ["continuity/questions/_index.md", () => questionIndex(project.storyId, project.questions)],
+    ["continuity/promises/_index.md", () => promiseIndex(project.storyId, project.promises)],
+    ["continuity/clues/_index.md", () => clueIndex(project.storyId, project.clues)],
+    ["glossary/_index.md", () => glossaryIndex(project.storyId, project.glossaryTerms)],
+    [`${MATTER_DIR}/_index.md`, () => matterIndex(project.storyId, project.matter)],
+    [`${RESEARCH_DIR}/_index.md`, () => researchIndex(project.storyId, project.research)]
+  ]);
+}
+function registryContent(existing, build) {
+  const generated = build(existing);
+  if (existing === generated)
+    return existing;
+  return keepRegistryFrontmatter(existing, keepRegistryText(existing, generated, build));
+}
+function keepRegistryFrontmatter(existing, contents) {
+  let current;
+  let next;
+  try {
+    current = parseFrontmatter(existing).data;
+    next = parseFrontmatter(contents);
+  } catch {
+    return contents;
+  }
+  return replaceFrontmatter(existing, { ...current, ...next.data }, next.body);
+}
+function keepRegistryText(existing, generated, build) {
+  const valuePattern = /:\s*\d[\d,]*$/;
+  const frontmatter = FRONTMATTER_PATTERN.exec(generated)[0];
+  const fresh = registryParts(generated.slice(frontmatter.length));
+  const freshTitle = fresh.sections.find((section) => section.title);
+  const body = existing.replace(FRONTMATTER_PATTERN, "");
+  const defaults = new Map(registryParts(build("").replace(FRONTMATTER_PATTERN, "")).sections.map((section) => [section.text.toLowerCase(), section.body]));
+  const carried = (section) => section.level === 2 && CARRIED_SECTIONS.has(section.text.toLowerCase());
+  const headers = fresh.sections.filter((section) => !carried(section)).map((section) => tableHeader(section.body)).filter((header) => header !== null);
+  const old = registryParts(frontmatter.includes("type: chapter-registry") ? withoutTotalConflicts(body, headers) : body, freshTitle.text);
+  const valueKeys = new Map;
+  const unclaimed = new Map;
+  const kept = new Map;
+  for (const section of fresh.sections) {
+    kept.set(section, { body: carried(section) ? defaults.get(section.text.toLowerCase()) ?? section.body : section.body, before: [], after: [] });
+    const text = section.text.toLowerCase();
+    const hasValue = valuePattern.test(text);
+    const key = hasValue ? text.replace(valuePattern, "") : text;
+    if (hasValue) {
+      const aliases = VALUE_HEADING_ALIASES.map((group) => group.map((alias) => alias.toLowerCase())).find((group) => group.includes(key)) ?? [key];
+      aliases.forEach((alias) => valueKeys.set(alias, section));
+    }
+    if (section.level === 2) {
+      unclaimed.set(key, [...unclaimed.get(key) ?? [], section]);
+    }
+  }
+  const custom = [];
+  for (const section of old.sections) {
+    const text = section.text.toLowerCase();
+    const stripped = text.replace(valuePattern, "");
+    const key = valueKeys.has(stripped) ? stripped : text;
+    const target = section.title ? freshTitle : unclaimed.get(key)?.shift();
+    if (target && carried(target)) {
+      kept.get(target).body = section.body || kept.get(target).body;
+    } else if (target || key !== text) {
+      const { before, after } = withoutRegistryTables(section, headers);
+      const place = kept.get(target ?? valueKeys.get(key));
+      (target ? place.before : place.after).push(before);
+      place.after.push(after);
+    } else {
+      custom.push(section.whole);
+    }
+  }
+  const oldTitle = old.sections.find((section) => section.title);
+  const preamble = withoutRegistryTables(old.preamble, headers);
+  const blocks = fresh.sections.map((section) => {
+    const { body, before, after } = kept.get(section);
+    return [section.title && oldTitle ? oldTitle.heading : section.heading, ...before, body, ...after].filter((block) => block !== "").join(`
+
+`);
+  });
+  return `${frontmatter}
+${[preamble.before, preamble.after, ...blocks, ...custom].filter((block) => block !== "").join(`
+
+`)}
+`;
+}
+function withoutTotalConflicts(body, headers) {
+  if (!body.includes("<<<<<<<"))
+    return body;
+  const lines = body.split(`
+`);
+  const masked = maskMarkup(body).split(`
+`);
+  let start = -1;
+  let separator = false;
+  let total = null;
+  let registry = false;
+  let generatedTable = false;
+  for (const [index, line] of masked.entries()) {
+    if (start === -1 && /^ {0,3}##[ \t]/.test(line)) {
+      generatedTable = false;
+      registry = /^## Registry[ \t]*$/.test(line);
+    }
+    if (!registry)
+      continue;
+    if (index > 0 && isDelimiterRow(line)) {
+      const cells = tableCells2(masked[index - 1]);
+      generatedTable = headers.some((header) => sameHeader(cells, header));
+    }
+    if (/^<<<<<<<(?:\s|$)/.test(line)) {
+      start = index;
+      separator = false;
+      total = null;
+    } else if (start !== -1) {
+      if (/^>>>>>>>(?:\s|$)/.test(line)) {
+        if (separator && total && generatedTable) {
+          lines.fill("", start, index);
+          lines[index] = total;
+        }
+        start = -1;
+      } else if (line !== lines[index]) {
+        start = -1;
+      } else if (line === "=======") {
+        separator = true;
+      } else if (/^## Total (?:Word|Character) Count: [\d,]+$/.test(line)) {
+        total = line;
+      } else if (line.trim() && !/^\|{7}(?:\s|$)/.test(line) && !chapterTableLine(line)) {
+        start = -1;
+      }
+    }
+  }
+  return lines.join(`
+`);
+}
+function chapterTableLine(line) {
+  if (line === "| *No chapters yet* | | | | | |")
+    return true;
+  if (/^\| # \| Title \| POV \| Status \| (?:Word|Character) Count \| File \|$/.test(line))
+    return true;
+  const cells = tableCells2(line.replaceAll("\\|", ""));
+  return cells.length === 6 && (isDelimiterRow(line) || /^\d+$/.test(cells[0]) && /^\d+$/.test(cells[4]) && /^\[(chapter-\d+)\]\(\1\.md\)$/.test(cells[5]));
+}
+function registryParts(body, titleText) {
+  const lines = body.split(`
+`);
+  const masked = maskMarkup(body).split(`
+`);
+  const headings = markdownHeadings(masked);
+  const title = headings.find((heading) => heading.level === 1 && heading.text.toLowerCase() === titleText?.toLowerCase()) ?? headings.find((heading) => heading.level === 1);
+  const starts = headings.filter((heading) => heading.level === 2 || heading === title);
+  const part = (from, to) => ({ body: linesText(lines, from, to), lines: lines.slice(from, to), masked: masked.slice(from, to) });
+  return {
+    preamble: part(0, starts[0]?.line ?? lines.length),
+    sections: starts.map((heading, index) => {
+      const end = starts[index + 1]?.line ?? lines.length;
+      return {
+        level: heading.level,
+        text: heading.text,
+        title: heading === title,
+        heading: lines.slice(heading.line, heading.last + 1).join(`
+`),
+        whole: linesText(lines, heading.line, end),
+        ...part(heading.last + 1, end)
+      };
+    })
+  };
+}
+function linesText(lines, from, to) {
+  return lines.slice(from, to).join(`
+`).replace(/^(?:[ \t]*\n)+/, "").trimEnd();
+}
+function withoutRegistryTables(part, headers) {
+  const { lines } = part;
+  const owned = registryTableLines(lines, part.masked, headers);
+  const first = lines.findIndex((line, index) => owned.has(index));
+  if (first === -1) {
+    return { before: "", after: part.body };
+  }
+  const gaps = [];
+  for (let line = first;line < lines.length; line += 1) {
+    if (owned.has(line)) {
+      gaps.push([]);
+    } else {
+      gaps[gaps.length - 1].push(lines[line]);
+    }
+  }
+  const after = gaps.map((gap) => linesText(gap, 0, gap.length)).filter((gap) => gap !== "");
+  return { before: linesText(lines, 0, first), after: after.join(`
+
+`) };
+}
+function tableHeader(body) {
+  const lines = body.split(`
+`);
+  return lines.length > 1 && isDelimiterRow(lines[1]) ? tableCells2(lines[0]) : null;
+}
+function tableCells2(line) {
+  return line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim().toLowerCase());
+}
+function isDelimiterRow(line) {
+  return /^ {0,3}\|?[ \t:|-]*$/.test(line) && line.includes("-") && line.includes("|");
+}
+function registryTableLines(lines, masked, headers) {
+  const blank = (index) => lines[index].trim() === "";
+  const marker = (index) => /^(?:<{7}|={7}|>{7}|\|{7})(?:[ \t]|$)/.test(masked[index]);
+  const piped = (index) => !blank(index) && !marker(index) && masked[index].includes("|");
+  const starts = (index) => piped(index) && index + 1 < lines.length && isDelimiterRow(masked[index + 1]);
+  const registry = (index) => starts(index) && headers.some((header) => sameHeader(tableCells2(masked[index]), header));
+  const runEnd = (index) => {
+    let end = index + 1;
+    while (end < lines.length && piped(end)) {
+      end += 1;
+    }
+    return end;
+  };
+  const owned = new Set;
+  let done = 0;
+  for (let index = 0;index < lines.length; index += 1) {
+    if (!starts(index)) {
+      continue;
+    }
+    let end = runEnd(index);
+    if (!registry(index)) {
+      index = end - 1;
+      continue;
+    }
+    let first = index;
+    for (let above = index - 1;above >= done && (blank(above) || marker(above)); above -= 1) {
+      first = marker(above) ? above : first;
+    }
+    for (;; ) {
+      let next = end;
+      while (next < lines.length && (blank(next) || marker(next))) {
+        next += 1;
+      }
+      if (next === lines.length || !(registry(next) || /^ {0,3}\|/.test(masked[next]) && piped(next) && !starts(next))) {
+        break;
+      }
+      end = runEnd(next);
+    }
+    let depth = 0;
+    let balanced = true;
+    for (let line = first;line < lines.length && (line < end || depth > 0 && (blank(line) || marker(line))); line += 1) {
+      if (marker(line)) {
+        depth += { "<": 1, ">": -1 }[masked[line][0]] ?? 0;
+        balanced &&= depth >= 0 && (depth > 0 || masked[line][0] !== "=" && masked[line][0] !== "|");
+        end = Math.max(end, line + 1);
+      }
+    }
+    for (let line = first;line < end; line += 1) {
+      if (marker(line) && (!balanced || depth !== 0))
+        break;
+      owned.add(line);
+    }
+    done = end;
+    index = end - 1;
+  }
+  return owned;
+}
+function sameHeader(cells, header) {
+  return cells.length === header.length && cells.filter((cell, index) => cell !== header[index]).length <= 1;
+}
+function markdownHeadings(lines) {
+  const atx = (line) => /^ {0,3}(#{1,6})(?=[ \t]|$)/.exec(line);
+  let conflict = false;
+  const underline = (line) => /^ {0,3}=+[ \t]*$/.test(line) && !(conflict && /^={7}[ \t]*$/.test(line));
+  const headings = [];
+  let paragraph = null;
+  for (const [index, line] of lines.entries()) {
+    conflict = /^<{7}(?:[ \t]|$)/.test(line) || conflict && !/^>{7}(?:[ \t]|$)/.test(line);
+    const heading = atx(line);
+    if (heading && heading[1].length <= 2) {
+      headings.push({ level: heading[1].length, text: headingText(line.slice(heading[0].length)), line: index, last: index });
+    } else if (paragraph !== null && underline(line)) {
+      headings.push({ level: 1, text: lines.slice(paragraph, index).map((text) => text.trim()).join(" "), line: paragraph, last: index });
+    }
+    const prose = line.trim() !== "" && !heading && !underline(line) && !/^ {0,3}\|/.test(line);
+    paragraph = prose ? paragraph ?? index : null;
+  }
+  return headings;
+}
+function headingText(rest) {
+  const text = rest.trim();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#") {
+    end -= 1;
+  }
+  return end === 0 || text[end - 1] === " " || text[end - 1] === "\t" ? text.slice(0, end).trim() : text;
+}
+var VALUE_HEADING_ALIASES, CARRIED_SECTIONS;
+var init_registry_content = __esm(() => {
+  init_frontmatter();
+  init_markdown();
+  init_scan_schema();
+  init_scan_registries();
+  VALUE_HEADING_ALIASES = [["Total Word Count", "Total Character Count"]];
+  CARRIED_SECTIONS = new Set(["relationship map", "family trees", "world overview", "story structure", "theme tracking"]);
+});
+
 // src/undo.js
 import { Buffer as Buffer8 } from "node:buffer";
 import path20 from "node:path";
@@ -30897,7 +31207,7 @@ function validateProjectOf(project) {
     errors.push(scanError);
   }
   validateStoryFrontmatter(project, errors, warnings);
-  validateIndexFrontmatter(project, errors, warnings);
+  const plotStructure = validateIndexFrontmatter(project, errors, warnings);
   validateCharacters(project, errors, warnings);
   validateLocations(project, errors, warnings);
   validateSystems(project, errors, warnings);
@@ -30951,6 +31261,7 @@ function validateProjectOf(project) {
     ...fs12.existsSync(path25.join(projectRoot, MATTER_DIR, "_index.md")) ? [[path25.posix.join(MATTER_DIR, "_index.md"), linksFor(project.matter)]] : [],
     ...fs12.existsSync(path25.join(projectRoot, RESEARCH_DIR, "_index.md")) ? [[path25.posix.join(RESEARCH_DIR, "_index.md"), linksFor(project.research)]] : []
   ];
+  const builders = registryBuilders(project, plotStructure);
   for (const [indexPath, links] of indexChecks) {
     let markdown;
     try {
@@ -30958,9 +31269,18 @@ function validateProjectOf(project) {
     } catch {
       continue;
     }
+    let missing = false;
     for (const [link, file] of links) {
       if (!markdown.includes(link)) {
+        missing = true;
         warnings.push(warn("stale-registry", `${portablePath(indexPath)} does not list ${file}; run story reindex`, indexPath));
+      }
+    }
+    if (!missing && markdown && !errors.some((error) => error.file === indexPath)) {
+      const existing = markdown.replace(/\r\n/g, `
+`);
+      if (registryContent(existing, builders.get(indexPath)) !== existing) {
+        warnings.push(warn("stale-registry", `${indexPath} is out of date; run story reindex`, indexPath));
       }
     }
   }
@@ -31082,6 +31402,7 @@ function validateStoryFrontmatter(project, errors, warnings) {
   }
 }
 function validateIndexFrontmatter(project, errors, warnings) {
+  let plotStructure;
   for (const [relativePath, expectedType] of INDEX_SCHEMAS) {
     const label = relativePath;
     if (!fs12.existsSync(path25.join(project.root, relativePath))) {
@@ -31101,12 +31422,15 @@ function validateIndexFrontmatter(project, errors, warnings) {
       errors.push(storyIdMismatch(label, project));
     }
     if (relativePath === "plot/_index.md") {
+      plotStructure = data.structure;
       requireFields(data, ["structure"], label, errors);
       requireScalar(data, "structure", label, errors);
     }
   }
+  return plotStructure;
 }
 var init_validate = __esm(() => {
+  init_registry_content();
   init_calendar();
   init_frontmatter_keys();
   init_files();
@@ -31399,7 +31723,8 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   if (continuity.errors.length > 0) {
     actions.push(action("P0", "Fix continuity contradictions", `Run story continuity ${where} and repair ${continuity.errors.length} deterministic continuity errors.`));
   }
-  const otherWarnings = validation.warnings.filter((warning) => warning.code !== "stale-word-count" && warning.code !== "no-scene-records");
+  const refresh = validation.warnings.some((warning) => warning.code === "stale-word-count");
+  const otherWarnings = validation.warnings.filter(({ code }) => code !== "stale-word-count" && code !== "no-scene-records" && !(refresh && code === "stale-registry"));
   if (otherWarnings.length > 0) {
     actions.push(action("P1", "Review validation warnings", `Run story validate ${where} and review ${otherWarnings.length} warning${otherWarnings.length === 1 ? "" : "s"}.`));
   }
@@ -33005,20 +33330,17 @@ function reindexProject(root) {
   if (fs16.existsSync(at("plot", "_index.md"))) {
     plotStructure = parseFrontmatter(existingPlot, "plot/_index.md").data.structure ?? "three-act";
   }
-  writeRegistry(at("characters", "_index.md"), (existing) => characterIndex(project.storyId, project.characters, extractSection(existing, "Relationship Map"), extractSection(existing, "Family Trees")), changed, project.root);
-  writeRegistry(at("worldbuilding", "_index.md"), (existing) => worldIndex(project.storyId, project.locations, project.systems, project.factions, project.artifacts, extractSection(existing, "World Overview")), changed, project.root);
-  writeRegistry(at("plot", "_index.md"), (existing) => plotIndex(project.storyId, plotStructure, project.arcs, extractSection(existing, "Story Structure"), extractSection(existing, "Theme Tracking")), changed, project.root);
-  writeRegistry(at("chapters", "_index.md"), () => chapterIndex(project.storyId, project.chapters, project.unit), changed, project.root);
-  writeRegistry(at("scenes", "_index.md"), () => sceneIndex(project.storyId, project.scenes), changed, project.root);
-  writeRegistry(at("continuity", "questions", "_index.md"), () => questionIndex(project.storyId, project.questions), changed, project.root);
-  writeRegistry(at("continuity", "promises", "_index.md"), () => promiseIndex(project.storyId, project.promises), changed, project.root);
-  writeRegistry(at("continuity", "clues", "_index.md"), () => clueIndex(project.storyId, project.clues), changed, project.root);
-  writeRegistry(at("glossary", "_index.md"), () => glossaryIndex(project.storyId, project.glossaryTerms), changed, project.root);
-  if (fs16.existsSync(at(MATTER_DIR))) {
-    writeRegistry(at(MATTER_DIR, "_index.md"), () => matterIndex(project.storyId, project.matter), changed, project.root);
-  }
-  if (fs16.existsSync(at(RESEARCH_DIR))) {
-    writeRegistry(at(RESEARCH_DIR, "_index.md"), () => researchIndex(project.storyId, project.research), changed, project.root);
+  for (const [file, build] of registryBuilders(project, plotStructure)) {
+    const dir = path30.dirname(file);
+    if ((dir === MATTER_DIR || dir === RESEARCH_DIR) && !fs16.existsSync(at(dir)))
+      continue;
+    const filePath = at(file);
+    const raw = fs16.existsSync(filePath) ? safeRead(filePath, project.root) : null;
+    const contents = registryContent((raw ?? "").replace(/\r\n/g, `
+`), build);
+    writeChanged(filePath, raw?.includes(`\r
+`) ? contents.replace(/\n/g, `\r
+`) : contents, raw, changed, project.root);
   }
   refreshStoryField(at("plot", "timeline.md"), project.storyId, changed, project.root);
   refreshStoryField(at("continuity", "state.md"), project.storyId, changed, project.root);
@@ -33027,288 +33349,6 @@ function reindexProject(root) {
 function readRegistrySource(filePath, root) {
   return safeRead(filePath, root).replace(/\r\n/g, `
 `);
-}
-function writeRegistry(filePath, build, changed, root) {
-  const raw = fs16.existsSync(filePath) ? safeRead(filePath, root) : null;
-  const existing = (raw ?? "").replace(/\r\n/g, `
-`);
-  const generated = build(existing);
-  let contents = keepRegistryText(existing, generated, build);
-  contents = keepRegistryFrontmatter(existing, contents);
-  writeChanged(filePath, raw?.includes(`\r
-`) ? contents.replace(/\n/g, `\r
-`) : contents, raw, changed, root);
-}
-function keepRegistryFrontmatter(existing, contents) {
-  let current;
-  let next;
-  try {
-    current = parseFrontmatter(existing).data;
-    next = parseFrontmatter(contents);
-  } catch {
-    return contents;
-  }
-  return replaceFrontmatter(existing, { ...current, ...next.data }, next.body);
-}
-function keepRegistryText(existing, generated, build) {
-  const valuePattern = /:\s*\d[\d,]*$/;
-  const frontmatter = FRONTMATTER_PATTERN.exec(generated)[0];
-  const fresh = registryParts(generated.slice(frontmatter.length));
-  const freshTitle = fresh.sections.find((section) => section.title);
-  const body = existing.replace(FRONTMATTER_PATTERN, "");
-  const defaults = new Map(registryParts(build("").replace(FRONTMATTER_PATTERN, "")).sections.map((section) => [section.text.toLowerCase(), section.body]));
-  const carried = (section) => section.level === 2 && CARRIED_SECTIONS.has(section.text.toLowerCase());
-  const headers = fresh.sections.filter((section) => !carried(section)).map((section) => tableHeader(section.body)).filter((header) => header !== null);
-  const old = registryParts(frontmatter.includes("type: chapter-registry") ? withoutTotalConflicts(body, headers) : body, freshTitle.text);
-  const valueKeys = new Map;
-  const unclaimed = new Map;
-  const kept = new Map;
-  for (const section of fresh.sections) {
-    kept.set(section, { body: carried(section) ? defaults.get(section.text.toLowerCase()) ?? section.body : section.body, before: [], after: [] });
-    const text = section.text.toLowerCase();
-    const hasValue = valuePattern.test(text);
-    const key = hasValue ? text.replace(valuePattern, "") : text;
-    if (hasValue) {
-      const aliases = VALUE_HEADING_ALIASES.map((group) => group.map((alias) => alias.toLowerCase())).find((group) => group.includes(key)) ?? [key];
-      aliases.forEach((alias) => valueKeys.set(alias, section));
-    }
-    if (section.level === 2) {
-      unclaimed.set(key, [...unclaimed.get(key) ?? [], section]);
-    }
-  }
-  const custom = [];
-  for (const section of old.sections) {
-    const text = section.text.toLowerCase();
-    const stripped = text.replace(valuePattern, "");
-    const key = valueKeys.has(stripped) ? stripped : text;
-    const target = section.title ? freshTitle : unclaimed.get(key)?.shift();
-    if (target && carried(target)) {
-      kept.get(target).body = section.body || kept.get(target).body;
-    } else if (target || key !== text) {
-      const { before, after } = withoutRegistryTables(section, headers);
-      const place = kept.get(target ?? valueKeys.get(key));
-      (target ? place.before : place.after).push(before);
-      place.after.push(after);
-    } else {
-      custom.push(section.whole);
-    }
-  }
-  const oldTitle = old.sections.find((section) => section.title);
-  const preamble = withoutRegistryTables(old.preamble, headers);
-  const blocks = fresh.sections.map((section) => {
-    const { body, before, after } = kept.get(section);
-    return [section.title && oldTitle ? oldTitle.heading : section.heading, ...before, body, ...after].filter((block) => block !== "").join(`
-
-`);
-  });
-  return `${frontmatter}
-${[preamble.before, preamble.after, ...blocks, ...custom].filter((block) => block !== "").join(`
-
-`)}
-`;
-}
-function withoutTotalConflicts(body, headers) {
-  if (!body.includes("<<<<<<<"))
-    return body;
-  const lines = body.split(`
-`);
-  const masked = maskMarkup(body).split(`
-`);
-  let start = -1;
-  let separator = false;
-  let total = null;
-  let registry = false;
-  let generatedTable = false;
-  for (const [index, line] of masked.entries()) {
-    if (start === -1 && /^ {0,3}##[ \t]/.test(line)) {
-      generatedTable = false;
-      registry = /^## Registry[ \t]*$/.test(line);
-    }
-    if (!registry)
-      continue;
-    if (index > 0 && isDelimiterRow(line)) {
-      const cells = tableCells2(masked[index - 1]);
-      generatedTable = headers.some((header) => sameHeader(cells, header));
-    }
-    if (/^<<<<<<<(?:\s|$)/.test(line)) {
-      start = index;
-      separator = false;
-      total = null;
-    } else if (start !== -1) {
-      if (/^>>>>>>>(?:\s|$)/.test(line)) {
-        if (separator && total && generatedTable) {
-          lines.fill("", start, index);
-          lines[index] = total;
-        }
-        start = -1;
-      } else if (line !== lines[index]) {
-        start = -1;
-      } else if (line === "=======") {
-        separator = true;
-      } else if (/^## Total (?:Word|Character) Count: [\d,]+$/.test(line)) {
-        total = line;
-      } else if (line.trim() && !/^\|{7}(?:\s|$)/.test(line) && !chapterTableLine(line)) {
-        start = -1;
-      }
-    }
-  }
-  return lines.join(`
-`);
-}
-function chapterTableLine(line) {
-  if (line === "| *No chapters yet* | | | | | |")
-    return true;
-  if (/^\| # \| Title \| POV \| Status \| (?:Word|Character) Count \| File \|$/.test(line))
-    return true;
-  const cells = tableCells2(line.replaceAll("\\|", ""));
-  return cells.length === 6 && (isDelimiterRow(line) || /^\d+$/.test(cells[0]) && /^\d+$/.test(cells[4]) && /^\[(chapter-\d+)\]\(\1\.md\)$/.test(cells[5]));
-}
-function registryParts(body, titleText) {
-  const lines = body.split(`
-`);
-  const masked = maskMarkup(body).split(`
-`);
-  const headings = markdownHeadings(masked);
-  const title = headings.find((heading) => heading.level === 1 && heading.text.toLowerCase() === titleText?.toLowerCase()) ?? headings.find((heading) => heading.level === 1);
-  const starts = headings.filter((heading) => heading.level === 2 || heading === title);
-  const part = (from, to) => ({ body: linesText(lines, from, to), lines: lines.slice(from, to), masked: masked.slice(from, to) });
-  return {
-    preamble: part(0, starts[0]?.line ?? lines.length),
-    sections: starts.map((heading, index) => {
-      const end = starts[index + 1]?.line ?? lines.length;
-      return {
-        level: heading.level,
-        text: heading.text,
-        title: heading === title,
-        heading: lines.slice(heading.line, heading.last + 1).join(`
-`),
-        whole: linesText(lines, heading.line, end),
-        ...part(heading.last + 1, end)
-      };
-    })
-  };
-}
-function linesText(lines, from, to) {
-  return lines.slice(from, to).join(`
-`).replace(/^(?:[ \t]*\n)+/, "").trimEnd();
-}
-function withoutRegistryTables(part, headers) {
-  const { lines } = part;
-  const owned = registryTableLines(lines, part.masked, headers);
-  const first = lines.findIndex((line, index) => owned.has(index));
-  if (first === -1) {
-    return { before: "", after: part.body };
-  }
-  const gaps = [];
-  for (let line = first;line < lines.length; line += 1) {
-    if (owned.has(line)) {
-      gaps.push([]);
-    } else {
-      gaps[gaps.length - 1].push(lines[line]);
-    }
-  }
-  const after = gaps.map((gap) => linesText(gap, 0, gap.length)).filter((gap) => gap !== "");
-  return { before: linesText(lines, 0, first), after: after.join(`
-
-`) };
-}
-function tableHeader(body) {
-  const lines = body.split(`
-`);
-  return lines.length > 1 && isDelimiterRow(lines[1]) ? tableCells2(lines[0]) : null;
-}
-function tableCells2(line) {
-  return line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim().toLowerCase());
-}
-function isDelimiterRow(line) {
-  return /^ {0,3}\|?[ \t:|-]*$/.test(line) && line.includes("-") && line.includes("|");
-}
-function registryTableLines(lines, masked, headers) {
-  const blank = (index) => lines[index].trim() === "";
-  const marker = (index) => /^(?:<{7}|={7}|>{7}|\|{7})(?:[ \t]|$)/.test(masked[index]);
-  const piped = (index) => !blank(index) && !marker(index) && masked[index].includes("|");
-  const starts = (index) => piped(index) && index + 1 < lines.length && isDelimiterRow(masked[index + 1]);
-  const registry = (index) => starts(index) && headers.some((header) => sameHeader(tableCells2(masked[index]), header));
-  const runEnd = (index) => {
-    let end = index + 1;
-    while (end < lines.length && piped(end)) {
-      end += 1;
-    }
-    return end;
-  };
-  const owned = new Set;
-  let done = 0;
-  for (let index = 0;index < lines.length; index += 1) {
-    if (!starts(index)) {
-      continue;
-    }
-    let end = runEnd(index);
-    if (!registry(index)) {
-      index = end - 1;
-      continue;
-    }
-    let first = index;
-    for (let above = index - 1;above >= done && (blank(above) || marker(above)); above -= 1) {
-      first = marker(above) ? above : first;
-    }
-    for (;; ) {
-      let next = end;
-      while (next < lines.length && (blank(next) || marker(next))) {
-        next += 1;
-      }
-      if (next === lines.length || !(registry(next) || /^ {0,3}\|/.test(masked[next]) && piped(next) && !starts(next))) {
-        break;
-      }
-      end = runEnd(next);
-    }
-    let depth = 0;
-    let balanced = true;
-    for (let line = first;line < lines.length && (line < end || depth > 0 && (blank(line) || marker(line))); line += 1) {
-      if (marker(line)) {
-        depth += { "<": 1, ">": -1 }[masked[line][0]] ?? 0;
-        balanced &&= depth >= 0 && (depth > 0 || masked[line][0] !== "=" && masked[line][0] !== "|");
-        end = Math.max(end, line + 1);
-      }
-    }
-    for (let line = first;line < end; line += 1) {
-      if (marker(line) && (!balanced || depth !== 0))
-        break;
-      owned.add(line);
-    }
-    done = end;
-    index = end - 1;
-  }
-  return owned;
-}
-function sameHeader(cells, header) {
-  return cells.length === header.length && cells.filter((cell, index) => cell !== header[index]).length <= 1;
-}
-function markdownHeadings(lines) {
-  const atx = (line) => /^ {0,3}(#{1,6})(?=[ \t]|$)/.exec(line);
-  let conflict = false;
-  const underline = (line) => /^ {0,3}=+[ \t]*$/.test(line) && !(conflict && /^={7}[ \t]*$/.test(line));
-  const headings = [];
-  let paragraph = null;
-  for (const [index, line] of lines.entries()) {
-    conflict = /^<{7}(?:[ \t]|$)/.test(line) || conflict && !/^>{7}(?:[ \t]|$)/.test(line);
-    const heading = atx(line);
-    if (heading && heading[1].length <= 2) {
-      headings.push({ level: heading[1].length, text: headingText(line.slice(heading[0].length)), line: index, last: index });
-    } else if (paragraph !== null && underline(line)) {
-      headings.push({ level: 1, text: lines.slice(paragraph, index).map((text) => text.trim()).join(" "), line: paragraph, last: index });
-    }
-    const prose = line.trim() !== "" && !heading && !underline(line) && !/^ {0,3}\|/.test(line);
-    paragraph = prose ? paragraph ?? index : null;
-  }
-  return headings;
-}
-function headingText(rest) {
-  const text = rest.trim();
-  let end = text.length;
-  while (end > 0 && text[end - 1] === "#") {
-    end -= 1;
-  }
-  return end === 0 || text[end - 1] === " " || text[end - 1] === "\t" ? text.slice(0, end).trim() : text;
 }
 function refreshStoryField(filePath, storyId, changed, root) {
   if (!fs16.existsSync(filePath)) {
@@ -33406,16 +33446,34 @@ function migrateProject(root) {
   const reindexed = reindexProject(projectRoot);
   return { root: projectRoot, changed: changed.concat(reindexed.changed) };
 }
+function reindexFinding({ code, file }, root) {
+  if (code !== "missing-field" && code !== "unreadable-file")
+    return true;
+  if (!INDEX_SCHEMAS.some(([name]) => name === file && name.endsWith("/_index.md")))
+    return false;
+  if (code === "missing-field")
+    return true;
+  if (file === "plot/_index.md")
+    return false;
+  try {
+    return !FRONTMATTER_OPENING_PATTERN.test(safeRead(path30.join(root, file), root));
+  } catch {
+    return false;
+  }
+}
 function fixProject(root, options = {}) {
   let before = projectActions(root, options);
   const repairs = [];
   let stopped = null;
-  if (raisedCodes(before).has("interrupted-change")) {
+  if (before.validation.errors.some(({ code }) => code === "interrupted-change")) {
     stopped = runRepair(root, { command: "undo", codes: ["interrupted-change"], run: undoInterruptedChange }, repairs);
     before = projectActions(root, options);
   }
-  const raised = raisedCodes(before);
-  const due = DOCTOR_REPAIRS.map((repair) => ({ ...repair, codes: repair.codes.filter((code) => raised.has(code)) })).filter((repair) => repair.codes.length > 0);
+  const raised = [...before.validation.errors, ...before.validation.warnings];
+  const due = DOCTOR_REPAIRS.map((repair) => {
+    const codes = repair.codes.filter((code) => raised.some((finding) => finding.code === code && (!repair.matches || repair.matches(finding, root))));
+    return { ...repair, codes };
+  }).filter((repair) => repair.codes.length > 0);
   try {
     if (stopped === null && due.length > 0) {
       assertRepairable(root);
@@ -33434,9 +33492,6 @@ function fixProject(root, options = {}) {
   }
   const after = repairs.length > 0 ? projectActions(root, options) : before;
   return { ...after, repairs, stopped };
-}
-function raisedCodes(report) {
-  return new Set([...report.validation.errors, ...report.validation.warnings].map((finding) => finding.code));
 }
 function runRepair(root, repair, repairs) {
   const { result: error, changes } = recordChanges(root, () => {
@@ -33477,8 +33532,9 @@ function projectErrorMessage(error) {
   }
   return error.message;
 }
-var VALUE_HEADING_ALIASES, CARRIED_SECTIONS, DOCTOR_REPAIRS;
+var DOCTOR_REPAIRS;
 var init_mutate_maintenance = __esm(() => {
+  init_registry_content();
   init_frontmatter();
   init_files();
   init_markdown();
@@ -33487,12 +33543,20 @@ var init_mutate_maintenance = __esm(() => {
   init_undo();
   init_scan();
   init_mutate_writes();
-  VALUE_HEADING_ALIASES = [["Total Word Count", "Total Character Count"]];
-  CARRIED_SECTIONS = new Set(["relationship map", "family trees", "world overview", "story structure", "theme tracking"]);
   DOCTOR_REPAIRS = [
-    { command: "migrate", codes: ["schema-version-mismatch", "missing-required-path"], run: (root) => migrateProject(root) },
+    {
+      command: "migrate",
+      codes: ["schema-version-mismatch", "missing-required-path", "missing-field"],
+      matches: (finding, root) => finding.code !== "missing-field" || finding.file === "story.md" && existingStoryData(root)?.["schema-version"] === undefined,
+      run: (root) => migrateProject(root)
+    },
     { command: "wordcount --write", codes: ["stale-word-count"], run: (root) => computeWordCounts(root, { write: true }) },
-    { command: "reindex", codes: ["stale-registry", "story-id-mismatch"], run: (root) => reindexProject(root) }
+    {
+      command: "reindex",
+      codes: ["stale-registry", "story-id-mismatch", "missing-field", "unreadable-file"],
+      matches: reindexFinding,
+      run: (root) => reindexProject(root)
+    }
   ];
 });
 

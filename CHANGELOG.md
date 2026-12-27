@@ -33,6 +33,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
 - `story init` now rejects a separate trailing `.` and explains how to use `--dir`. ([#1088](https://github.com/danjdewhurst/story-skills/issues/1088))
 - The CLI option index now includes zero and decimal book numbers for prequels and novellas. ([#1089](https://github.com/danjdewhurst/story-skills/issues/1089))
+- `story add` now completes links between characters and locations when you add the entity named by an earlier reference. ([#1086](https://github.com/danjdewhurst/story-skills/issues/1086))
 - Rerunning an interrupted `story add matter` without `--order` now finishes the registry update. ([#1087](https://github.com/danjdewhurst/story-skills/issues/1087))
 - `story build` now drops the default `--spoilers` setting when you specify a format other than `codex`. ([#1085](https://github.com/danjdewhurst/story-skills/issues/1085))
 - Snapshot commands now prefer exact IDs and list the matching IDs when a name is ambiguous. ([#1096](https://github.com/danjdewhurst/story-skills/issues/1096))
@@ -82,6 +83,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story import` matches whole heading and front matter words across scripts and recognises decomposed accents. ([#1255](https://github.com/danjdewhurst/story-skills/pull/1255))
 - Folder import sorts Unicode decimal digits numerically and collapses repeated ASCII spaces in titles derived from filenames. ([#1255](https://github.com/danjdewhurst/story-skills/pull/1255))
 - Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
+- `story validate` now flags stale registry rows and totals after manual edits or deletions so `story doctor --fix` can refresh them. ([#1080](https://github.com/danjdewhurst/story-skills/issues/1080))
+- `story doctor --fix` now restores a missing schema version or registry field and rebuilds registries without YAML headers except the plot registry. ([#1083](https://github.com/danjdewhurst/story-skills/issues/1083))
+- `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
 - `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))

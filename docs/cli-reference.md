@@ -2159,9 +2159,9 @@ Actions:
 | Repair | Runs on | What it changes |
 |---|---|---|
 | Put back an interrupted change (`undo` in `--json`) | `interrupted-change` | Puts back the files a `split`, `merge`, `move`, `rename`, or `remove` that stopped part way changed, and deletes its undo log (see [Interrupted changes](#interrupted-changes)). Runs first, even when a file fails to parse, and the other repairs are chosen from the project it puts back. When a file was edited since, nothing is put back and the report says `- Stopped: Cannot put back what ...`. |
-| `story migrate` | `schema-version-mismatch`, `missing-required-path` | Adds missing starter registries, and the missing folders of an older schema, sets `schema-version`, and reindexes. Never overwrites a file. |
+| `story migrate` | `schema-version-mismatch`, `missing-required-path`, or `missing-field` for an absent `schema-version` in `story.md` | Adds missing starter registries, and the missing folders of an older schema, sets `schema-version`, and reindexes. Never overwrites a file. |
 | `story wordcount --write` | `stale-word-count` | Rewrites `word-count` (and `character-count`) in chapter frontmatter, then reindexes. |
-| `story reindex` | `stale-registry`, `story-id-mismatch` | Rebuilds the registry tables. Skipped when `migrate` or `wordcount --write` already reindexed. |
+| `story reindex` | `stale-registry`, `story-id-mismatch`, `missing-field` in a registry, or `unreadable-file` for a registry without a YAML header except `plot/_index.md` | Rebuilds the registry tables. Skipped when `migrate` or `wordcount --write` already reindexed. |
 
 It never edits prose and never makes a choice for you: renames, missing references, continuity contradictions, and every other action stay in the report for you to work through. A warning a `story.md` [`severity`](#defaults-and-severity-from-storymd) entry turns off does not call for its repair. `--fix` holds the [project lock](#where-commands-write) for the whole run. If an entity file or `plot/_index.md` fails to parse, no repair runs: the report says `- Stopped: Cannot fix: fix this file first ...` and nothing is written. If a repair stops part way for another reason, the files it had already written are still listed under it, and no later repair is tried. `--dry-run` runs the same repairs on a copy of the project and prints the checks as they would be afterwards; without `--fix` it is a usage error.
 
@@ -2876,7 +2876,7 @@ The name is every positional after the kind. A trailing `.` (or another project 
 
 For characters and locations, `add` also writes the backlink on the other side: adding a character with `--location gull-harbour` appends the character to that location's `notable-characters`, and adding a location with `--character` appends the location to each character's `locations`.
 
-An option that names a character, location, faction, artifact, or arc with no file is kept, since it may be a forward reference, but `add` warns, as `story links` will report it: `warning: location gul-harbour (locations) does not exist, so no backlink was written; story links reports it until you add it`. Chapter options are not checked this way: a promise planted in a chapter not written yet is normal, and `add scene --chapter` already refuses an unknown chapter. `add chapter` warns when an abandoned promise, clue, or question still names the new chapter's id, since the cut thread now points at it (`warning: chapter-09 was already named by abandoned threads, and those references now point at the new chapter: continuity/promises/the-duel.md. Clear them if the cut threads do not belong there`).
+An option that names a character, location, faction, artifact, or arc with no file is kept, since it may be a forward reference, but `add` warns, as `story links` will report it: `warning: location gul-harbour (locations) does not exist, so no backlink was written; story links reports it until you add it`. When you add a character or location, `add` includes any locations or characters that already reference its id alongside those you specify. Chapter options are not checked this way: a promise planted in a chapter not written yet is normal, and `add scene --chapter` already refuses an unknown chapter. `add chapter` warns when an abandoned promise, clue, or question still names the new chapter's id, since the cut thread now points at it (`warning: chapter-09 was already named by abandoned threads, and those references now point at the new chapter: continuity/promises/the-duel.md. Clear them if the cut threads do not belong there`).
 
 Options by kind:
 
@@ -3751,7 +3751,7 @@ An error means the project is broken or a check failed, so it cannot be turned d
 | `symlinked-file` | warning | An entity file is a symlink, which the scan ignores. |
 | `interrupted-write` | warning | A temporary file from an interrupted write is left in the project, or a symlink, folder, or other entry that is not a regular file has a temporary file's name. |
 | `interrupted-change` | error | A `split`, `merge`, `move`, `rename`, or `remove` stopped part way and left its undo log, `.story-undo.tmp`, so the project holds only part of that change. Run `story doctor --fix`, or the same command again, to put it back (see [Interrupted changes](#interrupted-changes)). |
-| `stale-registry` | warning | A registry (`_index.md`) does not list a file. Run `story reindex`. |
+| `stale-registry` | warning | A registry (`_index.md`) is out of date, for example after a deletion, a name change or a change to the total count. Run `story reindex`. |
 | `stale-word-count` | warning | A chapter's `word-count` is missing or differs from its prose. Run `story wordcount --write`. |
 | `todo-markers` | warning | Chapter prose has `[TODO` markers, which every build prints. The warning counts them all and points to the first one. |
 | `unclosed-comment` | warning | Chapter prose, or a chapter's `author-note`, opens an HTML comment that never closes. |
