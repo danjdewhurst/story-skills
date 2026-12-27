@@ -11,7 +11,7 @@ import { scanProject } from "../src/scan.js";
 import { createEntity, validateProject } from "../src/story.js";
 import { MAX_SERIES_BOOKS } from "../src/series.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, reusableFixture, treeDiff as diff, treeSnapshot as snapshot, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, SYMLINKS_SUPPORTED, otherLivePid, makeTempDir, memoryIo, reusableFixture, treeDiff as diff, treeSnapshot as snapshot, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
@@ -275,6 +275,17 @@ describe("--dry-run", () => {
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
     const { result } = previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]);
     expect(result).toEqual([alias, "current"]);
+  });
+
+  test.if(SYMLINKS_SUPPORTED)("a relative alias chain through a hidden folder keeps the requested name", () => {
+    const book = fs.realpathSync(castBook());
+    fs.mkdirSync(path.join(book, ".aliases"));
+    fs.symlinkSync("..", path.join(book, ".aliases", "back"), "dir");
+    const alias = path.join(book, "current");
+    fs.symlinkSync(".aliases/back", alias, "dir");
+    const story = path.join(book, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
+    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
   });
 
   test("a nested alias can reach a hidden folder through a linked parent", () => {
