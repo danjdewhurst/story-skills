@@ -33811,7 +33811,7 @@ var init_mutate_references = __esm(() => {
   EXEMPTION_TEXT_KEYS = ["pattern", "file", "chapter"];
   SEPARATOR = String.raw`[/\\]`;
   ENTITY_DIR = [...new Set(ENTITY_SCAN_DIRS.flatMap((dir) => [dir, path29.posix.basename(dir)]))].map((dir) => escapeRegExp(dir).replaceAll("/", SEPARATOR)).join("|");
-  ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)(?:\.md|$)`;
+  ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)(?:\.md|(?:\.m?)?$)`;
   ID_TOKEN_REGISTRIES = new Set(["plot/timeline.md", "plot/_index.md"]);
   ENTRY_IDENTITY_FIELDS = {
     relationships: "character",

@@ -346,7 +346,11 @@ describe("exemption patterns follow rename and move (#104)", () => {
     expect(continuity.err).not.toContain("warning:");
   });
 
-  test.each(["continuity/clues", "clues", "clues/", "clues\\", "continuity/clues/", "continuity\\clues\\", "continuity\\clues/"])("a dismissal under %s survives renaming and removing an artifact with the same id", (folder) => {
+  test.each([
+    "continuity/clues/brass-key", "clues/brass-key", "clues/brass-key.", "clues/brass-key.m",
+    ...["clues/", "clues\\", "continuity/clues/", "continuity\\clues\\", "continuity\\clues/"]
+      .map((folder) => `${folder}brass-key.md pays off in chapter-01`)
+  ])("a dismissal for %s survives renaming and removing an artifact with the same id", (written) => {
     const root = newProject();
     for (const name of ["One", "Two"]) {
       createEntity(root, { kind: "chapter", name });
@@ -354,7 +358,6 @@ describe("exemption patterns follow rename and move (#104)", () => {
     createEntity(root, { kind: "artifact", name: "Brass Key" });
     createEntity(root, { kind: "clue", name: "Brass Key", planted: "chapter-02", payoff: "chapter-01", status: "paid-off" });
     const pattern = "continuity/clues/brass-key.md pays off in chapter-01";
-    const written = folder.endsWith("clues") ? `${folder}/brass-key` : `${folder}brass-key.md pays off in chapter-01`;
     writeExemptions(root, [{ pattern: written, reason: "Told out of order" }]);
     renameEntity(root, { kind: "artifact", id: "brass-key", name: "Iron Key" });
     expect(invoke(root, ["check"]).err).toContain(`dismissed: ${pattern}`);
