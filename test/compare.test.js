@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
-import { compareChapters, formatComparison, proseParagraphs } from "../src/compare.js";
+import { compareChapters, formatComparison, mapLabels, proseParagraphs } from "../src/compare.js";
 import { compareProject } from "../src/story.js";
 import { gitEnv, makeTempDir, memoryIo, messages } from "./helpers.js";
 
@@ -351,5 +351,32 @@ describe.skipIf(process.platform === "win32")("git refs in a project from anothe
     fs.appendFileSync(path.join(gitDir, "config"), '[protocol "file"]\n\tallow = always\n[protocol "ssh"]\n\tallow = always\n');
     expect(invoke(parent, ["compare", root, "--ref", "main"]).code).not.toBe(0);
     expect(fs.existsSync(marker)).toBe(false);
+  });
+});
+
+describe("repeated review labels after chapters change length", () => {
+  const chapter = (key, texts) => texts.map((text, index) => ({ key, label: `${key}-p${index + 1}`, text }));
+
+  test("a shortened chapter keeps its copy even when the projected position falls among later copies", () => {
+    const previous = [...chapter("ch01", ["Opening."]), ...chapter("ch02", [...Array.from({ length: 20 }, (_, i) => `Old ${i}.`), "Yes."])];
+    const current = [
+      ...chapter("ch01", Array.from({ length: 20 }, (_, i) => `New ${i}.`)),
+      ...chapter("ch02", ["Yes."]),
+      ...chapter("ch03", Array(30).fill("Yes."))
+    ];
+    expect(mapLabels(previous, current, ["ch02-p21"])[0]).toMatchObject({ status: "unchanged", to: "ch02-p1" });
+  });
+
+  test("more survivors than fit in one candidate window still pair in order before other chapters", () => {
+    const previous = chapter("ch01", [...Array(50).fill("Old."), ...Array(18).fill("Yes.")]);
+    const current = [...chapter("ch01", Array(17).fill("Yes.")), ...chapter("ch02", ["Yes."])];
+    const labels = previous.slice(50).map((entry) => entry.label);
+    expect(mapLabels(previous, current, labels).map((entry) => entry.to)).toEqual(current.map((entry) => entry.label));
+  });
+
+  test("surviving copies keep their order even when the first projects onto the second", () => {
+    const previous = [...chapter("ch01", ["Opening."]), ...chapter("ch02", ["A", "B", "C", "D", "E", "Yes.", "Yes."])];
+    const current = [...chapter("ch01", ["Opening.", "A", "B", "C", "D", "E"]), ...chapter("ch02", ["Yes.", "F", "G", "H", "I", "Yes."])];
+    expect(mapLabels(previous, current, ["ch02-p6", "ch02-p7"]).map((entry) => entry.to)).toEqual(["ch02-p1", "ch02-p6"]);
   });
 });
