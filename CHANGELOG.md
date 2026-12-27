@@ -268,7 +268,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Wrapped image descriptions in block quotes no longer include quote markers in EPUB, HTML, print and DOCX builds. ([#980](https://github.com/danjdewhurst/story-skills/issues/980))
 - EPUB accessibility summaries mention images even when some lack alt text. ([#1028](https://github.com/danjdewhurst/story-skills/issues/1028))
 - Shunn title pages omit `[TODO]` contact lines and `story check` warns about them. ([#1030](https://github.com/danjdewhurst/story-skills/issues/1030))
-- Shunn DOCX builds set Courier New for Arabic and Hebrew script text. ([#1031](https://github.com/danjdewhurst/story-skills/issues/1031))
+- Shunn DOCX builds set Courier New as the complex-script font when the book’s `language` specifies or implies Arabic or Hebrew script. ([#1031](https://github.com/danjdewhurst/story-skills/issues/1031))
 - Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `# Station log` lost its `#`, and a `>` line became a block quote (the narration script lost only the `#`).
   - The `.shunn.md` build puts a backslash before the mark, so it is not read as a heading or a quote.
