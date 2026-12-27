@@ -568,3 +568,17 @@ test("renaming a character carries errors on its own file to the new id", () => 
   expect(result.envelope.data.carried).toContainEqual(expect.objectContaining({ file: "characters/new-pike.md", code: "unsupported-value" }));
   expect(result.code).toBe(0);
 });
+
+test("renaming a deceased character preserves a matching death chapter id", () => {
+  const root = copyBook();
+  writeMarkdown(path.join(root, "characters/chapter-02.md"), "name: Pike\nrole: supporting\nstatus: deceased\ndied-in: chapter-02");
+  edit(root, "chapters/chapter-04.md", "  - old-pike", "  - old-pike\n  - chapter-02");
+  reindexProject(root);
+  const { code, envelope: { data } } = invokeJson(root, ["impact", "rename", "character", "chapter-02", "Pike Valemont"]);
+  expect(data.carried).toContainEqual(expect.objectContaining({
+    code: "posthumous-appearance",
+    message: "chapters/chapter-04.md lists pike-valemont, who died in chapter-02; move posthumous appearances to mentions"
+  }));
+  expect(data.added.errors).toBe(0);
+  expect(code).toBe(0);
+});
