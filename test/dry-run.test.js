@@ -256,7 +256,8 @@ describe("--dry-run", () => {
   });
 
   test("results name project paths, not the scratch copy", () => {
-    const root = castBook();
+    const root = path.join(makeTempDir(), "book-alias");
+    fs.symlinkSync(castBook(), root, "junction");
     const { result, changes } = previewChanges(root, (copy) => createEntity(copy, { kind: "character", name: "Ada Quill" }));
     expect(result.file).toBe(path.join(root, "characters", "ada-quill.md"));
     expect(result.changed.every((file) => file.startsWith(root))).toBe(true);
