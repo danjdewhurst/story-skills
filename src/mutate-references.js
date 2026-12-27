@@ -357,9 +357,13 @@ export function idRenamer(oldId, newId) {
 // The registries whose bodies hold bare ids that people write.
 export const ID_TOKEN_REGISTRIES = new Set(["plot/timeline.md", "plot/_index.md"]);
 
-export function renameIdTokens(root, file, body, oldId, newId, rename = renameIdText) {
+function hasIdTokens(root, file) {
   const relativePath = projectPath(root, file);
-  if (!ID_TOKEN_REGISTRIES.has(relativePath) && path.posix.dirname(relativePath) !== "plot/arcs") {
+  return ID_TOKEN_REGISTRIES.has(relativePath) || path.posix.dirname(relativePath) === "plot/arcs";
+}
+
+export function renameIdTokens(root, file, body, oldId, newId, rename = renameIdText) {
+  if (!hasIdTokens(root, file)) {
     return body;
   }
   // Link destinations were already handled by renameLinkTargets, and a URL
@@ -499,7 +503,7 @@ export function renameLinkTargets(root, file, body, context, newId) {
 }
 
 // Resolve each original target once, even when several files shift together.
-export function rewriteLinkTargets(body, lookup) {
+export function rewriteLinkTargets(body, lookup, renameLabels = true) {
   const nameIn = (target) => {
     const move = lookup(target);
     const name = move && targetFileName(target, move.id);
@@ -517,7 +521,7 @@ export function rewriteLinkTargets(body, lookup) {
       const { id, newId, name } = move;
       const open = start - 2;
       const text = open - id.length;
-      if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
+      if (renameLabels && text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
         replace(text, open, newId);
       }
       replace(start + name[0], start + name[1], `${newId}.md`);
@@ -544,8 +548,11 @@ export function numberedBodyRenamer(root, moves, ids) {
     return scene && ids.has(scene[1]) ? ids.get(scene[1]) + scene[2] : id;
   });
   return (body, file) => {
-    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)));
-    return renameIdTokens(root, file, linked, null, null, rename);
+    // In registries the token pass already rewrites labels. Doing both
+    // would move a label twice when adjacent chapters shift together.
+    const tokens = hasIdTokens(root, file);
+    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)), !tokens);
+    return tokens ? mapOutsideLinks(linked, rename) : linked;
   };
 }
 
