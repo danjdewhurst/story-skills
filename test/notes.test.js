@@ -258,7 +258,12 @@ describe("review placement", () => {
     });
     writeMarkdown(path.join(book.root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
       "## Chapter Text\n\nby Jane Marlowe.\n\nThe boat came in at dawn.");
-    expect(commentedNotes(book, (text) => text === "by Jane Marlow").map((note) => note.label)).toEqual([null]);
+    const byline = book.paragraphs.find((line) => textIn(line) === "by Jane Marlow");
+    for (const indent of ['w:firstLine="0"', 'w:left="0" w:right="0" w:firstLine="0"', 'w:start="0" w:end="0" w:hanging="0"']) {
+      const edited = byline.replace('w:firstLine="0"', indent);
+      const file = returned(book, (xml) => xml.replace(byline, commentOn(edited, "1")), { comments: comment("1", "Author") });
+      expect(notesJson(book.dir, file).json.data.notes[0].label).toBeNull();
+    }
   });
 
   test("centred Shunn prose called Notes leaves the following prose labelled", () => {
@@ -276,6 +281,34 @@ describe("review placement", () => {
     const paged = center(line).replace("</w:pPr>", "</w:pPr>" + page);
     const file = returned(book, (xml) => xml.replace(line, commentOn(paged, "1")), { comments: comment("1", "Here") });
     expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", section: "Chapter 1: One", match: "unchanged" });
+    const chapter = path.join(book.root, "chapters/chapter-01.md");
+    fs.writeFileSync(chapter, fs.readFileSync(chapter, "utf8").replace("dawn.", "dusk."));
+    expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", section: "Chapter 1: One", match: "edited" });
+  });
+
+  test("a page break in Shunn prose preserves the earlier marker for generated notes", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
+        "## Chapter Text\n\nThe lamp.[^1]\n\nThey left.\n\n[^1]: The last lamp.");
+    });
+    const prose = book.paragraphs.find((line) => line.includes("They left."));
+    const note = book.paragraphs.find((line) => line.includes("The last lamp."));
+    const file = returned(book, (xml) => xml.replace(prose, prose.replace("</w:pPr>", "</w:pPr>" + page))
+      .replace(note, commentOn(note, "1")), { comments: comment("1", "Here") });
+    fs.appendFileSync(path.join(book.root, "chapters/chapter-01.md"), "\n\nThe last lamp.\n");
+    expect(notesJson(book.dir, file).json.data.notes[0].label).toBeNull();
+  });
+
+  test("a centred Notes line before a typed list and generated Shunn notes is prose", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
+        "## Chapter Text\n\nThe lamp.[^1]\n\nNotes\n\n1. No lamps.\n\nThe door shut.\n\n[^1]: First lamp.");
+    });
+    const line = book.paragraphs.find((paragraph) => textIn(paragraph) === "Notes");
+    const last = book.paragraphs.find((paragraph) => paragraph.includes("The door shut."));
+    const file = returned(book, (xml) => xml.replace(line, commentOn(center(line), "1")).replace(last, commentOn(last, "2")),
+      { comments: comment("1", "Here") + comment("2", "Later") });
+    expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch01-p2", "ch01-p4"]);
   });
 
   test("a centred line and a typed list after a Shunn footnote are still prose", () => {

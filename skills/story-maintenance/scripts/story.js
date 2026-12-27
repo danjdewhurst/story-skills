@@ -42924,7 +42924,7 @@ function documentParagraphs(xml, styles, comments) {
       if (type !== "end" && name === "w:pStyle") {
         paragraph.style = attributes["w:val"] ?? null;
       } else if (type !== "end" && name === "w:ind") {
-        paragraph.flush = attributes["w:firstLine"] === "0" && !attributes["w:left"] && !attributes["w:right"];
+        paragraph.flush = ["w:firstLine", "w:hanging", "w:left", "w:right", "w:start", "w:end"].every((key) => Number(attributes[key] ?? 0) === 0);
       } else if (type !== "end" && name === "w:jc") {
         paragraph.centered = attributes["w:val"] === "center";
       } else if (type !== "end" && name === "w:outlineLvl") {
@@ -43121,7 +43121,8 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
   let inBook = !paged;
   let inNotes = false;
   let afterHeading = false;
-  let hasMarker = false;
+  let chapterMarker = false;
+  let pageMarker = false;
   const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
   const originals = originalParagraphs(paragraphs, labels, styled);
   originals.forEach((original, position) => {
@@ -43135,21 +43136,25 @@ function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { 
     const centeredLine = centered && inBook && !startsPage && !separator;
     const byline = lead.style === "Byline" || centeredLine && (bylines.has(text) || afterHeading && lead.flush && !named && owner === undefined);
     const next = originals[position + 1];
-    const notesStart = centeredLine && !byline && hasMarker && next && /^1\.(?: |$)/.test(next.text) && (text === notesHeading || owner === undefined && next.owner === undefined);
-    const shunnHeading = paged ? startsPage ? named || centered && owner === undefined : centered && named : named;
+    const notesStart = centeredLine && !byline && next && next.owner === undefined && /^1\.(?: |$)/.test(next.text) && (text === notesHeading ? chapterMarker : pageMarker && owner === undefined);
+    const shunnHeading = paged ? startsPage ? named || centered && lead.flush && owner === undefined : centered && named : named;
     const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
     afterHeading = heading;
     const continuedNote = inNotes && /^\d+\.(?: |$)/.test(text);
     if (heading || startsPage && !separator && !continuedNote) {
       inNotes = false;
-      hasMarker = false;
+      pageMarker = false;
+      if (heading)
+        chapterMarker = false;
     } else if (notesStart) {
       inNotes = true;
     }
     const titlePage = lead.style === "Title" || lead.style === "Credit";
     const labelled = !heading && !titlePage && !separator && !byline && !inNotes && text !== "";
-    if (original.numbered)
-      hasMarker = true;
+    if (original.numbered) {
+      chapterMarker = true;
+      pageMarker = true;
+    }
     Object.assign(original, { heading, titlePage, labelled });
   });
   if (paged || !styled && shortForm) {
