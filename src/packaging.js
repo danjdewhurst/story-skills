@@ -1410,7 +1410,7 @@ function canPairEmphasis(opener, closer) {
 export function cleanHeadingText(text) {
   const heading = scanComments(text).text
     .replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "")
-    .replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
+    .replace(/(?:^|[ \t])#+[ \t]*$/, "")
     .replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "")
     .trim();
   return inlineRuns(heading.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("").trim();

@@ -811,12 +811,15 @@ function storySkillsChapter(text, rules) {
     // Several chapters before the outline belong to a manuscript. A
     // single chapter keeps its frontmatter even when the heading is stale.
     const { sections } = splitByChapterHeadings(before, rules, null);
-    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null, Boolean(own && title)).headingCount;
+    const after = sections.length > 1 ? null : splitByChapterHeadings(prose, rules, null, Boolean(own && title));
+    const following = after?.headingCount ?? 0;
     if (sections.length + following > 1) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
-    const inferred = sections[0] ?? singleChapter(before, { untitled: true }, rules);
+    const opening = before.trim() === "" && after?.markdown && after.sections.length === 1 ? after.sections[0] : null;
+    if (opening) chapter.prose = opening.prose;
+    const inferred = opening ?? sections[0] ?? singleChapter(before, { untitled: true }, rules);
     if (!title && inferred.title) {
       chapter.title = inferred.title;
       own ??= skipped.find((line) => isOwnHeading(line.text, inferred.title));
@@ -935,7 +938,7 @@ function bylineReader(labels, rules) {
 // is { text without it, authors }, or null when there is none.
 function leadingByline(text, titleLine, bylines) {
   let first = 0;
-  if (text.startsWith("<!--")) {
+  if (text.trimStart().startsWith("<!--")) {
     for (const { start, end } of commentRanges(text)) {
       if (text.slice(first, start).trim() !== "") {
         break;
