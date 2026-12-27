@@ -99,7 +99,10 @@ function impactIdentifier(outcome, { moved, footnotes }) {
     moved.set(outcome.mergedId, outcome.id);
   }
   if (outcome.oldId && outcome.oldId !== outcome.id) {
-    if (outcome.moved) {
+    // A move can repair a nonstandard filename. Match that id literally
+    // because the chapter and scene mapper only knows numbered ids.
+    const numbered = outcome.kind === "scene" ? /^chapter-\d+-scene-\d+$/ : /^chapter-\d+$/;
+    if (outcome.moved && numbered.test(outcome.oldId)) {
       moved.set(outcome.oldId, outcome.id);
     } else {
       rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
@@ -116,7 +119,9 @@ function impactIdentifier(outcome, { moved, footnotes }) {
       });
     }
     if (earlier && rename) {
-      file = file.replace(rename, outcome.id);
+      if (!outcome.moved || file === `${outcome.kind}s/${outcome.oldId}.md`) {
+        file = file.replace(rename, outcome.id);
+      }
       text = text.replace(rename, outcome.id);
     }
     // The quoted prose may be a given name or another short form. There

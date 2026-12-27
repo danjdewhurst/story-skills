@@ -49,7 +49,10 @@ export function unmatched(current, earlier, moved, onMatch) {
     const flexible = pass >= variants;
     const keyOf = ({ code, file, texts }, ids) => {
       const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
-      return [code, withCurrentIds(file, ids), text].join("\n");
+      // Other entities can have the same id without moving with the chapter.
+      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/chapter-\d+-scene-\d+)\.md$/.test(file)
+        ? withCurrentIds(file, ids) : file;
+      return [code, movedFile, text].join("\n");
     };
     const waiting = new Map();
     for (const entry of pool) {

@@ -33325,10 +33325,11 @@ function copyUndoLog(from, to) {
 function stylesheetOf(root, data = existingStoryData(root)) {
   const settings = data?.["build-style"];
   const css = Array.isArray(settings) && settings.find((entry) => entry?.css !== undefined)?.css;
-  if (typeof css !== "string" || !/\.css$/i.test(css.trim()) || PATH_CONTROL_CHARACTERS.test(css)) {
+  const name = typeof css === "string" ? css.trim() : "";
+  if (!/\.css$/i.test(name) || PATH_CONTROL_CHARACTERS.test(name)) {
     return null;
   }
-  const file = path28.resolve(root, css.trim());
+  const file = path28.resolve(root, name);
   return isPathInside(root, file) ? file : null;
 }
 function previewAssets(root) {
@@ -43125,7 +43126,8 @@ function unmatched(current, earlier, moved, onMatch) {
     const flexible = pass >= variants;
     const keyOf = ({ code, file, texts }, ids) => {
       const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
-      return [code, withCurrentIds(file, ids), text].join(`
+      const movedFile = /^(?:chapters\/chapter-\d+|scenes\/chapter-\d+-scene-\d+)\.md$/.test(file) ? withCurrentIds(file, ids) : file;
+      return [code, movedFile, text].join(`
 `);
     };
     const waiting = new Map;
@@ -43234,7 +43236,8 @@ function impactIdentifier(outcome, { moved, footnotes }) {
     moved.set(outcome.mergedId, outcome.id);
   }
   if (outcome.oldId && outcome.oldId !== outcome.id) {
-    if (outcome.moved) {
+    const numbered = outcome.kind === "scene" ? /^chapter-\d+-scene-\d+$/ : /^chapter-\d+$/;
+    if (outcome.moved && numbered.test(outcome.oldId)) {
       moved.set(outcome.oldId, outcome.id);
     } else {
       rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
@@ -43251,7 +43254,9 @@ function impactIdentifier(outcome, { moved, footnotes }) {
       });
     }
     if (earlier && rename) {
-      file = file.replace(rename, outcome.id);
+      if (!outcome.moved || file === `${outcome.kind}s/${outcome.oldId}.md`) {
+        file = file.replace(rename, outcome.id);
+      }
       text = text.replace(rename, outcome.id);
     }
     if (outcome.prose && finding.code === "named-not-listed") {

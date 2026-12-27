@@ -378,9 +378,29 @@ test("impact carries a quoted character name through a prose rename", () => {
   expect(data.carried).toContainEqual(expect.objectContaining({ code: "named-not-listed", message: expect.stringContaining('"Anna Vale"') }));
 });
 
+test("moving a chapter leaves a character with the same id alone", () => {
+  const root = copyBook();
+  writeMarkdown(path.join(root, "characters/chapter-01.md"), "name: One\nrole: minor\nstatus: invalid");
+  reindexProject(root);
+  expect(invoke(root, ["check"]).err).toContain("unsupported value invalid");
+  const result = invokeJson(root, ["impact", "move", "chapter", "chapter-01", "--number", "9"]);
+  expect(result.envelope.data.added.errors).toBe(0);
+  expect(result.code).toBe(0);
+});
+
+test("moving a scene carries errors when it repairs a nonstandard filename", () => {
+  const root = copyBook();
+  writeMarkdown(path.join(root, "scenes/opening.md"), "title: Opening\nchapter: chapter-01\nscene: 1\nstatus: invalid");
+  reindexProject(root);
+  const result = invokeJson(root, ["impact", "move", "scene", "opening", "--chapter", "chapter-02"]);
+  expect(result.envelope.data.added.errors).toBe(0);
+  expect(result.envelope.data.carried).toContainEqual(expect.objectContaining({ code: "unsupported-value", file: "scenes/chapter-02-scene-01.md" }));
+  expect(result.code).toBe(0);
+});
+
 test("doctor and impact read the build stylesheet on the copy", () => {
   const root = copyBook();
-  edit(root, "story.md", "title: Book", "title: Book\nbuild-style:\n  - css: book.CSS");
+  edit(root, "story.md", "title: Book", "title: Book\nbuild-style:\n  - css: \"\\u0009book.CSS\\u0009\"");
   fs.writeFileSync(path.join(root, "book.CSS"), "</style>");
   expect(invokeJson(root, ["impact", "remove", "character", "mara"]).envelope.data.before.errors).toBe(1);
   fs.writeFileSync(path.join(root, "book.CSS"), Buffer.from([0xe9]));
