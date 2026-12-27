@@ -2636,9 +2636,19 @@ function proseSection(markdownBody) {
 // Text`, after the outline, or after the leading heading.
 export function proseStart(markdownBody, masked) {
   // Keep the ranges when making the mask. Callers with an existing mask
-  // need them only if a possible fence precedes the prose.
+  // need them only if a possible fence or comment precedes the prose.
   const ranges = masked === undefined ? scanMarkup(markdownBody).ranges : null;
   masked ??= maskMarkupRanges(markdownBody, ranges);
+  const offset = proseBoundary(markdownBody, masked, ranges);
+  // Slicing inside a multiline comment would discard its opener and print
+  // the remaining notes. Keep any prose on the closing line after -->.
+  if (!markdownBody.slice(0, offset).includes("<!--")) return offset;
+  const spanning = (ranges ?? scanMarkup(markdownBody).ranges).find((range) =>
+    range.kind === "comment" && range.start < offset && offset < range.end);
+  return spanning?.end ?? offset;
+}
+
+function proseBoundary(markdownBody, masked, ranges) {
   const chapterTextMatch = sectionHeadingPattern("Chapter Text").exec(masked);
   if (chapterTextMatch) {
     return chapterTextMatch.index + chapterTextMatch[0].length;

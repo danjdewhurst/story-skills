@@ -275,7 +275,7 @@ Section lookups match a `## Heading` line without regard to case and run to the 
 2. Otherwise, if it has a `## Outline` heading, the prose is everything after a `---` line directly below the outline: only list items, their indented continuation lines, headings, and blank lines may come between. A `---` further down, after prose, is a scene break, not the divider. With no such divider, the outline ends at its last list item or heading, and everything after it counts. A standalone code fence starts the prose. A fence indented under a list item belongs to the outline.
 3. Otherwise the prose is the whole body, minus a leading `# Heading` line (or a heading underlined with `===`). Comments may precede this heading. If fenced code comes first, the code and the heading both count as prose.
 
-The headings may be indented up to three spaces and have extra spaces or closing hashes (`##  Chapter Text ##`). A heading or `---` inside an HTML comment or a closed `` ``` `` fence does not count.
+The headings may be indented up to three spaces and have extra spaces or closing hashes (`##  Chapter Text ##`). A heading or `---` inside an HTML comment or a closed `` ``` `` fence does not count. If an HTML comment starts in the outline or on the chapter heading and continues into the prose, the text after its closing `-->` is kept.
 
 The chapter starter file from `story add chapter` uses the first layout:
 

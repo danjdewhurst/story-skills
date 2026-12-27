@@ -13756,6 +13756,13 @@ function proseSection(markdownBody) {
 function proseStart(markdownBody, masked) {
   const ranges = masked === undefined ? scanMarkup(markdownBody).ranges : null;
   masked ??= maskMarkupRanges(markdownBody, ranges);
+  const offset = proseBoundary(markdownBody, masked, ranges);
+  if (!markdownBody.slice(0, offset).includes("<!--"))
+    return offset;
+  const spanning = (ranges ?? scanMarkup(markdownBody).ranges).find((range) => range.kind === "comment" && range.start < offset && offset < range.end);
+  return spanning?.end ?? offset;
+}
+function proseBoundary(markdownBody, masked, ranges) {
   const chapterTextMatch = sectionHeadingPattern("Chapter Text").exec(masked);
   if (chapterTextMatch) {
     return chapterTextMatch.index + chapterTextMatch[0].length;
