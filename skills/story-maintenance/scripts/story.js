@@ -12521,42 +12521,63 @@ function flattenHeadings(text) {
 }
 function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
   const fenced = new Map;
-  for (const { start, end, depth } of quotedFences(lines)) {
+  const read = quotedFenceReader(lines);
+  for (let start = 0;start < lines.length; start += 1) {
+    const fence = read(start);
+    if (!fence)
+      continue;
     openings?.add(start);
-    for (let line = start;line <= end; line += 1) {
-      const marker = line === start || line === end;
-      fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
+    for (let line = start;line <= fence.end; line += 1) {
+      const marker = line === start || line === fence.end;
+      fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], fence.depth));
     }
+    start = fence.end;
   }
   return fenced;
 }
-function* quotedFences(lines) {
-  let quote = [];
-  for (let index = 0;index <= lines.length; index += 1) {
-    const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
-    if (marker) {
-      quote.push(marker[0]);
-    } else if (quote.length > 0) {
-      const first = index - quote.length;
-      const depths = quote.map((markers) => markers.split(">").length - 1);
-      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
-        yield { start: first + start, end: first + end, depth: depths[start] };
+function quotedFenceReader(lines) {
+  const prefix = /^(?:[ \t]*>[ \t]?)+/;
+  let next = 0;
+  return (start) => {
+    if (start < next || !lines[start].includes("```"))
+      return null;
+    const quote = prefix.exec(lines[start])?.[0];
+    if (!quote)
+      return null;
+    const marker = FENCE_OPEN.exec(lines[start].slice(quote.length))?.[1];
+    if (!marker)
+      return null;
+    const depth = quote.split(">").length - 1;
+    for (next = start + 1;next < lines.length; next += 1) {
+      const markers = prefix.exec(lines[next])?.[0] ?? "";
+      const level = markers.split(">").length - 1;
+      if (level < depth)
+        break;
+      if (level > depth)
+        continue;
+      const line = lines[next].slice(markers.length);
+      const close = FENCE_OPEN.exec(line)?.[1];
+      if (close && close.length >= marker.length && line.trim() === close) {
+        return { end: next, depth };
       }
-      quote = [];
     }
-  }
+    return null;
+  };
 }
-function quotedFenceEnds(text) {
+function quotedFenceCloser(text) {
   const lines = text.split(`
 `);
+  const read = quotedFenceReader(lines);
   const starts = [0];
   for (const line of lines)
     starts.push(starts.at(-1) + line.length + 1);
-  const ends = new Map;
-  for (const { start, end } of quotedFences(lines)) {
-    ends.set(starts[start], Math.min(starts[end + 1], text.length));
-  }
-  return ends;
+  let index = 0;
+  return (position) => {
+    while (starts[index] < position)
+      index += 1;
+    const fence = read(index);
+    return fence ? Math.min(starts[fence.end + 1], text.length) : -1;
+  };
 }
 function withoutQuoteMarkers(line, depth) {
   const marker = /[ \t]*>[ \t]?/y;
@@ -13599,14 +13620,14 @@ function scanMarkup(text) {
     if (position === 0 || text[position - 1] === `
 `) {
       const line = text.slice(position, lineEnd);
-      const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
+      const marker = FENCE_OPEN.exec(line);
       let end = -1;
       if (marker) {
         fences ??= fenceCloser(text);
         end = fences(lineEnd, marker[1].length);
       } else if (line.includes("```") && /^[ \t]*>/.test(line)) {
-        quoted ??= quotedFenceEnds(text);
-        end = quoted.get(position) ?? -1;
+        quoted ??= quotedFenceCloser(text);
+        end = quoted(position);
       }
       if (end !== -1) {
         ranges.push({ kind: "fence", start: position, end });
@@ -13738,20 +13759,17 @@ function fencedLineIndexes(lines, openings = null) {
   }
   return fenced;
 }
-function closedFences(lines, depths = []) {
+function closedFences(lines) {
   const fences = [];
   let open = null;
   for (const [index, line] of lines.entries()) {
-    if (open !== null && depths[index] < depths[open.index]) {
-      open = null;
-    }
-    const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
+    const marker = FENCE_OPEN.exec(line);
     if (!marker) {
       continue;
     }
     if (open === null) {
       open = { index, fence: marker[1] };
-    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1] && !(depths[index] > depths[open.index])) {
+    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1]) {
       fences.push([open.index, index]);
       open = null;
     }
@@ -13802,7 +13820,11 @@ function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
   }
   const outlineMatch = sectionHeadingPattern("Outline").exec(masked);
   if (!outlineMatch) {
-    return leadingHeadingLength(masked);
+    const length = leadingHeadingLength(masked);
+    const prefix = markdownBody.slice(0, length);
+    if (prefix.includes("```") && scanMarkup(prefix).ranges.some((range) => range.kind === "fence"))
+      return 0;
+    return length;
   }
   const start = outlineMatch.index + outlineMatch[0].length;
   return outlineEnd(markdownBody, masked, start).offset;
@@ -13924,7 +13946,7 @@ function samplePrefix(body, limit) {
 
 `);
 }
-var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, LINE_BREAK2 = "", ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, WORD_MARKUP, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
+var LATIN_FOLDS, LATIN_FOLD_PATTERN, CYRILLIC, GREEK_DIGRAPHS, GREEK, TRANSLITERATIONS, TRANSLITERATION_PATTERN, UNTRANSLITERATED_LETTER, URL_PLACEHOLDER = "", COUNTED_WORD, EMPHASIS_UNDERSCORES, CJK_MARKS = "\\u3001-\\u3004\\u3008-\\u3020\\u3030\\u30A0\\u30FB\\uFE10-\\uFE1F\\uFE30-\\uFE4F\\uFF01-\\uFF0F\\uFF1A-\\uFF20\\uFF3B-\\uFF40\\uFF5B-\\uFF65", URL_STOPS, COUNTED_URL, emailCharacter = (marks) => `(?:(?![${UNSPACED_LETTERS}])[\\p{L}\\p{N}${marks}])`, COUNTED_EMAIL, URL_OR_EMAIL, IMAGE_START = "", IMAGE_END = "", IMAGE_TOKEN, IMAGE_AT, ESCAPABLE, BACKSLASH_ESCAPE, AUTOLINK, DOMAIN_LABEL, MAX_DESTINATION_PARENS = 32, LINE_BREAK2 = "", FENCE_OPEN, ATX_HEADING, FENCE, HTML_BLOCK_TAGS = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", HTML_BLOCKS, MAX_NESTING = 32, FOOTNOTE_DEFINITION, FOOTNOTE_MARKER, CJK_CHARACTER, WIDE_PUNCTUATION, COMBINING, SOURCE_SPACE, SOURCE_SPACE_RUN, graphemes2, TODO_MARKER, TODO_MARKERS, QUOTE_MARKERS, LINK_BREAK, LINK_DEFINITION, FULL_REFERENCE_LABEL, LINK_TARGET, BARE_ADDRESS, REFERENCE_TEXT, BLOCK_LINE, INLINE_ELEMENTS, OTHER_ELEMENTS = "address area article aside audio base blockquote body br button canvas caption center col colgroup datalist dd details dialog div dl dt embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html iframe img input label legend li link main map menu meta meter nav noscript object ol optgroup option output p picture pre progress script search section select slot source style summary table tbody td template textarea tfoot th thead title tr track ul video", ELEMENT, BOOLEAN_ATTRIBUTES = "allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline readonly required reversed selected", ATTRIBUTE, HTML_TAG, FOOTNOTE, WORD_MARKUP, COUNTED_MARKUP, FULL_REFERENCE_LABELS, TASK_BOX, DEFINITION_INDENT, NO_LABELS, NEXT_SECTION;
 var init_markdown = __esm(() => {
   init_entities();
   init_languages();
@@ -14054,6 +14076,7 @@ var init_markdown = __esm(() => {
   BACKSLASH_ESCAPE = /\\([!-/:-@[-`{-~])/g;
   AUTOLINK = /<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\0- <>\x7f\ue000\ue001]*|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@([A-Za-z0-9.-]+))>/y;
   DOMAIN_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+  FENCE_OPEN = /^ {0,3}(`{3,})(?=[^`]*$)/;
   ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
   FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
   HTML_BLOCKS = [
