@@ -25,6 +25,7 @@ import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
 import { warn } from "./findings.js";
 import { openingWords, paragraphLabels } from "./html.js";
+import { fillLabel } from "./languages/index.js";
 import { htmlBook, SAMPLE_END, shunnComparisonText } from "./packaging.js";
 import { assertProjectParses, scanProject } from "./scan.js";
 
@@ -72,7 +73,7 @@ export function projectNotes(root, file, { cwd = process.cwd() } = {}) {
   const { review, shown, project } = readReturnedFile(file, { cwd, command: "notes", root });
   const book = htmlBook(manuscriptParts(project, "place notes", { includePending: true, warnLeftOut: false }));
   const shortForm = ["short-story", "flash"].includes(project.story.data.form);
-  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, shortForm }, shown);
+  return placeNotes(review, { labels: paragraphLabels(book), parts: book.parts, shortForm, notesHeading: fillLabel(book.labels, "footnotes") }, shown);
 }
 
 // The editor's returned Word file for `story <command>` (notes, apply), as
@@ -665,9 +666,8 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
   }
   const sent = new Map();
   for (const original of originals) {
-    if (!original.members.some((index) => paragraphs[index].segments.some((segment) => segment.raised))) continue;
-    const [printed] = textOf(paragraphs, original.members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
-    const current = numbered.get(printed.replace(/\s+/g, " ").trim());
+    if (!original.numbered) continue;
+    const current = numbered.get(original.numbered);
     if (current) sent.set(current.label, sent.has(current.label) ? null : { original, key: current.key });
   }
   for (const entry of mapped.values()) {
@@ -683,10 +683,10 @@ function checkShunnNumbers(mapped, paragraphs, originals, labels, parts, shortFo
 
 // A printed number can name a different chapter after renumbering. Count
 // paragraphs found in just one current part. A tie leaves the title in charge.
-function assignSections(originals, labels, titles, headed) {
+function assignSections(originals, labels, titles, headed, styled) {
   const owners = new Map();
-  for (const { key, text } of labels) {
-    const line = displayText(text);
+  for (const { key, text, numbered } of labels) {
+    const line = displayText(styled ? text : numbered ?? shunnComparisonText(text));
     owners.set(line, owners.has(line) && owners.get(line) !== key ? null : key);
   }
   for (let start = 0; start < originals.length;) {
@@ -699,7 +699,7 @@ function assignSections(originals, labels, titles, headed) {
       const line = originals[end++];
       if (!line.labelled) continue;
       first ??= end - 1;
-      const owner = owners.get(line.text);
+      const owner = owners.get(styled ? line.text : line.numbered ?? shunnComparisonText(line.text));
       // Shared lines say nothing about a move. Rewritten lines still count
       // toward the amount of prose needed to override a matching title.
       if (owner !== null) distinctive += 1;
@@ -739,14 +739,18 @@ function assignSections(originals, labels, titles, headed) {
 // resolved, hidden, replies }, where `on` is the text its range covers; a
 // change adds { kinds, authors, date, before, after }, the paragraphs
 // before and after the changes.
-export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false }, file) {
-  const titles = partTitles(parts);
-  const headed = new Set(parts.filter((part) => part.heading !== false).map((part) => part.key));
+export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbols }, { labels, parts, shortForm = false, notesHeading }, file) {
+  // Shunn manuscripts omit front and back matter.
+  const sections = styled ? parts : parts.filter((part) => part.kind === "chapter" || part.kind === undefined);
+  const titles = partTitles(sections);
+  const headed = new Set(sections.filter((part) => part.heading !== false).map((part) => part.key));
   // Shunn novels open each chapter with a page break. Short fiction
   // separates the title block from the story with a blank paragraph.
   const opensPage = ({ pageBreak, segments }) => pageBreak && segments[0]?.state !== "inserted" && segments[0]?.state !== TRANSIENT;
   const paged = !styled && !shortForm && paragraphs.some(opensPage);
+  const bylines = new Set(sections.filter((part) => part.byline).map((part) => displayText(part.byline)));
   let inBook = !paged;
+  let inNotes = false;
   const shown = (index) => paragraphs[index].segments.some((segment) => segment.state !== "inserted" && segment.state !== TRANSIENT && segment.text.trim() !== "");
   const originals = groups(paragraphs, (mark) => mark === "inserted").map((members) => {
     const text = textOf(paragraphs, members, "before")[0];
@@ -755,18 +759,31 @@ export function placeNotes({ paragraphs, quoted, comments, styled, unknownSymbol
     // from the heading text. A page break alone never promotes body text.
     const startsPage = paged && members.some((index) => opensPage(paragraphs[index]));
     inBook ||= startsPage;
-    const named = inBook && text !== "" && titles.has(text);
-    const heading = styled ? lead.level > 0 : !shortForm && (named || (startsPage && lead.centered === true));
-    const titlePage = lead.style === "Title" || lead.style === "Credit";
     const separator = lead.style === "SceneBreak" || (!styled && text === (shortForm ? "#" : "* * *"));
-    const labelled = !heading && !titlePage && !separator && lead.style !== "Byline" && text !== "";
-    return { members, text, heading, titlePage, labelled };
+    // Shunn centres chapter bylines and the heading above the notes.
+    // Neither starts a chapter, even if it shares a chapter's title.
+    const centered = paged && lead.centered === true;
+    const byline = lead.style === "Byline" || (centered && !startsPage && bylines.has(text));
+    const notesStart = centered && inBook && !startsPage && !byline && text === notesHeading;
+    const named = inBook && text !== "" && titles.has(text);
+    const shunnHeading = paged ? centered && (startsPage || named) : named;
+    const heading = styled ? lead.level > 0 : !shortForm && !separator && !byline && !notesStart && shunnHeading;
+    if (heading) inNotes = false;
+    else if (notesStart) inNotes = true;
+    const titlePage = lead.style === "Title" || lead.style === "Credit";
+    const labelled = !heading && !titlePage && !separator && !byline && !inNotes && text !== "";
+    let numbered;
+    if (!styled && members.some((index) => paragraphs[index].segments.some((segment) => segment.raised))) {
+      const [printed] = textOf(paragraphs, members, "before", (segment) => shunnComparisonText(segment.text, segment.raised));
+      numbered = printed.replace(/\s+/g, " ").trim();
+    }
+    return { members, text, heading, titlePage, labelled, numbered };
   });
   if (paged || (!styled && shortForm)) {
     const first = originals.findIndex((original) => shortForm ? original.text === "" : original.heading);
     for (let index = 0; index < first; index += 1) originals[index].labelled = false;
   }
-  assignSections(originals, labels, titles, headed);
+  assignSections(originals, labels, titles, headed, styled);
   const originalOf = new Map(originals.flatMap((original, index) => original.members.map((member) => [member, index])));
   const anchorOf = (index) => originals[index].labelled ? index : originals[index].anchor;
 
