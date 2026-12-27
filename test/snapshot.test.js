@@ -374,6 +374,18 @@ describe("story snapshot", () => {
     expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
   });
 
+  test("a snapshot folder with descendants can become a Markdown file", () => {
+    const { root } = small();
+    const notes = path.join(root, "notes.md");
+    fs.mkdirSync(path.join(notes, "archive"), { recursive: true });
+    fs.writeFileSync(path.join(notes, "archive/page.md"), "First draft.");
+    snapshotProject(root, { name: "draft" });
+    fs.rmSync(notes, { recursive: true });
+    fs.writeFileSync(notes, "Revised draft.");
+    snapshotProject(root, { name: "draft", force: true });
+    expect(fs.readFileSync(path.join(root, ".snapshots/draft/notes.md"), "utf8")).toBe("Revised draft.");
+  });
+
   test.skipIf(CHMOD_IGNORED)("replacement preserves restricted snapshot subfolders", () => {
     const { root } = small();
     snapshotProject(root, { name: "draft" });
