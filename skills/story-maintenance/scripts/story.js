@@ -27242,18 +27242,28 @@ function relationships(xml, base, kinds) {
 }
 function wordParts(bytes, entries) {
   const read = (name) => entries.has(name) ? xmlText(bytes, entries.get(name)) : null;
-  const root = relationships(read("_rels/.rels"), "", ["officeDocument"]);
-  const name = root.has("officeDocument") ? root.get("officeDocument") : DOCUMENT_PART;
+  function links(file, base, kinds, optional) {
+    try {
+      return relationships(read(file), base, kinds);
+    } catch (error) {
+      if (!optional || !(error instanceof ArchiveError))
+        throw error;
+      return new Map;
+    }
+  }
+  const root = links("_rels/.rels", "", ["officeDocument"], entries.has(DOCUMENT_PART));
+  const target = root.get("officeDocument");
+  const name = entries.has(target) ? target : DOCUMENT_PART;
   if (!entries.has(name)) {
     throw new ArchiveError(`it has no ${DOCUMENT_PART} or readable main part, so it is not a Word document`);
   }
   const split = name.lastIndexOf("/") + 1;
   const base = name.slice(0, split);
-  const rels = read(`${base}_rels/${name.slice(split)}.rels`);
-  const targets = relationships(rels, base, ["styles", "comments", "commentsExtended", "footnotes"]);
+  const rels = `${base}_rels/${name.slice(split)}.rels`;
+  const targets = links(rels, base, ["styles", "comments", "commentsExtended", "footnotes"], name === DOCUMENT_PART);
   return {
     document: read(name),
-    related: (kind) => read(targets.has(kind) ? targets.get(kind) : `word/${kind}.xml`)
+    related: (kind) => read(entries.has(targets.get(kind)) ? targets.get(kind) : `word/${kind}.xml`)
   };
 }
 var DOCUMENT_PART = "word/document.xml", OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/", STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships/", EXTENDED = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";

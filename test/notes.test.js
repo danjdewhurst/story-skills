@@ -856,6 +856,20 @@ describe("readReview and placeNotes", () => {
     parts: [{ key: "ch01", title: "Chapter 1", heading: true }]
   };
 
+  test("notes and apply keep standard Word parts when optional relationships are damaged", () => {
+    const bytes = zip([
+      { name: "_rels/.rels", content: "<!DOCTYPE Relationships><Relationships/>" },
+      { name: "word/_rels/document.xml.rels", content: "<Relationships" },
+      documentXml("<w:p><w:r><w:t>Hello.</w:t></w:r></w:p>"),
+      commentsXml('<w:comment w:id="1"><w:p><w:r><w:t>Keep.</w:t></w:r></w:p></w:comment>')
+    ]);
+    for (const applying of [false, true]) {
+      const review = readReview(bytes, applying);
+      expect(review.comments.get("1").text).toBe("Keep.");
+      expect(review.paragraphs[0].segments.map((part) => part.text).join("")).toBe("Hello.");
+    }
+  });
+
   test("reads comments, resolution and footnotes linked from a renamed main part", () => {
     const office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
     const bytes = zip([
