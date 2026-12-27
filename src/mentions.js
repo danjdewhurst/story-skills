@@ -134,16 +134,18 @@ export function chapterText(project, chapter) {
 export function findMentions(text, names) {
   const find = wordMatcher(text);
   const spans = new Map();
+  // Reject a newly opened quote before the matcher consumes any words
+  // inside it. In "Bora\n> Bora Bora" the second Bora starts a valid name.
+  const sameBlock = (start, end) => {
+    const written = text.slice(start, end);
+    if (!written.includes(">") || !written.includes("\n")) {
+      return true;
+    }
+    const depth = quoteDepth(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
+    return written.split("\n").slice(1).every((line) => quoteDepth(line) <= depth);
+  };
   for (const entry of names) {
-    for (const [start, end] of find(entry.pattern, { name: entry.name })) {
-      // A newly opened quote starts a block, even without a blank line.
-      const written = text.slice(start, end);
-      if (written.includes(">") && written.includes("\n")) {
-        const depth = quoteDepth(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
-        if (written.split("\n").slice(1).some((line) => quoteDepth(line) > depth)) {
-          continue;
-        }
-      }
+    for (const [start, end] of find(entry.pattern, { name: entry.name, accept: sameBlock })) {
       const key = `${start}:${end}`;
       const span = spans.get(key) ?? { start, end, entities: [] };
       if (!span.entities.some((entity) => entity.kind === entry.kind && entity.id === entry.id)) {
@@ -196,7 +198,7 @@ function wordUse(text) {
 }
 
 function opensSentence(text, start, pack) {
-  const { openers, closers } = punctuation(pack);
+  const { openers, closers, spacedEnds, fullWidthEnds } = punctuation(pack);
   let quoted = false;
   let wrapped = false;
   for (let index = start - 1; index >= 0; index -= 1) {
@@ -215,9 +217,15 @@ function opensSentence(text, start, pack) {
         return true;
       }
     } else if (openers.includes(mark)) {
-      quoted = true;
+      // In '"Wait," Rose said' the quote touches the comma and closes
+      // speech. In 'said, "Rose petals."' it opens speech, even if the
+      // first word wraps onto the next line.
+      const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1]);
+      if (!closesSpeech) {
+        quoted = true;
+      }
     } else if (!closers.includes(mark) && !/[\s"'“”‘’«»„()[\]*_>#—–-]/u.test(mark)) {
-      return SENTENCE_OPENERS.includes(mark) || ".!?…".includes(mark) || (quoted && ",:".includes(mark));
+      return SENTENCE_OPENERS.includes(mark) || spacedEnds.includes(mark) || fullWidthEnds.includes(mark) || (quoted && ",:".includes(mark));
     }
   }
   return true;

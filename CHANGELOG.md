@@ -102,6 +102,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
 - `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))
 - `story timeline` now reads a list `pov` or `location` as empty instead of crashing. ([#1193](https://github.com/danjdewhurst/story-skills/issues/1193))
+- Prose renames recognise names after quoted dialogue, protect ordinary words after language-specific sentence endings and find repeated names such as Bora Bora at the start of a block quote.
 - `story continuity` and `story rename --prose` now distinguish a name after a line wrap from an ordinary word opening a Spanish question, exclamation or quoted sentence. ([#1109](https://github.com/danjdewhurst/story-skills/issues/1109), [#1162](https://github.com/danjdewhurst/story-skills/issues/1162))
 - `story mentions` and `story rename --prose` now find full names wrapped across lines in a block quote and keep the quote markers when renaming them. ([#1110](https://github.com/danjdewhurst/story-skills/issues/1110))
 - `story rename` now preserves every key in a list item when a custom key is a number such as `1998`. ([#957](https://github.com/danjdewhurst/story-skills/issues/957))
