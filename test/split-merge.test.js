@@ -1292,6 +1292,26 @@ describe("renumbering a run (#1213)", () => {
     expect(data(root, "scenes/chapter-04-scene-01.md")).toMatchObject({ chapter: "chapter-04", title: "Visit 4" });
   });
 
+  test("timeline and arc link labels shift once with their destinations", () => {
+    const root = threeChapters();
+    writeChapter(root, 4, "Four", "They landed.\n");
+    for (const n of [3, 4]) writeScene(root, n, 1, `Visit ${n}`);
+    const arc = "plot/arcs/arrival.md";
+    writeMarkdown(path.join(root, arc), "title: Arrival\nstatus: active");
+    const links = (n, prefix) => {
+      const id = `chapter-0${n}`;
+      return `[${id}](${prefix}chapters/${id}.md) [${id}-scene-01](${prefix}scenes/${id}-scene-01.md)`;
+    };
+    const files = [["plot/timeline.md", "../"], [arc, "../../"]];
+    for (const [file, prefix] of files) {
+      fs.appendFileSync(path.join(root, file), `\n${links(3, prefix)} ${links(4, prefix)}\n`);
+    }
+    splitChapter(root, { id: "chapter-02", at: "1" });
+    for (const [file, prefix] of files) expect(read(root, file)).toContain(`${links(4, prefix)} ${links(5, prefix)}`);
+    mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    for (const [file, prefix] of files) expect(read(root, file)).toContain(`${links(3, prefix)} ${links(4, prefix)}`);
+  });
+
   test("refuses a chapter already filed under its destination number", () => {
     const root = threeChapters();
     fs.renameSync(path.join(root, "chapters/chapter-03.md"), path.join(root, "chapters/chapter-04.md"));

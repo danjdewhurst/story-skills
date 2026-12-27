@@ -33684,9 +33684,12 @@ function abandonedThreadWarnings(project, chapterId) {
 function idRenamer(oldId, newId) {
   return (value) => value === oldId ? newId : value;
 }
-function renameIdTokens(root, file, body, oldId, newId, rename = renameIdText) {
+function hasIdTokens(root, file) {
   const relativePath = projectPath(root, file);
-  if (!ID_TOKEN_REGISTRIES.has(relativePath) && path29.posix.dirname(relativePath) !== "plot/arcs") {
+  return ID_TOKEN_REGISTRIES.has(relativePath) || path29.posix.dirname(relativePath) === "plot/arcs";
+}
+function renameIdTokens(root, file, body, oldId, newId, rename = renameIdText) {
+  if (!hasIdTokens(root, file)) {
     return body;
   }
   return mapOutsideLinks(body, (text) => rename(text, oldId, newId));
@@ -33770,7 +33773,7 @@ function targetFileName(target, id) {
 function renameLinkTargets(root, file, body, context, newId) {
   return rewriteLinkTargets(body, (target) => resolveLinkTarget(root, file, target) === context.entityFile ? { id: context.id, newId } : null);
 }
-function rewriteLinkTargets(body, lookup) {
+function rewriteLinkTargets(body, lookup, renameLabels = true) {
   const nameIn = (target) => {
     const move = lookup(target);
     const name = move && targetFileName(target, move.id);
@@ -33788,7 +33791,7 @@ function rewriteLinkTargets(body, lookup) {
       const { id, newId, name } = move;
       const open = start - 2;
       const text = open - id.length;
-      if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
+      if (renameLabels && text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
         replace(text, open, newId);
       }
       replace(start + name[0], start + name[1], `${newId}.md`);
@@ -33813,8 +33816,9 @@ function numberedBodyRenamer(root, moves, ids) {
     return scene && ids.has(scene[1]) ? ids.get(scene[1]) + scene[2] : id;
   });
   return (body, file) => {
-    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)));
-    return renameIdTokens(root, file, linked, null, null, rename);
+    const tokens = hasIdTokens(root, file);
+    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)), !tokens);
+    return tokens ? mapOutsideLinks(linked, rename) : linked;
   };
 }
 function replaceEntityReferences(root, kind, oldId, newId, overrides) {
