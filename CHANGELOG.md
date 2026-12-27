@@ -11,7 +11,6 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 ### Added
 
 - Contributors can run the CI test job locally with `bun run verify` after setup and see which command to retry if a check fails.
-- Install the VS Code extension from the `.vsix` file on each new [GitHub release](https://github.com/danjdewhurst/story-skills/releases) without building it yourself.
 - `story import --fail-on-loss` stops before writing if Word, OpenDocument or EPUB conversion warns that it would leave content out, even with `--force`. ([#954](https://github.com/danjdewhurst/story-skills/pull/954))
 - `story check --since <git-ref>` reports and fails on only the findings your changes added, so a long manuscript's older findings stay out of the way.
   - It checks the project as it was at a branch, tag, or commit beside your current files, and says how many earlier findings it left out and how many you cleared.
@@ -270,7 +269,6 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Builds recheck permissions when they read matter text.
 - The `feedback-triage` skill now collects every open reader note from GitHub.
   - `gh issue list` stops at 30 issues by default, so later notes were left out with no warning.
-- The VS Code extension starts the server after you correct a `story.server` setting that stopped it from starting, without a window reload.
   - This includes a command that starts but never answers. A `story.server.args` that is not a list of strings now gives an error that names the setting.
 - Split and merge check write access for saved filters before any move.
 - Repository checks, build scripts and evals now run when their path goes through a symlink instead of silently succeeding.
@@ -404,7 +402,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
-- The VS Code extension now uses language client 12, and the GitHub and GitLab templates use updated actions and Node images.
+- The GitHub and GitLab templates use updated actions and Node images.
 - Chapter `[TODO` warnings now point to the first marker the scanner counts in prose. [#944](https://github.com/danjdewhurst/story-skills/pull/944)
   - JSON diagnostics add `todoLine` for that marker. The `locations` field still holds a pair of continuity sources.
 - Story suggests a correction for a mistyped chapter location when exactly one location ID differs by one edit. [#943](https://github.com/danjdewhurst/story-skills/pull/943)
@@ -417,6 +415,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - In compatible editors, you can now jump from a posthumous appearance to the character’s death record or from a travel time error to the earlier time. [#939](https://github.com/danjdewhurst/story-skills/pull/939)
 - Travel time errors now point to both the arrival time and the earlier time used to calculate the gap in text and JSON reports.
   - If you validate JSON with a local copy of `schemas/result.schema.json`, update it to accept `time` in `locations[].field`.
+
+### Removed
+
+- The VS Code extension has been removed. Other editors can still start [`story lsp`](docs/editors.md). ([#886](https://github.com/danjdewhurst/story-skills/issues/886))
 
 ## [0.29.0] - 2026-12-19
 

@@ -50,7 +50,6 @@ access could publish from an edited workflow on a branch. See
 
 The standalone binaries and their `story-skills_<version>_checksums.txt`
 carry a signed build provenance attestation from releases after 0.21.0.
-The same check covers `story-skills_<version>_vscode.vsix` on releases that include the extension.
 Check a download with the [GitHub CLI](https://cli.github.com/):
 
 ```shell
