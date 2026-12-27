@@ -870,6 +870,17 @@ describe("readReview and placeNotes", () => {
     }
   });
 
+  test.each([false, true])("keeps comments separate from prose when the main link points to comments (applying=%p)", (applying) => {
+    const bytes = zip([
+      { name: "_rels/.rels", content: '<Relationships><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/comments.xml"/></Relationships>' },
+      documentXml("<w:p><w:r><w:t>Hello.</w:t></w:r></w:p>"),
+      commentsXml('<w:comment w:id="1"><w:p><w:r><w:t>Keep.</w:t></w:r></w:p></w:comment>')
+    ]);
+    const review = readReview(bytes, applying);
+    expect(review.comments.get("1").text).toBe("Keep.");
+    expect(review.paragraphs.map((p) => p.segments.map((part) => part.text).join(""))).toEqual(["Hello."]);
+  });
+
   test("reads comments, resolution and footnotes linked from a renamed main part", () => {
     const office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
     const bytes = zip([
