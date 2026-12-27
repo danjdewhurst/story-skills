@@ -550,10 +550,11 @@ export const IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
 export function stylesheetOf(root, data = existingStoryData(root)) {
   const settings = data?.["build-style"];
   const css = Array.isArray(settings) && settings.find((entry) => entry?.css !== undefined)?.css;
-  if (typeof css !== "string" || !/\.css$/i.test(css.trim()) || PATH_CONTROL_CHARACTERS.test(css)) {
+  const name = typeof css === "string" ? css.trim() : "";
+  if (!/\.css$/i.test(name) || PATH_CONTROL_CHARACTERS.test(name)) {
     return null;
   }
-  const file = path.resolve(root, css.trim());
+  const file = path.resolve(root, name);
   return isPathInside(root, file) ? file : null;
 }
 
