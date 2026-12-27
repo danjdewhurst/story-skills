@@ -43615,8 +43615,8 @@ function movedChapters(previous, current, root) {
       const newId = moved.get(id);
       return newId && id !== old.id ? { id, newId } : null;
     }) === after;
-    const first = byId.get(old.id)?.paragraphs;
-    if (first?.length && first.length + now.paragraphs.length === old.paragraphs.length && first.every((paragraph, index) => sameParagraph(old.paragraphs[index], paragraph)) && now.paragraphs.every((paragraph, index) => sameParagraph(old.paragraphs[first.length + index], paragraph))) {
+    const first = byId.get(old.id);
+    if (first?.proseCount && now.proseCount && first.proseCount + now.proseCount === old.proseCount && first.paragraphs.slice(0, first.proseCount).every((paragraph, index) => sameParagraph(old.paragraphs[index], paragraph)) && now.paragraphs.slice(0, now.proseCount).every((paragraph, index) => sameParagraph(old.paragraphs[first.proseCount + index], paragraph))) {
       retained.add(old.id);
     }
   }

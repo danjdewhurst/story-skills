@@ -635,6 +635,19 @@ test.each([
   expect(findings(since(root).err).filter((line) => line.includes("who died"))).toEqual([]);
 });
 
+test("since keeps a death on the first half when a footnote follows its marker", () => {
+  const root = book({
+    "characters/edran-vale.md": EDRAN.replace("chapter-02", "chapter-01"),
+    [chapterFile(1)]: chapterText(1, "One", "", "Edran falls.[^note]\n\n* * *\n\nThe mill burns.\n\nThe bells ring.\n\nDawn comes.\n\n[^note]: He was brave."),
+    [chapterFile(2)]: chapterText(2, "Two", "characters:\n  - edran-vale\n", "Edran Vale walks in.")
+  });
+  invoke(root, ["reindex"]);
+  commit(root);
+  expect(invoke(root, ["split", "chapter-01", "--at", "1"]).code).toBe(0);
+  expect(invoke(root, ["check"]).err).toContain("chapter-03.md lists edran-vale, who died in chapter-01");
+  expect(findings(since(root).err).filter((line) => line.includes("who died"))).toEqual([]);
+});
+
 test("since leaves a missing chapter link in another book alone", () => {
   const root = book({
     "story.md": story("follows:\n  - ../ember\n"),
