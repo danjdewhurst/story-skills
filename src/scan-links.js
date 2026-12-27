@@ -164,30 +164,46 @@ export function inlineLinkTargets(body) {
 // they point at outside the project.
 export function extractMarkdownLinkTargets(body) {
   const targets = [];
-  // Each `](` up to the next `)`, as /\]\(([^)]+)\)/g would match, but
-  // found with indexOf: when no `)` follows, that regex scans to the end
-  // again from every `](`, which is quadratic.
-  let open = body.indexOf("](");
-  while (open !== -1) {
-    const close = body.indexOf(")", open + 2);
-    if (close === -1) {
-      break;
-    }
-    if (close === open + 2) {
-      open = body.indexOf("](", open + 1);
+  // Scan once, restarting at a new opener even after a malformed link.
+  // A parenthesized title must end the link: keep "notes (draft).md".
+  let start = -1;
+  let depth = 0;
+  const bracketed = /<[^<>\n]*>/y;
+  const trailingTitle = new RegExp(LINK_TITLE + String.raw`\s*\)`, "y");
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "]" && body[i + 1] === "(") {
+      start = i + 2;
+      while (start < body.length && /\s/.test(body[start])) start++;
+      bracketed.lastIndex = start;
+      i = (bracketed.test(body) ? bracketed.lastIndex : start) - 1;
+      depth = 0;
       continue;
     }
-    // `[x](<a.md>)` and `[x](a.md "Title")` both link to a.md. An unquoted
-    // space stays in the target so `(Bad Name.md)` is still reported. The
-    // space before a title matches only from the start of its run, so a
-    // long run of spaces stays linear.
-    const inner = body.slice(open + 2, close).trim();
-    const bracketed = /^<([^>]*)>/.exec(inner);
-    const target = (bracketed ? bracketed[1] : inner.split(/(?<!\s)\s+["'(]/, 1)[0]).trim();
+    if (start === -1) continue;
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    const end = i;
+    if (i > start && !depth && (ch === '"' || ch === "'" || ch === "(") && /\s/.test(body[i - 1])) {
+      trailingTitle.lastIndex = i;
+      if (trailingTitle.test(body)) i = trailingTitle.lastIndex - 1;
+    }
+    if (i === end) {
+      if (ch === "(") depth++;
+      if (ch !== ")") continue;
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+    }
+    const inner = body.slice(start, end).trim();
+    const target = (/^<([^>]*)>/.exec(inner)?.[1] ?? inner).trim();
     if (target && !/^(https?:|mailto:|#)/i.test(target)) {
       targets.push(target.split("#")[0].split("?")[0]);
     }
-    open = body.indexOf("](", close + 1);
+    start = -1;
   }
   // Reference-style definitions: `[label]: ../characters/bo.md`.
   for (const definition of body.matchAll(LINK_DEFINITION_PATTERN)) {

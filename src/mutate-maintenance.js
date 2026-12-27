@@ -299,7 +299,10 @@ function assertRepairable(root) {
     const source = readRegistrySource(file, project.root);
     if (label !== "plot/_index.md" && !FRONTMATTER_OPENING_PATTERN.test(source)) continue;
     try {
-      parseFrontmatter(source, label);
+      const { data } = parseFrontmatter(source, label);
+      if (label === "plot/_index.md" && (typeof data.structure !== "string" || !data.structure.trim())) {
+        throw projectError("Set the plot structure before rebuilding the registry.");
+      }
     } catch (error) {
       const message = String(error?.message);
       throw projectError(`Cannot fix: fix this file first (story validate reports it):\n- ${message.startsWith(label) ? message : `${label}: ${message}`}`);
