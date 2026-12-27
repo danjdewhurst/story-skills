@@ -312,6 +312,18 @@ describe("--dry-run", () => {
     expect(fs.existsSync(path.join(book, "characters", "ada-quill.md"))).toBe(false);
   });
 
+  test.if(SYMLINKS_SUPPORTED)("a skipped folder keeps the requested route ahead of its resolved parents", () => {
+    const book = fs.realpathSync(castBook());
+    const hidden = path.join(book, ".aliases");
+    fs.mkdirSync(path.join(hidden, "v1"), { recursive: true });
+    fs.symlinkSync("v1", path.join(hidden, "latest"), "dir");
+    fs.symlinkSync("../..", path.join(hidden, "v1", "current"), "dir");
+    const alias = path.join(hidden, "latest", "current");
+    const story = path.join(book, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
+    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
+  });
+
   test("a nested alias can reach a hidden folder through a linked parent", () => {
     const book = fs.realpathSync(castBook());
     const hidden = path.join(book, ".aliases");

@@ -32996,10 +32996,11 @@ function previewChanges(root, run) {
     }
     const routes = new Set;
     if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
-      for (let folder = path28.dirname(requested);isPathInside(projectRoot, folder); folder = path28.dirname(folder)) {
+      routes.add(alias);
+      let folder = projectRoot;
+      for (const part of path28.relative(projectRoot, path28.dirname(requested)).split(path28.sep)) {
+        folder = path28.join(folder, part);
         routes.add(path28.join(mirror(realPath3(folder)), path28.relative(folder, requested)));
-        if (folder === projectRoot || folder === path28.dirname(folder))
-          break;
       }
     }
     copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases: [...routes], ...previewAssets(requested) });
