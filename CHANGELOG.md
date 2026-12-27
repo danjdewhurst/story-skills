@@ -262,6 +262,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.
   - `move` warns when a chapter takes a number that `samples` already lists, `split` refuses to give one to a chapter, and `story collect` refuses to move or remove a listed chapter.
 - Quoted code prints literally, and builds and word counts omit its fence markers and language name. ([#1200](https://github.com/danjdewhurst/story-skills/issues/1200))
+  - HTML comments and footnote definitions inside a quoted fence stay in the code.
 - Fenced code now keeps the backslash at the end of a continued command. ([#1034](https://github.com/danjdewhurst/story-skills/issues/1034))
 - An escaped backslash at the end of a wrapped line now prints without forcing a line break. ([#971](https://github.com/danjdewhurst/story-skills/issues/971))
 - Stanzas start at the margin, and builds leave space between stanzas and between paragraphs in a block quote. ([#1153](https://github.com/danjdewhurst/story-skills/issues/1153), [#1154](https://github.com/danjdewhurst/story-skills/issues/1154))

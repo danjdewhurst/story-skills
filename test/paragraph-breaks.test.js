@@ -66,6 +66,20 @@ describe("scene-break lines in builds (#551)", () => {
     expect(output.docx).toContain('<w:pStyle w:val="Quote"/>');
   });
 
+  test("comments and footnote definitions in quoted fences print and count as code", () => {
+    const code = "```html\n<!-- keep this -->\n```\n\n```text\n[^1]: sample\n```";
+    for (const body of [code, code.replace(/^(.+)/gm, "> $1")]) {
+      const root = project("en", body);
+      expect(computeWordCounts(root).total).toBe(4);
+      const output = builds(root, ["ink", "narration"]);
+      for (const [format, text] of Object.entries(output)) {
+        expect(text).toContain(format === "shunn" ? "<!-- keep this -->" : "&lt;!-- keep this --&gt;");
+        expect(text).toContain("[^1]: sample");
+        expect(text).not.toContain("```");
+      }
+    }
+  });
+
   // The same scenes with and without blank lines around each break.
   const spaced = "He left.\n\n* * *\n\nShe came.\n\n---\n\nThen night.\n\n#\n\nMorning.\n";
   const tight = "He left.\n* * *\nShe came.\n---\nThen night.\n#\nMorning.\n";

@@ -12521,6 +12521,16 @@ function flattenHeadings(text) {
 }
 function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
   const fenced = new Map;
+  for (const { start, end, depth } of quotedFences(lines)) {
+    openings?.add(start);
+    for (let line = start;line <= end; line += 1) {
+      const marker = line === start || line === end;
+      fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
+    }
+  }
+  return fenced;
+}
+function* quotedFences(lines) {
   let quote = [];
   for (let index = 0;index <= lines.length; index += 1) {
     const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
@@ -12530,17 +12540,23 @@ function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
       const first = index - quote.length;
       const depths = quote.map((markers) => markers.split(">").length - 1);
       for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
-        openings?.add(first + start);
-        const depth = depths[start];
-        for (let line = first + start;line <= first + end; line += 1) {
-          const marker = line === first + start || line === first + end;
-          fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
-        }
+        yield { start: first + start, end: first + end, depth: depths[start] };
       }
       quote = [];
     }
   }
-  return fenced;
+}
+function quotedFenceEnds(text) {
+  const lines = text.split(`
+`);
+  const starts = [0];
+  for (const line of lines)
+    starts.push(starts.at(-1) + line.length + 1);
+  const ends = new Map;
+  for (const { start, end } of quotedFences(lines)) {
+    ends.set(starts[start], Math.min(starts[end + 1], text.length));
+  }
+  return ends;
 }
 function withoutQuoteMarkers(line, depth) {
   const marker = /[ \t]*>[ \t]?/y;
@@ -13567,6 +13583,7 @@ function scanMarkup(text) {
   const ranges = [];
   let unclosed = false;
   let fences = null;
+  let quoted = null;
   let closeSpan = null;
   let nextOpen = -2;
   let nextTick = -2;
@@ -13581,15 +13598,20 @@ function scanMarkup(text) {
     }
     if (position === 0 || text[position - 1] === `
 `) {
-      const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(text.slice(position, lineEnd));
+      const line = text.slice(position, lineEnd);
+      const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
+      let end = -1;
       if (marker) {
         fences ??= fenceCloser(text);
-        const end = fences(lineEnd, marker[1].length);
-        if (end !== -1) {
-          ranges.push({ kind: "fence", start: position, end });
-          position = end;
-          continue;
-        }
+        end = fences(lineEnd, marker[1].length);
+      } else if (line.includes("```") && /^[ \t]*>/.test(line)) {
+        quoted ??= quotedFenceEnds(text);
+        end = quoted.get(position) ?? -1;
+      }
+      if (end !== -1) {
+        ranges.push({ kind: "fence", start: position, end });
+        position = end;
+        continue;
       }
     }
     if (nextOpen !== -1 && nextOpen < position) {

@@ -844,6 +844,19 @@ export function flattenHeadings(text) {
 // closing lines are blank. A further `>` is part of the code.
 export function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
   const fenced = new Map();
+  for (const { start, end, depth } of quotedFences(lines)) {
+    openings?.add(start);
+    for (let line = start; line <= end; line += 1) {
+      const marker = line === start || line === end;
+      fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
+    }
+  }
+  return fenced;
+}
+
+// Both the comment and footnote mask and the printed lines need the same
+// closing fence, including when a deeper quote contains more backticks.
+function* quotedFences(lines) {
   let quote = [];
   for (let index = 0; index <= lines.length; index += 1) {
     const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
@@ -853,17 +866,23 @@ export function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) 
       const first = index - quote.length;
       const depths = quote.map((markers) => markers.split(">").length - 1);
       for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
-        openings?.add(first + start);
-        const depth = depths[start];
-        for (let line = first + start; line <= first + end; line += 1) {
-          const marker = line === first + start || line === first + end;
-          fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
-        }
+        yield { start: first + start, end: first + end, depth: depths[start] };
       }
       quote = [];
     }
   }
-  return fenced;
+}
+
+// Map the opening offset to just past the closing line, as fenceCloser does.
+function quotedFenceEnds(text) {
+  const lines = text.split("\n");
+  const starts = [0];
+  for (const line of lines) starts.push(starts.at(-1) + line.length + 1);
+  const ends = new Map();
+  for (const { start, end } of quotedFences(lines)) {
+    ends.set(starts[start], Math.min(starts[end + 1], text.length));
+  }
+  return ends;
 }
 
 // The line without its first `depth` block-quote markers.
@@ -2327,6 +2346,7 @@ function scanMarkup(text) {
   const ranges = [];
   let unclosed = false;
   let fences = null;
+  let quoted = null;
   let closeSpan = null;
   let nextOpen = -2;
   let nextTick = -2;
@@ -2341,15 +2361,20 @@ function scanMarkup(text) {
     if (position === 0 || text[position - 1] === "\n") {
       // A backtick opener has no backtick after its run, as CommonMark reads
       // one, so ```x``` is a code span and not a fence.
-      const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(text.slice(position, lineEnd));
+      const line = text.slice(position, lineEnd);
+      const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
+      let end = -1;
       if (marker) {
         fences ??= fenceCloser(text);
-        const end = fences(lineEnd, marker[1].length);
-        if (end !== -1) {
-          ranges.push({ kind: "fence", start: position, end });
-          position = end;
-          continue;
-        }
+        end = fences(lineEnd, marker[1].length);
+      } else if (line.includes("```") && /^[ \t]*>/.test(line)) {
+        quoted ??= quotedFenceEnds(text);
+        end = quoted.get(position) ?? -1;
+      }
+      if (end !== -1) {
+        ranges.push({ kind: "fence", start: position, end });
+        position = end;
+        continue;
       }
     }
     if (nextOpen !== -1 && nextOpen < position) {
