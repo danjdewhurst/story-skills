@@ -797,30 +797,32 @@ function storySkillsChapter(text, rules) {
   // The body is the end of the text, so it starts where the frontmatter ends.
   const bodyStart = text.length - parsed.body.length;
   const firstLine = text.slice(0, bodyStart).split("\n").length;
-  const lines = parsed.body.slice(0, boundary.index).split("\n")
+  const before = parsed.body.slice(0, boundary.index);
+  const lines = before.split("\n")
     .map((line, index) => ({ text: line.trim(), line: firstLine + index }))
     .filter((line) => line.text !== "");
   const outline = outlineLines(lines);
   // The chapter's own heading is taken from its title, so it is not unused.
   // Any other top-level heading above the text is reported.
-  const own = lines.find((line) => isOwnHeading(line.text, title));
+  let own = lines.find((line) => isOwnHeading(line.text, title));
   const skipped = lines.filter((line) => line !== own && !outline.has(line));
   const chapter = { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
   if (!heading) {
     // Several chapters before the outline belong to a manuscript. A
     // single chapter keeps its frontmatter even when the heading is stale.
-    const before = parsed.body.slice(0, boundary.index);
     const { sections } = splitByChapterHeadings(before, rules, null);
-    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null).headingCount;
-    if (sections.length + following > 1) {
+    const following = sections.length > 1 ? null : splitByChapterHeadings(prose, rules, null);
+    // A lone section such as Interlude within a named chapter is prose.
+    const subsection = own && title && following?.headingCount === 1 && rules.sectionHeading.test(following.sections.at(-1).title.normalize());
+    if (sections.length > 1 || (!subsection && sections.length + following.headingCount > 1)) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
     const inferred = sections[0] ?? singleChapter(before, { untitled: true }, rules);
     if (!title && inferred.title) {
       chapter.title = inferred.title;
-      const used = skipped.find((line) => isOwnHeading(line.text, inferred.title));
-      chapter.skipped = skipped.filter((line) => line !== used);
+      own ??= skipped.find((line) => isOwnHeading(line.text, inferred.title));
+      chapter.skipped = skipped.filter((line) => line !== own);
     }
     if (!Object.hasOwn(data, "numbered")) chapter.unnumbered = Boolean(inferred.unnumbered);
     if (prose.trim() === "") {
@@ -829,7 +831,20 @@ function storySkillsChapter(text, rules) {
     }
   }
   const section = heading ? "## Chapter Text" : "## Outline";
-  if (own) chapter.prose = [...headingNotes(own.text), prose].filter(Boolean).join("\n\n");
+  if (own?.text.includes("<!--")) {
+    const fromHeading = before.split("\n").slice(own.line - firstLine).join("\n");
+    const headingLength = fromHeading.split("\n", 1)[0].length;
+    const notes = [];
+    let lastLine = own.line;
+    for (const { start, end } of commentRanges(fromHeading)) {
+      if (start >= headingLength) break;
+      const note = fromHeading.slice(start, end);
+      notes.push(note);
+      lastLine += note.split("\n").length - 1;
+    }
+    chapter.skipped = chapter.skipped.filter(({ line }) => line < own.line || line > lastLine);
+    chapter.prose = [...notes, prose].filter(Boolean).join("\n\n");
+  }
   return { ...chapter, section };
 }
 

@@ -1416,6 +1416,25 @@ describe("import manuscript boundaries", () => {
     });
   }
 
+  test("an interlude within a copied chapter keeps its author and title", () => {
+    const { root } = draft("---\ntitle: Arrival\nnumber: 1\nauthor: Ana\n---\n# Chapter 1: Arrival\n## Outline\n- beat\n\n---\n\nProse.\n\n## Interlude\nMore.");
+    const project = scanProject(root);
+    expect(titles(project)).toEqual(["Arrival"]);
+    expect(project.chapters[0].frontmatter.author).toContain("Ana");
+    expect(chapterText(root, 1)).toContain("## Interlude");
+  });
+
+  test("an inferred heading keeps its editorial note", () => {
+    const { root } = draft("---\nstatus: draft\n---\n# Prologue <!-- note -->\n## Outline\n- beat\n\n---\n\nA.");
+    expect(chapterText(root, 1).trim()).toBe("<!-- note -->\n\nA.");
+  });
+
+  test("a copied heading keeps the whole multiline note", () => {
+    const result = draft("---\ntitle: Bell\nnumber: 1\n---\n# Chapter 1: Bell <!-- retitle?\nmaybe Salt -->\n## Chapter Text\n\nA.");
+    expect(chapterText(result.root, 1).trim()).toBe("<!-- retitle?\nmaybe Salt -->\n\nA.");
+    expect(result.warnings).toEqual([]);
+  });
+
   test("splits chapters after an opening outline with chapter metadata", () => {
     const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Chapter 1: Bell\nA.\n# Chapter 2: Salt\nB.");
     expect(titles(scanProject(root))).toEqual(["Bell", "Salt"]);
