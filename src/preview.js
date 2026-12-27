@@ -205,7 +205,14 @@ function inScratch(target, run, prepare, requested = target) {
         const source = real(target);
         return source !== null && isCurrent(source) ? real(file) : null;
       };
-      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
+      const standInLink = (copy, source, text) => {
+        if (path.isAbsolute(text)) return mirror(text);
+        // A relative link leaving a synthetic alias parent needs the real
+        // folder hierarchy. Keep local links relative within the alias.
+        const destination = path.resolve(path.dirname(source), text);
+        return real(path.resolve(path.dirname(copy), text)) === destination ? text : mirror(destination);
+      };
+      copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
     }
     const { result, changes } = recordChanges(runRoot, () => run(runRoot));
     return { result: mapPaths(result, roots), changes };
@@ -454,7 +461,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
 // Makes `copy` stand in for the real path it mirrors, and returns whether
 // that path exists. A folder that is a project in fact gets an empty
 // story.md, so a scan of a linked book still skips it as another project.
-function makeStandIn(copy, target, { mirror, realOf }, last) {
+function makeStandIn(copy, target, { standInLink, realOf }, last) {
   const real = realOf(copy, target);
   const stats = real === null ? null : lstatIfExists(real);
   if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || (last && stats.isFile()))) {
@@ -465,7 +472,7 @@ function makeStandIn(copy, target, { mirror, realOf }, last) {
   withWritable(path.dirname(copy), () => {
     if (stats.isSymbolicLink()) {
       const text = fs.readlinkSync(real);
-      fs.symlinkSync(path.isAbsolute(text) ? mirror(text) : text, copy, isFolder(real) ? "dir" : "file");
+      fs.symlinkSync(standInLink(copy, real, text), copy, isFolder(real) ? "dir" : "file");
     } else if (stats.isDirectory()) {
       fs.mkdirSync(copy);
       if (lstatIfExists(path.join(real, "story.md"))) {
