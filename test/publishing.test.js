@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { copyrightPage, normalizeIsbn, publishingMeta } from "../src/publishing.js";
 import { buildBook, createEntity, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, readArchiveText, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, readArchiveEntries, readArchiveText, writeMarkdown, messages } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -65,6 +65,15 @@ describe("publishing metadata", () => {
       expect(shunn).not.toContain("[TODO");
     });
   }
+
+  test("a contact block leaves no blank paragraph or wrapped TODO text in Word", () => {
+    const document = (contact) => {
+      const root = project(contact);
+      const { outFile } = buildBook(root, { format: "docx", shunn: true });
+      return readArchiveEntries(outFile).find((entry) => entry.name === "word/document.xml").content.toString("utf8");
+    };
+    expect(document("contact:\n  - |\n    [TODO: address]\n  - |\n    writer@example.org\n    [TODO: author to\n    supply address]")).toBe(document("contact: [writer@example.org]"));
+  });
 
   test("normalizeIsbn accepts valid ISBN-13 and ISBN-10 and rejects bad checksums", () => {
     expect(normalizeIsbn("978-0-306-40615-7")).toBe("9780306406157");

@@ -10966,7 +10966,12 @@ function isPlaceholder(value) {
   return typeof value === "string" && /^\[TODO\b/i.test(value.trim());
 }
 function contactLines(values) {
-  return values.flatMap((value) => typeof value === "string" ? value.split(/\r?\n/) : [value]);
+  return values.flatMap((value) => {
+    if (typeof value !== "string")
+      return [value];
+    const text = value.replace(/^[ \t]*\[TODO\b[^\[\]]*\]/gim, "[TODO]");
+    return text.replace(/[\r\n]+$/, "").split(/\r?\n/);
+  });
 }
 function textDirection(language) {
   return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";

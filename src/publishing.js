@@ -24,7 +24,13 @@ export function isPlaceholder(value) {
 
 // A contact list item can be a YAML block scalar with several address lines.
 export function contactLines(values) {
-  return values.flatMap((value) => typeof value === "string" ? value.split(/\r?\n/) : [value]);
+  return values.flatMap((value) => {
+    if (typeof value !== "string") return [value];
+    // Keep wrapped placeholders together. YAML's final newline ends the
+    // last address line without starting another paragraph.
+    const text = value.replace(/^[ \t]*\[TODO\b[^\[\]]*\]/gim, "[TODO]");
+    return text.replace(/[\r\n]+$/, "").split(/\r?\n/);
+  });
 }
 
 // Scripts written right to left.
