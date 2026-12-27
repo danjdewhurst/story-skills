@@ -9,7 +9,7 @@
 // are read under a size limit per part through archive.js,
 // which refuses a document type declaration, so no entity is ever
 // expanded. rich-text.js writes the paragraphs as markdown.
-import { wordParts } from "./docx-parts.js";
+import { wordParts, wordTokens } from "./docx-parts.js";
 import { ArchiveError, MAX_PART_BYTES, printable, WORD, xmlText, xmlTokens, zipEntries } from "./archive.js";
 import { DRAWING_RULE, LINE_BREAK, PARAGRAPH_BREAK, paragraphBlocks, proseText } from "./rich-text.js";
 import { isOrnament, wordSymbol } from "./symbol-fonts.js";
@@ -58,7 +58,7 @@ export function readStyles(xml) {
   let defaultParagraph = null;
   let style = null;
   let inRunProperties = false;
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (token.type === "start" && token.name === "w:style") {
       style = { id: token.attributes["w:styleId"], name: "", outline: null, numbered: null, italic: null, bold: null, hidden: null, basedOn: null };
       if (token.attributes["w:type"] === "paragraph" && isOn({ "w:val": token.attributes["w:default"] ?? "0" }) && defaultParagraph === null) {
@@ -223,7 +223,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   const hidden = () => (run.hidden ?? styles.character(run.style).hidden ?? styles.paragraph(paragraph.style).hidden)
     || fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
 
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (skipping !== null) {
       // Pandoc stores a horizontal rule as a VML shape in a picture.
       // Other shapes in the same picture are still omitted. Ignore

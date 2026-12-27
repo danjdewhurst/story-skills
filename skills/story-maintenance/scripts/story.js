@@ -27222,6 +27222,59 @@ var init_archive = __esm(() => {
 });
 
 // src/docx-parts.js
+function* wordTokens(xml) {
+  const prefixes = new Set(["w"]);
+  const changes = [];
+  let depth = 0;
+  function wordName(name) {
+    const colon = name.indexOf(":");
+    const prefix = colon < 0 ? "" : name.slice(0, colon);
+    if (prefixes.has(prefix))
+      return prefix === "w" ? name : "w:" + name.slice(colon + 1);
+    return prefix === "w" ? "foreign:" + name : name;
+  }
+  for (const token of xmlTokens(xml)) {
+    if (token.type === "text") {
+      yield token;
+      continue;
+    }
+    if (token.type !== "end") {
+      depth++;
+      const attributes = token.attributes;
+      for (const key in attributes) {
+        if (key !== "xmlns" && !key.startsWith("xmlns:"))
+          continue;
+        const prefix = key.slice(6);
+        const word = WORD_NAMESPACES.has(attributes[key]);
+        if (word === prefixes.has(prefix))
+          continue;
+        changes.push({ depth, prefix });
+        if (word)
+          prefixes.add(prefix);
+        else
+          prefixes.delete(prefix);
+      }
+      if (changes.length) {
+        token.attributes = {};
+        for (const key in attributes) {
+          const name = key.includes(":") && !key.startsWith("xmlns:") ? wordName(key) : key;
+          token.attributes[name] = attributes[key];
+        }
+      }
+    }
+    if (changes.length)
+      token.name = wordName(token.name);
+    if (token.type !== "start") {
+      while (changes.at(-1)?.depth === depth) {
+        const { prefix } = changes.pop();
+        if (!prefixes.delete(prefix))
+          prefixes.add(prefix);
+      }
+      depth--;
+    }
+    yield token;
+  }
+}
 function relationships(xml, base, kinds) {
   const targets = new Map;
   if (xml === null)
@@ -27257,17 +27310,9 @@ function wordParts(bytes, entries) {
     const xml = read(name);
     if (xml === null)
       return null;
-    for (const token of xmlTokens(xml)) {
-      if (token.type === "text")
-        continue;
-      const rootName = /^(?:([^:]+):)?document$/.exec(token.name);
-      if (!rootName)
-        return null;
-      const prefix = rootName[1];
-      const namespace = token.attributes[prefix ? `xmlns:${prefix}` : "xmlns"];
-      if (prefix === "w" && namespace === undefined)
-        return xml;
-      return namespace === "http://schemas.openxmlformats.org/wordprocessingml/2006/main" || namespace === "http://purl.oclc.org/ooxml/wordprocessingml/main" ? xml : null;
+    for (const token of wordTokens(xml)) {
+      if (token.type !== "text")
+        return token.name === "w:document" ? xml : null;
     }
     return null;
   }
@@ -27289,9 +27334,13 @@ function wordParts(bytes, entries) {
     related: (kind) => read(entries.has(targets.get(kind)) ? targets.get(kind) : `word/${kind}.xml`)
   };
 }
-var DOCUMENT_PART = "word/document.xml", OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/", STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships/", EXTENDED = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+var DOCUMENT_PART = "word/document.xml", OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/", STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships/", EXTENDED = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended", WORD_NAMESPACES;
 var init_docx_parts = __esm(() => {
   init_archive();
+  WORD_NAMESPACES = new Set([
+    "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "http://purl.oclc.org/ooxml/wordprocessingml/main"
+  ]);
 });
 
 // src/rich-text.js
@@ -27519,7 +27568,7 @@ function readStyles(xml) {
   let defaultParagraph = null;
   let style = null;
   let inRunProperties = false;
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (token.type === "start" && token.name === "w:style") {
       style = { id: token.attributes["w:styleId"], name: "", outline: null, numbered: null, italic: null, bold: null, hidden: null, basedOn: null };
       if (token.attributes["w:type"] === "paragraph" && isOn({ "w:val": token.attributes["w:default"] ?? "0" }) && defaultParagraph === null) {
@@ -27624,7 +27673,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   let joined = null;
   let joinedInTable = false;
   const hidden = () => (run.hidden ?? styles.character(run.style).hidden ?? styles.paragraph(paragraph.style).hidden) || fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (skipping !== null) {
       if (skipping === "w:pict" && token.type !== "end" && token.name?.startsWith("v:")) {
         if (/^(?:t|true|1)$/i.test(token.attributes["o:hr"])) {
@@ -43529,8 +43578,24 @@ function footnoteTexts(xml) {
   if (xml === null || xml === undefined) {
     return [];
   }
-  const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-  return [...String(xml).matchAll(/<w:footnote\b([^>]*)>([\s\S]*?)<\/w:footnote>/g)].filter((match) => !/\bw:type="(?:separator|continuationSeparator|continuationNotice)"/.test(match[1])).map((match) => [...match[2].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((text) => text[1]).join("").replace(/&(amp|lt|gt|quot|apos);/g, (whole, name) => entities[name]).replace(/\s+/g, " ").trim());
+  const notes = [];
+  let text = null;
+  let inText = false;
+  for (const token of wordTokens(xml)) {
+    if (token.name === "w:footnote") {
+      if (token.type === "start") {
+        text = ["separator", "continuationSeparator", "continuationNotice"].includes(token.attributes["w:type"]) ? null : "";
+      } else if (token.type === "end" && text !== null) {
+        notes.push(text.replace(/\s+/g, " ").trim());
+        text = null;
+      }
+    } else if (token.name === "w:t") {
+      inText = token.type === "start";
+    } else if (token.type === "text" && inText && text !== null) {
+      text += token.text;
+    }
+  }
+  return notes;
 }
 function documentReview(documentXml, stylesXml) {
   const styles = readStyles(stylesXml);
@@ -43555,7 +43620,7 @@ function readComments(xml, styles) {
   let inRunProperties = false;
   let inText = false;
   let skip = null;
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (skip !== null) {
       skip = skipped(skip, token);
       continue;
@@ -43653,7 +43718,7 @@ function readComments(xml, styles) {
 }
 function threadComments(comments, xml) {
   const byParagraph = new Map([...comments.values()].filter((comment) => comment.paraId !== null).map((comment) => [comment.paraId, comment]));
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (token.type === "end" || token.name !== "w15:commentEx") {
       continue;
     }
@@ -43734,7 +43799,7 @@ function documentParagraphs(xml, styles, comments) {
   const record = (kind, attributes) => {
     paragraph?.changes.push({ kind, author: attributes["w:author"] ?? "", date: attributes["w:date"] ?? null });
   };
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     const { type, name, attributes } = token;
     if (skip !== null) {
       if (name === "w:txbxContent") {

@@ -6,6 +6,64 @@ const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationsh
 const STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
 const EXTENDED = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
 
+const WORD_NAMESPACES = new Set([
+  "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+  "http://purl.oclc.org/ooxml/wordprocessingml/main"
+]);
+
+// Resolve Word names only after xmlTokens checks the original tag pairs.
+// Older exports omit the declaration for w. An explicit binding overrides it.
+export function* wordTokens(xml) {
+  const prefixes = new Set(["w"]);
+  const changes = [];
+  let depth = 0;
+
+  function wordName(name) {
+    const colon = name.indexOf(":");
+    const prefix = colon < 0 ? "" : name.slice(0, colon);
+    if (prefixes.has(prefix)) return prefix === "w" ? name : "w:" + name.slice(colon + 1);
+    // A foreign w must never match the readers' conventional Word names.
+    return prefix === "w" ? "foreign:" + name : name;
+  }
+
+  for (const token of xmlTokens(xml)) {
+    if (token.type === "text") {
+      yield token;
+      continue;
+    }
+    if (token.type !== "end") {
+      depth++;
+      const attributes = token.attributes;
+      for (const key in attributes) {
+        if (key !== "xmlns" && !key.startsWith("xmlns:")) continue;
+        const prefix = key.slice(6);
+        const word = WORD_NAMESPACES.has(attributes[key]);
+        if (word === prefixes.has(prefix)) continue;
+        changes.push({ depth, prefix });
+        if (word) prefixes.add(prefix);
+        else prefixes.delete(prefix);
+      }
+      // The default namespace never applies to unprefixed attributes.
+      if (changes.length) {
+        token.attributes = {};
+        for (const key in attributes) {
+          const name = key.includes(":") && !key.startsWith("xmlns:") ? wordName(key) : key;
+          token.attributes[name] = attributes[key];
+        }
+      }
+    }
+    if (changes.length) token.name = wordName(token.name);
+    if (token.type !== "start") {
+      while (changes.at(-1)?.depth === depth) {
+        const { prefix } = changes.pop();
+        if (!prefixes.delete(prefix)) prefixes.add(prefix);
+      }
+      depth--;
+    }
+    yield token;
+  }
+}
+
 // Keep only the requested internal relationships. A leading slash names
 // the package root. Every lookup is in the zip's central directory.
 function relationships(xml, base, kinds) {
@@ -43,16 +101,8 @@ export function wordParts(bytes, entries) {
   function readDocument(name) {
     const xml = read(name);
     if (xml === null) return null;
-    for (const token of xmlTokens(xml)) {
-      if (token.type === "text") continue;
-      const rootName = /^(?:([^:]+):)?document$/.exec(token.name);
-      if (!rootName) return null;
-      const prefix = rootName[1];
-      const namespace = token.attributes[prefix ? `xmlns:${prefix}` : "xmlns"];
-      // Older exports can omit the declaration for the conventional w prefix.
-      if (prefix === "w" && namespace === undefined) return xml;
-      return namespace === "http://schemas.openxmlformats.org/wordprocessingml/2006/main" ||
-        namespace === "http://purl.oclc.org/ooxml/wordprocessingml/main" ? xml : null;
+    for (const token of wordTokens(xml)) {
+      if (token.type !== "text") return token.name === "w:document" ? xml : null;
     }
     return null;
   }

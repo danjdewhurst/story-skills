@@ -18,7 +18,7 @@ import path from "node:path";
 import { wordSymbol } from "./symbol-fonts.js";
 import { manuscriptParts } from "./build.js";
 import { mapLabels } from "./compare.js";
-import { wordParts } from "./docx-parts.js";
+import { wordParts, wordTokens } from "./docx-parts.js";
 import { DocxError, EMPTY_STYLE, isOn, outlineLevel, printable, proseText, readStyles, xmlText, xmlTokens, zipEntries } from "./docx.js";
 import { usageError } from "./exit-codes.js";
 import { portablePath, readFileBytes } from "./files.js";
@@ -158,11 +158,24 @@ export function footnoteTexts(xml) {
   if (xml === null || xml === undefined) {
     return [];
   }
-  const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-  return [...String(xml).matchAll(/<w:footnote\b([^>]*)>([\s\S]*?)<\/w:footnote>/g)]
-    .filter((match) => !/\bw:type="(?:separator|continuationSeparator|continuationNotice)"/.test(match[1]))
-    .map((match) => [...match[2].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((text) => text[1]).join("")
-      .replace(/&(amp|lt|gt|quot|apos);/g, (whole, name) => entities[name]).replace(/\s+/g, " ").trim());
+  const notes = [];
+  let text = null;
+  let inText = false;
+  for (const token of wordTokens(xml)) {
+    if (token.name === "w:footnote") {
+      if (token.type === "start") {
+        text = ["separator", "continuationSeparator", "continuationNotice"].includes(token.attributes["w:type"]) ? null : "";
+      } else if (token.type === "end" && text !== null) {
+        notes.push(text.replace(/\s+/g, " ").trim());
+        text = null;
+      }
+    } else if (token.name === "w:t") {
+      inText = token.type === "start";
+    } else if (token.type === "text" && inText && text !== null) {
+      text += token.text;
+    }
+  }
+  return notes;
 }
 
 // The paragraphs of a document.xml and its styles.xml given as text, as
@@ -207,7 +220,7 @@ function readComments(xml, styles) {
   let inRunProperties = false;
   let inText = false;
   let skip = null;
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (skip !== null) {
       skip = skipped(skip, token);
       continue;
@@ -309,7 +322,7 @@ function readComments(xml, styles) {
 // cut where the loop closes, so every comment in it is still listed.
 function threadComments(comments, xml) {
   const byParagraph = new Map([...comments.values()].filter((comment) => comment.paraId !== null).map((comment) => [comment.paraId, comment]));
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     if (token.type === "end" || token.name !== "w15:commentEx") {
       continue;
     }
@@ -415,7 +428,7 @@ function documentParagraphs(xml, styles, comments) {
     paragraph?.changes.push({ kind, author: attributes["w:author"] ?? "", date: attributes["w:date"] ?? null });
   };
 
-  for (const token of xmlTokens(xml)) {
+  for (const token of wordTokens(xml)) {
     const { type, name, attributes } = token;
     if (skip !== null) {
       // A text box sits inside the drawing or picture that holds it.
