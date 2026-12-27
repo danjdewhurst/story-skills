@@ -90,6 +90,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story doctor --fix` now restores a missing schema version or registry field and rebuilds registries without YAML headers except the plot registry. ([#1083](https://github.com/danjdewhurst/story-skills/issues/1083))
   - This includes existing matter and research registries. Invalid registry YAML or a missing structure in an existing plot registry stops repairs before they write any files.
 - `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. It keeps parentheses in filenames. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
+- `story impact` follows renumbered chapters and renamed characters, and reports a new clock warning when a different scene runs backward. ([#1126](https://github.com/danjdewhurst/story-skills/issues/1126), [#1128](https://github.com/danjdewhurst/story-skills/issues/1128))
+- `story check --since` recognises earlier findings when a chapter reference stays on the first half of a split or points to another book. ([#1129](https://github.com/danjdewhurst/story-skills/issues/1129))
+- `story check --since`, `story impact` and `story doctor --fix --dry-run` now detect invalid text in the book’s CSS file. ([#1045](https://github.com/danjdewhurst/story-skills/issues/1045))
 - `story next` and `story doctor` list warnings from `story links` as an action.
   - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
 - `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))

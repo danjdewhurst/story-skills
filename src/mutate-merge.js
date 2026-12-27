@@ -118,7 +118,9 @@ function mergeNow(root, options) {
     // The scenes go first, so the chapter they leave is the only file that
     // still names it by id.
     for (const [index, scene] of scenes.entries()) {
-      warnings.push(...moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge").warnings);
+      const result = moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge");
+      options.tracking?.moved.set(result.oldId, result.id);
+      warnings.push(...result.warnings);
     }
     const current = scanProject(project.root);
     const kept = readMarkdown(first.file, project.root);
@@ -164,7 +166,7 @@ function mergeNow(root, options) {
       }
       throw error;
     }
-    shiftChapters(project.root, run, -1, warnings, "merge");
+    shiftChapters(project.root, run, -1, warnings, "merge", options.tracking);
   });
   const reindexed = reindexProject(project.root);
   return {

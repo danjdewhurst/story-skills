@@ -171,9 +171,10 @@ export function followingRun(project, number) {
 // Renumbers each chapter of `run` by `step` with move chapter: from the
 // highest down when making room, from the lowest up when closing a gap, so
 // no number is ever taken twice. `action` is the command, split or merge.
-export function shiftChapters(root, run, step, warnings, action) {
+export function shiftChapters(root, run, step, warnings, action, tracking) {
   for (const chapter of step > 0 ? [...run].reverse() : run) {
     const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step) }, action);
+    tracking?.moved.set(result.oldId, result.id);
     warnings.push(...result.warnings);
   }
 }

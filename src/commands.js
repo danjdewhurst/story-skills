@@ -983,7 +983,7 @@ export const COMMANDS = [
         name: nameWords(parsed, 3, cwd, command).join(" "),
         prose: isTruthy(parsed.options.prose)
       };
-      return (projectRoot) => renameEntity(projectRoot, options);
+      return (projectRoot, tracking) => renameEntity(projectRoot, { ...options, tracking });
     },
     run(context) {
       return runWrite(context, "rename", this.change(context),
@@ -1039,7 +1039,7 @@ export const COMMANDS = [
     recovers: true,
     change({ parsed }) {
       const options = { id: parsed.positionals[1], at: parsed.options.at, title: parsed.options.title };
-      return (projectRoot) => splitChapter(projectRoot, options);
+      return (projectRoot, tracking) => splitChapter(projectRoot, { ...options, tracking });
     },
     run(context) {
       return runWrite(context, "split", this.change(context),
@@ -1056,7 +1056,7 @@ export const COMMANDS = [
     recovers: true,
     change({ parsed }) {
       const options = { id: parsed.positionals[1], next: parsed.positionals[2] };
-      return (projectRoot) => mergeChapters(projectRoot, options);
+      return (projectRoot, tracking) => mergeChapters(projectRoot, { ...options, tracking });
     },
     run(context) {
       return runWrite(context, "merge", this.change(context),

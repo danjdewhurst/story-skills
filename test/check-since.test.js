@@ -607,3 +607,37 @@ describe("story check --since", () => {
     expect(lookUp(path.join(examples, "x".repeat(5000)))).toBeNull();
   });
 });
+
+test("since keeps the stylesheet bytes at the ref", () => {
+  const root = book({ "story.md": story("build-style:\n  - css: styles/book.css\n"), "styles/book.css": Buffer.from([0xe9]) });
+  commit(root);
+  expect(invoke(root, ["check"]).err).toContain("not valid UTF-8");
+  expect(since(root).code).toBe(0);
+});
+
+test("since keeps a death on the first half when the longer half moves", () => {
+  const root = book({
+    "characters/edran-vale.md": EDRAN.replace("chapter-02", "chapter-01"),
+    [chapterFile(1)]: chapterText(1, "One", "", "Edran falls.\n\n* * *\n\nThe mill burns.\n\nThe bells ring."),
+    [chapterFile(2)]: chapterText(2, "Two", "characters:\n  - edran-vale\n", "Edran Vale walks in.")
+  });
+  invoke(root, ["reindex"]);
+  commit(root);
+  expect(invoke(root, ["split", "chapter-01", "--at", "1"]).code).toBe(0);
+  expect(invoke(root, ["check"]).err).toContain("chapter-03.md lists edran-vale, who died in chapter-01");
+  expect(findings(since(root).err).filter((line) => line.includes("who died"))).toEqual([]);
+});
+
+test("since leaves a missing chapter link in another book alone", () => {
+  const root = book({
+    "story.md": story("follows:\n  - ../ember\n"),
+    [chapterFile(3)]: chapterText(3, "Three", "", "The tide turns."),
+    "plot/timeline.md": "---\ntitle: Timeline\n---\nSee [fire](../../ember/chapters/chapter-03.md)."
+  });
+  const repo = path.dirname(root);
+  write(repo, { "ember/story.md": story("precedes:\n  - ../book\n") });
+  commit(repo);
+  expect(invoke(root, ["move", "chapter", "chapter-03", "--number", "4"]).code).toBe(0);
+  expect(invoke(root, ["check"]).err).toContain("links to missing file ../../ember/chapters/chapter-03.md");
+  expect(since(root).err).not.toContain("links to missing file");
+});

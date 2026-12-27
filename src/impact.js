@@ -5,12 +5,14 @@
 // its lock is not taken, and the change, its undo log, and its reindex are
 // all written in the copy.
 import { readTextFile, writeFile } from "./files.js";
+import { unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
 import { warn, withoutReferenceHint } from "./findings.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { usageError } from "./exit-codes.js";
 import { escapeRegExp } from "./markdown.js";
 import { chapterChronology } from "./chronology.js";
 import { idText } from "./continuity.js";
+import { sceneChapterFromFile } from "./scan-fields.js";
 import { sortProgressions } from "./progressions.js";
 import { reindexProject } from "./mutate-maintenance.js";
 import { existingChapter } from "./mutate-restructure.js";
@@ -30,9 +32,10 @@ import { assertProjectParses, relative, requireKebabId, scanProject } from "./sc
 // makes an added warning fail the run as an added error does, as check
 // --strict fails on warnings.
 export function projectImpact(root, change, { overridesAt, strict = false }) {
+  const tracking = { moved: new Map() };
   const { result, changes } = previewChanges(root, (copyRoot) => {
     const before = projectCheck(copyRoot, { overrides: overridesAt(copyRoot) });
-    const outcome = change(copyRoot);
+    const outcome = change(copyRoot, tracking);
     const after = projectCheck(copyRoot, { overrides: overridesAt(copyRoot) });
     return { outcome, before, after };
   });
@@ -40,33 +43,19 @@ export function projectImpact(root, change, { overridesAt, strict = false }) {
   const added = { errors: [], warnings: [] };
   const cleared = { errors: [], warnings: [] };
   const carried = { errors: [], warnings: [] };
-  const carry = carriedText(outcome);
+  const identify = impactIdentifier(outcome, tracking);
   for (const severity of ["errors", "warnings"]) {
-    const was = taggedFindings(before, severity);
-    const now = taggedFindings(after, severity);
-    // Each cleared finding pairs with at most one added finding of the
-    // same carried text.
-    const gone = difference(was, now);
-    const waiting = new Map();
-    for (const finding of carry === null ? [] : gone) {
-      const key = carriedKey(finding, carry);
-      if (waiting.has(key)) {
-        waiting.get(key).push(finding);
-      } else {
-        waiting.set(key, [finding]);
+    // Match under the actual destinations first. A split can put a new
+    // chapter in the very file whose old finding moved to the next one.
+    const was = taggedFindings(before, severity).map((finding) => identify(finding, true));
+    const now = taggedFindings(after, severity).map((finding) => identify(finding, false));
+    const remaining = unmatched(now, was, tracking.moved, (old, current) => {
+      if (findingKey(old.finding) !== findingKey(current.finding)) {
+        carried[severity].push(current.finding);
       }
-    }
-    const paired = new Set();
-    for (const finding of difference(now, was)) {
-      const match = carry === null ? undefined : waiting.get(carriedKey(finding, carry))?.shift();
-      if (match === undefined) {
-        added[severity].push(finding);
-      } else {
-        paired.add(match);
-        carried[severity].push(finding);
-      }
-    }
-    cleared[severity] = gone.filter((finding) => !paired.has(finding));
+    });
+    added[severity] = remaining.current.map((entry) => entry.finding);
+    cleared[severity] = remaining.earlier.map((entry) => entry.finding);
   }
   return {
     root: before.root,
@@ -90,40 +79,45 @@ function taggedFindings(result, severity) {
   return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, todoLine, ...finding }) => ({ ...finding, check })));
 }
 
-// The findings in `list` that `other` lacks. story check reports each
-// finding once (see uniqueCheckFindings), so a set is enough.
-function difference(list, other) {
-  const keys = new Set(other.map(findingKey));
-  return list.filter((finding) => !keys.has(findingKey(finding)));
-}
-
 function findingKey(finding) {
   return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutReferenceHint(finding)].join("\n");
 }
 
-// A finding the project already had, which the change only gave new ids,
-// such as a posthumous appearance in a chapter that a merge renumbered, is
-// carried over rather than added and cleared. carriedText(outcome) maps a
-// finding's text to one that leaves out what the change renamed: the old id
-// becomes the new one (rename, move), and when chapters were renumbered
-// (move, split, merge) every chapter and scene id is the same placeholder.
-// null when the change renamed nothing.
-function carriedText(outcome) {
-  const steps = [];
-  if (typeof outcome.oldId === "string" && typeof outcome.id === "string" && outcome.oldId !== outcome.id) {
-    const old = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
-    steps.push((text) => text.replace(old, outcome.id));
+// Apply each move once, only to the old findings. Split and merge record
+// the chapters and individual scenes they moved during the simulation.
+function impactIdentifier(outcome, { moved, name }) {
+  const chapters = outcome.renumbered !== undefined || (outcome.kind === "chapter" && outcome.moved);
+  let rename;
+  if (outcome.mergedId) {
+    moved.set(outcome.mergedId, outcome.id);
   }
-  if (outcome.renumbered !== undefined || (["chapter", "scene"].includes(outcome.kind) && typeof outcome.oldId === "string")) {
-    steps.push((text) => text.replace(CHAPTER_IDS, "chapter-#"));
+  if (outcome.oldId && outcome.oldId !== outcome.id) {
+    if (outcome.moved) {
+      moved.set(outcome.oldId, outcome.id);
+    } else {
+      rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
+    }
   }
-  return steps.length === 0 ? null : (text) => steps.reduce((value, step) => step(value), text);
-}
-
-const CHAPTER_IDS = /(?<![\p{L}\p{N}-])chapter-\d+(?:-scene-\d+)?(?![\p{L}\p{N}-])/gu;
-
-function carriedKey(finding, carry) {
-  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutReferenceHint(finding))].join("\n");
+  return (finding, earlier) => {
+    let file = finding.file ?? "";
+    let chapter = finding.chapter ?? "";
+    const message = withoutReferenceHint(finding);
+    let text = chapters ? withChapterNumbers(finding.code, message) : message;
+    if (earlier) {
+      if (rename) {
+        file = file.replace(rename, outcome.id);
+        text = text.replace(rename, outcome.id);
+      }
+      if (name && finding.code === "named-not-listed") {
+        text = text.replace(`("${name.from}")`, () => `("${name.to}")`);
+      }
+      if (chapter) {
+        chapter = sceneChapterFromFile(withCurrentIds(file, moved)) || withCurrentIds(chapter, moved);
+      }
+    }
+    const code = [finding.check, finding.code, chapter].join("\n");
+    return { finding, code, file, texts: rename || name ? [text, message] : [text], tally: 1 };
+  };
 }
 
 function counts(result) {
