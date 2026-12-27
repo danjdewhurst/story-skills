@@ -13271,9 +13271,12 @@ function hidingComment(texts, joined) {
 }
 function maskMarkup(text) {
   const source = String(text);
+  return maskMarkupRanges(source, scanMarkup(source).ranges);
+}
+function maskMarkupRanges(source, ranges) {
   let result = "";
   let position = 0;
-  for (const range of scanMarkup(source).ranges) {
+  for (const range of ranges) {
     result += source.slice(position, range.start) + source.slice(range.start, range.end).replace(/[^\r\n]/g, " ");
     position = range.end;
   }
@@ -13813,7 +13816,9 @@ function sectionHeadingPattern(heading) {
 function proseSection(markdownBody) {
   return markdownBody.slice(proseStart(markdownBody));
 }
-function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
+function proseStart(markdownBody, masked) {
+  const ranges = masked === undefined ? scanMarkup(markdownBody).ranges : null;
+  masked ??= maskMarkupRanges(markdownBody, ranges);
   const chapterTextMatch = sectionHeadingPattern("Chapter Text").exec(masked);
   if (chapterTextMatch) {
     return chapterTextMatch.index + chapterTextMatch[0].length;
@@ -13822,14 +13827,14 @@ function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
   if (!outlineMatch) {
     const length = leadingHeadingLength(masked);
     const prefix = markdownBody.slice(0, length);
-    if (prefix.includes("```") && scanMarkup(prefix).ranges.some((range) => range.kind === "fence"))
+    if (prefix.includes("```") && (ranges ?? scanMarkup(prefix).ranges).some((range) => range.kind === "fence" && range.start < length))
       return 0;
     return length;
   }
   const start = outlineMatch.index + outlineMatch[0].length;
-  return outlineEnd(markdownBody, masked, start).offset;
+  return outlineEnd(markdownBody, masked, start, ranges).offset;
 }
-function outlineEnd(body, masked, start) {
+function outlineEnd(body, masked, start, ranges) {
   const lines = masked.slice(start).split(`
 `);
   const written = body.slice(start).split(`
@@ -13837,6 +13842,7 @@ function outlineEnd(body, masked, start) {
   let offset = start + lines[0].length + 1;
   let previous = "blank";
   let inItem = false;
+  let cursor = 0;
   let last = start;
   for (let index = 1;index < lines.length; index += 1) {
     const lineStart = offset;
@@ -13844,6 +13850,19 @@ function outlineEnd(body, masked, start) {
     const text = lines[index].replace(/\r$/, "");
     const source = written[index].replace(/\r$/, "");
     if (text.trim() === "") {
+      if (source.includes("```")) {
+        ranges ??= scanMarkup(body).ranges;
+        while (ranges[cursor]?.start < lineStart)
+          cursor += 1;
+        const range = ranges[cursor];
+        if (range?.start === lineStart && range.kind === "fence") {
+          const { end } = range;
+          if (!inItem || !/^[ \t]/.test(source))
+            break;
+          last = body[end - 1] === `
+` ? end - 1 : end;
+        }
+      }
       previous = "blank";
     } else if (text.trim() === "---") {
       return { divider: true, offset: lineStart + lines[index].length };
@@ -13869,12 +13888,13 @@ function outlineEnd(body, masked, start) {
 function outlineRunsIntoProse(markdownBody) {
   const body = String(markdownBody).replace(/\r\n?/g, `
 `);
-  const masked = maskMarkup(body);
+  const { ranges } = scanMarkup(body);
+  const masked = maskMarkupRanges(body, ranges);
   if (sectionHeadingPattern("Chapter Text").test(masked)) {
     return false;
   }
   const outlineMatch = sectionHeadingPattern("Outline").exec(masked);
-  if (!outlineMatch || outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length).divider) {
+  if (!outlineMatch || outlineEnd(body, masked, outlineMatch.index + outlineMatch[0].length, ranges).divider) {
     return false;
   }
   return chapterProse(body).trim() !== "";
