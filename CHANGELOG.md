@@ -63,9 +63,11 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story import` recognises chapter headings after an unclosed HTML comment. ([#1019](https://github.com/danjdewhurst/story-skills/issues/1019))
 - `story import` skips the generated `_index.md` registry when reading a folder of chapters. ([#1018](https://github.com/danjdewhurst/story-skills/issues/1018))
 - `story import` splits chapters at emphasised headings and headings indented by up to three spaces. ([#1017](https://github.com/danjdewhurst/story-skills/issues/1017))
+  - Editorial comments on chapter headings stay in the chapter Markdown.
 - `story import` removes comments and emphasis from Markdown chapter titles and reads escaped punctuation literally. ([#1016](https://github.com/danjdewhurst/story-skills/issues/1016))
   - Markdown export escapes literal formatting in chapter headings when import would otherwise change the title.
 - `story import` leaves outlines out of copied chapters with a `---` divider and recognises `## Chapter Text` in any letter case. ([#1011](https://github.com/danjdewhurst/story-skills/issues/1011))
+  - Manuscripts with several chapters after an opening outline still split at chapter headings.
 - `story import` keeps literal punctuation such as `[Redacted]` in Word, OpenDocument and EPUB chapter titles without adding backslashes. ([#997](https://github.com/danjdewhurst/story-skills/issues/997))
 - `story import` of files named `chapter-01.txt`, with no heading inside, no longer makes builds print `Chapter 1: Chapter 01`. ([#1015](https://github.com/danjdewhurst/story-skills/issues/1015))
   - Such a chapter is titled `Chapter N` with its number in the book, as one with a bare `# Chapter 1` heading is.

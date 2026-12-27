@@ -39780,7 +39780,8 @@ function storySkillsChapter(text, rules) {
   if (!heading) {
     const before = parsed.body.slice(0, boundary.index);
     const { sections } = splitByChapterHeadings(before, rules, null);
-    if (sections.length > 1 || sections.length === 1 && splitByChapterHeadings(prose, rules, null).sections.length > 0) {
+    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null).sections.length;
+    if (sections.length + following > 1) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
@@ -39970,6 +39971,8 @@ function splitByChapterHeadings(text, rules, bylines) {
         sections.push(finishChapter(current));
       }
       current = { title, lines: part, unnumbered: unnumberedHeading(lines, index, hidden, markdown, rules) };
+      for (const note of headingNotes(line))
+        current.lines.push(note);
     } else if (markdown && underlines.has(index)) {
       continue;
     } else if (current) {
@@ -40027,6 +40030,9 @@ function takePartHeading(lines, rules) {
     return [];
   }
   return lines.splice(end - 1).slice(0, 1);
+}
+function headingNotes(line) {
+  return line.includes("<!--") ? commentRanges(line).map(({ start, end }) => line.slice(start, end)) : [];
 }
 function manuscriptLines(text) {
   const lines = text.split(`
@@ -40116,7 +40122,7 @@ function singleChapter(text, document, rules) {
 `));
     return {
       title: atxHeadingText(lines[index]),
-      prose: [before, after].filter((part) => part !== "").join(`
+      prose: [before, ...headingNotes(lines[index]), after].filter((part) => part !== "").join(`
 
 `)
     };

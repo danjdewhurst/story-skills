@@ -1403,6 +1403,26 @@ describe("import manuscript boundaries", () => {
     });
   }
 
+  test("splits chapters after an opening outline with chapter metadata", () => {
+    const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Chapter 1: Bell\nA.\n# Chapter 2: Salt\nB.");
+    expect(titles(scanProject(root))).toEqual(["Bell", "Salt"]);
+    expect(chapterText(root, 1).trim()).toBe("A.");
+  });
+
+  test("a heading on the closing line of a comment stays private", () => {
+    const note = "<!-- note\n## Chapter 2 -->";
+    const { root } = draft(`# Chapter 1: Bell\nA.\n${note}\nB.`);
+    expect(titles(scanProject(root))).toEqual(["Bell"]);
+    expect(chapterText(root, 1)).toContain(note);
+  });
+
+  test("keeps editorial notes from chapter headings in prose", () => {
+    const { root } = draft("# Chapter 1 <!-- editorial note -->\n\nA.\n\nChapter 2: Salt <!-- second -->\n===\n\nB.");
+    expect(titles(scanProject(root))).toEqual(["Chapter 1", "Salt"]);
+    expect(chapterText(root, 1)).toContain("<!-- editorial note -->");
+    expect(chapterText(root, 2)).toContain("<!-- second -->");
+  });
+
   test("keeps manuscript chapters before a trailing outline", () => {
     const { root } = draft("---\nstatus: draft\n---\n# Chapter 1\nProse.\n# Chapter 2\nMore.\n## Outline\n- beat");
     expect(titles(scanProject(root))).toEqual(["Chapter 1", "Chapter 2"]);
