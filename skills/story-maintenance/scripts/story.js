@@ -32998,8 +32998,10 @@ function previewChanges(root, run) {
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
+    if (!useAlias && alias !== copyRoot && realPath3(alias) === copyRoot)
+      return { runRoot: alias };
     return { runRoot };
-  });
+  }, requested);
 }
 function withProjectVersion(root, version, read) {
   const projectRoot = path28.resolve(root);
@@ -33055,7 +33057,7 @@ function previewNewProject(root, run) {
     }
   });
 }
-function inScratch(target, run, prepare) {
+function inScratch(target, run, prepare, requested = target) {
   const scratch = fs14.realpathSync(fs14.mkdtempSync(path28.join(os3.tmpdir(), "story-dry-run-")));
   const fsRoot = path28.parse(target).root;
   const atRoot = target === fsRoot;
@@ -33064,20 +33066,28 @@ function inScratch(target, run, prepare) {
     return path28.join(scratch, drive.replace(/[:\\/]/g, ""), file.slice(drive.length));
   };
   const copyRoot = atRoot ? path28.join(scratch, "project") : mirror(target);
-  const [from, to] = atRoot ? [copyRoot, target] : [mirror(fsRoot), fsRoot.replace(/[\\/]+$/, "")];
+  const drives = new Set([fsRoot, path28.parse(requested).root]);
+  const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
   try {
     const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
       const realOf = (file, target) => {
-        const real = (copy) => isPathInside(from, copy) ? to + copy.slice(from.length) : null;
-        return real(target) !== null && isCurrent(real(target)) ? real(file) : null;
+        const real = (copy) => {
+          for (const [from, to] of roots) {
+            if (isPathInside(from, copy))
+              return to + copy.slice(from.length);
+          }
+          return null;
+        };
+        const source = real(target);
+        return source !== null && isCurrent(source) ? real(file) : null;
       };
       copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
     }
     const { result, changes } = recordChanges(runRoot, () => run(runRoot));
-    return { result: mapPaths(result, from, to), changes };
+    return { result: mapPaths(result, roots), changes };
   } catch (error) {
-    throw toProjectError(error, from, to);
+    throw toProjectError(error, roots);
   } finally {
     removeScratch(scratch);
   }
@@ -33404,25 +33414,27 @@ function makeWritable(directory) {
     }
   } catch {}
 }
-function mapPaths(value, from, to) {
+function mapPaths(value, roots) {
   if (typeof value === "string") {
-    return value.split(from).join(to);
+    for (const [from, to] of roots)
+      value = value.split(from).join(to);
+    return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => mapPaths(item, from, to));
+    return value.map((item) => mapPaths(item, roots));
   }
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, from, to)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, roots)]));
   }
   return value;
 }
-function toProjectError(error, from, to) {
+function toProjectError(error, roots) {
   if (!error || typeof error !== "object") {
     return error;
   }
   for (const key of ["message", "hint", "path"]) {
     if (typeof error[key] === "string") {
-      error[key] = mapPaths(error[key], from, to);
+      error[key] = mapPaths(error[key], roots);
     }
   }
   return error;

@@ -53,8 +53,11 @@ export function previewChanges(root, run) {
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
+    // A nested alias such as current -> . is already part of the copy.
+    // Use it only when it resolves to the scratch project itself.
+    if (!useAlias && alias !== copyRoot && realPath(alias) === copyRoot) return { runRoot: alias };
     return { runRoot };
-  });
+  }, requested);
 }
 
 // Runs `read(copyRoot)` on another version of the project at `root` and
@@ -151,7 +154,7 @@ export function previewNewProject(root, run) {
 // removes the folder afterwards. `prepare` may return `isCurrent(path)`,
 // false for a real path the copy must not take from the disk, and `targets`,
 // more scratch paths to stage as link targets are.
-function inScratch(target, run, prepare) {
+function inScratch(target, run, prepare, requested = target) {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "story-dry-run-")));
   const fsRoot = path.parse(target).root;
   const atRoot = target === fsRoot;
@@ -164,23 +167,32 @@ function inScratch(target, run, prepare) {
   const copyRoot = atRoot ? path.join(scratch, "project") : mirror(target);
   // Every path into the scratch folder maps back to the path it copies, so a
   // finding about a linked book names the real book too.
-  const [from, to] = atRoot ? [copyRoot, target] : [mirror(fsRoot), fsRoot.replace(/[\\/]+$/, "")];
+  // A junction may put the requested path and the book on different
+  // Windows drives. Stage and translate paths for both roots.
+  const drives = new Set([fsRoot, path.parse(requested).root]);
+  const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
   try {
     const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
-      // The real path a scratch path mirrors; null for another drive's, and
+      // The real path a scratch path mirrors; null for an unrelated drive, and
       // for one the copy must not take from the disk.
       // A folder on the way to `target` is taken when the target is.
       const realOf = (file, target) => {
-        const real = (copy) => (isPathInside(from, copy) ? to + copy.slice(from.length) : null);
-        return real(target) !== null && isCurrent(real(target)) ? real(file) : null;
+        const real = (copy) => {
+          for (const [from, to] of roots) {
+            if (isPathInside(from, copy)) return to + copy.slice(from.length);
+          }
+          return null;
+        };
+        const source = real(target);
+        return source !== null && isCurrent(source) ? real(file) : null;
       };
       copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
     }
     const { result, changes } = recordChanges(runRoot, () => run(runRoot));
-    return { result: mapPaths(result, from, to), changes };
+    return { result: mapPaths(result, roots), changes };
   } catch (error) {
-    throw toProjectError(error, from, to);
+    throw toProjectError(error, roots);
   } finally {
     removeScratch(scratch);
   }
@@ -647,26 +659,27 @@ function makeWritable(directory) {
   }
 }
 
-function mapPaths(value, from, to) {
+function mapPaths(value, roots) {
   if (typeof value === "string") {
-    return value.split(from).join(to);
+    for (const [from, to] of roots) value = value.split(from).join(to);
+    return value;
   }
   if (Array.isArray(value)) {
-    return value.map((item) => mapPaths(item, from, to));
+    return value.map((item) => mapPaths(item, roots));
   }
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, from, to)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, roots)]));
   }
   return value;
 }
 
-function toProjectError(error, from, to) {
+function toProjectError(error, roots) {
   if (!error || typeof error !== "object") {
     return error;
   }
   for (const key of ["message", "hint", "path"]) {
     if (typeof error[key] === "string") {
-      error[key] = mapPaths(error[key], from, to);
+      error[key] = mapPaths(error[key], roots);
     }
   }
   return error;
