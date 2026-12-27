@@ -22,6 +22,11 @@ export function isPlaceholder(value) {
   return typeof value === "string" && /^\[TODO\b/i.test(value.trim());
 }
 
+// A contact list item can be a YAML block scalar with several address lines.
+export function contactLines(values) {
+  return values.flatMap((value) => typeof value === "string" ? value.split(/\r?\n/) : [value]);
+}
+
 // Scripts written right to left.
 const RTL_SCRIPTS = new Set(["Adlm", "Arab", "Armi", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"]);
 
@@ -201,7 +206,7 @@ export function validatePublishing(data, errors, warnings) {
   }
   for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects", "contact"]) {
     const values = Array.isArray(data[field]) ? data[field] : [data[field]];
-    if (values.some(isPlaceholder)) {
+    if ((field === "contact" ? contactLines(values) : values).some(isPlaceholder)) {
       warnings.push(warn("todo-placeholder", `story.md ${field} is still a [TODO] placeholder; builds leave it out`, "story.md"));
     }
   }

@@ -54,6 +54,18 @@ describe("publishing metadata", () => {
     expect(shunn).not.toContain("[TODO");
   });
 
+  for (const entries of [["[TODO: address]", "writer@example.org"], ["writer@example.org", "[TODO: address]"]]) {
+    test(`Shunn checks each line of a contact block starting with ${entries[0]}`, () => {
+      const root = project(`contact:\n  - |-\n    ${entries.join("\n    ")}`);
+      const { errors, warnings } = validateProject(root);
+      expect(errors).toEqual([]);
+      expect(warnings).toContainEqual(expect.objectContaining({ code: "todo-placeholder", message: expect.stringContaining("contact") }));
+      const shunn = fs.readFileSync(buildBook(root, { format: "shunn" }).outFile, "utf8");
+      expect(shunn).toContain("writer@example.org");
+      expect(shunn).not.toContain("[TODO");
+    });
+  }
+
   test("normalizeIsbn accepts valid ISBN-13 and ISBN-10 and rejects bad checksums", () => {
     expect(normalizeIsbn("978-0-306-40615-7")).toBe("9780306406157");
     expect(normalizeIsbn("0-306-40615-2")).toBe("0306406152");
