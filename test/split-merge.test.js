@@ -1296,6 +1296,23 @@ describe("renumbering a run (#1213)", () => {
     expect(data(root, "scenes/chapter-04-scene-01.md")).toMatchObject({ chapter: "chapter-04", title: "Visit 4" });
   });
 
+  test.each(["split", "merge"])("%s follows nonstandard scene filenames in registry labels", (action) => {
+    const root = threeChapters();
+    writeChapter(root, 4, "Four", "They landed.\n");
+    const from = action === "split" ? 3 : 4;
+    const to = action === "split" ? 4 : 3;
+    for (const [i, id] of ["opening", "chapter-04"].entries()) {
+      writeScene(root, from, i + 1, id);
+      fs.renameSync(path.join(root, `scenes/chapter-0${from}-scene-0${i + 1}.md`), path.join(root, `scenes/${id}.md`));
+    }
+    const link = (id) => `[${id}](../scenes/${id}.md)`;
+    fs.appendFileSync(path.join(root, "plot/timeline.md"), `\n${link("opening")} ${link("chapter-04")} chapter-04\n`);
+    if (action === "split") splitChapter(root, { id: "chapter-02", at: "1" });
+    else mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(read(root, "plot/timeline.md")).toContain(
+      `${link(`chapter-0${to}-scene-01`)} ${link(`chapter-0${to}-scene-02`)} chapter-0${action === "split" ? 5 : 3}`);
+  });
+
   test("timeline and arc link labels shift once with their destinations", () => {
     const root = threeChapters();
     writeChapter(root, 4, "Four", "They landed.\n");
