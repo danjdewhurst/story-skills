@@ -215,6 +215,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
 - The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
+- `story collect` keeps poems’ line breaks and line counts and warns when one verse setting cannot match every source chapter. ([#1123](https://github.com/danjdewhurst/story-skills/issues/1123))
+- `story links`, `story check` and `story collect` find sibling projects when you open a book through a symlink in another folder. ([#1124](https://github.com/danjdewhurst/story-skills/issues/1124))
+- `story collect` keeps the opening ideographic indent of each chapter it joins. ([#1157](https://github.com/danjdewhurst/story-skills/issues/1157))
 - `story collect` preserves Windows line endings in chapters with a byte order mark or trailing whitespace on the opening fence. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
 - Submission reminders skip commented tables and use the agent or market name even after an extra column. ([#1253](https://github.com/danjdewhurst/story-skills/pull/1253))
 - Lists, saved queries and project checks match `id` filters against the file id. ([#1253](https://github.com/danjdewhurst/story-skills/pull/1253))

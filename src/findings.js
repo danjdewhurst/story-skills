@@ -419,6 +419,7 @@ export const FINDING_CODES = {
   "apply-invisible-text": "warning",
   // story collect
   "collect-hand-written-copy": "warning",
+  "collect-verse": "warning",
   // story init and story import
   "kept-story-options": "warning",
   "docx-content-left-out": "warning",
