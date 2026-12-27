@@ -26,10 +26,27 @@ export function isPlaceholder(value) {
 export function contactLines(values) {
   return values.flatMap((value) => {
     if (typeof value !== "string") return [value];
-    // Keep wrapped placeholders together. YAML's final newline ends the
-    // last address line without starting another paragraph.
-    const text = value.replace(/^[ \t]*\[TODO\b(?:[^\[\]]|\[[^\[\]]*\])*\]/gim, "[TODO]");
-    return text.split(/\r?\n/).filter((line) => line.trim() !== "");
+    // Keep the marker for validation. Drop continuation lines only once
+    // the matching bracket closes, so an unfinished TODO cannot hide an address.
+    const lines = [];
+    const openings = [];
+    for (const line of value.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      lines.push(line);
+      const placeholder = isPlaceholder(trimmed);
+      if (!openings.length && !placeholder) continue;
+      for (let i = 0; i < trimmed.length; i += 1) {
+        if (trimmed[i] === "[") {
+          openings.push(i === 0 && placeholder ? lines.length : 0);
+        } else if (trimmed[i] === "]") {
+          const end = openings.pop();
+          if (end) lines.length = end;
+          if (!openings.length) break;
+        }
+      }
+    }
+    return lines;
   });
 }
 
