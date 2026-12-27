@@ -3711,7 +3711,7 @@ The output is a scaffold. The [submission skill](../skills/submission/SKILL.md) 
 
 ## Editor commands
 
-`lsp` is the one command you do not run yourself: an editor starts it and talks to it while you write. [Editor integration](editors.md) shows how to set it up in VS Code, Neovim, Helix, and Emacs.
+`lsp` is the one command you do not run yourself: an editor starts it and talks to it while you write. [Editor integration](editors.md) shows how to set it up in Neovim, Helix, and Emacs.
 
 ### lsp
 

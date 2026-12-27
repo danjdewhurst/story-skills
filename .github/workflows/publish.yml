@@ -10,7 +10,7 @@ name: Publish
 # Behind the gate it builds the standalone `story` binaries, each on its own
 # OS so it can be smoke-tested there (and so macOS builds are signed as they
 # need), packs each skill as a zip for claude.ai's Skills upload (plus an
-# all-skills zip), packs the VS Code extension, attests the build outputs, and
+# all-skills zip), attests the build outputs, and
 # attaches them and a checksums file to the GitHub release. Then it publishes
 # to npm through trusted publishing (OIDC) from the `npm` environment, and,
 # when a HOMEBREW_TAP_DEPLOY_KEY secret is set, updates the formula in
@@ -169,57 +169,8 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  vscode:
-    needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    outputs:
-      vsix: ${{ steps.assets.outputs.vsix }}
-    env:
-      TAG: ${{ needs.verify.outputs.tag }}
-    steps:
-      - name: Check out the release commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.verify.outputs.sha }}
-          persist-credentials: false
-
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-
-      # A dispatch on main can repair a tag from before VSIX packaging.
-      - name: Check whether the release includes a VSIX
-        id: assets
-        run: |
-          if [[ -f editors/vscode/package-lock.json ]] && grep -q '"node_modules/@vscode/vsce"' editors/vscode/package-lock.json; then
-            echo "vsix=1" >> "$GITHUB_OUTPUT"
-          else
-            echo "vsix=0" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Package the VS Code extension
-        if: steps.assets.outputs.vsix == '1'
-        working-directory: editors/vscode
-        run: |
-          npm ci --ignore-scripts
-          version="${TAG#v}"
-          npx --no-install vsce package "$version" --no-git-tag-version --out "story-skills_${version}_vscode.vsix"
-
-      - name: Keep the extension for the release
-        if: steps.assets.outputs.vsix == '1'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: binary-vscode
-          path: editors/vscode/story-skills_*_vscode.vsix
-          retention-days: 7
-          if-no-files-found: error
-
   release-assets:
-    needs: [verify, ci, binaries, vscode]
+    needs: [verify, ci, binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -257,11 +208,9 @@ jobs:
           rm dist/binaries/.story-skill-zips.json
 
       # One checksums file for every archive and skill zip, in sha256sum format:
-      # seven binaries, one zip per skill folder, all-skills.zip and the VSIX.
+      # seven binaries, one zip per skill folder and all-skills.zip.
       - name: Write the checksums
         working-directory: dist/binaries
-        env:
-          VSIX: ${{ needs.vscode.outputs.vsix }}
         run: |
           rm -f story-skills_*_checksums.txt
           version="${TAG#v}"
@@ -271,12 +220,7 @@ jobs:
           mv "$RUNNER_TEMP/$sums" "$sums"
           cat "$sums"
           skills="$(find ../../skills -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l)"
-          if [ "$VSIX" = 1 ]; then
-            test -s "story-skills_${version}_vscode.vsix"
-          else
-            test "$VSIX" = 0
-          fi
-          [ "$(wc -l < "$sums")" -eq "$((7 + skills + 1 + VSIX))" ]
+          [ "$(wc -l < "$sums")" -eq "$((7 + skills + 1))" ]
 
       # Signed SLSA build provenance for each download and the checksums file,
       # so `gh attestation verify <file> --repo danjdewhurst/story-skills`

@@ -1,12 +1,11 @@
 # Editor integration
 
-This page is for writers who draft in a code editor and want the checks there as they type, instead of running `story check` in a terminal. `story lsp` is a language server: your editor starts it, and it underlines continuity, link, and frontmatter problems in the file you are editing, finds and renames characters and places, and completes ids in frontmatter. It works in any editor with a Language Server Protocol client. This page sets it up in VS Code, Neovim, Helix, and Emacs.
+This page is for writers who draft in a code editor and want the checks there as they type, instead of running `story check` in a terminal. `story lsp` is a language server: your editor starts it, and it underlines continuity, link, and frontmatter problems in the file you are editing, finds and renames characters and places, and completes ids in frontmatter. It works in any editor with a Language Server Protocol client. This page sets it up in Neovim, Helix, and Emacs.
 
 **On this page**
 
 - [What you get](#what-you-get)
 - [Before you start](#before-you-start)
-- [VS Code](#vs-code)
 - [Neovim](#neovim)
 - [Helix](#helix)
 - [Emacs](#emacs)
@@ -40,33 +39,6 @@ story --version
 If you would rather not install it globally, every setup below can run another command instead, such as `npx --yes story-skills@0.29.0 lsp` (name a version, so a new release never runs before you choose it), or the bundled fallback that ships with the skills, `node <skills-dir>/story-maintenance/scripts/story.js lsp`.
 
 Open the story project folder in the editor, or a folder that holds several projects, such as a series. Each file is checked with the nearest `story.md` at or above it.
-
-## VS Code
-
-The Story Skills extension starts `story lsp` for Markdown files.
-
-1. Open the [latest GitHub release](https://github.com/danjdewhurst/story-skills/releases/latest) and expand **Assets**.
-2. Download the file ending in `_vscode.vsix`.
-3. To [verify the download](https://github.com/danjdewhurst/story-skills/blob/main/SECURITY.md), run `gh attestation verify <filename>.vsix --repo danjdewhurst/story-skills` with the downloaded file name.
-4. In VS Code, open the Extensions view, select **…** > **Install from VSIX…** and choose the downloaded file.
-
-If the release has no VSIX, you can still [build the extension from source](https://github.com/danjdewhurst/story-skills/tree/main/editors/vscode) with Node 22 or later. From the repository root, run:
-
-```shell
-cd editors/vscode
-npm ci --ignore-scripts
-npx --no-install vsce package
-code --install-extension story-skills-*.vsix
-```
-
-Reload VS Code and open a story project. Findings appear in the Problems panel. To run something other than `story`, set `story.server.command` and `story.server.args` in your user settings. A workspace's `.vscode/settings.json` cannot set them, so a project you open cannot choose the command:
-
-```json
-{
-  "story.server.command": "npx",
-  "story.server.args": ["--yes", "story-skills@0.29.0", "lsp"]
-}
-```
 
 ## Neovim
 
@@ -126,4 +98,4 @@ Any editor with a language server client can run the server: point it at the com
 - **Nothing is underlined.** Check that the file is inside a folder with a `story.md` at or above it, and that `story --version` works in the shell the editor starts from. A GUI editor on macOS may not see the `PATH` your terminal sets; give the full path to `story`.
 - **A finding points at the first line.** Its message names nothing in the file to point at, such as a registry that lacks an entry. The message says what to change.
 - **Rename says it cannot move files.** Some clients, including Eglot as shipped with Emacs 29 and 30, cannot create or delete files in an edit. Run [`story rename`](cli-reference.md#rename) in a terminal instead.
-- **The server stopped.** The editor's language server log (in VS Code, the Story Skills output channel) shows why. Errors the server hits are logged there too.
+- **The server stopped.** The editor's language server log shows why. Errors the server hits are logged there too.
