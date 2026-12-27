@@ -610,6 +610,24 @@ describe("timeline and the clock", () => {
     ]);
   });
 
+  test("later chapters inside the preceding chapter's date range cannot rewind the clock (#1059)", () => {
+    const root = baseProject(5);
+    for (const [index, day] of ["01", "09", "10"].entries()) {
+      writeBaseScene(root, 1, index + 1, `date: 2024-05-${day}\ntime: "09:00"`);
+    }
+    writeBaseChapter(root, 2, "date: 2024-05-05");
+    writeBaseChapter(root, 3, "date: 2024-05-06");
+    writeBaseChapter(root, 4, "date: 2024-05-08");
+    writeBaseScene(root, 5, 1, 'date: 2024-05-11\ntime: "09:00"\ntravel-hours: 48');
+    const { warnings, errors } = continuity(root);
+    expect(warnings.map((finding) => finding.chapter)).toEqual(["chapter-02", "chapter-03", "chapter-04"]);
+    expect(messages(errors)).toEqual(["scenes/chapter-05-scene-01.md allows only 24h for travel of 48h"]);
+
+    // Only the first of the two later chapters falls before 1 May.
+    writeBaseChapter(root, 2, "date: 2024-04-30");
+    expect(continuity(root).warnings.map((finding) => finding.chapter)).toEqual(["chapter-02", "chapter-03", "chapter-04"]);
+  });
+
   test("travel checks resume after a flash-forward chapter with two scenes (#1059)", () => {
     const root = baseProject(4);
     writeBaseScene(root, 1, 1, 'date: 2034-06-01\ntime: "09:00"');
