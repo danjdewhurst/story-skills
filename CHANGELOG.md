@@ -82,6 +82,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story prose` counts dialogue tags after a typed ellipsis (`...`) just as it does after `…`. ([#1102](https://github.com/danjdewhurst/story-skills/issues/1102))
 - `story prose` and `story voices` recognise dialogue tags with titles or initials such as `Mr. Hale asked` and `J. Dunn said`. ([#1103](https://github.com/danjdewhurst/story-skills/issues/1103))
 - `story prose` and `story voices` no longer read `‘til` or `'98` as the start of speech. ([#1104](https://github.com/danjdewhurst/story-skills/issues/1104))
+  - An unfinished paragraph starting with a capitalised elision such as `‘Tis` and ending in an ellipsis can carry speech into the next paragraph.
   - A matching closing quote still marks dialogue such as `‘50 men,’ said Mara.` A possessive apostrophe in `dogs’ barking` does not close it.
 - `story voices` counts questions and exclamations that end in Markdown emphasis. ([#1105](https://github.com/danjdewhurst/story-skills/issues/1105))
 - `story voices` and `story prose` recognise straight single quotes that open with an ellipsis, dash or emphasis. ([#1107](https://github.com/danjdewhurst/story-skills/issues/1107))

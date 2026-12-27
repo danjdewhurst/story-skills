@@ -61,6 +61,7 @@ export default {
   // A tag may stand inside the speech: « Viens, dit-il, nous partons. »,
   // or — Viens ! s'exclama-t-il.
   inciseTags: true,
+  inciseCommands: ["demande"],
   labels: {
     chapter: "Chapitre {n}",
     "chapter-heading": "{chapter} : {title}",

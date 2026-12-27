@@ -220,6 +220,27 @@ describe("voices (#83, #210, #214, #215, #216, #217)", () => {
     expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ questions: 2 / 3, exclamations: 1 / 3 });
   });
 
+  test("a later quotation does not absorb an earlier elision", () => {
+    expect(quotedSpans("‘It is late. ‘Tis true,’ said Mara.")).toEqual(["It is late. ‘Tis true,"]);
+    expect(splitOpenSpeech("‘98 was a strange year…").open).toBeNull();
+    expect(quotedSpans("Mara said 'til dawn. 'Go,' said Mara.")).toEqual(["Go,"]);
+    expect(quotedSpans("Mara said 'til dawn. 'Till then,' said Mara.")).toEqual(["Till then,"]);
+  });
+
+  test("an unfinished opening elision can start a multi-paragraph speech", () => {
+    for (const first of ["‘Tis late, and…", "‘Til morning, we…"]) {
+      expect(splitOpenSpeech(first).open).toBe(first.slice(1));
+      const paragraphs = [first, "‘Go,’ Mara said."];
+      expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0].lines).toBe(2);
+    }
+  });
+
+  test("contractions and subordinate speech verbs keep the action beat", () => {
+    const paragraphs = [`Mara grinned. "Coward." That's what they called him.`,
+      '"Go." Mara’s hand shook as she said it.', 'Mara grinned. "Go." It’s what I said.'];
+    expect(buildVoices(project(["Mara"]), [{ paragraphs }]).profiles[0]).toMatchObject({ lines: 3 });
+  });
+
   test("a closing quote distinguishes speech from an elision (#1104)", () => {
     const paragraphs = ["‘50 men,’ said Mara.", "'20 miles,' said Mara.", "‘Till tomorrow,’ said Mara.",
       "‘Round the back,’ said Mara.", "Mara said, 'Till tomorrow.'", "'Round the back,' said Mara."];
