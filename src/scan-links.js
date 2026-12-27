@@ -183,7 +183,7 @@ export function extractMarkdownLinkTargets(body) {
     // long run of spaces stays linear.
     const inner = body.slice(open + 2, close).trim();
     const bracketed = /^<([^>]*)>/.exec(inner);
-    const target = (bracketed ? bracketed[1] : inner.replace(/(?<!\s)\s+(?:"[^"]*"|'[^']*')$/, "")).trim();
+    const target = (bracketed ? bracketed[1] : inner.split(/(?<!\s)\s+["'(]/, 1)[0]).trim();
     if (target && !/^(https?:|mailto:|#)/i.test(target)) {
       targets.push(target.split("#")[0].split("?")[0]);
     }

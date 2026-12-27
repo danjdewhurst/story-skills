@@ -73,6 +73,7 @@ function edit(root, file, from, to) {
 // Old Pike dead since chapter 2, though chapters 4 and 5 still list him.
 function killPike(root) {
   edit(root, "characters/old-pike.md", "status: alive", "status: deceased\ndied-in: chapter-02");
+  reindexProject(root);
 }
 
 describe("story impact", () => {

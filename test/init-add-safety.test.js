@@ -644,6 +644,19 @@ describe("#113 init never nests a project inside another", () => {
 });
 
 describe("add warns about references to missing entities (#186)", () => {
+  test.each([
+    ["character", "location", "worldbuilding/locations", "notable-characters"],
+    ["location", "character", "characters", "locations"]
+  ])("adding a planned %s reference completes both links", (first, second, dir, field) => {
+    const root = bareBook();
+    for (const name of ["Ann", "Bo"]) {
+      expect(invoke(root, ["add", first, name, `--${second}`, "planned"]).code).toBe(0);
+    }
+    expect(invoke(root, ["add", second, "New", "--id", "planned", `--${first}`, "bo"]).code).toBe(0);
+    expect(frontmatter(path.join(root, dir, "planned.md"))[field]).toEqual(["bo", "ann"]);
+    expect(invoke(root, ["links"]).code).toBe(0);
+  });
+
   test("each unknown id is named, with the skipped backlink", () => {
     const root = bareBook();
     writeLocation(root, "gull-harbour", "Gull Harbour");

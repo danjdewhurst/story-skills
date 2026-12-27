@@ -334,7 +334,9 @@ function buildProjectActions(project, validation, links, continuity, displayPath
   // Stale word counts and chapters without scenes get their own actions
   // below; every other validate warning (open research a final chapter relies
   // on, an empty matter page) is reviewed here.
-  const otherWarnings = validation.warnings.filter((warning) => warning.code !== "stale-word-count" && warning.code !== "no-scene-records");
+  // Refreshing word counts also reindexes every registry.
+  const refresh = validation.warnings.some((warning) => warning.code === "stale-word-count");
+  const otherWarnings = validation.warnings.filter(({ code }) => code !== "stale-word-count" && code !== "no-scene-records" && !(refresh && code === "stale-registry"));
   if (otherWarnings.length > 0) {
     actions.push(action("P1", "Review validation warnings", `Run story validate ${where} and review ${otherWarnings.length} warning${otherWarnings.length === 1 ? "" : "s"}.`));
   }

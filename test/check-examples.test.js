@@ -52,6 +52,7 @@ describe("check-examples", () => {
       "kirimi-eki-no-wasuremono registry is stale: chapters/_index.md (run story reindex)",
       "kirimi-eki-no-wasuremono mentions warning: chapters/chapter-02.md lists character morita-fumi in mentions but never names it; add the name the chapter uses as an alias, or drop the mention",
       "kirimi-eki-no-wasuremono pacing warning: chapter-01 has no hook: record how the chapter ending pulls the reader on",
+      "the-unraveled-thread validate warning: chapters/_index.md is out of date; run story reindex",
       ...["scenes/chapter-04-scene-01.md", "continuity/clues/edrans-margin-notes.md", "continuity/clues/the-burned-page.md"].map((file) => `the-unraveled-thread links error: ${file} references missing chapter chapter-04`),
       "the-unraveled-thread registry is stale: chapters/_index.md (run story reindex)",
       `the-unraveled-thread pacing is missing expected warning: ${EXPECTED_WARNINGS["the-unraveled-thread"].pacing.warnings[0]}`,

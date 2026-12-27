@@ -101,6 +101,60 @@ describe("story doctor --fix", () => {
     expect(readAll(root)).toEqual(before);
   });
 
+  test("refreshes deleted rows, chapter totals and changed names", () => {
+    const root = newProject();
+    fs.rmSync(path.join(root, "chapters/chapter-01.md"));
+    const character = path.join(root, "characters/mara-quill.md");
+    fs.writeFileSync(character, fs.readFileSync(character, "utf8").replace("name: Mara Quill", "name: Mara Reed"));
+    expect(validateProject(root).warnings.filter((finding) => finding.code === "stale-registry").map((finding) => finding.file).sort())
+      .toEqual(["chapters/_index.md", "characters/_index.md"]);
+    expect(invoke(root, ["doctor", "--fix"]).out).toContain("story reindex (stale-registry): 2 changes");
+    const chapters = fs.readFileSync(path.join(root, "chapters/_index.md"), "utf8");
+    expect(chapters).not.toContain("chapter-01.md");
+    expect(chapters).toContain("## Total Word Count: 0");
+    expect(fs.readFileSync(path.join(root, "characters/_index.md"), "utf8")).toContain("| Mara Reed |");
+    expect(invoke(root, ["doctor", "--fix"]).out).toContain("No safe repairs needed");
+  });
+
+  test.each([
+    ["story.md", /^schema-version:.*\n/m, "migrate"],
+    ["characters/_index.md", /^type:.*\n/m, "reindex"],
+    ["glossary/_index.md", /[\s\S]+/, "reindex"]
+  ])("repairs missing metadata in %s", (file, pattern, command) => {
+    const root = newProject();
+    const target = path.join(root, file);
+    fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(pattern, ""));
+    const result = invoke(root, ["doctor", "--fix"]);
+    expect(result.out).toContain(`- story ${command} (`);
+    expect(result.code).toBe(0);
+    expect(validateProject(root).errors).toEqual([]);
+  });
+
+  test("a missing registry header can be restored without losing notes", () => {
+    const root = newProject();
+    const registry = path.join(root, "glossary/_index.md");
+    fs.writeFileSync(registry, "# Glossary\n\n## Notes\n\nKeep this note.\n");
+    const before = readAll(root);
+    expect(invoke(root, ["doctor", "--fix", "--dry-run"]).out).toContain("story reindex (unreadable-file)");
+    expect(readAll(root)).toEqual(before);
+    expect(invoke(root, ["doctor", "--fix"]).code).toBe(0);
+    expect(fs.readFileSync(registry, "utf8")).toContain("## Notes\n\nKeep this note.");
+  });
+
+  test("unrelated missing fields and invalid registry YAML do not trigger repairs", () => {
+    const root = newProject();
+    for (const [file, pattern] of [["story.md", /^genre:.*\n/m], ["plot/timeline.md", /^type:.*\n/m]]) {
+      const target = path.join(root, file);
+      fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(pattern, ""));
+    }
+    fs.writeFileSync(path.join(root, "glossary/_index.md"), "---\nbroken YAML\n---\n# Keep my notes\n");
+    const before = readAll(root);
+    const result = invoke(root, ["doctor", "--fix"]);
+    expect(result.code).toBe(1);
+    expect(result.out).toContain("No safe repairs needed");
+    expect(readAll(root)).toEqual(before);
+  });
+
   test("runs reindex alone for a stale registry", () => {
     const root = newProject();
     fs.writeFileSync(path.join(root, "characters", "tobin-reed.md"), "---\ntype: character\nid: tobin-reed\nname: Tobin Reed\nstory: doctor-fix\nrole: supporting\nstatus: alive\n---\n# Tobin Reed\n");

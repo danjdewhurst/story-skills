@@ -1,6 +1,7 @@
 // Schema and link checks over a scanned project.
 import fs from "node:fs";
 import path from "node:path";
+import { registryBuilders, registryContent } from "./registry-content.js";
 import { parseCalendar } from "./calendar.js";
 import { parseGeography } from "./geography.js";
 import { FRONTMATTER_KEYS } from "./frontmatter-keys.js";
@@ -106,7 +107,7 @@ export function validateProjectOf(project) {
     errors.push(scanError);
   }
   validateStoryFrontmatter(project, errors, warnings);
-  validateIndexFrontmatter(project, errors, warnings);
+  const plotStructure = validateIndexFrontmatter(project, errors, warnings);
   validateCharacters(project, errors, warnings);
   validateLocations(project, errors, warnings);
   validateSystems(project, errors, warnings);
@@ -176,6 +177,7 @@ export function validateProjectOf(project) {
       : [])
   ];
 
+  const builders = registryBuilders(project, plotStructure);
   for (const [indexPath, links] of indexChecks) {
     let markdown;
     try {
@@ -185,9 +187,19 @@ export function validateProjectOf(project) {
       // way and has already reported one it could not read.
       continue;
     }
+    let missing = false;
     for (const [link, file] of links) {
       if (!markdown.includes(link)) {
+        missing = true;
         warnings.push(warn("stale-registry", `${portablePath(indexPath)} does not list ${file}; run story reindex`, indexPath));
+      }
+    }
+    // Keep the specific missing-link warnings. Compare the rebuilt registry
+    // for deleted rows, edited fields and totals even when every link exists.
+    if (!missing && markdown && !errors.some((error) => error.file === indexPath)) {
+      const existing = markdown.replace(/\r\n/g, "\n");
+      if (registryContent(existing, builders.get(indexPath)) !== existing) {
+        warnings.push(warn("stale-registry", `${indexPath} is out of date; run story reindex`, indexPath));
       }
     }
   }
@@ -331,6 +343,7 @@ function validateStoryFrontmatter(project, errors, warnings) {
 }
 
 function validateIndexFrontmatter(project, errors, warnings) {
+  let plotStructure;
   for (const [relativePath, expectedType] of INDEX_SCHEMAS) {
     const label = relativePath;
     // A missing registry is already reported as a missing required path.
@@ -354,8 +367,10 @@ function validateIndexFrontmatter(project, errors, warnings) {
     }
 
     if (relativePath === "plot/_index.md") {
+      plotStructure = data.structure;
       requireFields(data, ["structure"], label, errors);
       requireScalar(data, "structure", label, errors);
     }
   }
+  return plotStructure;
 }
