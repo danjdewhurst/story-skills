@@ -36327,15 +36327,31 @@ function existingSnapshot(root, value, { withHash = false } = {}) {
   } catch {}
   let found = snapshots.find((snapshot) => snapshot.id === text);
   if (!found) {
-    const byId = snapshots.find((snapshot) => snapshot.id === derived);
-    const interrupted = warnings.find((warning) => warning.file.startsWith(`${SNAPSHOTS_DIR}/.${text}.story-`) || !byId && derived !== null && warning.file.startsWith(`${SNAPSHOTS_DIR}/.${derived}.story-`));
-    if (interrupted)
-      throw refusedError(interrupted.message);
+    const live = new Set(snapshots.map((snapshot) => snapshot.id));
+    for (const warning of warnings) {
+      const id = path38.basename(warning.file).split(".")[1];
+      if (live.has(id))
+        continue;
+      if (id === text || id === derived)
+        throw refusedError(warning.message);
+      const work = path38.join(projectRoot, warning.file);
+      const backup = work.endsWith(".backup") ? work : path38.join(work, "old");
+      try {
+        assertSafeProjectDirectory(work, projectRoot);
+        if (!lstatIfExists(backup))
+          continue;
+        assertSafeProjectDirectory(backup, projectRoot);
+        const { name } = JSON.parse(readManifest(path38.join(backup, SNAPSHOT_MANIFEST)));
+        if (typeof name === "string" && name.trim() && name !== text)
+          continue;
+      } catch {}
+      throw refusedError(warning.message);
+    }
     const named = snapshots.filter((snapshot) => snapshot.name === text);
     if (named.length > 1) {
       throw usageError(`Several snapshots are named ${text}: choose an id from ${named.map((snapshot) => snapshot.id).join(", ")}`);
     }
-    found = named[0] ?? byId;
+    found = named[0] ?? snapshots.find((snapshot) => snapshot.id === derived);
   }
   if (found === undefined) {
     const list = snapshots.length === 0 ? "this project has none yet (story snapshot <name> takes one)" : `story snapshot --list shows them: ${snapshots.map((snapshot) => snapshot.id).join(", ")}`;
