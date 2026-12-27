@@ -26405,7 +26405,7 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const trim = (line, index) => preformatted || (importing || verse) && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK4).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
-  if (preformatted || literalDashes && lines.length > 1) {
+  if (preformatted || literalDashes && lines.some((line) => !isSceneBreakLine(line))) {
     for (const [index, line] of kept.entries()) {
       if ((preformatted || line.trimStart().startsWith("-")) && isSceneBreakLine(line)) {
         kept[index] = line.replace(/\\?([*_~#-])/, (_, mark) => `&#${mark.charCodeAt(0)};`);

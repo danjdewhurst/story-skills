@@ -132,7 +132,7 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
   // Protect EPUB preformatted lines and typed dashes inside prose. A
   // backslash alone would still let the build recognise a scene break.
-  if (preformatted || (literalDashes && lines.length > 1)) {
+  if (preformatted || (literalDashes && lines.some((line) => !isSceneBreakLine(line)))) {
     for (const [index, line] of kept.entries()) {
       if ((preformatted || line.trimStart().startsWith("-")) && isSceneBreakLine(line)) {
         kept[index] = line.replace(/\\?([*_~#-])/, (_, mark) => `&#${mark.charCodeAt(0)};`);
