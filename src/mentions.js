@@ -138,10 +138,12 @@ export function findMentions(text, names) {
   // inside it. In "Bora\n> Bora Bora" the second Bora starts a valid name.
   const sameBlock = (start, end) => {
     const written = text.slice(start, end);
-    if (!written.includes(">") || !written.includes("\n")) {
+    if (!written.includes("\n")) {
       return true;
     }
-    const depth = quoteDepth(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
+    const prefix = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+    if (isHeadingLine((prefix + written.split("\n", 1)[0]).replace(/^(?:[ \t]*>)+[ \t]?/u, ""))) return false;
+    const depth = quoteDepth(prefix);
     return written.split("\n").slice(1).every((line) => {
       // An unmarked line can continue the quote lazily.
       const next = quoteDepth(line);

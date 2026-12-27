@@ -15550,6 +15550,7 @@ var init_style = __esm(() => {
     "speech-pronouns": { list: "speechPronouns" },
     "contraction-suffixes": { list: "contractionSuffixes" },
     "contracted-is": { list: "contractedIs" },
+    "dropped-g": { list: "droppedG" },
     elisions: { list: "elisions" },
     "voice-stopwords": { list: "voiceStopwords" },
     "title-abbreviations": { list: "titleAbbreviations", cased: true, abbreviation: true },
@@ -19887,12 +19888,16 @@ function findMentions(text, names) {
   const spans = new Map;
   const sameBlock = (start, end) => {
     const written = text.slice(start, end);
-    if (!written.includes(">") || !written.includes(`
+    if (!written.includes(`
 `)) {
       return true;
     }
-    const depth = quoteDepth(text.slice(text.lastIndexOf(`
-`, start - 1) + 1, start));
+    const prefix = text.slice(text.lastIndexOf(`
+`, start - 1) + 1, start);
+    if (isHeadingLine((prefix + written.split(`
+`, 1)[0]).replace(/^(?:[ \t]*>)+[ \t]?/u, "")))
+      return false;
+    const depth = quoteDepth(prefix);
     return written.split(`
 `).slice(1).every((line) => {
       const next = quoteDepth(line);

@@ -74,9 +74,9 @@ describe("Spanish, French, and German packs", () => {
   test("each pack has every English list but the ones it leaves out on purpose", () => {
     const english = Object.keys(languagePack("en").checks);
     const absent = {
-      es: ["dialectPairs", "contractionSuffixes", "contractedIs", "elisions"],
-      fr: ["dialectPairs", "contractionSuffixes", "contractedIs", "elisions"],
-      de: ["adverbSuffixes", "adverbLabel", "adverbExceptions", "dialectPairs", "elisions"]
+      es: ["dialectPairs", "contractionSuffixes", "contractedIs", "droppedG", "elisions"],
+      fr: ["dialectPairs", "contractionSuffixes", "contractedIs", "droppedG", "elisions"],
+      de: ["adverbSuffixes", "adverbLabel", "adverbExceptions", "dialectPairs", "droppedG", "elisions"]
     };
     for (const code of PACKS) {
       const pack = languagePack(code);

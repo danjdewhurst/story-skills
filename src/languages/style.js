@@ -30,6 +30,7 @@ export const STYLE_LISTS = {
   "speech-pronouns": { list: "speechPronouns" },
   "contraction-suffixes": { list: "contractionSuffixes" },
   "contracted-is": { list: "contractedIs" },
+  "dropped-g": { list: "droppedG" },
   "elisions": { list: "elisions" },
   "voice-stopwords": { list: "voiceStopwords" },
   // Written with or without their full stop (Sig. or Sig).
