@@ -1,4 +1,5 @@
 // The checks and helpers story split and story merge share.
+import { scenePath } from "./finding-ids.js";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
@@ -14,21 +15,25 @@ import {
 } from "./markdown.js";
 import { EXEMPTIONS_FILE } from "./exemptions.js";
 import { refusedError, usageError } from "./exit-codes.js";
-import { scanProject, canonicalChapterId, existingStyleData, requireKebabId, relative, STYLE_SHEET_FILE } from "./scan.js";
-import { assertWritable } from "./mutate-writes.js";
+import { scanProject, readMarkdown, canonicalChapterId, existingStyleData, requireKebabId, relative, STYLE_SHEET_FILE } from "./scan.js";
+import { linearChapterChronology } from "./chronology.js";
+import { assertWritable, commitMoves, writeReferencePlan } from "./mutate-writes.js";
 import {
-  renameIdTokens,
+  adoptedReferenceWarnings,
+  followMovedExemptions,
+  followMovedFilters,
+  followMovedSamples,
   entityReferenceContext,
-  renameLinkTargets,
+  numberedBodyRenamer,
   planReferenceRewrites,
   samplesChapter,
   REGISTRY_FILES
 } from "./mutate-references.js";
 import { queryFiltersNaming } from "./list.js";
-import { assertSceneNumbers, moveChapter } from "./mutate-move.js";
+import { assertSceneNumbers, renumberChapter, reorderProgressions } from "./mutate-move.js";
 
 // story split and story merge restructure chapters with the machinery move
-// uses: the chapters after the change are renumbered with moveChapter, scene
+// uses: the chapters after the change are renumbered together, scene
 // records follow their text with moveScene, and references to a merged
 // chapter are rewritten as move rewrites them. Every check runs before the
 // first write. A split or merge is several steps, so one stopped part way
@@ -158,8 +163,13 @@ export function retargetedChoices(project, choices, run, step) {
 // rest of the book keeps its numbers.
 export function followingRun(project, number) {
   const run = [];
-  const numbered = (next) => project.chapters.filter((entry) => entry.number === next);
-  for (let chapters = numbered(number); chapters.length > 0; chapters = numbered(number + run.length)) {
+  const byNumber = new Map();
+  for (const chapter of project.chapters) {
+    if (!byNumber.has(chapter.number)) byNumber.set(chapter.number, []);
+    byNumber.get(chapter.number).push(chapter);
+  }
+  while (byNumber.has(number + run.length)) {
+    const chapters = byNumber.get(number + run.length);
     if (chapters.length > 1) {
       throw refusedError(`${chapters.map((chapter) => relative(project, chapter.file)).join(" and ")} share chapter number ${chapters[0].number}: give each its own number first (story validate reports it)`);
     }
@@ -168,15 +178,80 @@ export function followingRun(project, number) {
   return run;
 }
 
-// Renumbers each chapter of `run` by `step` with move chapter: from the
-// highest down when making room, from the lowest up when closing a gap, so
-// no number is ever taken twice. `action` is the command, split or merge.
+// Plan references against the original ids. Commit in vacancy order so
+// each guarded move has a free destination and the usual undo record.
 export function shiftChapters(root, run, step, warnings, action, tracking) {
-  for (const chapter of step > 0 ? [...run].reverse() : run) {
-    const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step), tracking }, action);
-    tracking?.moved.set(result.oldId, result.id);
-    warnings.push(...result.warnings);
+  if (!run.length) return;
+  const project = scanProject(root);
+  const ordered = step > 0 ? [...run].reverse() : run;
+  const ids = new Map(ordered.map(({ id, number }) => [id, canonicalChapterId(number + step)]));
+  const groups = new Map(ordered.map(({ id }) => [id, []]));
+  for (const scene of project.scenes) {
+    groups.get(scene.chapter)?.push(scene);
+    // A stationary scene can have a filename that looks like a shifted one.
+    if (tracking && !groups.has(scene.chapter) && !tracking.moved.has(scenePath(scene.id))) {
+      tracking.moved.set(scenePath(scene.id), scene.id);
+    }
   }
+  const overrides = new Map();
+  const originals = new Map();
+  const moves = [];
+  const batches = [];
+  for (const chapter of ordered) {
+    const newId = ids.get(chapter.id);
+    if (newId === chapter.id) {
+      throw usageError(`${chapter.id} is already chapter ${chapter.number + step}`);
+    }
+    const markdown = readMarkdown(chapter.file, root);
+    originals.set(chapter.file, markdown.rawMarkdown);
+    overrides.set(chapter.file, renumberChapter(markdown, chapter, chapter.number + step));
+    const batch = [];
+    const add = (kind, entry, target) => {
+      const context = entityReferenceContext(root, kind, entry.id);
+      moves.push({ context, newId: target });
+      tracking?.moved.set(kind === "scene" ? scenePath(entry.id) : entry.id, target);
+      batch.push({ oldFile: entry.file, newFile: path.join(path.dirname(entry.file), `${target}.md`) });
+    };
+    add("chapter", chapter, newId);
+    for (const scene of groups.get(chapter.id)) {
+      add("scene", scene, `${newId}-scene-${String(scene.scene).padStart(2, "0")}`);
+    }
+    batches.push(batch);
+    // All references to an occupied destination follow its previous owner.
+    if (!ids.has(newId)) {
+      warnings.push(...adoptedReferenceWarnings(root, "chapter", newId, chapter.file, action));
+    }
+  }
+  const plan = planReferenceRewrites(root, moves[0].context, overrides, (value) => ids.get(value) ?? value,
+    numberedBodyRenamer(root, moves, ids));
+  for (const [file, text] of originals) plan.originals.set(file, text);
+  followMovedFilters(root, plan, moves);
+  followMovedExemptions(root, plan, "chapter", ids);
+  followMovedSamples(root, plan, ids);
+  const state = path.join(root, "continuity", "state.md");
+  if (plan.originals.has(state)) {
+    const current = parseFrontmatter(plan.originals.get(state), state).data["current-chapter"];
+    if (run.some((chapter) => chapter.number === current)) setCurrentChapter(root, current, current + step, plan);
+  }
+  const chapters = project.chapters.map((chapter) => ids.has(chapter.id)
+    ? { ...chapter, id: ids.get(chapter.id), number: chapter.number + step } : chapter);
+  const scenes = project.scenes.map((scene) => ({ ...scene, chapter: ids.get(scene.chapter) ?? scene.chapter }));
+  reorderProgressions(project, plan, linearChapterChronology({ ...project, chapters, scenes }));
+
+  // Only stationary files are written in place. Each move checks the
+  // original bytes from this same plan before removing its source.
+  const pending = batches.map((batch) => {
+    const files = new Map();
+    files.originals = plan.originals;
+    for (const { oldFile } of batch) {
+      if (plan.has(oldFile)) files.set(oldFile, plan.get(oldFile));
+      plan.delete(oldFile);
+    }
+    return { files, batch };
+  });
+  assertWritable(root, [...plan.keys()]);
+  writeReferencePlan(root, plan);
+  for (const { files, batch } of pending) commitMoves(root, files, batch);
 }
 
 // The files a run of chapters and their scenes occupies.
@@ -249,15 +324,7 @@ function rewrittenFiles(root, kind, ids) {
   const contexts = ids.map((id) => entityReferenceContext(root, kind, id));
   const probes = new Map(ids.map((id) => [id, `${id}-restructure-probe`]));
   const plan = planReferenceRewrites(root, contexts[0], new Map(), (value) => probes.get(value) ?? value,
-    (body, file) => {
-      for (const context of contexts) {
-        const probe = probes.get(context.id);
-        const linked = renameLinkTargets(root, file, body, context, probe);
-        const next = renameIdTokens(root, file, linked, context.id, probe);
-        if (next !== body) return next;
-      }
-      return body;
-    });
+    numberedBodyRenamer(root, contexts.map((context) => ({ context, newId: probes.get(context.id) })), probes));
   // Saved filters live outside ordinary reference fields. Check story.md
   // before moving any chapter or scene.
   const files = [...plan.keys()];
@@ -292,12 +359,12 @@ function rewrittenFiles(root, kind, ids) {
 // with it part way.
 export function assertRestructurable(project, { chapters, scenes, changed, created, chapterTargets }) {
   const root = project.root;
-  const vacated = new Set(project.chapters.filter((chapter) => chapters.includes(chapter.id)).map((chapter) => chapter.file));
+  const involved = new Set(chapters);
+  const vacated = new Set(project.chapters.filter((chapter) => involved.has(chapter.id)).map((chapter) => chapter.file));
   const occupied = chapterTargets.find((file) => fs.existsSync(file) && !vacated.has(file));
   if (occupied) {
     throw refusedError(`${relative(project, occupied)} already exists and is not a chapter this command renumbers: fix it first (story validate reports it)`);
   }
-  const involved = new Set(chapters);
   assertSceneNumbers(root, project.scenes.filter((scene) => involved.has(scene.chapter)));
   const ids = new Set([...chapters, ...chapterTargets.map((file) => path.basename(file, ".md"))]);
   for (const scene of project.scenes) {
@@ -317,7 +384,7 @@ export function setCurrentChapter(root, from, to, plan = null) {
   if (!fs.existsSync(statePath)) {
     return;
   }
-  const text = plan?.get(statePath) ?? readTextFile(statePath);
+  const text = plan?.get(statePath) ?? plan?.originals?.get(statePath) ?? readTextFile(statePath);
   const data = parseFrontmatter(text, statePath).data;
   if (data["current-chapter"] !== from) {
     return;

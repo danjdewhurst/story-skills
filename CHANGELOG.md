@@ -272,6 +272,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it, unless another of these flags is given or has a default.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
+- `story split` and `story merge` now renumber long runs of chapters faster, including with `--dry-run`. ([#1213](https://github.com/danjdewhurst/story-skills/issues/1213))
 - `story merge` keeps opening list dialogue in builds and word counts after an outline with no divider. ([#1076](https://github.com/danjdewhurst/story-skills/issues/1076))
 - `story merge` keeps recovered artifacts available across flashbacks and unreachable chapters, preserves permanent destruction and refuses to put a death and revival in one chapter. ([#1077](https://github.com/danjdewhurst/story-skills/issues/1077))
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))

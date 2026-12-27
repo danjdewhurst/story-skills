@@ -1238,3 +1238,83 @@ test("reindex resolves a conflict that starts before both generated headers in o
     expect(read(root, file)).toBe(clean);
   }
 });
+
+describe("renumbering a run (#1213)", () => {
+  for (const action of ["split", "merge"]) {
+    test(`${action} reads the project a bounded number of times`, () => {
+      function opens(count) {
+        const root = threeChapters();
+        for (let number = 4; number <= count; number++) {
+          writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`),
+            `title: Day ${number}\nnumber: ${number}\nstatus: draft`, `\n# Day ${number}\n\n## Chapter Text\n\nRain.\n`);
+        }
+        const spy = spyOn(fs, "openSync");
+        try {
+          const result = action === "split" ? splitChapter(root, { id: "chapter-02", at: "1" })
+            : mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+          expect(result.renumbered).toBe(count - (action === "split" ? 2 : 3));
+          return spy.mock.calls.length;
+        } finally {
+          spy.mockRestore();
+        }
+      }
+      const small = opens(12);
+      expect(small).toBeGreaterThan(0);
+      expect(opens(36)).toBeLessThan(3 * small);
+    });
+  }
+
+  test("adjacent chapter and scene references follow their original text in both directions", () => {
+    const root = threeChapters();
+    writeChapter(root, 4, "Four", "They landed.\n");
+    for (const n of [3, 4]) writeScene(root, n, 1, `Visit ${n}`);
+    writeMarkdown(path.join(root, "continuity/exemptions.md"),
+      "exemptions:\n  - chapter: chapter-03\n    file: chapters/chapter-03.md\n    pattern: chapter-03 and chapter-04\n    reason: Intentional", "");
+    edit(root, "style-sheet.md", (text) => text.replace("type: style-sheet\n", "type: style-sheet\nsamples: [chapters/chapter-03.md, chapters/chapter-04.md]\n"));
+    const links = (n) => `[chapter-0${n}](chapter-0${n}.md#start) [visit](../scenes/chapter-0${n}-scene-01.md)`;
+    setProse(root, "chapter-03", `${links(3)} and ${links(4)}\n`);
+    const timeline = path.join(root, "plot/timeline.md");
+    fs.appendFileSync(timeline, "\nchapter-03 chapter-04-scene-01 chapter-03-scene-09\n");
+    edit(root, "continuity/state.md", (text) => text.replace("current-chapter: 2", "current-chapter: 3"));
+    splitChapter(root, { id: "chapter-02", at: "1" });
+    expect(data(root, "continuity/exemptions.md").exemptions[0]).toMatchObject({
+      chapter: "chapter-04", file: "chapters/chapter-04.md", pattern: "chapter-04 and chapter-05"
+    });
+    expect(data(root, "style-sheet.md").samples).toEqual(["chapters/chapter-04.md", "chapters/chapter-05.md"]);
+    expect(prose(root, "chapter-04")).toBe(`${links(4)} and ${links(5)}`);
+    expect(read(root, "plot/timeline.md")).toContain("chapter-04 chapter-05-scene-01 chapter-04-scene-09");
+    expect(data(root, "continuity/state.md")["current-chapter"]).toBe(4);
+    expect(data(root, "scenes/chapter-04-scene-01.md")).toMatchObject({ chapter: "chapter-04", title: "Visit 3" });
+    mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(prose(root, "chapter-03")).toBe(`${links(3)} and ${links(4)}`);
+    expect(read(root, "plot/timeline.md")).toContain("chapter-03 chapter-04-scene-01 chapter-03-scene-09");
+    expect(data(root, "continuity/state.md")["current-chapter"]).toBe(3);
+    expect(data(root, "scenes/chapter-04-scene-01.md")).toMatchObject({ chapter: "chapter-04", title: "Visit 4" });
+  });
+
+  test("refuses a chapter already filed under its destination number", () => {
+    const root = threeChapters();
+    fs.renameSync(path.join(root, "chapters/chapter-03.md"), path.join(root, "chapters/chapter-04.md"));
+    const before = snapshot(root);
+    expect(() => splitChapter(root, { id: "chapter-02", at: "1" })).toThrow("chapter-04 is already chapter 4");
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  test("a save during a shift survives refusal and retry", () => {
+    const root = threeChapters();
+    writeChapter(root, 4, "Four", "They landed.\n");
+    const third = path.join(root, "chapters/chapter-03.md");
+    const saved = fs.readFileSync(third, "utf8").replace("The ferry crossed.", "Saved meanwhile.");
+    const spy = whileWriting(path.join(root, "chapters/chapter-05.md"), () => fs.writeFileSync(third, saved));
+    const args = ["split", "chapter-02", "--at", "1"];
+    try {
+      expect(invoke(root, args).code).toBe(4);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(third, "utf8")).toBe(saved);
+    expect(invoke(root, args).code).toBe(0);
+    expect(prose(root, "chapter-04")).toBe("Saved meanwhile.");
+    expect(prose(root, "chapter-05")).toBe("They landed.");
+  });
+});

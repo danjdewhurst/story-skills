@@ -33544,11 +33544,14 @@ function followExemptionEntry(entry, kind, oldId, newId) {
   return renamed;
 }
 function followExemptionPatterns(root, plan, kind, oldId, newId) {
+  followMovedExemptions(root, plan, kind, new Map([[oldId, newId]]));
+}
+function followMovedExemptions(root, plan, kind, ids) {
   const filePath = path29.join(root, EXEMPTIONS_FILE);
   if (!plan.has(filePath) && !lstatIfExists(filePath)) {
     return;
   }
-  const text = plan.get(filePath) ?? readTextFile(filePath);
+  const text = plan.get(filePath) ?? plan.originals?.get(filePath) ?? readTextFile(filePath);
   const data = parseFrontmatter(text, filePath).data;
   if (!Array.isArray(data.exemptions)) {
     return;
@@ -33558,7 +33561,12 @@ function followExemptionPatterns(root, plan, kind, oldId, newId) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       return entry;
     }
-    const renamed = followExemptionEntry(entry, kind, oldId, newId);
+    let renamed = entry;
+    for (const [oldId, newId] of ids) {
+      renamed = followExemptionEntry(renamed, kind, oldId, newId);
+    }
+    if (kind === "chapter" && Object.hasOwn(entry, "chapter"))
+      renamed.chapter = entry.chapter;
     changed ||= EXEMPTION_TEXT_KEYS.some((key) => renamed[key] !== entry[key]);
     return renamed;
   });
@@ -33570,10 +33578,13 @@ function followExemptionPatterns(root, plan, kind, oldId, newId) {
   }
 }
 function followQueryFilters(root, plan, kind, oldId, newId, sceneMoves = []) {
-  const filePath = path29.join(root, "story.md");
-  const text = plan.get(filePath) ?? readTextFile(filePath);
-  const data = parseFrontmatter(text, filePath).data;
   const moves = [{ context: entityReferenceContext(root, kind, oldId), newId }, ...sceneMoves];
+  followMovedFilters(root, plan, moves);
+}
+function followMovedFilters(root, plan, moves) {
+  const filePath = path29.join(root, "story.md");
+  const text = plan.get(filePath) ?? plan.originals?.get(filePath) ?? readTextFile(filePath);
+  const data = parseFrontmatter(text, filePath).data;
   let changed = false;
   for (const items of [data.queries, data.checks]) {
     for (const move of moves) {
@@ -33600,25 +33611,40 @@ function namesChapterFile(root, entry, id) {
   return typeof entry === "string" && !path29.isAbsolute(entry.trim()) && samplePath(path29.resolve(root, entry.trim())) === samplePath(path29.join(root, "chapters", `${id}.md`));
 }
 function followSamples(root, plan, oldId, newId) {
+  followMovedSamples(root, plan, new Map([[oldId, newId]]));
+}
+function followMovedSamples(root, plan, ids) {
   const filePath = path29.join(root, STYLE_SHEET_FILE);
   if (!lstatIfExists(filePath)) {
     return;
   }
-  const text = plan.get(filePath) ?? readTextFile(filePath);
+  const text = plan.get(filePath) ?? plan.originals?.get(filePath) ?? readTextFile(filePath);
   const data = parseFrontmatter(text, filePath).data;
-  if (!samplesChapter(root, data.samples, oldId)) {
+  if (!Array.isArray(data.samples))
     return;
+  const targets = new Map;
+  for (const [id, newId] of ids) {
+    targets.set(samplePath(path29.join(root, "chapters", `${id}.md`)), newId);
   }
-  let listed = samplesChapter(root, data.samples, newId);
+  const keys = data.samples.map((entry) => typeof entry === "string" && !path29.isAbsolute(entry.trim()) ? samplePath(path29.resolve(root, entry.trim())) : null);
+  const listed = new Set(keys.filter((key) => !targets.has(key)));
   const samples = [];
-  for (const entry of data.samples) {
-    if (!namesChapterFile(root, entry, oldId)) {
+  let changed = false;
+  for (const [index, entry] of data.samples.entries()) {
+    const newId = targets.get(keys[index]);
+    if (!newId) {
       samples.push(entry);
-    } else if (!listed) {
-      samples.push(`chapters/${newId}.md`);
-      listed = true;
+      continue;
     }
+    changed = true;
+    const name = `chapters/${newId}.md`;
+    const key = samplePath(path29.join(root, name));
+    if (!listed.has(key))
+      samples.push(name);
+    listed.add(key);
   }
+  if (!changed)
+    return;
   if (!plan.has(filePath)) {
     plan.originals.set(filePath, text);
   }
@@ -33776,6 +33802,20 @@ function rewriteLinkTargets(body, lookup) {
     const start = match.length - target.length;
     return `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
   });
+}
+function numberedBodyRenamer(root, moves, ids) {
+  const destinations = new Map(moves.map(({ context, newId }) => [context.entityFile, { id: context.id, newId }]));
+  const token = idTokenPattern("[a-z0-9]+(?:-[a-z0-9]+)*");
+  const rename = (text) => text.replace(token, (id) => {
+    if (ids.has(id))
+      return ids.get(id);
+    const scene = /^(.+)(-scene-\d+)$/.exec(id);
+    return scene && ids.has(scene[1]) ? ids.get(scene[1]) + scene[2] : id;
+  });
+  return (body, file) => {
+    const linked = rewriteLinkTargets(body, (target) => destinations.get(resolveLinkTarget(root, file, target)));
+    return renameIdTokens(root, file, linked, null, null, rename);
+  };
 }
 function replaceEntityReferences(root, kind, oldId, newId, overrides) {
   const context = entityReferenceContext(root, kind, oldId);
@@ -35251,7 +35291,7 @@ function assertSceneNumbers(root, scenes) {
     files.set(key, scene.file);
   }
 }
-function moveChapter(project, oldId, options, action = "move") {
+function moveChapter(project, oldId, options) {
   const chapter = project.chapters.find((entry) => entry.id === oldId);
   if (!chapter) {
     throw usageError(`chapter ${oldId} does not exist`);
@@ -35267,11 +35307,7 @@ function moveChapter(project, oldId, options, action = "move") {
   }
   const taken = project.chapters.find((entry) => entry.number === number && entry.id !== oldId);
   const markdown = readMarkdown(chapter.file, project.root);
-  const data = { ...markdown.data, number };
-  if (data.numbered !== false && data.title === `Chapter ${chapter.number}`) {
-    data.title = `Chapter ${number}`;
-  }
-  const renumbered = replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
+  const renumbered = renumberChapter(markdown, chapter, number);
   const scenes = project.scenes.filter((scene) => scene.chapter === oldId);
   assertSceneNumbers(project.root, scenes);
   const sceneMoves = scenes.map((scene) => ({
@@ -35312,10 +35348,17 @@ function moveChapter(project, oldId, options, action = "move") {
   if (taken && !interruptedMove(plan, moves)) {
     throw refusedError(`${newId} already exists: move it first. To make room, renumber from the highest chapter down`);
   }
-  const warnings = taken ? [] : adoptedReferenceWarnings(project.root, "chapter", newId, chapter.file, action);
+  const warnings = taken ? [] : adoptedReferenceWarnings(project.root, "chapter", newId, chapter.file, "move");
   commitMoves(project.root, plan, moves);
   const reindexed = reindexProject(project.root);
   return { kind: "chapter", oldId, id: newId, file: newFile, moved: moves.length, changed: moves.map((move) => move.newFile).concat(reindexed.changed), warnings };
+}
+function renumberChapter(markdown, chapter, number) {
+  const data = { ...markdown.data, number };
+  if (data.numbered !== false && data.title === `Chapter ${chapter.number}`) {
+    data.title = `Chapter ${number}`;
+  }
+  return replaceFrontmatter(markdown.rawMarkdown, data, renumberedHeading(markdown.body, number));
 }
 function levelOneHeadings(body, masked, limit = masked.length) {
   return [...masked.slice(0, limit).matchAll(LEVEL_ONE_HEADING)].map((match) => ({ index: match.index, end: match.index + match[0].length, line: body.slice(match.index, match.index + match[0].length) }));
@@ -35500,8 +35543,14 @@ function retargetedChoices(project, choices, run, step) {
 }
 function followingRun(project, number) {
   const run = [];
-  const numbered = (next) => project.chapters.filter((entry) => entry.number === next);
-  for (let chapters = numbered(number);chapters.length > 0; chapters = numbered(number + run.length)) {
+  const byNumber = new Map;
+  for (const chapter of project.chapters) {
+    if (!byNumber.has(chapter.number))
+      byNumber.set(chapter.number, []);
+    byNumber.get(chapter.number).push(chapter);
+  }
+  while (byNumber.has(number + run.length)) {
+    const chapters = byNumber.get(number + run.length);
     if (chapters.length > 1) {
       throw refusedError(`${chapters.map((chapter) => relative(project, chapter.file)).join(" and ")} share chapter number ${chapters[0].number}: give each its own number first (story validate reports it)`);
     }
@@ -35510,11 +35559,75 @@ function followingRun(project, number) {
   return run;
 }
 function shiftChapters(root, run, step, warnings, action, tracking) {
-  for (const chapter of step > 0 ? [...run].reverse() : run) {
-    const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step), tracking }, action);
-    tracking?.moved.set(result.oldId, result.id);
-    warnings.push(...result.warnings);
+  if (!run.length)
+    return;
+  const project = scanProject(root);
+  const ordered = step > 0 ? [...run].reverse() : run;
+  const ids = new Map(ordered.map(({ id, number }) => [id, canonicalChapterId(number + step)]));
+  const groups = new Map(ordered.map(({ id }) => [id, []]));
+  for (const scene of project.scenes) {
+    groups.get(scene.chapter)?.push(scene);
+    if (tracking && !groups.has(scene.chapter) && !tracking.moved.has(scenePath(scene.id))) {
+      tracking.moved.set(scenePath(scene.id), scene.id);
+    }
   }
+  const overrides = new Map;
+  const originals = new Map;
+  const moves = [];
+  const batches = [];
+  for (const chapter of ordered) {
+    const newId = ids.get(chapter.id);
+    if (newId === chapter.id) {
+      throw usageError(`${chapter.id} is already chapter ${chapter.number + step}`);
+    }
+    const markdown = readMarkdown(chapter.file, root);
+    originals.set(chapter.file, markdown.rawMarkdown);
+    overrides.set(chapter.file, renumberChapter(markdown, chapter, chapter.number + step));
+    const batch = [];
+    const add = (kind, entry, target) => {
+      const context = entityReferenceContext(root, kind, entry.id);
+      moves.push({ context, newId: target });
+      tracking?.moved.set(kind === "scene" ? scenePath(entry.id) : entry.id, target);
+      batch.push({ oldFile: entry.file, newFile: path35.join(path35.dirname(entry.file), `${target}.md`) });
+    };
+    add("chapter", chapter, newId);
+    for (const scene of groups.get(chapter.id)) {
+      add("scene", scene, `${newId}-scene-${String(scene.scene).padStart(2, "0")}`);
+    }
+    batches.push(batch);
+    if (!ids.has(newId)) {
+      warnings.push(...adoptedReferenceWarnings(root, "chapter", newId, chapter.file, action));
+    }
+  }
+  const plan = planReferenceRewrites(root, moves[0].context, overrides, (value) => ids.get(value) ?? value, numberedBodyRenamer(root, moves, ids));
+  for (const [file, text] of originals)
+    plan.originals.set(file, text);
+  followMovedFilters(root, plan, moves);
+  followMovedExemptions(root, plan, "chapter", ids);
+  followMovedSamples(root, plan, ids);
+  const state = path35.join(root, "continuity", "state.md");
+  if (plan.originals.has(state)) {
+    const current = parseFrontmatter(plan.originals.get(state), state).data["current-chapter"];
+    if (run.some((chapter) => chapter.number === current))
+      setCurrentChapter(root, current, current + step, plan);
+  }
+  const chapters = project.chapters.map((chapter) => ids.has(chapter.id) ? { ...chapter, id: ids.get(chapter.id), number: chapter.number + step } : chapter);
+  const scenes = project.scenes.map((scene) => ({ ...scene, chapter: ids.get(scene.chapter) ?? scene.chapter }));
+  reorderProgressions(project, plan, linearChapterChronology({ ...project, chapters, scenes }));
+  const pending = batches.map((batch) => {
+    const files = new Map;
+    files.originals = plan.originals;
+    for (const { oldFile } of batch) {
+      if (plan.has(oldFile))
+        files.set(oldFile, plan.get(oldFile));
+      plan.delete(oldFile);
+    }
+    return { files, batch };
+  });
+  assertWritable(root, [...plan.keys()]);
+  writeReferencePlan(root, plan);
+  for (const { files, batch } of pending)
+    commitMoves(root, files, batch);
 }
 function chapterRunFiles(project, run) {
   const ids = new Set(run.map((chapter) => chapter.id));
@@ -35570,16 +35683,7 @@ function rewrittenFiles(root, kind, ids) {
     return [];
   const contexts = ids.map((id) => entityReferenceContext(root, kind, id));
   const probes = new Map(ids.map((id) => [id, `${id}-restructure-probe`]));
-  const plan = planReferenceRewrites(root, contexts[0], new Map, (value) => probes.get(value) ?? value, (body, file) => {
-    for (const context of contexts) {
-      const probe = probes.get(context.id);
-      const linked = renameLinkTargets(root, file, body, context, probe);
-      const next = renameIdTokens(root, file, linked, context.id, probe);
-      if (next !== body)
-        return next;
-    }
-    return body;
-  });
+  const plan = planReferenceRewrites(root, contexts[0], new Map, (value) => probes.get(value) ?? value, numberedBodyRenamer(root, contexts.map((context) => ({ context, newId: probes.get(context.id) })), probes));
   const files = [...plan.keys()];
   const story = path35.join(root, "story.md");
   if (!plan.has(story)) {
@@ -35599,12 +35703,12 @@ function rewrittenFiles(root, kind, ids) {
 }
 function assertRestructurable(project, { chapters, scenes, changed, created, chapterTargets }) {
   const root = project.root;
-  const vacated = new Set(project.chapters.filter((chapter) => chapters.includes(chapter.id)).map((chapter) => chapter.file));
+  const involved = new Set(chapters);
+  const vacated = new Set(project.chapters.filter((chapter) => involved.has(chapter.id)).map((chapter) => chapter.file));
   const occupied = chapterTargets.find((file) => fs21.existsSync(file) && !vacated.has(file));
   if (occupied) {
     throw refusedError(`${relative(project, occupied)} already exists and is not a chapter this command renumbers: fix it first (story validate reports it)`);
   }
-  const involved = new Set(chapters);
   assertSceneNumbers(root, project.scenes.filter((scene) => involved.has(scene.chapter)));
   const ids = new Set([...chapters, ...chapterTargets.map((file) => path35.basename(file, ".md"))]);
   for (const scene of project.scenes) {
@@ -35622,7 +35726,7 @@ function setCurrentChapter(root, from, to, plan = null) {
   if (!fs21.existsSync(statePath)) {
     return;
   }
-  const text = plan?.get(statePath) ?? readTextFile(statePath);
+  const text = plan?.get(statePath) ?? plan?.originals?.get(statePath) ?? readTextFile(statePath);
   const data = parseFrontmatter(text, statePath).data;
   if (data["current-chapter"] !== from) {
     return;
@@ -35639,12 +35743,14 @@ function setCurrentChapter(root, from, to, plan = null) {
 }
 var RESTRUCTURE_HINT = "Some files were already changed: fix the problem and run the same command again, which puts them back and starts over, or run story doctor --fix to put them back", LISTED_ITEMS = 10;
 var init_mutate_restructure = __esm(() => {
+  init_finding_ids();
   init_frontmatter();
   init_files();
   init_markdown();
   init_exemptions();
   init_exit_codes();
   init_scan();
+  init_chronology();
   init_mutate_writes();
   init_mutate_references();
   init_list();
