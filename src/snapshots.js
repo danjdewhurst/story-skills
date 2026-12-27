@@ -166,7 +166,13 @@ function replaceSnapshot(project, target, id, options) {
     assertSafeProjectDirectory(target, project.root);
     assertSafeProjectDirectory(work, project.root);
     assertSafeProjectDirectory(staged, project.root);
-    fs.chmodSync(staged, fs.statSync(target).mode & 0o777);
+    // Restore child permissions before restricting their parents.
+    for (const directory of [...previous.directories].reverse()) {
+      const copy = path.join(staged, path.relative(target, directory));
+      if (lstatIfExists(copy)?.isDirectory()) {
+        fs.chmodSync(copy, fs.statSync(directory).mode & 0o777);
+      }
+    }
     fs.renameSync(target, backup);
     keepBackup = true;
     try {
@@ -203,7 +209,7 @@ function snapshotLeftover(work, id, legacy) {
     return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${SNAPSHOTS_DIR}/${id} before removing this work folder.`, dir);
   }
   const old = legacy ? dir : `${dir}/old`;
-  return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${old} for the previous copy. To recover it, move any current copy aside and rename the saved folder to ${SNAPSHOTS_DIR}/${id}.`, dir);
+  return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, verify ${old} before using it. It may be incomplete. Keep any current copy safe and recover only a verified copy to ${SNAPSHOTS_DIR}/${id}.`, dir);
 }
 
 function readSnapshotText(root, file) {
@@ -330,7 +336,7 @@ function bySnapshotAge(a, b) {
 export function existingSnapshot(root, value, { withHash = false } = {}) {
   const projectRoot = path.resolve(root);
   const text = String(value).trim();
-  const { snapshots } = listSnapshots(projectRoot, { withHash });
+  const { snapshots, warnings } = listSnapshots(projectRoot, { withHash });
   let derived = null;
   try {
     derived = snapshotId(text);
@@ -339,6 +345,10 @@ export function existingSnapshot(root, value, { withHash = false } = {}) {
   }
   let found = snapshots.find((snapshot) => snapshot.id === text);
   if (!found) {
+    // Between the two renames an exact id can temporarily disappear.
+    // Never substitute another snapshot whose display name matches it.
+    const interrupted = warnings.find((warning) => warning.file.startsWith(`${SNAPSHOTS_DIR}/.${text}.story-`));
+    if (interrupted) throw refusedError(interrupted.message);
     const named = snapshots.filter((snapshot) => snapshot.name === text);
     if (named.length > 1) {
       throw usageError(`Several snapshots are named ${text}: choose an id from ${named.map((snapshot) => snapshot.id).join(", ")}`);

@@ -355,6 +355,35 @@ describe("story snapshot", () => {
     expect(invoke(cwd, ["snapshot", "--list", "--path", root]).out).toContain(".snapshots/.draft.story-123.backup");
   });
 
+  test("an interrupted swap cannot redirect a snapshot id to another draft", () => {
+    const { cwd, root } = small();
+    snapshotProject(root, { name: "draft" });
+    snapshotProject(root, { name: "draft", id: "other" });
+    const folder = path.join(root, ".snapshots");
+    const work = fs.mkdtempSync(path.join(folder, ".draft.story-"));
+    fs.renameSync(path.join(folder, "draft"), path.join(work, "old"));
+    writeChapter(root, 1, "Keep this.");
+    const before = treeSnapshot(root);
+    for (const args of [["snapshot", "--restore"], ["compare", "--snapshot"]]) {
+      const result = invoke(cwd, [...args, "draft", "--path", root]);
+      expect(result.code).toBe(4);
+      expect(result.err).toContain("may be incomplete");
+      expect(result.err).toContain(path.basename(work));
+      expect(treeSnapshot(root)).toEqual(before);
+    }
+    expect(planRestore(root, "other").writes.length).toBeGreaterThan(0);
+  });
+
+  test.skipIf(CHMOD_IGNORED)("replacement preserves restricted snapshot subfolders", () => {
+    const { root } = small();
+    snapshotProject(root, { name: "draft" });
+    const folder = path.join(root, ".snapshots/draft/chapters");
+    fs.chmodSync(folder, 0o700);
+    fs.chmodSync(path.join(root, "chapters/chapter-01.md"), 0o644);
+    snapshotProject(root, { name: "draft", force: true });
+    expect(fs.statSync(folder).mode & 0o777).toBe(0o700);
+  });
+
   test("cleanup failure reports the leftover without hiding a successful replacement (#1093)", () => {
     const { cwd, root } = small();
     snapshotProject(root, { name: "draft" });
