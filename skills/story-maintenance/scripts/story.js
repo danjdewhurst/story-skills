@@ -42911,7 +42911,11 @@ function impactIdentifier(outcome, { moved, footnotes }) {
       if (file === `${renameDir}/${outcome.oldId}.md`) {
         file = `${renameDir}/${outcome.id}.md`;
       }
-      text = text.replace(rename, outcome.id);
+      if (finding.code === "posthumous-appearance" && outcome.kind === "character") {
+        text = text.replace(` lists ${outcome.oldId}, who died in `, ` lists ${outcome.id}, who died in `);
+      } else {
+        text = text.replace(rename, outcome.id);
+      }
     }
     if (outcome.prose && finding.code === "named-not-listed") {
       text = text.replace(/ \(".*"\) but does not list/s, " but does not list");

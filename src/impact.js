@@ -123,7 +123,12 @@ function impactIdentifier(outcome, { moved, footnotes }) {
       if (file === `${renameDir}/${outcome.oldId}.md`) {
         file = `${renameDir}/${outcome.id}.md`;
       }
-      text = text.replace(rename, outcome.id);
+      // The file and death chapter can have the same id as the character.
+      if (finding.code === "posthumous-appearance" && outcome.kind === "character") {
+        text = text.replace(` lists ${outcome.oldId}, who died in `, ` lists ${outcome.id}, who died in `);
+      } else {
+        text = text.replace(rename, outcome.id);
+      }
     }
     // The quoted prose may be a given name or another short form. There
     // is only one such warning per character and chapter.
