@@ -1,5 +1,5 @@
 // The frontmatter keys each kind of file defines, as schemas/story.schema.json
-// lists them (`story` is story.md; the rest are the schema's $defs). The
+// lists them (`story` and `continuity` are top-level properties). The
 // runtime cannot read the schema itself, since the copied fallback ships
 // without it, so test/frontmatter-keys.test.js keeps the two lists equal.
 export const FRONTMATTER_KEYS = {
@@ -18,6 +18,9 @@ export const FRONTMATTER_KEYS = {
   term: ["pronunciation", "id", "term", "category", "aliases"],
   research: ["id", "title", "status", "sources", "used-in", "accuracy", "confidence", "method", "risk", "reviewed-by"],
   matter: ["id", "title", "placement", "order", "heading", "permission", "rights-holder", "credit"],
+  continuity: ["type", "story", "current-chapter", "character-state", "object-state", "knowledge-state"],
+  styleSheet: ["type", "dialect", "preferred", "watch-words", "allow-words", "replace-words", "add-words", "samples"],
+  progressLog: ["type", "sessions"],
   characterState: ["character", "location", "physical", "emotional", "knowledge"],
   objectState: ["artifact", "owner", "location", "status", "since"],
   knowledgeState: ["character", "knows", "fact", "learned-in"]

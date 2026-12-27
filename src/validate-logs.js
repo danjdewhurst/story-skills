@@ -8,7 +8,8 @@ import { err, isCustomCode, warn } from "./findings.js";
 import { customCodeId, definedCheckLevels } from "./custom-checks.js";
 import { EXEMPTIONS_FILE, exemptionFile, exemptionProblems, isChapterId } from "./exemptions.js";
 import { asArray } from "./scan.js";
-import { validateObjectArray } from "./validate-fields.js";
+import { FRONTMATTER_KEYS } from "./frontmatter-keys.js";
+import { validateObjectArray, warnNearMissKeys } from "./validate-fields.js";
 import { readValidationData, warnUnquotedValues } from "./validate-files.js";
 
 // In a book counted in characters, the progress.md sessions logged with no
@@ -82,6 +83,7 @@ export function validateProgressLog(project, errors, warnings = []) {
     return;
   }
   const data = project.progressLog.data;
+  warnNearMissKeys(data, FRONTMATTER_KEYS.progressLog, PROGRESS_FILE, warnings);
   warnUnquotedValues(data, PROGRESS_FILE, warnings);
   if (data.type !== "progress-log") {
     errors.push(err("wrong-type", `${PROGRESS_FILE} type must be progress-log`, PROGRESS_FILE));

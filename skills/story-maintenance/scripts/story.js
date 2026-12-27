@@ -2304,11 +2304,11 @@ function isDeepEqual(left, right) {
 }
 function frontmatterValues(lines) {
   const entries = [];
-  const record = (key, index, parsed, item = false) => {
+  const record = (key, index, parsed, item, listKey) => {
     if (parsed.header) {
       const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
       if (column >= 0) {
-        entries.push({ key, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
+        entries.push({ key, listKey, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
       }
       return;
     }
@@ -2321,7 +2321,7 @@ function frontmatterValues(lines) {
       const column = line.indexOf(text, from);
       from = column + text.length;
       const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
-      entries.push({ key, value, line: index + 1, start: column + quote, end: from - quote });
+      entries.push({ key, listKey, value, line: index + 1, start: column + quote, end: from - quote });
     }
   };
   try {
@@ -2495,18 +2495,18 @@ function parseYamlBlocks(source, record) {
 `;
     return { value: joined + trailing, end };
   };
-  const readValue = (target, key, text, index, indent, listKey) => {
+  const readValue = (target, key, text, index, indent, listKey, plainItem = false) => {
     const parsed = inlineValue(text, index);
     const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
     if (parsed.header) {
       const block = blockScalar(parsed.header, index, indent);
       target[key] = block.value;
-      record?.(listKey ?? key, index, { header: parsed.header, value: block.value });
+      record?.(key, index, { header: parsed.header, value: block.value }, plainItem, listKey);
       source.block = parsed.header[0];
       source.end = block.end;
     } else {
       target[key] = parsed.empty ? "" : parsed.value;
-      record?.(listKey ?? key, index, parsed, listKey !== undefined);
+      record?.(key, index, parsed, plainItem, listKey);
     }
     return source;
   };
@@ -2556,15 +2556,15 @@ function parseYamlBlocks(source, record) {
           fail(index, nestedHint(itemText));
         }
         const holder = Object.create(null);
-        const { end, comment, flow } = readValue(holder, "item", rest, index, indent, listKey);
+        const { end, comment, flow } = readValue(holder, listKey, rest, index, indent, listKey, true);
         index = end;
-        items.push(holder.item);
+        items.push(holder[listKey]);
         sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
         gap = index;
         continue;
       }
       const item = Object.create(null);
-      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent);
+      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent, listKey);
       index = end;
       const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
       const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
@@ -2578,7 +2578,7 @@ function parseYamlBlocks(source, record) {
           fail(next, "Remove or rename one of the two keys in this list item", `Duplicate frontmatter key: ${child[1]}`);
         }
         const keyGap = index;
-        const source = readValue(item, child[1], child[2], next, childIndent);
+        const source = readValue(item, child[1], child[2], next, childIndent, listKey);
         index = source.end;
         keyLines.at(-1).nextKey = child[1];
         keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
@@ -3280,6 +3280,9 @@ var init_frontmatter_keys = __esm(() => {
     term: ["pronunciation", "id", "term", "category", "aliases"],
     research: ["id", "title", "status", "sources", "used-in", "accuracy", "confidence", "method", "risk", "reviewed-by"],
     matter: ["id", "title", "placement", "order", "heading", "permission", "rights-holder", "credit"],
+    continuity: ["type", "story", "current-chapter", "character-state", "object-state", "knowledge-state"],
+    styleSheet: ["type", "dialect", "preferred", "watch-words", "allow-words", "replace-words", "add-words", "samples"],
+    progressLog: ["type", "sessions"],
     characterState: ["character", "location", "physical", "emotional", "knowledge"],
     objectState: ["artifact", "owner", "location", "status", "since"],
     knowledgeState: ["character", "knows", "fact", "learned-in"]
@@ -18487,13 +18490,13 @@ function chapterChoices(chapter, label) {
     return { choices, problems };
   }
   if (!Array.isArray(chapter.choices)) {
-    problems.push(err("field-not-list", `${label} frontmatter field choices must be a list of { text, to } entries`, label));
+    problems.push(err("field-not-list", `${label} frontmatter field choices must be a list of entries with text and to`, label));
     return { choices, problems };
   }
   chapter.choices.forEach((choice, index) => {
     const at = `${label} choices[${index}]`;
     if (!choice || typeof choice !== "object" || Array.isArray(choice)) {
-      problems.push(err("invalid-choice", `${at} must have text and to, such as { text: Follow the light, to: chapter-02 }`, label));
+      problems.push(err("invalid-choice", `${at} must have text and to, such as "  - text: Follow the light" then "    to: chapter-02" on the next line`, label));
       return;
     }
     const text = typeof choice.text === "string" ? choice.text.trim() : "";
@@ -22568,8 +22571,13 @@ function namedReference2(document, code, message) {
     target = `cast ${listed[1]}`;
   } else if (related) {
     target = `character ${related[1]}`;
-  } else if (code === "missing-reference" && message.startsWith(MISSING_REFERENCE)) {
-    target = message.slice(MISSING_REFERENCE.length);
+  } else if (code === "missing-reference") {
+    const destination = MISSING_DESTINATION.exec(message);
+    if (destination) {
+      target = `${destination[1]}s ${destination[2]}`;
+    } else if (message.startsWith(MISSING_REFERENCE)) {
+      target = message.slice(MISSING_REFERENCE.length);
+    }
   } else if (code === "missing-field" || code === "missing-backlink") {
     const match = RELATIONSHIP_ID.exec(message);
     if (match) {
@@ -22590,11 +22598,15 @@ function namedReference2(document, code, message) {
 function referenceRanges({ lines, frontmatter }) {
   const found = new Map;
   const values = frontmatterValues(frontmatter.map((index) => lines[index]));
-  for (const { key, value, line, start, end } of values) {
-    if (!Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
+  for (const { key, listKey, value, line, start, end } of values) {
+    let kinds;
+    if (key === "to" && (listKey === "routes" || listKey === "distances")) {
+      kinds = [listKey];
+    } else if (Object.hasOwn(REFERENCE_FIELD_KINDS, key)) {
+      kinds = [FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or "), ...CAST_FIELDS.has(key) ? ["cast"] : []];
+    } else {
       continue;
     }
-    const kinds = [FIELD_LABELS.get(key) ?? REFERENCE_FIELD_KINDS[key].join(" or "), ...CAST_FIELDS.has(key) ? ["cast"] : []];
     for (const kind of kinds) {
       const target = `${kind} ${value}`;
       if (!found.has(target)) {
@@ -22677,6 +22689,9 @@ function listItems(lines, frontmatter, key) {
   const items = [];
   let indent = null;
   for (const index of frontmatter.filter((line) => line > keyIndex)) {
+    if (/^\s*#/.test(lines[index])) {
+      continue;
+    }
     const match = LIST_ITEM2.exec(lines[index]);
     if (match === null && /^\S/.test(lines[index])) {
       break;
@@ -22690,7 +22705,7 @@ function listItems(lines, frontmatter, key) {
   }
   return items;
 }
-var NUMBERED_FINDINGS, LINE_NUMBERS, MESSAGE_TOKEN, TRAILING_PUNCTUATION = "./\\-", MAX_MESSAGE_LENGTH = 2000, FIELD_PATH, SPECIFIC, NUMBER, LIST_ITEM2, RELATIONSHIP_ID, MISSING_REFERENCE = "references missing ", LISTED_CHARACTER, RELATED_CHARACTER, CAST_FIELDS, FIELD_LABELS, COMMAND_HINT;
+var NUMBERED_FINDINGS, LINE_NUMBERS, MESSAGE_TOKEN, TRAILING_PUNCTUATION = "./\\-", MAX_MESSAGE_LENGTH = 2000, FIELD_PATH, SPECIFIC, NUMBER, LIST_ITEM2, RELATIONSHIP_ID, MISSING_REFERENCE = "references missing ", MISSING_DESTINATION, LISTED_CHARACTER, RELATED_CHARACTER, CAST_FIELDS, FIELD_LABELS, COMMAND_HINT;
 var init_finding_locations = __esm(() => {
   init_findings();
   init_frontmatter();
@@ -22713,6 +22728,7 @@ var init_finding_locations = __esm(() => {
   NUMBER = /^\d+$/;
   LIST_ITEM2 = /^(\s*)-(?:\s|$)/;
   RELATIONSHIP_ID = /^relationship to ([a-z0-9-]+) is missing /;
+  MISSING_DESTINATION = /^(route|distance) references missing location (.+)$/;
   LISTED_CHARACTER = /^lists (.+?), (?:who|whose) /;
   RELATED_CHARACTER = /^has a relationship with (.+?), but /;
   CAST_FIELDS = new Set(["pov", "characters"]);
@@ -28797,6 +28813,7 @@ function validateProgressLog(project, errors, warnings = []) {
     return;
   }
   const data = project.progressLog.data;
+  warnNearMissKeys(data, FRONTMATTER_KEYS.progressLog, PROGRESS_FILE, warnings);
   warnUnquotedValues(data, PROGRESS_FILE, warnings);
   if (data.type !== "progress-log") {
     errors.push(err("wrong-type", `${PROGRESS_FILE} type must be progress-log`, PROGRESS_FILE));
@@ -28833,6 +28850,7 @@ var init_validate_logs = __esm(() => {
   init_custom_checks();
   init_exemptions();
   init_scan();
+  init_frontmatter_keys();
   init_validate_fields();
   init_validate_files();
 });
@@ -29345,6 +29363,7 @@ function validateContinuityState(project, errors, warnings) {
     return;
   }
   const data = project.continuity.data;
+  warnNearMissKeys(data, FRONTMATTER_KEYS.continuity, label, warnings);
   warnUnquotedValues(data, label, warnings);
   requireFields(data, ["type", "story", "current-chapter"], label, errors);
   requireScalar(data, "type", label, errors);
@@ -29455,6 +29474,7 @@ function validateStyleSheet(project, errors, warnings) {
   }
   const data = project.styleSheet.data;
   const label = STYLE_SHEET_FILE;
+  warnNearMissKeys(data, FRONTMATTER_KEYS.styleSheet, label, warnings);
   warnUnquotedValues(data, label, warnings);
   if (data.type !== "style-sheet") {
     errors.push(err("wrong-type", `${label} type must be style-sheet`, label));

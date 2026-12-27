@@ -92,6 +92,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story voices` no longer finds a character's name inside a longer name that only adds a vowel sign, such as राम in रामू. ([#1160](https://github.com/danjdewhurst/story-skills/issues/1160))
   - The longer name's lines were credited to the wrong character, or left unattributed when both were in the cast.
   - As in `story mentions`, include any vowel marks at the end of the name in both the character record and the prose.
+- `story validate` and `story check` now warn about misspelled top-level keys in `continuity/state.md`, `style-sheet.md` and `progress.md`. ([#1071](https://github.com/danjdewhurst/story-skills/issues/1071))
+- The error for a malformed chapter choice now shows how to write `text` and `to` on separate lines. ([#1072](https://github.com/danjdewhurst/story-skills/issues/1072))
 - `story validate` now tells you to remove fields such as `ID` in entity files because the file name sets the id. ([#962](https://github.com/danjdewhurst/story-skills/issues/962))
 - The `reader-panel` skill now gives the sensitivity persona the research notes with a `risk` list that its guide tells it to check. ([#1188](https://github.com/danjdewhurst/story-skills/issues/1188))
 - Finishing or restarting a chapter pass keeps notes between keys, and renaming preserves comments and number formatting in lists with extra indentation. ([#959](https://github.com/danjdewhurst/story-skills/issues/959))
@@ -243,6 +245,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Birth checks use the chapter date for undated scenes outside flashbacks, even when the chapter only mentions the character. ([#1061](https://github.com/danjdewhurst/story-skills/issues/1061))
 - `story check` no longer reports travel errors for a narrator who is not in the scene. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - A `pov` that is also in `mentions`, such as a posthumous narrator, is left out of the route travel, same-time and `travel-too-far` checks, as it already was for the death and birth checks.
+- Editor underlines and CI annotations now mark the missing destination in a route or distance entry even when its id is one word. ([#1073](https://github.com/danjdewhurst/story-skills/issues/1073))
+- Editor underlines and CI annotations now find list entries after a comment at the left margin. ([#1132](https://github.com/danjdewhurst/story-skills/issues/1132))
 - Editor underlines and CI annotations for a cut, dead or unborn character now point at the entry that lists them. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, a one-word id such as `bob` put the finding on the file's own `status:` or `mentions:` line.
 - `story prose` and `story voices` no longer read footnotes as chapter prose or dialogue. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))

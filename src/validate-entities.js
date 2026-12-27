@@ -537,6 +537,7 @@ export function validateContinuityState(project, errors, warnings) {
     return;
   }
   const data = project.continuity.data;
+  warnNearMissKeys(data, FRONTMATTER_KEYS.continuity, label, warnings);
   warnUnquotedValues(data, label, warnings);
   requireFields(data, ["type", "story", "current-chapter"], label, errors);
   requireScalar(data, "type", label, errors);
@@ -654,6 +655,7 @@ export function validateStyleSheet(project, errors, warnings) {
   }
   const data = project.styleSheet.data;
   const label = STYLE_SHEET_FILE;
+  warnNearMissKeys(data, FRONTMATTER_KEYS.styleSheet, label, warnings);
   warnUnquotedValues(data, label, warnings);
   if (data.type !== "style-sheet") {
     errors.push(err("wrong-type", `${label} type must be style-sheet`, label));

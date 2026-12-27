@@ -27,8 +27,11 @@ function nearMisses(root) {
 describe("misspelled frontmatter keys (#373)", () => {
   test("the known keys match schemas/story.schema.json", () => {
     const schema = JSON.parse(fs.readFileSync(path.join(repoRoot, "schemas", "story.schema.json"), "utf8"));
-    const fromSchema = { story: Object.keys(schema.properties.story.properties) };
-    for (const kind of Object.keys(FRONTMATTER_KEYS).filter((name) => name !== "story")) {
+    // The schema groups the state file with other continuity files and omits its header.
+    const state = Object.keys(schema.properties.continuity.properties)
+      .filter((key) => key === "current-chapter" || key.endsWith("-state"));
+    const fromSchema = { story: Object.keys(schema.properties.story.properties), continuity: ["type", "story", ...state] };
+    for (const kind of Object.keys(FRONTMATTER_KEYS).filter((name) => name !== "story" && name !== "continuity")) {
       fromSchema[kind] = Object.keys(schema.$defs[kind].properties);
     }
     expect(FRONTMATTER_KEYS).toEqual(fromSchema);
@@ -74,6 +77,18 @@ describe("misspelled frontmatter keys (#373)", () => {
     expect(nearMissKeys("character", chapter)).toEqual(["characters"]);
     // A key far longer than every known one is never compared in full.
     expect(nearMissKeys("x".repeat(100000), chapter)).toEqual([]);
+  });
+
+  test("state, style and progress files warn about misspelled list names (#1071)", () => {
+    const root = exampleCopy();
+    edit(root, "continuity/state.md", /^knowledge-state:/m, "knowledge_state:");
+    fs.writeFileSync(path.join(root, "style-sheet.md"), "---\ntype: style-sheet\nwatch_words: [suddenly]\n---\n");
+    fs.writeFileSync(path.join(root, "progress.md"), "---\ntype: progress-log\nsession: []\n---\n");
+    expect(nearMisses(root).sort()).toEqual([
+      "continuity/state.md has knowledge_state; did you mean knowledge-state?",
+      "progress.md has session; did you mean sessions?",
+      "style-sheet.md has watch_words; did you mean watch-words?"
+    ]);
   });
 
   test("equally close keys are all suggested, leaving out those already set", () => {
