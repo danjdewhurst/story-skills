@@ -393,6 +393,25 @@ describe("docxMarkdown on hand-made zips", () => {
     expect(docxMarkdown(rawZip([root("draft.xml"), main, actual])).text).toBe("Selected.\n");
   });
 
+  test("never imports comment paragraphs as the main document", () => {
+    const comments = { name: "word/comments.xml", content: `<w:comments ${W}><w:comment w:id="1">${paragraph(run("Feedback."))}</w:comment></w:comments>` };
+    const rel = root(comments.name);
+    expect(docxMarkdown(rawZip([rel, comments, document(paragraph(run("Original.")))])).text).toBe("Original.\n");
+    expect(() => docxMarkdown(rawZip([rel, comments]))).toThrow("no word/document.xml");
+    expect(() => docxMarkdown(rawZip([{ ...comments, name: "word/document.xml" }]))).toThrow("no word/document.xml");
+  });
+
+  test("rejects a main part with no root element", () => {
+    expect(() => docxMarkdown(rawZip([{ name: "word/document.xml", content: "<?xml version='1.0'?> <!-- empty -->" }]))).toThrow("no word/document.xml");
+  });
+
+  test("reports a damaged selected document even when the conventional part exists", () => {
+    const main = document(paragraph(run("Original.")));
+    const selected = { name: "draft.xml", content: "<w:document><w:body>" };
+    expect(() => docxMarkdown(rawZip([root(selected.name), main, selected]))).toThrow("its XML is damaged");
+    expect(() => docxMarkdown(rawZip([root(selected.name), main, { ...selected, size: MAX_DOCX_PART_BYTES + 1 }]))).toThrow("byte limit");
+  });
+
   test("only reads internal main parts within the package and checks relationship XML", () => {
     const main = { name: "draft.xml", content: documentXml(paragraph(run("Hello."))) };
     for (const rel of [root("draft.xml", "External"), root("../draft.xml"), root("//draft.xml"), root("https://draft.xml"), root("missing.xml")]) {

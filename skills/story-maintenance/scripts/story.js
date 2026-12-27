@@ -27253,8 +27253,23 @@ function wordParts(bytes, entries) {
   }
   const root = links("_rels/.rels", "", ["officeDocument"], entries.has(DOCUMENT_PART));
   const target = root.get("officeDocument");
-  const name = entries.has(target) ? target : DOCUMENT_PART;
-  if (!entries.has(name)) {
+  function readDocument(name) {
+    const xml = read(name);
+    if (xml === null)
+      return null;
+    for (const token of xmlTokens(xml)) {
+      if (token.type !== "text")
+        return token.name === "w:document" ? xml : null;
+    }
+    return null;
+  }
+  let name = target ?? DOCUMENT_PART;
+  let document = readDocument(name);
+  if (document === null && name !== DOCUMENT_PART) {
+    name = DOCUMENT_PART;
+    document = readDocument(name);
+  }
+  if (document === null) {
     throw new ArchiveError(`it has no ${DOCUMENT_PART} or readable main part, so it is not a Word document`);
   }
   const split = name.lastIndexOf("/") + 1;
@@ -27262,7 +27277,7 @@ function wordParts(bytes, entries) {
   const rels = `${base}_rels/${name.slice(split)}.rels`;
   const targets = links(rels, base, ["styles", "comments", "commentsExtended", "footnotes"], name === DOCUMENT_PART);
   return {
-    document: read(name),
+    document,
     related: (kind) => read(entries.has(targets.get(kind)) ? targets.get(kind) : `word/${kind}.xml`)
   };
 }

@@ -49,6 +49,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - With a snapshot or Git ref, `story apply` reports cuts to matter paragraphs and missing matter pages, excluding uncleared pages omitted by default. ([#987](https://github.com/danjdewhurst/story-skills/issues/987))
   - A standalone image on an omitted page without a heading no longer blocks edits to the preceding chapter.
 - `story import`, `story notes` and `story apply` now read Word files whose main text is stored under a different name or folder. ([#1005](https://github.com/danjdewhurst/story-skills/issues/1005))
+  - A stale link to the comments file no longer imports reviewer comments as manuscript prose.
 - Word import warns about omitted equations and handles long runs of no-break spaces faster. Import and apply drop repeated line breaks at paragraph edges.
 - Word import keeps a word upright when its character style toggles italics off inside an italic paragraph, and does the same for bold. ([#1010](https://github.com/danjdewhurst/story-skills/issues/1010))
 - Word import keeps drop cap emphasis and warns about drawings beside rules.
