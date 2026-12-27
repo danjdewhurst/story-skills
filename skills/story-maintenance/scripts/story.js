@@ -10965,6 +10965,9 @@ var init_series = __esm(() => {
 function isPlaceholder(value) {
   return typeof value === "string" && /^\[TODO\b/i.test(value.trim());
 }
+function contactLines(values) {
+  return values.flatMap((value) => typeof value === "string" ? value.split(/\r?\n/) : [value]);
+}
 function textDirection(language) {
   return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";
 }
@@ -11100,7 +11103,7 @@ function validatePublishing(data, errors, warnings) {
   }
   for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects", "contact"]) {
     const values = Array.isArray(data[field]) ? data[field] : [data[field]];
-    if (values.some(isPlaceholder)) {
+    if ((field === "contact" ? contactLines(values) : values).some(isPlaceholder)) {
       warnings.push(warn("todo-placeholder", `story.md ${field} is still a [TODO] placeholder; builds leave it out`, "story.md"));
     }
   }
@@ -39075,7 +39078,7 @@ function shunnMeta(project, anonymous = false) {
     lead: (meta.authors.length > 0 ? meta.authors : meta.editors)[0] ?? "",
     surname: meta.surname,
     editors: meta.editors.length === 0 ? "" : fillLabel(meta.labels, "edited-by", { names: joinNames(meta.editors, meta.labels) }),
-    contact: asArray(data.contact).filter((line) => !isPlaceholder(line))
+    contact: contactLines(asArray(data.contact)).filter((line) => !isPlaceholder(line))
   };
   return {
     title: oneLine(project.title),
