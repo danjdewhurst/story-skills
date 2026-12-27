@@ -288,6 +288,19 @@ describe("--dry-run", () => {
     expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
   });
 
+  test.if(SYMLINKS_SUPPORTED)("a relative parent chain keeps the alias through skipped folders", () => {
+    const book = fs.realpathSync(castBook());
+    fs.mkdirSync(path.join(book, ".aliases"));
+    fs.mkdirSync(path.join(book, "visible"));
+    fs.symlinkSync("../visible", path.join(book, ".aliases", "route"), "dir");
+    fs.symlinkSync(".aliases/route", path.join(book, "links"), "dir");
+    fs.symlinkSync("..", path.join(book, "visible", "current"), "dir");
+    const alias = path.join(book, "links", "current");
+    const story = path.join(book, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
+    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
+  });
+
   test("a nested alias can reach a hidden folder through a linked parent", () => {
     const book = fs.realpathSync(castBook());
     const hidden = path.join(book, ".aliases");
