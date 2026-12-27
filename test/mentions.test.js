@@ -252,3 +252,8 @@ test("a capital at the start of prose can open a sentence with or without quotes
     expect(ambiguousMention(prefix + "Rose petals from a rose.", { start: prefix.length, text: "Rose" })).toBe(true);
   }
 });
+
+test("a quote after a comma without an earlier opener can start ordinary prose", () => {
+  const prefix = 'Tom said,"\n';
+  expect(ambiguousMention(prefix + 'Rose petals from a rose."', { start: prefix.length, text: "Rose" })).toBe(true);
+});

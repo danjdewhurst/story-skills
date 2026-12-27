@@ -19942,7 +19942,7 @@ function startsBlock(text, newline, end) {
   const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
   return !content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content) || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix);
 }
-function hasSpeechOpener(text, end, quote) {
+function hasSpeechOpener(text, end, quote, pack) {
   for (let i = end - 1;i >= 0; i -= 1) {
     if (text[i] === `
 `) {
@@ -19953,8 +19953,13 @@ function hasSpeechOpener(text, end, quote) {
     }
     if (text[i] !== quote)
       continue;
-    if (quote === "'" && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1]))
-      continue;
+    if (quote === "'" || quote === "’") {
+      if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1]))
+        continue;
+      const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
+      if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack)))
+        return false;
+    }
     return (i === 0 || /[\s,:—–(>]/u.test(text[i - 1])) && /\S/u.test(text[i + 1]);
   }
   return false;
@@ -19975,7 +19980,7 @@ function opensSentence(text, start, pack) {
         return true;
       }
     } else if (openers.includes(mark)) {
-      const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1]) && hasSpeechOpener(text, index, mark);
+      const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1]) && hasSpeechOpener(text, index, mark, pack);
       if (!closesSpeech) {
         quoted = true;
       }

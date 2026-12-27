@@ -205,7 +205,7 @@ function startsBlock(text, newline, end) {
     || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix);
 }
 
-function hasSpeechOpener(text, end, quote) {
+function hasSpeechOpener(text, end, quote, pack) {
   for (let i = end - 1; i >= 0; i -= 1) {
     if (text[i] === "\n") {
       if (startsBlock(text, i, end)) return false;
@@ -213,7 +213,12 @@ function hasSpeechOpener(text, end, quote) {
       continue;
     }
     if (text[i] !== quote) continue;
-    if (quote === "'" && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
+    if (quote === "'" || quote === "’") {
+      if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
+      // An abbreviated year or an elision can look like an opening quote.
+      const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
+      if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack))) return false;
+    }
     return (i === 0 || /[\s,:—–(>]/u.test(text[i - 1])) && /\S/u.test(text[i + 1]);
   }
   return false;
@@ -239,7 +244,7 @@ function opensSentence(text, start, pack) {
       // speech. In 'said, "Rose petals."' it opens speech, even if the
       // first word wraps onto the next line.
       const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1])
-        && hasSpeechOpener(text, index, mark);
+        && hasSpeechOpener(text, index, mark, pack);
       if (!closesSpeech) {
         quoted = true;
       }

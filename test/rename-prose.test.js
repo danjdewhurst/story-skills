@@ -378,6 +378,18 @@ test("an opening quote touching a comma before a wrap protects ordinary words", 
   expect(plan.review).toHaveLength(1);
 });
 
+test("an abbreviated year or a quote in another paragraph cannot open speech", () => {
+  for (const text of [
+    "She picked a rose in the '90s.\nTom said,'\nRose petals.'",
+    'She picked a rose. "Please wait.\n\nTom said,"\nRose petals."',
+    'Tom said,"\nRose petals." She picked a rose.',
+  ]) {
+    const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+    expect(plan.edits).toEqual([]);
+    expect(plan.review).toHaveLength(1);
+  }
+});
+
 test("sentence endings from the language pack protect ordinary words across soft wraps", () => {
   const text = "She picked a rose。\nRose petals fell。Rose petals fell۔ Rose petals fell۔\nRose petals fell.";
   const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
