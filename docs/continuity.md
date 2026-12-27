@@ -162,7 +162,7 @@ A file that fails to parse is reported as an error, and the rest of the project 
 
 ### Deaths and posthumous appearances
 
-A character with `died-in: chapter-NN` must have `status: deceased`, and must not appear in the cast of any later chapter or scene. A character counts as appearing when they are the `pov` or are listed in `characters`. Flashbacks, memories, letters, recordings, and ghosts belong in `mentions`, which the death check ignores.
+A character with `died-in: chapter-NN` can keep `status: cut` for the record. Otherwise a drafted death requires `status: deceased` until revival. The character must not appear in the cast of any later chapter or scene. A character counts as appearing when they are the `pov` or are listed in `characters`. Flashbacks, memories, letters, recordings, and ghosts belong in `mentions`, which the death check ignores.
 
 A character with `status: deceased` and no `died-in` died before the story starts, so any appearance in a chapter or scene cast is a warning.
 
