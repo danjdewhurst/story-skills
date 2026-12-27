@@ -111,7 +111,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Shunn reviews use footnoted prose to identify a chapter and exclude generated notes and bylines.
   - One moved line in a rewritten chapter no longer overrides its matching heading.
 - `story notes` keeps comments on a chapter heading when an editor inserts a tracked paragraph before it. ([#1052](https://github.com/danjdewhurst/story-skills/issues/1052))
-  - Centred Shunn prose keeps its comments after edits, on a line called Notes and after a page break.
+  - Centred Shunn prose keeps its comments after edits and page breaks, including a Notes line before a numbered list.
+  - Shunn reviews still exclude generated notes after a page break and removed bylines with explicit zero indents.
   - Shunn reviews keep split headings with their chapters and page breaks in prose no longer turn paragraphs into headings.
 - `story notes` reports title-page comments as unplaced, including Shunn bylines. ([#1053](https://github.com/danjdewhurst/story-skills/issues/1053))
 - `story notes` no longer marks a uniquely matched Shunn paragraph as edited when only its raised footnote numbers differ from the prose. ([#953](https://github.com/danjdewhurst/story-skills/issues/953))
