@@ -140,6 +140,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread. ([#961](https://github.com/danjdewhurst/story-skills/issues/961))
 - `story diagram relationships` now draws one edge per pair and gives family links priority over other relationships. ([#1043](https://github.com/danjdewhurst/story-skills/issues/1043))
 - Mermaid flowcharts from `story diagram` now render when an entity id is `call`, `href` or `interpolate`. ([#1042](https://github.com/danjdewhurst/story-skills/issues/1042))
+  - Keywords now use a double underscore so `call` and `call-node` appear as separate nodes.
 - `story diagram timeline` keeps events on the same custom-calendar day together even when their dates are written differently. ([#1062](https://github.com/danjdewhurst/story-skills/issues/1062))
 - The reference guides now explain which commands write project files, how chapter numbers and relationship backlinks work, and how to read CLI results.
 - Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
