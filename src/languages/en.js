@@ -145,7 +145,7 @@ export default {
     contractedIs: ["it", "that", "let", "what", "there", "here", "where", "who", "he", "she", "how", "when", "why"],
 
     // Words that open with an apostrophe rather than a single quote.
-    elisions: ["em", "tis", "twas", "cause", "cos", "til", "till", "bout", "round", "n", "nuff"],
+    elisions: ["em", "tis", "twas", "twill", "twould", "twere", "cause", "cos", "til", "till", "bout", "round", "n", "nuff"],
 
     // Common words that say nothing about a voice.
     voiceStopwords: [
