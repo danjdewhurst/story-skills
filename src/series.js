@@ -101,7 +101,8 @@ export function validateSeriesLinks(projectRoot, data, errors) {
     }
     for (const target of seriesLinks(root, { [field]: raw.filter((value) => !backslashed.includes(value)) }, field)) {
       const label = `story.md ${field} ${seriesLinkPath(root, target)}`;
-      if (canonicalPath(target) === root) {
+      const targetRoot = canonicalPath(target);
+      if (targetRoot === root) {
         errors.push(err("series-link-self", `${label} points at this book`, "story.md"));
         continue;
       }
@@ -121,8 +122,8 @@ export function validateSeriesLinks(projectRoot, data, errors) {
       if (!areSiblingBooks(root, target)) {
         errors.push(err("series-link-not-sibling", `${label} is not in the same parent folder as this book; story series only follows links between sibling book folders`, "story.md"));
       }
-      if (!linksInclude(seriesLinks(target, other, inverse), root)) {
-        errors.push(err("series-missing-backlink", `${label} is missing backlink: add ${seriesLinkPath(target, root)} to its ${inverse}`, "story.md"));
+      if (!linksInclude(seriesLinks(targetRoot, other, inverse), root)) {
+        errors.push(err("series-missing-backlink", `${label} is missing backlink: add ${seriesLinkPath(targetRoot, root)} to its ${inverse}`, "story.md"));
       }
       const ownSeries = seriesId(data);
       const otherSeries = seriesId(other);
