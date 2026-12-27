@@ -181,6 +181,24 @@ describe("review placement", () => {
   const opening = "# Chapter 1: One\n\nThe boat came in at dawn.\n";
   const repeated = '# Chapter 2: Two\n\n"No," she said.\n\nThe lamp went dark over the bay.\n\n"No," she said.\n';
 
+  test("notes finds tracked edits in renamed parts with default and alternate Word namespaces", () => {
+    const book = draftBook(opening);
+    const line = book.body.find((p) => p.includes("The boat"));
+    const edited = book.xml.replace(line, replaceFirstWord(line, "One"));
+    for (const prefix of ["", "ms:"]) {
+      const xml = edited.replace(/<(\/?)w:/g, `<$1${prefix}`).replaceAll(" w:", " a:")
+        .replace("xmlns:w=", `xmlns:a="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ${prefix ? "xmlns:ms" : "xmlns"}=`);
+      const file = path.join(book.dir, "review.docx");
+      writeReturned(file, book.entries.map(({ name, content }) => ({
+        name: name.replace("document.xml", "draft.xml"),
+        content: name === "word/document.xml" ? xml : content.replaceAll("word/document.xml", "word/draft.xml")
+      })));
+      expect(notesJson(book.dir, file).json.data.notes).toMatchObject([{
+        type: "change", authors: ["Jane Editor"], before: "The boat came in at dawn.", after: "One boat came in at dawn."
+      }]);
+    }
+  });
+
   test("the title has no label even when unheaded matter follows it", () => {
     const book = draftBook(opening, [], (root) => {
       writeMarkdown(path.join(root, "matter/epigraph.md"), "title: Epigraph\nplacement: front\norder: 1\nheading: false", "All lamps go out.");
@@ -899,6 +917,21 @@ describe("readReview and placeNotes", () => {
     ]);
     expect(readReview(bytes).comments.get("1")).toMatchObject({ text: "Keep.", resolved: true });
     expect(readReview(bytes, true).footnoteTexts).toEqual(["Source."]);
+  });
+
+  test("reads alternate comment names and default footnotes without foreign text or separator notes", () => {
+    const uri = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+    const bytes = zip([
+      documentXml("<w:p/>"),
+      { name: "word/comments.xml", content: `<c:comments xmlns:c="${uri}"><c:comment c:id="7" c:author="Ed"><c:p><c:r><c:t>Keep.</c:t></c:r></c:p></c:comment></c:comments>` },
+      { name: "word/footnotes.xml", content: `<footnotes xmlns="${uri}" xmlns:a="${uri}">
+        <footnote a:type="separator"><p/></footnote>
+        <footnote type="separator"><p><r><t xmlns="urn:other">Skip.</t><t>Source.</t></r></p></footnote>
+      </footnotes>` }
+    ]);
+    const review = readReview(bytes, true);
+    expect(review.comments.get("7")).toMatchObject({ author: "Ed", text: "Keep." });
+    expect(review.footnoteTexts).toEqual(["Source."]);
   });
 
   test("reports unknown symbols and keeps known symbols in edits and comments", () => {

@@ -405,6 +405,35 @@ describe("docxMarkdown on hand-made zips", () => {
     }
   });
 
+  test("folder import keeps prose in renamed Word parts with default or alternate namespaces", () => {
+    const dir = makeTempDir();
+    const source = path.join(dir, "drafts");
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, "03-end.md"), "# Chapter 3\n\nEnd.\n");
+    for (const [number, prefix, uri] of [
+      [1, "", "http://schemas.openxmlformats.org/wordprocessingml/2006/main"],
+      [2, "ms:", "http://purl.oclc.org/ooxml/wordprocessingml/main"]
+    ]) {
+      const declaration = prefix ? "xmlns:ms" : "xmlns";
+      const main = `<x:document ${declaration}="${uri}" xmlns:a="${uri}" xmlns:w="urn:foreign">
+        <x:body><x:p><x:r><x:t>Chapter ${number}</x:t></x:r></x:p>
+        <x:p><x:pPr><x:pStyle a:val="Zitat" w:val="Standard"/></x:pPr>
+        <x:r><x:t>Kept ${number}.</x:t><w:t>Foreign.</w:t></x:r></x:p></x:body></x:document>`.replaceAll("x:", prefix);
+      writeZip(path.join(source, `0${number}.docx`), [
+        root("draft.xml"), { name: "draft.xml", content: main },
+        { name: "word/styles.xml", content: STYLES.replaceAll("w:", "fmt:").replace("xmlns:w=", "xmlns:fmt=") }
+      ]);
+    }
+    expect(importCli(dir, "drafts", "--title", "Book", "--dir", "book").code).toBe(0);
+    expect(chapterFiles(path.join(dir, "book")).map(chapterText)).toEqual(["> Kept 1.", "> Kept 2.", "End."]);
+  });
+
+  test("restores namespace bindings after nested and empty elements", () => {
+    const body = `<w:p><w:r><w:t>One</w:t><w:t xmlns:w="urn:other">lost</w:t>
+      <w:br xmlns:w="urn:other"/><w:t> two</w:t></w:r></w:p>`;
+    expect(docxMarkdown(docxBytes(body)).text).toBe("One two\n");
+  });
+
   test("never imports comment paragraphs as the main document", () => {
     const comments = { name: "word/comments.xml", content: `<w:comments ${W}><w:comment w:id="1">${paragraph(run("Feedback."))}</w:comment></w:comments>` };
     const rel = root(comments.name);
