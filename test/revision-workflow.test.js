@@ -131,6 +131,21 @@ test("#1187 footnote-only edits follow prose without taking a review label", () 
   ]);
 });
 
+test("compare numbers footnotes in numeric order and breaks ties by label", () => {
+  const { first, run } = draft();
+  const original = read(first).replace("I ran.", "I ran.[^10][^2][^02]");
+  fs.writeFileSync(first, original + "\n[^10]: Ten.\n[^2]: Two.\n[^02]: Zero two.\n");
+  expect(run("snapshot", "sent").code).toBe(0);
+  fs.writeFileSync(first, original + "\n[^02]: Zero two.\n[^2]: Two.\n[^10]: Ten.\n");
+  const args = ["compare", "--snapshot", "sent", "--diff"];
+  expect(JSON.parse(run(...args, "--json").out).data.chapters[0].status).toBe("unchanged");
+  fs.writeFileSync(first, read(first).replace("Two.", "Second."));
+  expect(JSON.parse(run(...args, "--json").out).data.chapters[0].edits).toEqual([{
+    from: { paragraph: 4, text: "[^2]: Two." },
+    to: { paragraph: 4, text: "[^2]: Second." }
+  }]);
+});
+
 test("moving footnote definitions leaves their comparison order stable", () => {
   const { first, run } = draft();
   const original = read(first).replace("I ran.", "I ran.[^b][^a]");

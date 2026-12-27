@@ -39531,12 +39531,15 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
     fs27.rmSync(dir, { recursive: true, force: true });
   }
 }
+function compareNoteLabels(left, right) {
+  return noteOrder.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0);
+}
 function comparableChapter(id, markdown, verse) {
   const prose = chapterProse(markdown.body);
   const { text, notes } = splitFootnotes(prose);
   const paragraphs = proseParagraphs(text, verse);
   const proseCount = paragraphs.length;
-  for (const key of [...notes.keys()].sort()) {
+  for (const key of [...notes.keys()].sort(compareNoteLabels)) {
     const note = notes.get(key);
     paragraphs.push(proseParagraphs(`[^${note.label}]: ${note.text}`).join(" "));
   }
@@ -40106,7 +40109,7 @@ function prosePassageReport(root, passage, thresholds, options = {}) {
     skipped: proseSkipped(rules, profile)
   };
 }
-var REFERENCE_TEXT_FILE, PASSAGE_LABEL = "stdin";
+var noteOrder, REFERENCE_TEXT_FILE, PASSAGE_LABEL = "stdin";
 var init_story = __esm(() => {
   init_continuity();
   init_chronology();
@@ -40150,6 +40153,7 @@ var init_story = __esm(() => {
   init_mutate();
   init_report();
   init_build();
+  noteOrder = new Intl.Collator("en", { numeric: true });
   REFERENCE_TEXT_FILE = /\.(?:md|markdown|txt)$/i;
 });
 
