@@ -258,7 +258,6 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story check` lets cut characters keep a recorded death without asking you to change their status to deceased. ([#1057](https://github.com/danjdewhurst/story-skills/issues/1057))
 - `story remove chapter` warns when `current-chapter` in `continuity/state.md` is now past the last chapter, and gives the number to set. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - `story move`, `split` and `merge` now keep character, location and faction progressions in story order when only some chapters have dates. ([#1081](https://github.com/danjdewhurst/story-skills/issues/1081))
-- In branching books, `story merge` and `story impact die` keep progressions in the order `validate` accepts even when a choice goes backwards. ([#1066](https://github.com/danjdewhurst/story-skills/issues/1066))
 - `story impact die` now reuses the chapter’s existing status progression when testing a second death after a revival. ([#1130](https://github.com/danjdewhurst/story-skills/issues/1130))
 - `story knowledge` now omits the previous value when a progression sets a blank or cleared field, including one containing only spaces. ([#1068](https://github.com/danjdewhurst/story-skills/issues/1068))
 - `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))

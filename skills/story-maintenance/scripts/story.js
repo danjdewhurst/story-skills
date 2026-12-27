@@ -35718,8 +35718,7 @@ function mergeNow(root, options) {
   if (firstSampled !== secondSampled) {
     warnings.push(warn("merge-conflicts", `${STYLE_SHEET_FILE} samples listed ${firstSampled ? first.id : second.id} but not ${firstSampled ? second.id : first.id}, and now lists the merged ${first.id}, with the text of both: take it out if ${firstSampled ? second.id : first.id}'s text should not be a sample`, STYLE_SHEET_FILE));
   }
-  const chronology = chapterChronology(project);
-  const entryAfter = chronology.objectEntryAfter ?? chronology.after;
+  const entryAfter = linearChapterChronology(project).after;
   const [earlier, later] = entryAfter(first.id, second.id) ? [second.id, first.id] : [first.id, second.id];
   restructureWrites(project.root, () => {
     for (const [index, scene] of scenes.entries()) {
