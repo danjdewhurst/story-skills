@@ -639,6 +639,34 @@ describe("story merge", () => {
     expect(state).not.toHaveProperty("object-state");
   });
 
+  test.each(["chapter", "scene"])("keeps the recovery when %s dates put the loss in a flashback", (source) => {
+    const root = threeChapters();
+    for (const [index, year] of [2030, 2020, 2040].entries()) {
+      const chapter = index + 1;
+      if (source === "scene" && chapter !== 3) {
+        writeScene(root, chapter, 1, "The key");
+        setFields(root, `scenes/chapter-0${chapter}-scene-01.md`, `date: ${year}-01-01\n`);
+      } else {
+        setFields(root, `chapters/chapter-0${chapter}.md`, `date: ${year}-01-01\n`);
+      }
+    }
+    expect(invoke(root, ["add", "artifact", "Brass Key", "--owner", "mara-quill"]).code).toBe(0);
+    writeScene(root, 3, 1, "Gate");
+    setFields(root, "scenes/chapter-03-scene-01.md", "state-changes:\n  - target: brass-key\n    change: Opens the gate\n");
+    edit(root, "continuity/state.md", (text) => text.replace("object-state: []", `object-state:
+  - artifact: brass-key
+    status: lost
+    since: chapter-02
+  - artifact: brass-key
+    status: active
+    since: chapter-01`));
+    expect(errors(root)).toEqual([]);
+    const result = mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
+    expect(result.warnings.some((warning) => warning.code === "merge-conflicts" && warning.message.includes("object-state from chapter-01"))).toBe(true);
+    expect(data(root, "continuity/state.md")["object-state"]).toEqual([{ artifact: "brass-key", status: "active", since: "chapter-01" }]);
+    expect(errors(root)).toEqual([]);
+  });
+
   test("keeps recovery regardless of row order, preserves destruction and leaves other chapters alone", () => {
     const root = threeChapters();
     const row = (artifact, status, chapter) => `  - artifact: ${artifact}\n    status: ${status}\n    since: chapter-0${chapter}`;

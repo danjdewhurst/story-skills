@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { parseFrontmatter } from "../src/frontmatter.js";
 import { checkContinuity } from "../src/continuity.js";
 import { checkProjectContinuity, createEntity, createStoryProject, moveEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
 import { runCli } from "../src/cli.js";
@@ -46,7 +47,7 @@ function exemptionProject() {
 function writeExemptions(root, entries) {
   const lines = ["type: exemption-log", "story: exemptions", "exemptions:"];
   for (const entry of entries) {
-    lines.push(`  - pattern: "${entry.pattern}"`, `    reason: "${entry.reason}"`);
+    lines.push(`  - pattern: ${JSON.stringify(entry.pattern)}`, `    reason: "${entry.reason}"`);
   }
   writeMarkdown(path.join(root, "continuity", "exemptions.md"), `\n${lines.join("\n")}\n`, "# Exemptions\n");
 }
@@ -345,7 +346,7 @@ describe("exemption patterns follow rename and move (#104)", () => {
     expect(continuity.err).not.toContain("warning:");
   });
 
-  test("a clue's dismissal survives renaming and removing an artifact with the same id", () => {
+  test.each(["continuity/clues/", "continuity\\clues\\", "continuity\\clues/"])("a dismissal under %s survives renaming and removing an artifact with the same id", (folder) => {
     const root = newProject();
     for (const name of ["One", "Two"]) {
       createEntity(root, { kind: "chapter", name });
@@ -353,7 +354,8 @@ describe("exemption patterns follow rename and move (#104)", () => {
     createEntity(root, { kind: "artifact", name: "Brass Key" });
     createEntity(root, { kind: "clue", name: "Brass Key", planted: "chapter-02", payoff: "chapter-01", status: "paid-off" });
     const pattern = "continuity/clues/brass-key.md pays off in chapter-01";
-    writeExemptions(root, [{ pattern, reason: "Told out of order" }]);
+    const written = `${folder}brass-key.md pays off in chapter-01`;
+    writeExemptions(root, [{ pattern: written, reason: "Told out of order" }]);
     renameEntity(root, { kind: "artifact", id: "brass-key", name: "Iron Key" });
     expect(invoke(root, ["check"]).err).toContain(`dismissed: ${pattern}`);
     renameEntity(root, { kind: "artifact", id: "iron-key", name: "Brass Key" });
@@ -361,6 +363,9 @@ describe("exemption patterns follow rename and move (#104)", () => {
     expect(removed.code).toBe(0);
     expect(removed.err).not.toContain("stale-exemption");
     expect(invoke(root, ["check"]).err).toContain(`dismissed: ${pattern}`);
+    renameEntity(root, { kind: "clue", id: "brass-key", name: "Silver Key" });
+    const text = fs.readFileSync(path.join(root, "continuity/exemptions.md"), "utf8");
+    expect(parseFrontmatter(text).data.exemptions[0].pattern).toBe(written.replace("brass-key", "silver-key"));
   });
 
   test("a moved scene's id follows in patterns", () => {

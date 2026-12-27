@@ -246,14 +246,14 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it, unless another of these flags is given or has a default.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
 - `story merge` keeps opening list dialogue in builds and word counts after an outline with no divider. ([#1076](https://github.com/danjdewhurst/story-skills/issues/1076))
-- `story merge` keeps recovered artifacts available, preserves permanent destruction and refuses to put a death and revival in one chapter. ([#1077](https://github.com/danjdewhurst/story-skills/issues/1077))
+- `story merge` keeps recovered artifacts available even across flashbacks, preserves permanent destruction and refuses to put a death and revival in one chapter. ([#1077](https://github.com/danjdewhurst/story-skills/issues/1077))
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - The entry has the less advanced status of the two. A pass done in both chapters shows as stale in `story passes` until you review the merged chapter, or as pending when neither entry has a `reviewed-hash`.
   - `merge` warns (`merge-conflicts`) when a done pass goes back to an earlier status, or when the two entries set another field differently.
 - `story merge` and `story collect` refuse to join chapters when a `<!--` that never closes would hide text in the joined chapter. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, the comment ran to the next `-->` in a later chapter, and the prose between them left builds and word counts without a warning.
   - The message names the chapter to fix, and nothing is changed. A chapter whose unclosed comment hides nothing in the joined text still merges.
-- `story rename` and `remove` leave exemptions for another kind of entity alone when the pattern quotes its file path and the ids match. ([#1078](https://github.com/danjdewhurst/story-skills/issues/1078))
+- `story rename` and `remove` leave exemptions for another kind of entity alone when the pattern quotes its file path with either slash style and the ids match. ([#1078](https://github.com/danjdewhurst/story-skills/issues/1078))
 - `story remove chapter` leaves an exemption's `chapter` as written and warns about the entry, instead of clearing it and making the exemptions log invalid. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - `story check` lets cut characters keep a recorded death without asking you to change their status to deceased. ([#1057](https://github.com/danjdewhurst/story-skills/issues/1057))
 - `story remove chapter` warns when `current-chapter` in `continuity/state.md` is now past the last chapter, and gives the number to set. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
