@@ -514,8 +514,8 @@ describe("series traversal limits", () => {
   test("series scope check falls back to lexical paths when realpath fails", () => {
     const cwd = makeTempDir();
     const root = bareBook(cwd, "Scoped");
-    const originalRealpath = fs.realpathSync;
-    fs.realpathSync = (target) => {
+    const originalRealpath = fs.realpathSync.native;
+    fs.realpathSync.native = (target) => {
       if (target === cwd) {
         throw new Error("EIO: simulated realpath failure");
       }
@@ -524,15 +524,15 @@ describe("series traversal limits", () => {
     try {
       expect(seriesReport(root).ok).toBe(true);
     } finally {
-      fs.realpathSync = originalRealpath;
+      fs.realpathSync.native = originalRealpath;
     }
   });
 
   test("canonicalPath falls back when realpath fails, including at the filesystem root", () => {
     const cwd = makeTempDir();
     const root = bareBook(cwd, "Scoped");
-    const originalRealpath = fs.realpathSync;
-    fs.realpathSync = (target) => {
+    const originalRealpath = fs.realpathSync.native;
+    fs.realpathSync.native = (target) => {
       if (target === path.parse(target).root) {
         return originalRealpath(target);
       }
@@ -541,15 +541,15 @@ describe("series traversal limits", () => {
     try {
       expect(canonicalPath(root)).toBe(path.resolve(root));
     } finally {
-      fs.realpathSync = originalRealpath;
+      fs.realpathSync.native = originalRealpath;
     }
-    fs.realpathSync = () => {
+    fs.realpathSync.native = () => {
       throw new Error("EIO");
     };
     try {
       expect(canonicalPath(root)).toBe(path.resolve(root));
     } finally {
-      fs.realpathSync = originalRealpath;
+      fs.realpathSync.native = originalRealpath;
     }
   });
 
@@ -770,6 +770,36 @@ describe("#234 series name check ignores Unicode normalization", () => {
     expect(report.shared).toEqual([{ label: "Characters", ids: ["kael-voss"] }]);
     expect(messages(report.warnings).filter((warning) => warning.startsWith("characters/kael-voss.md name"))).toEqual([]);
   });
+});
+
+describe("#1092 book identity follows the filesystem's spelling", () => {
+  test("uses the stored spelling of the nearest existing folder", () => {
+    const parent = makeTempDir();
+    const stored = bareBook(parent, "Book One");
+    const typed = path.join(parent, "Book-One");
+    const native = fs.realpathSync.native;
+    fs.realpathSync.native = (file) => native(file === typed ? stored : file);
+    try {
+      expect(canonicalPath(typed)).toBe(native(stored));
+      expect(canonicalPath(path.join(typed, "missing"))).toBe(path.join(native(stored), "missing"));
+    } finally {
+      fs.realpathSync.native = native;
+    }
+  });
+
+  for (const [stored, typed] of [["book-one", "Book-One"], ["cafe\u0301", "café"]]) {
+    const cwd = makeTempDir();
+    const root = book(cwd, "Book One", { dir: stored });
+    const alias = path.join(cwd, typed);
+    test.if(fs.existsSync(alias))(`links and series recognise ${typed} as the same book`, () => {
+      book(cwd, "Book Two", { follows: [typed] });
+      for (const folder of [root, alias]) {
+        expect(invoke(cwd, ["links", folder]).code).toBe(0);
+        expect(invoke(cwd, ["check", folder]).code).toBe(0);
+        expect(seriesReport(folder).books).toHaveLength(2);
+      }
+    });
+  }
 });
 
 describe("#235 a backlink through a symlink counts as the same book", () => {

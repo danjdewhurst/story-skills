@@ -243,7 +243,7 @@ export function canonicalPath(target) {
   let current = resolved;
   while (current !== path.dirname(current)) {
     try {
-      const real = fs.realpathSync(current);
+      const real = fs.realpathSync.native(current);
       return tail.length === 0 ? real : path.join(real, ...tail.reverse());
     } catch {
       tail.push(path.basename(current));
@@ -251,7 +251,7 @@ export function canonicalPath(target) {
     }
   }
   try {
-    return path.join(fs.realpathSync(current), ...tail.reverse());
+    return path.join(fs.realpathSync.native(current), ...tail.reverse());
   } catch {
     return path.join(current, ...tail.reverse());
   }
