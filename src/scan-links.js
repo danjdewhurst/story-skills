@@ -173,7 +173,7 @@ export function extractMarkdownLinkTargets(body) {
   const bracketed = /<[^<>\n]*>/y;
   // Inline titles have no length limit. Stop at the next unescaped
   // delimiter of the same kind so failed candidates cannot rescan a suffix.
-  const trailingTitle = new RegExp(linkTitle("*") + String.raw`[ \t]*(?:\r?\n[ \t]*)?\)`, "my");
+  const trailingTitle = new RegExp(linkTitle("*") + String.raw`\s*\)`, "my");
   for (let i = 0; i < body.length; i++) {
     const ch = body[i];
     if (ch === "]" && body[i + 1] === "(") {
