@@ -6423,6 +6423,7 @@ var init_fr = __esm(() => {
     capitalInitials: true,
     narrationRate: 135,
     inciseTags: true,
+    inciseCommands: ["demande"],
     labels: {
       chapter: "Chapitre {n}",
       "chapter-heading": "{chapter} : {title}",
@@ -24064,14 +24065,17 @@ function buildVoiceRules(pack) {
   const inciseCore = `(?:${linked}|${named}|${direct})(?!${WORD_CHARACTER})`;
   const directTag = `(?:${incisePronouns})\\s+(?:${verbAlternation})`;
   const shortTag = `(?:${linked}|${named}|${directTag})(?!${WORD_CHARACTER})\\s*(?:,|[.!?…]\\s*$|$)`;
-  const modified = `(?:(?!demande\\s)${named}|${linked})(?!${WORD_CHARACTER})[^,.!?;:…—–«»"“”]*(?:[,.!…]|$)`;
+  const commands = (pack.inciseCommands ?? []).map(listWord).join("|") || NEVER2;
+  const modified = `(?:(?!(?:${commands})\\s)${named}|${linked})(?!${WORD_CHARACTER})[^,.!?;:…—–«»"“”]*(?:[,.!…]|$)`;
   const quotedTag = `(?:${shortTag}|${modified})`;
   const inciseDash = pack.inciseTags === true ? `|,\\s+(?=${inciseCore})|(?<=[?!…])\\s+(?=${inciseCore})` : "";
   const inverted = links === "" ? "" : `|(?:${verbAlternation})(?:${links})(?:${pronounAlternation})`;
   const pronounSubject = `(?:${pronounAlternation})\\s+(?:${verbAlternation})`;
   const pronounTag = `(?:${pronounSubject}|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
-  const owner = `[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
-  const possessive = `${owner}\\s+[^.!?;:"“”]+?\\s+(?:${verbAlternation})(?!${WORD_CHARACTER})`;
+  const contractions = (contractedIs ?? []).map(listWord).join("|") || NEVER2;
+  const owner = `(?!(?:${contractions})['’]s\\s)[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
+  const modifier = `(?!(?:${pronounAlternation})\\s)[^\\s.!?;:"“”]+\\s+`;
+  const possessive = `${owner}\\s+(?:${modifier})+?(?:${verbAlternation})(?!${WORD_CHARACTER})`;
   const possessiveSubject = `(?:^|[.!?;:])\\s*${possessive}`;
   return {
     ...rules,
@@ -24390,7 +24394,9 @@ function singleQuoteMarks(paragraph, rules) {
           continue;
         }
         const insideSpeech = open.length > 0 && firstAfter(definiteClosers, open.at(-1)) > index;
-        if (insideSpeech || firstAfter(definiteClosers, index) === Infinity) {
+        const newSentence = insideSpeech && /[.!?]$/.test(before) && rules.elision.test(paragraph.slice(open.at(-1) + 1));
+        const suspended = index === 0 && pair.open !== pair.close && /\p{Lu}/u.test(paragraph[1]) && /(?:…|\.\.\.)\s*$/.test(paragraph);
+        if (insideSpeech && !newSentence || !suspended && firstAfter(definiteClosers, index) === Infinity) {
           continue;
         }
       }

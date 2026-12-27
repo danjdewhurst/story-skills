@@ -111,7 +111,8 @@ function buildVoiceRules(pack) {
   // tag ending at punctuation still counts in these forms.
   const directTag = `(?:${incisePronouns})\\s+(?:${verbAlternation})`;
   const shortTag = `(?:${linked}|${named}|${directTag})(?!${WORD_CHARACTER})\\s*(?:,|[.!?…]\\s*$|$)`;
-  const modified = `(?:(?!demande\\s)${named}|${linked})(?!${WORD_CHARACTER})[^,.!?;:…—–«»"“”]*(?:[,.!…]|$)`;
+  const commands = (pack.inciseCommands ?? []).map(listWord).join("|") || NEVER;
+  const modified = `(?:(?!(?:${commands})\\s)${named}|${linked})(?!${WORD_CHARACTER})[^,.!?;:…—–«»"“”]*(?:[,.!…]|$)`;
   const quotedTag = `(?:${shortTag}|${modified})`;
   const inciseDash = pack.inciseTags === true ? `|,\\s+(?=${inciseCore})|(?<=[?!…])\\s+(?=${inciseCore})` : "";
   const inverted = links === "" ? "" : `|(?:${verbAlternation})(?:${links})(?:${pronounAlternation})`;
@@ -119,8 +120,11 @@ function buildVoiceRules(pack) {
   const pronounTag = `(?:${pronounSubject}|(?:${verbAlternation})\\s+(?:${pronounAlternation})${inverted})(?![\\p{L}\\p{N}])`;
   // A possessive must start the adjacent clause. A possessive object in
   // "Mara took her sister's hand and said" does not change the speaker.
-  const owner = `[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
-  const possessive = `${owner}\\s+[^.!?;:"“”]+?\\s+(?:${verbAlternation})(?!${WORD_CHARACTER})`;
+  const contractions = (contractedIs ?? []).map(listWord).join("|") || NEVER;
+  const owner = `(?!(?:${contractions})['’]s\\s)[\\p{L}\\p{M}'’-]+(?:['’]s|s['’])`;
+  // Stop at a different subject, as in "Mara's hand shook as she said it".
+  const modifier = `(?!(?:${pronounAlternation})\\s)[^\\s.!?;:"“”]+\\s+`;
+  const possessive = `${owner}\\s+(?:${modifier})+?(?:${verbAlternation})(?!${WORD_CHARACTER})`;
   const possessiveSubject = `(?:^|[.!?;:])\\s*${possessive}`;
   return {
     ...rules,
@@ -566,7 +570,12 @@ function singleQuoteMarks(paragraph, rules) {
         // Keep the first opener in "‘Till dawn, ‘til dusk,’". An
         // apostrophe in "dogs' barking" cannot confirm a doubtful opener.
         const insideSpeech = open.length > 0 && firstAfter(definiteClosers, open.at(-1)) > index;
-        if (insideSpeech || firstAfter(definiteClosers, index) === Infinity) {
+        // A fresh sentence can open speech after a narrated elision.
+        // With no closer, require a trailing suspension for an ambiguous
+        // curly opener so "‘Til dawn she waited." remains narration.
+        const newSentence = insideSpeech && /[.!?]$/.test(before) && rules.elision.test(paragraph.slice(open.at(-1) + 1));
+        const suspended = index === 0 && pair.open !== pair.close && /\p{Lu}/u.test(paragraph[1]) && /(?:…|\.\.\.)\s*$/.test(paragraph);
+        if ((insideSpeech && !newSentence) || (!suspended && firstAfter(definiteClosers, index) === Infinity)) {
           continue;
         }
       }
