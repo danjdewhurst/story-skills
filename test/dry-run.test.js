@@ -452,6 +452,11 @@ describe("--dry-run", () => {
       expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
       return real.envelope.diagnostics.map((entry) => entry.code);
     };
+    // As on macOS, a symlink above the project must not change the
+    // suggested backlink from a book outside the project’s parent.
+    const linkedParent = path.join(makeTempDir(), "alias-parent");
+    fs.symlinkSync(fs.realpathSync(parent), linkedParent, "junction");
+    expect(doctor(path.join(linkedParent, "the-last-ember"))).toContain("series-missing-backlink");
     const codes = doctor(root);
     expect(codes).toContain("series-link-not-sibling");
     expect(codes).toContain("series-link-not-project");
