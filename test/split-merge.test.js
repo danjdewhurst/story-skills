@@ -667,6 +667,27 @@ describe("story merge", () => {
     expect(errors(root)).toEqual([]);
   });
 
+  test("an unreachable recovery follows an undated loss even when the path inherits a later date", () => {
+    const root = threeChapters();
+    writeChapter(root, 4, "Four", "The quay.\n");
+    setFields(root, "chapters/chapter-01.md", "choices:\n  - text: Continue\n    to: chapter-04\n");
+    setFields(root, "chapters/chapter-04.md", "date: 2030-01-01\nchoices:\n  - text: Return\n    to: chapter-02\n");
+    setFields(root, "chapters/chapter-03.md", "date: 2020-01-01\n");
+    expect(invoke(root, ["add", "artifact", "Brass Key", "--owner", "mara-quill"]).code).toBe(0);
+    edit(root, "continuity/state.md", (text) => text.replace("object-state: []", `object-state:
+  - artifact: brass-key
+    status: lost
+    since: chapter-02
+  - artifact: brass-key
+    status: active
+    since: chapter-03`));
+    expect(errors(root)).toEqual([]);
+    const result = mergeChapters(root, { id: "chapter-02", next: "chapter-03" });
+    expect(data(root, "continuity/state.md")["object-state"]).toEqual([{ artifact: "brass-key", status: "active", since: "chapter-02" }]);
+    expect(result.warnings.some((warning) => warning.code === "merge-conflicts" && warning.message.includes("object-state from chapter-03"))).toBe(true);
+    expect(errors(root)).toEqual([]);
+  });
+
   test("keeps recovery regardless of row order, preserves destruction and leaves other chapters alone", () => {
     const root = threeChapters();
     const row = (artifact, status, chapter) => `  - artifact: ${artifact}\n    status: ${status}\n    since: chapter-0${chapter}`;

@@ -3275,7 +3275,7 @@ The merged chapter keeps the first chapter's heading, title, and frontmatter, an
 
 If the first outline has no divider or `## Chapter Text` heading, `merge` adds the heading before the joined prose so opening lists stay in word counts and builds.
 
-When both chapters set `object-state` for the same artifact in `continuity/state.md`, `merge` keeps the later entry in story time and warns (`merge-conflicts`). It uses the dates and paths before the merge, so a flashback can come first in story time. If the earlier entry records destruction, it keeps that entry because destruction is permanent. If merging would put a character's `died-in` and `revived-in` in the same chapter, the command stops before moving scenes or changing either chapter.
+When both chapters set `object-state` for the same artifact in `continuity/state.md`, `merge` keeps the later entry in story time and warns (`merge-conflicts`). It uses the same story order as the custody check before the merge. If either chapter is unreachable, dates inherited from choices do not affect the order. If the earlier entry records destruction, it keeps that entry because destruction is permanent. If merging would put a character's `died-in` and `revived-in` in the same chapter, the command stops before moving scenes or changing either chapter.
 
 In branching books, `merge` and `impact die` sort stored progressions in the order `validate` expects, even when a choice leads to a lower chapter number.
 
