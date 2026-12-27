@@ -1,3 +1,4 @@
+import { artifactsGoneSince } from "../src/continuity.js";
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
@@ -96,6 +97,159 @@ function diamond() {
 }
 
 describe("path-sensitive continuity", () => {
+  for (const [label, loss, recovery, reference, expected, split] of [
+    ["recovery read last", 1, 3, 2, 0],
+    ["optional future recovery", 1, 3, 2, 1, true],
+    ["recovery read first", 2, 1, 3, 0],
+    ["timely recovery on the only path with a loss", 3, 4, 5, 0],
+    ["late recovery on the only path with a loss", 6, 4, 5, 1],
+    ["timely recovery on just one path", 1, 4, 5, 1]
+  ]) {
+    test(`dated prop and progression windows: ${label}`, () => {
+      const root = diamond();
+      brassKey(root);
+      character(root, "jonas-reed", `progressions:
+  - from: ${id(loss)}
+    field: status
+    value: deceased
+  - from: ${id(recovery)}
+    field: status
+    value: alive`);
+      setState(root, reference, { "object-state": `  - artifact: brass-key
+    status: lost
+    since: ${id(loss)}
+  - artifact: brass-key
+    status: active
+    since: ${id(recovery)}` });
+      const appearance = { cast: ["jonas-reed"], extra: "date: 2025-01-01\nmentions: [brass-key]\n" };
+      if (reference === 5) {
+        chapter(root, 1, { links: [2, 3], extra: "date: 2018-01-01\n" });
+        chapter(root, 2, { links: [6], extra: "date: 2030-01-01\n" });
+        chapter(root, 6, { links: [4], extra: "date: 2019-01-01\n" });
+        chapter(root, 3, { links: [4], extra: "date: 2020-01-01\n" });
+        chapter(root, 4, { links: [5] });
+        chapter(root, 5, appearance);
+      } else {
+        chapter(root, loss, { links: [loss + 1], extra: "date: 2020-01-01\n" });
+        chapter(root, recovery, { links: [recovery + 1], extra: "date: 2021-01-01\n" });
+        chapter(root, reference, { links: split ? [3, 4] : [reference + 1], ...appearance });
+      }
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "gone-artifact-mentioned")).toHaveLength(expected);
+      expect(codes(result, "progression-deceased-in-cast")).toHaveLength(expected);
+    });
+  }
+
+  for (const recovered of [false, true]) {
+    test(`a second loss after a pre-story loss starts a window only after recovery (recovered: ${recovered})`, () => {
+      const root = diamond();
+      brassKey(root);
+      chapter(root, 4, { links: [5] });
+      chapter(root, 5, { extra: "mentions: [brass-key]\n" });
+      setState(root, 5, { "object-state": `  - artifact: brass-key
+    status: lost
+${recovered ? "  - artifact: brass-key\n    status: active\n    since: chapter-02\n" : ""}  - artifact: brass-key
+    status: destroyed
+    since: chapter-04` });
+      expect(artifactsGoneSince(scanProject(root), id(4)).has("brass-key")).toBe(recovered);
+      expect(codes(checkProjectContinuity(root), "gone-artifact-mentioned")).toHaveLength(recovered ? 1 : 0);
+    });
+  }
+
+  for (const death of [2, 3]) {
+    test(`a death in chapter ${death} survives a sibling's status at the join (#1063)`, () => {
+      const root = diamond();
+      character(root, "jonas-reed", `progressions:
+  - from: chapter-02
+    field: status
+    value: ${death === 2 ? "deceased" : "missing"}
+  - from: chapter-03
+    field: status
+    value: ${death === 3 ? "deceased" : "missing"}`);
+      chapter(root, 4, { cast: ["jonas-reed"] });
+      const messages = codes(checkProjectContinuity(root), "progression-deceased-in-cast");
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toContain(`deceased from ${id(death)}`);
+    });
+  }
+
+  test("a second death survives a sibling status until the shared recovery (#1063)", () => {
+    const root = diamond();
+    character(root, "jonas-reed", `died-in: chapter-01
+revived-in: chapter-02
+progressions:
+  - from: chapter-03
+    field: status
+    value: deceased
+  - from: chapter-04
+    field: status
+    value: missing
+  - from: chapter-06
+    field: status
+    value: alive`);
+    chapter(root, 1, { links: [2] });
+    chapter(root, 2, { links: [3, 4] });
+    chapter(root, 3, { links: [5] });
+    chapter(root, 4, { links: [5] });
+    chapter(root, 5, { links: [6], cast: ["jonas-reed"] });
+    chapter(root, 6, { cast: ["jonas-reed"] });
+    const messages = codes(checkProjectContinuity(root), "progression-deceased-in-cast");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("chapter-05");
+  });
+
+  test("a pre-story death persists through a join until every path revives the character", () => {
+    const root = diamond();
+    chapter(root, 4, { cast: ["jonas-reed"] });
+    for (const revivals of [[2], [2, 3]]) {
+      writeMarkdown(path.join(root, "characters", "jonas-reed.md"), `name: Jonas Reed
+role: supporting
+status: deceased
+progressions:
+${revivals.map((n) => `  - from: ${id(n)}\n    field: status\n    value: alive`).join("\n")}`, "# Jonas Reed\n");
+      const messages = codes(checkProjectContinuity(root), "deceased-in-cast");
+      expect(messages.some((message) => message.includes("chapter-04"))).toBe(revivals.length === 1);
+    }
+  });
+
+  for (const [history, expected] of [
+    [["lost", "active", null], [3, 4]],
+    [[null, "lost", "destroyed"], [4]],
+    [["lost", "active", "active"], []],
+    [["destroyed", "active", "active"], [2, 3, 4]]
+  ]) {
+    test(`prop custody follows each path through a join: ${history.join(", ")} (#1060)`, () => {
+      const root = diamond();
+      brassKey(root);
+      for (const number of [2, 3, 4]) {
+        chapter(root, number, { links: number === 4 ? [] : [4], extra: "mentions: [brass-key]\n" });
+      }
+      scene(root, 4, "  - target: brass-key\n    field: owner\n    value: mara-finn");
+      setState(root, 4, {
+        "object-state": history.map((status, i) => status ? `  - artifact: brass-key\n    status: ${status}\n    since: ${id(i + 1)}\n` : "").join("")
+      });
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "gone-artifact-mentioned").map((message) => message.match(/chapter-\d+/)[0])).toEqual(expected.map(id));
+      expect(codes(result, "gone-artifact-used")).toHaveLength(expected.includes(4) ? 1 : 0);
+    });
+  }
+
+  test("a sibling loss cannot hide a destruction on the path to a chapter (#1060)", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 2);
+    chapter(root, 4, { extra: "mentions: [brass-key]\n" });
+    setState(root, 4, { "object-state": `  - artifact: brass-key
+    status: lost
+    since: chapter-02
+  - artifact: brass-key
+    status: destroyed
+    since: chapter-03` });
+    const messages = codes(checkProjectContinuity(root), "gone-artifact-mentioned");
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("since chapter-03");
+  });
+
   test("a death on one branch is not a posthumous appearance on its sibling", () => {
     const root = diamond();
     const result = checkProjectContinuity(root);
@@ -150,6 +304,132 @@ describe("path-sensitive continuity", () => {
     expect(messages[0]).toContain("chapter-04");
   });
 
+  test("a flash-forward can show a revival read later on the same path (#1055)", () => {
+    const root = project();
+    character(root, "mara-finn");
+    character(root, "jonas-reed", "died-in: chapter-01\nrevived-in: chapter-03");
+    chapter(root, 1, { links: [2], extra: "date: 2020-01-01\n" });
+    chapter(root, 2, { links: [3], cast: ["jonas-reed"], extra: "date: 2030-01-01\n" });
+    chapter(root, 3, { extra: "date: 2021-01-01\n" });
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toEqual([]);
+  });
+
+  test("a flash-forward needs a revival on every continuation, including closed loops", () => {
+    const root = project();
+    character(root, "mara-finn");
+    character(root, "jonas-reed", "died-in: chapter-01\nrevived-in: chapter-03");
+    chapter(root, 1, { links: [2], extra: "date: 2020-01-01\n" });
+    chapter(root, 2, { links: [3, 4], cast: ["jonas-reed"], extra: "date: 2030-01-01\n" });
+    chapter(root, 3, { extra: "date: 2021-01-01\n" });
+    for (const links of [[], [4], [4, 3]]) {
+      chapter(root, 4, { links });
+      expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toHaveLength(links.includes(3) ? 0 : 1);
+    }
+  });
+
+  test("an unreachable loop cannot reorder a rejoin before a lower-numbered exit", () => {
+    const root = project();
+    character(root, "mara-finn");
+    character(root, "jonas-reed", "died-in: chapter-06\nrevived-in: chapter-08");
+    chapter(root, 1, { links: [3, 4] });
+    chapter(root, 2, { cast: ["jonas-reed"], extra: "date: 2025-01-01\n" });
+    chapter(root, 3, { links: [6], extra: "date: 2030-01-01\n" });
+    chapter(root, 4, { links: [8], extra: "date: 2020-01-01\n" });
+    chapter(root, 6, { links: [8], extra: "date: 2019-01-01\n" });
+    chapter(root, 8, { links: [2] });
+    chapter(root, 9, { links: [10, 8] });
+    chapter(root, 10, { links: [9] });
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toHaveLength(1);
+    const { readingRank } = chapterChronology(scanProject(root));
+    expect(readingRank.get(id(8))).toBeLessThan(readingRank.get(id(2)));
+  });
+
+  test("a revival shown before the death still counts unless a path skips it", () => {
+    const root = project();
+    character(root, "mara-finn");
+    character(root, "jonas-reed", "died-in: chapter-03\nrevived-in: chapter-02");
+    chapter(root, 1, { links: [2] });
+    chapter(root, 2, { links: [3], extra: "date: 2021-01-01\n" });
+    chapter(root, 3, { links: [4], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { cast: ["jonas-reed"], extra: "date: 2030-01-01\n" });
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toEqual([]);
+    chapter(root, 1, { links: [2, 3] });
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toHaveLength(1);
+  });
+
+  test("an undated rejoin can precede a dated chapter on just one path", () => {
+    const root = diamond();
+    chapter(root, 2, { links: [4], extra: "date: 2030-01-01\n" });
+    chapter(root, 3, { links: [4], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { links: [5] });
+    chapter(root, 5, { cast: ["jonas-reed"], extra: "date: 2025-01-01\n" });
+    character(root, "jonas-reed", "died-in: chapter-03\nrevived-in: chapter-04");
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toEqual([]);
+    character(root, "jonas-reed", "died-in: chapter-04");
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toHaveLength(1);
+    character(root, "mara-finn", "progressions:\n  - from: chapter-04\n    field: status\n    value: missing");
+    setState(root, 5, { "knowledge-state": "  - character: mara-finn\n    knows: The bridge fell\n    learned-in: chapter-04" });
+    expect(knowledgeAtChapter(root, "mara-finn", id(5))).toHaveLength(1);
+    expect(entityStateAtChapter(root, "character", "mara-finn", id(5)).state.status).toBe("missing");
+    const chronology = chapterChronology(scanProject(root));
+    expect(chronology.after(id(4), id(5))).toBe(true);
+    expect(chronology.after(id(5), id(4))).toBe(true);
+    // Only the branch dated 2030 visits the death before the rejoin.
+    chapter(root, 2, { links: [6], extra: "date: 2030-01-01\n" });
+    chapter(root, 6, { links: [4], extra: "date: 2019-01-01\n" });
+    character(root, "jonas-reed", "died-in: chapter-06\nrevived-in: chapter-04");
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toHaveLength(1);
+  });
+
+  test("a separate ending cannot reorder a recovery or a progression (#1056)", () => {
+    const root = project();
+    brassKey(root);
+    character(root, "mara-finn", `progressions:
+  - from: chapter-03
+    field: status
+    value: missing
+  - from: chapter-04
+    field: status
+    value: alive`);
+    chapter(root, 1, { links: [2, 3] });
+    chapter(root, 3, { links: [4] });
+    chapter(root, 4, { links: [5], extra: "date: 2020-01-01\n" });
+    chapter(root, 5, { extra: "mentions: [brass-key]\n" });
+    setState(root, 5, { "object-state": `  - artifact: brass-key
+    status: lost
+    since: chapter-03
+  - artifact: brass-key
+    status: active
+    since: chapter-04` });
+    for (const extra of ["", "date: 2030-01-01\n"]) {
+      chapter(root, 2, { extra });
+      expect(codes(checkProjectContinuity(root), "gone-artifact-mentioned")).toEqual([]);
+      const { changes } = entityStateAtChapter(root, "character", "mara-finn", "chapter-05");
+      expect(changes.map((change) => change.from)).toEqual(["chapter-03", "chapter-04"]);
+    }
+  });
+
+  test("a flashback precedes an undated death and fact on its path (#1064)", () => {
+    const root = project();
+    character(root, "mara-finn");
+    character(root, "jonas-reed", "died-in: chapter-02");
+    chapter(root, 1, { links: [2], extra: "date: 2020-01-01\n" });
+    chapter(root, 2, { links: [3] });
+    chapter(root, 3, { links: [4], cast: ["jonas-reed"], extra: "date: 2010-01-01\n" });
+    chapter(root, 4);
+    setState(root, 4, { "knowledge-state": "  - character: mara-finn\n    knows: Jonas is dead\n    learned-in: chapter-02" });
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toEqual([]);
+    expect(knowledgeAtChapter(root, "mara-finn", id(3))).toEqual([]);
+    expect(knowledgeAtChapter(root, "mara-finn", id(4))).toHaveLength(1);
+    const chronology = chapterChronology(scanProject(root));
+    expect(chronology.order).toEqual(chronology.linear.order);
+    for (const left of chronology.order) {
+      for (const right of chronology.order) {
+        expect(chronology.after(left, right)).toBe(chronology.compare(left, right) > 0);
+      }
+    }
+  });
+
   test("a clue paid off on a sibling branch with a lower number is not out of order (#700)", () => {
     const root = diamond();
     writeMarkdown(path.join(root, "continuity", "clues", "lamp-oil.md"), "title: Lamp oil\nstatus: paid-off\nplanted: chapter-03\npayoff: chapter-02", "# Lamp oil\n");
@@ -175,6 +455,51 @@ describe("path-sensitive continuity", () => {
     const messages = codes(checkProjectContinuity(root), "posthumous-appearance");
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("chapter-03");
+  });
+
+  test("a death and a fact after a hub survive skipping its optional side loop", () => {
+    const root = project();
+    character(root, "mara-finn");
+    character(root, "jonas-reed", "died-in: chapter-04");
+    chapter(root, 1, { links: [2], extra: "date: 2020-01-01\n" });
+    chapter(root, 2, { links: [3, 4] });
+    chapter(root, 3, { links: [2, 6], extra: "date: 2030-01-01\n" });
+    chapter(root, 4, { links: [5] });
+    chapter(root, 5, { cast: ["jonas-reed"], extra: "date: 2025-01-01\n" });
+    chapter(root, 6, { links: [5] });
+    setState(root, 6, { "knowledge-state": "  - character: mara-finn\n    knows: Jonas is dead\n    learned-in: chapter-04" });
+
+    expect(codes(checkProjectContinuity(root), "posthumous-appearance")).toHaveLength(1);
+    expect(knowledgeAtChapter(root, "mara-finn", id(5)).map((entry) => entry.knows)).toEqual(["Jonas is dead"]);
+    const chronology = chapterChronology(scanProject(root));
+    // Exit 4 can follow either 2020 or 2030. Exit 6 requires visiting 2030.
+    expect(chronology.after(id(5), id(4))).toBe(true);
+    expect(chronology.after(id(4), id(5))).toBe(true);
+    expect(chronology.after(id(5), id(6))).toBe(false);
+  });
+
+  test("a lower-numbered exit inherits the loop date without moving its entrance", () => {
+    const root = project();
+    chapter(root, 1, { links: [3] });
+    chapter(root, 2, { links: [5] });
+    chapter(root, 3, { links: [4] });
+    chapter(root, 4, { links: [3, 2], extra: "date: 2030-01-01\n" });
+    chapter(root, 5, { extra: "date: 2020-01-01\n" });
+    const chronology = chapterChronology(scanProject(root));
+    expect(chronology.after(id(4), id(3))).toBe(true);
+    expect(chronology.after(id(5), id(3))).toBe(true);
+    expect(chronology.after(id(2), id(5))).toBe(true);
+    expect(chronology.after(id(2), id(4))).toBe(true);
+    expect(chronology.compare(id(2), id(4))).toBeGreaterThan(0);
+    chapter(root, 5);
+    character(root, "mara-finn", `progressions:
+  - from: chapter-04
+    field: status
+    value: missing
+  - from: chapter-02
+    field: status
+    value: alive`);
+    expect(entityStateAtChapter(root, "character", "mara-finn", id(5)).state.status).toBe("alive");
   });
 
   test("a linear book keeps reading every chapter as one path", () => {

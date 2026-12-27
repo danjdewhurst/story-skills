@@ -7,8 +7,8 @@ import { branchGraph } from "./scan.js";
 // are both dated compare by date, so a 2034 prologue read first comes after
 // a 2024 chapter 3, and a dual-timeline book
 // compares its 1990 and 2020 strands correctly. An undated chapter happens
-// after every chapter read before it, and on the same day chapters compare
-// by chapter number (reading order); see storyOrder.
+// after every chapter read before it on its path. Same-day chapters compare
+// by reading order. See storyOrder.
 export function chapterChronology(project) {
   const numbers = new Map(project.chapters.map((chapter) => [chapter.id, chapter.number]));
   const days = new Map();
@@ -42,9 +42,8 @@ export function chapterChronology(project) {
 // A branching book's chronology: chapters compare only along a path of
 // choices, so a death, fact, or change on one branch does not reach its
 // sibling branches. `after(later, earlier)` is true when `later` follows
-// `earlier` on some path from the first chapter: by date when both are dated
-// on different days (a flashback reached later stays earlier), otherwise by
-// the choices. Two chapters in the same loop, each reaching the other,
+// `earlier` on some path from the first chapter: by story date, including
+// inherited dates, then by the choices. Two chapters in the same loop
 // compare as a linear book does, by date then number. A chapter no path
 // reaches compares with everything by date then number, as before the
 // choices were written. `compare` is the total order for sorting, by story
@@ -101,12 +100,13 @@ function pathChronology(linear, passages) {
     if (order === 0) {
       return false;
     }
-    const laterDays = days.get(later);
-    const earlierDays = days.get(earlier);
-    if (laterDays !== undefined && earlierDays !== undefined && laterDays !== earlierDays) {
-      return laterDays > earlierDays;
+    const readLater = order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
+    // An undated chapter follows everything already read. When the
+    // second chapter is dated, either order can hold on different paths.
+    if (readLater) {
+      return !days.has(later) || days.get(later) >= earliest.get(earlier);
     }
-    return order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
+    return days.has(earlier) && storyDays.get(later) > days.get(earlier);
   };
   // Reading order: `later` is read after `earlier` on some path.
   const readAfter = (later, earlier) => {
@@ -116,57 +116,165 @@ function pathChronology(linear, passages) {
     const order = pathOrder(later, earlier);
     return order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
   };
-  // A total reading order for sorting (`compare` adds dates to it): a
-  // topological order of the choices from the first chapter, taking the
-  // lowest-numbered ready chapter first, and inside a loop (or for chapters
-  // no path reaches) the lowest-numbered chapter left.
+  // Rank whole loops before their exits. Among ready groups, preserve
+  // the lowest-numbered-first rule for independent branches.
+  const { storyDays, earliest, changeDays, groups, parents } = pathDates(start, links, numbers, days);
   const rank = new Map();
   const ids = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
-  const incoming = new Map(ids.map((id) => [id, 0]));
+  const groupOf = (id) => groups.get(id)?.[0] ?? id;
+  const roots = ids.filter((id) => groupOf(id) === id);
+  const incoming = new Map(roots.map((id) => [id, 0]));
+  const outgoing = new Map(roots.map((id) => [id, new Set()]));
   for (const id of ids) {
-    for (const to of new Set(links.get(id) ?? [])) {
-      if (to !== id && incoming.has(to)) {
+    const from = groupOf(id);
+    for (const target of links.get(id)) {
+      // An unreachable loop must not delay a reachable group and
+      // force its exits ahead of it in the reading rank.
+      if (!placed(id) && placed(target)) {
+        continue;
+      }
+      const to = groupOf(target);
+      if (to !== from && !outgoing.get(from).has(to)) {
+        outgoing.get(from).add(to);
         incoming.set(to, incoming.get(to) + 1);
       }
     }
   }
   while (rank.size < ids.length) {
-    const left = ids.filter((id) => !rank.has(id));
-    const next = left.find((id) => id === start && !rank.size) ?? left.find((id) => incoming.get(id) === 0) ?? left[0];
-    rank.set(next, rank.size);
-    for (const to of new Set(links.get(next) ?? [])) {
-      if (to !== next && incoming.has(to)) {
-        incoming.set(to, incoming.get(to) - 1);
-      }
+    const next = rank.size === 0 ? groupOf(start) : roots.find((id) => !rank.has(id) && incoming.get(id) === 0) ?? roots.find((id) => !rank.has(id));
+    for (const id of groups.get(next) ?? [next]) {
+      rank.set(id, rank.size);
+    }
+    for (const to of outgoing.get(next)) {
+      incoming.set(to, incoming.get(to) - 1);
     }
   }
-  const { compare, order } = storyOrder([...rank.keys()], numbers, days);
-  // An undated change follows everything read so far. The latest day
-  // that can reach it gives it the best chance to survive the rest of
-  // the path. Dates on sibling branches cannot move it forward.
-  const changeDays = new Map(days);
-  const changeDay = (chapter) => {
-    let day = changeDays.get(chapter);
-    if (day === undefined) {
-      day = -Infinity;
-      for (const [id, date] of days) {
-        if (date > day && placed(id) && reaches(id, chapter)) {
-          day = date;
-        }
-      }
-      changeDays.set(chapter, day);
-    }
-    return day;
-  };
+  const { compare, order } = storyOrder([...rank.keys()], numbers, storyDays);
   // Use the same inherited dates for the history and the scene changes.
   // Preserve path order for ties and keep sibling branches incomparable.
   const objectEntryAfter = (left, right) => {
     if (!placed(left) || !placed(right) || left === right || pathOrder(left, right) === 0) {
       return after(left, right);
     }
-    const leftDay = changeDay(left);
-    const rightDay = changeDay(right);
+    const leftDay = changeDays.get(left);
+    const rightDay = changeDays.get(right);
     return leftDay === rightDay ? after(left, right) : leftDay > rightDay;
+  };
+
+  // A later-read recovery must cover every ending after the reference
+  // and loss. A closed loop counts as one ending. For a loop with exits,
+  // follow the exits rather than treating another lap as an ending.
+  // Work backwards once for consecutive appearances with the same
+  // recoveries. Keep only the most recent set of routes.
+  let previousBlocked;
+  let viable;
+  const canFinishWithout = (last, blocked) => {
+    if (previousBlocked?.size === blocked.size && [...blocked].every((id) => previousBlocked.has(id))) {
+      return viable.has(last);
+    }
+    previousBlocked = new Set(blocked);
+    const blockedGroups = new Set([...blocked].map(groupOf));
+    viable = new Set(roots.filter((id) => placed(id) && !outgoing.get(id).size && !blockedGroups.has(id)));
+    for (const id of viable) {
+      for (const parent of parents.get(id) ?? []) {
+        if (!blocked.has(parent)) {
+          viable.add(parent);
+        }
+      }
+    }
+    return viable.has(last);
+  };
+
+  // Death (or loss) and the absence of a timely recovery must hold on
+  // the same route. An empty start means dead or lost before the story.
+  const deadOnPath = (chapter, died, recoveries) => {
+    const deathFirst = died !== "" && readAfter(chapter, died);
+    const first = deathFirst ? died : chapter;
+    const last = deathFirst ? chapter : died || chapter;
+    const future = new Set([...recoveries].filter((id) => readAfter(id, last)));
+    const unavoidable = future.size > 0 && !canFinishWithout(last, future);
+    // With fixed comparisons, look for a route avoiding all recoveries,
+    // including those told before the loss or after the reference.
+    if ((!died || !after(died, chapter)) && ![...recoveries].some((id) => after(id, chapter))) {
+      if (future.size === recoveries.size) {
+        return !unavoidable;
+      }
+      return !unavoidable && !recoveries.has(start) && (first === start || reach(start, recoveries).has(first))
+        && (first === last || reach(first, recoveries).has(last));
+    }
+    const date = days.get(chapter);
+    // For an undated appearance only the earliest unavoidable later-read
+    // recovery matters. A dated appearance has a fixed cutoff instead.
+    if (unavoidable && date !== undefined) {
+      return false;
+    }
+    let cutoff = Infinity;
+    if (date === undefined) {
+      if (unavoidable) {
+        // Different endings may recover on different days. Stop at
+        // the first day by which every continuation has recovered.
+        const blocked = new Set();
+        for (const id of [...future].sort((a, b) => days.get(a) - days.get(b))) {
+          blocked.add(id);
+          if (blocked.size === future.size || !canFinishWithout(last, blocked)) {
+            cutoff = days.get(id);
+            break;
+          }
+        }
+      }
+      for (const id of recoveries) {
+        if (!future.has(id) && readAfter(id, chapter) && !reach(chapter, id).has(died)) {
+          cutoff = Math.min(cutoff, days.get(id) ?? Infinity);
+        }
+      }
+    }
+    const seen = Array.from({ length: 8 }, () => new Set());
+    const pending = [[start, false, false, false]];
+    while (pending.length) {
+      const [id, visited, pastDeath, pastRevival] = pending.pop();
+      // Once a path has gone past the required chapter's loop it
+      // cannot return to it. Do not search the rest of that branch.
+      const required = visited ? last : first;
+      if (rank.get(id) > rank.get(required) && groups.get(id) !== groups.get(required)) {
+        continue;
+      }
+      const day = days.get(id);
+      const beyondDeath = pastDeath || day > (date ?? days.get(died));
+      const beyondRevival = pastRevival || day > (date ?? cutoff);
+      const passed = visited || id === first;
+      const key = Number(passed) + 2 * Number(beyondDeath) + 4 * Number(beyondRevival);
+      if (seen[key].has(id)) {
+        continue;
+      }
+      seen[key].add(id);
+      if (date !== undefined) {
+        // Explicit dates override the inherited day. On a tie, the
+        // earlier read event comes first.
+        const before = (readFirst, beyond) => day === undefined ? readFirst && !beyond : day < date || (day === date && readFirst);
+        if ((id === died && !before(deathFirst, beyondDeath)) || (recoveries.has(id) && before(readAfter(chapter, id), beyondRevival))) {
+          continue;
+        }
+      } else {
+        if (recoveries.has(id) && readAfter(chapter, id)) {
+          continue;
+        }
+        if (id === chapter) {
+          if (died && !deathFirst && !beyondDeath) {
+            continue;
+          }
+          if (beyondRevival) {
+            continue;
+          }
+        }
+      }
+      if (id === last && passed) {
+        return true;
+      }
+      for (const to of links.get(id)) {
+        pending.push([to, passed, beyondDeath, beyondRevival]);
+      }
+    }
+    return false;
   };
 
   // Can this change be the latest in story time on a path to the snapshot?
@@ -174,7 +282,7 @@ function pathChronology(linear, passages) {
     if (!placed(chapter) || !placed(to)) {
       return !others.some((id) => linear.after(id, chapter));
     }
-    const day = changeDay(chapter);
+    const day = changeDays.get(chapter);
     // After this change, a tie or an undated change also supersedes it.
     const blocked = new Set(others.filter((id) => !days.has(id) || days.get(id) >= day));
     if (chapter !== to && blocked.size && !reach(chapter, blocked).has(to)) {
@@ -222,12 +330,126 @@ function pathChronology(linear, passages) {
     // `later` is read strictly after `earlier` on some path.
     readAfter: (later, earlier) => numbers.has(later) && numbers.has(earlier) && readAfter(later, earlier),
     placed,
-    // Whether some path of choices leads from `from` to `to` without
-    // passing through `avoid`.
-    reachesAvoiding: (from, to, avoid) => reach(from, avoid).has(to),
+    deadOnPath,
     latestOnPath,
     objectEntryAfter
   };
+}
+
+// Carry the minimum and maximum of the dates inherited on incoming
+// paths. Either extreme can witness a comparison with a dated chapter.
+// The maximum also gives whole-book sorts a deterministic date.
+// Process each loop as a unit before its exits. Kosaraju's two walks find these strongly connected
+// components without caching every chapter's reachable set. Use explicit
+// stacks so long paths do not depend on the call stack limit.
+function pathDates(start, links, numbers, days) {
+  const parents = new Map();
+  const finished = [];
+  const pending = [{ id: start }];
+  const seen = new Set();
+  while (pending.length) {
+    const { id, done } = pending.pop();
+    if (done) {
+      finished.push(id);
+    } else if (!seen.has(id)) {
+      seen.add(id);
+      pending.push({ id, done: true });
+      for (const to of links.get(id)) {
+        if (!parents.has(to)) {
+          parents.set(to, []);
+        }
+        parents.get(to).push(id);
+        pending.push({ id: to });
+      }
+    }
+  }
+
+  const storyDays = new Map(days);
+  const changeDays = new Map(days);
+  const latest = new Map();
+  const earliest = new Map();
+  const groups = new Map();
+  for (const root of finished.reverse()) {
+    if (!seen.has(root)) {
+      continue;
+    }
+    const group = [];
+    let day = -Infinity;
+    let first = Infinity;
+    const stack = [root];
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.delete(id)) {
+        group.push(id);
+        groups.set(id, group);
+        first = Math.min(first, earliest.get(id) ?? Infinity);
+        day = Math.max(day, latest.get(id) ?? -Infinity);
+        for (const parent of parents.get(id) ?? []) {
+          stack.push(parent);
+        }
+      }
+    }
+    // A path can leave a loop without visiting every dated chapter.
+    // Visit entrances in increasing date order, deferring a step to a
+    // later date until that date's turn. The first visit to each exit
+    // gives the smallest possible maximum date on a path to it.
+    let exitDays;
+    if (group.length > 1) {
+      exitDays = new Map();
+      const byDay = new Map();
+      for (const id of group) {
+        const date = days.get(id) ?? -Infinity;
+        if (!byDay.has(date)) {
+          byDay.set(date, []);
+        }
+        if (id === start || earliest.has(id)) {
+          const arrival = Math.max(date, earliest.get(id) ?? -Infinity);
+          if (!byDay.has(arrival)) {
+            byDay.set(arrival, []);
+          }
+          byDay.get(arrival).push(id);
+        }
+      }
+      for (const date of [...byDay.keys()].sort((a, b) => a - b)) {
+        for (const id of byDay.get(date)) {
+          if (exitDays.has(id)) {
+            continue;
+          }
+          exitDays.set(id, date);
+          for (const to of links.get(id)) {
+            if (groups.get(to) === group) {
+              byDay.get(Math.max(date, days.get(to) ?? -Infinity)).push(to);
+            }
+          }
+        }
+      }
+    }
+    // Chapters in a loop compare by number. Carry the latest date
+    // through flashbacks, but keep each dated chapter's own day.
+    group.sort((a, b) => numbers.get(a) - numbers.get(b));
+    if (first === Infinity) {
+      first = -Infinity;
+    }
+    for (const id of group) {
+      earliest.set(id, days.get(id) ?? first);
+      first = Math.max(first, earliest.get(id));
+      storyDays.set(id, days.get(id) ?? day);
+      day = Math.max(day, storyDays.get(id));
+    }
+    // Scene changes can be revisited after any chapter in the loop.
+    // Every exit also inherits the latest day of the whole loop.
+    for (const id of group) {
+      changeDays.set(id, days.get(id) ?? day);
+      for (const to of links.get(id)) {
+        if (groups.get(to) === group) {
+          continue;
+        }
+        earliest.set(to, Math.min(earliest.get(to) ?? Infinity, exitDays?.get(id) ?? first));
+        latest.set(to, Math.max(latest.get(to) ?? -Infinity, day));
+      }
+    }
+  }
+  return { storyDays, earliest, changeDays, groups, parents };
 }
 
 // The story-time order over chapter numbers and days, as { numbers, days,
@@ -346,8 +568,7 @@ export function orderedChronology(chronology) {
 // How a knowledge-state fact stands at `atChapterId`.
 //
 // Story time decides whether the character knows it, the same clock as
-// deaths: when both chapters are dated, by date, otherwise by chapter
-// number. Reading order decides whether the reader has been shown it.
+// deaths. Reading order decides whether the reader has been shown it.
 // Returns "reader" when the reader has reached the learning chapter (or
 // the fact is pre-existing), "character" when only the character knows it
 // (learned in a flashback the reader has not reached), and null when the
@@ -419,13 +640,7 @@ export function deathWindow(character, chronology, options = {}) {
       if (!chronology.branching || revived === "" || ![chapterId, died, revived].every(chronology.placed)) {
         return revived === "" || chronology.after(revived, chapterId);
       }
-      // In a branching book the revival only counts on its own paths: still
-      // dead when the revival is on another branch or later, or when some
-      // path from the death reaches the chapter without passing it.
-      if (chapterId === revived) {
-        return false;
-      }
-      return !chronology.after(chapterId, revived) || chronology.reachesAvoiding(died, chapterId, revived);
+      return chapterId !== revived && (!chronology.after(chapterId, revived) || chronology.deadOnPath(chapterId, died, new Set([revived])));
     }
   };
 }

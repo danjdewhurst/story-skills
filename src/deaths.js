@@ -1,3 +1,4 @@
+import { stillOnPath } from "./branch-state.js";
 import { deathWindow, orderedChronology } from "./chronology.js";
 import { idText } from "./continuity.js";
 import { entityStateAt, happensAfter, progressionEntry } from "./progressions.js";
@@ -65,6 +66,25 @@ export function progressionDeathAt(character, chapterId, chronology) {
   return { from };
 }
 
+// At a join, one surviving death is enough. Check earlier deaths first
+// so repeating deceased does not postpone the start of a death. A later
+// non-deceased status only ends it on the paths through that change.
+function branchDeathFrom(character, chapterId, chronology) {
+  const statuses = new Map();
+  for (const { field, from, value } of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
+    if (field === "status" && (!character.diedIn || happensAfter(chronology, from, character.revivedIn))) {
+      statuses.set(from, idText(value));
+    }
+  }
+  const deaths = !character.diedIn && character.status === "deceased" ? [""] : [];
+  const recoveries = [];
+  for (const [from, status] of statuses) {
+    if (status === "deceased") deaths.push(from);
+    else recoveries.push(from);
+  }
+  return deaths.find((from) => stillOnPath(chronology, from, chapterId, recoveries)) ?? null;
+}
+
 // Where the character's current death by status began at chapter
 // `chapterId`, including in that chapter itself: "" for dead since before
 // the story, a chapter id for a progression death, or null when they are not
@@ -75,13 +95,16 @@ export function progressionDeathAt(character, chapterId, chronology) {
 // revived-in that does not come after died-in (revival-before-death) ends
 // no death, so nothing after it is a second one.
 export function progressionDeathFrom(character, chapterId, chronology) {
+  const revived = character.revivedIn;
+  if (character.diedIn && (revived === "" || !chronology.numbers.has(chapterId) || statusProgressions(character).length === 0 || !happensAfter(chronology, revived, character.diedIn))) {
+    return null;
+  }
+  if (chronology.branching && chronology.placed(chapterId) && statusProgressions(character).length > 0) {
+    return branchDeathFrom(character, chapterId, chronology);
+  }
   if (!character.diedIn) {
     const { status, deadFrom } = progressionStatusAt(character, chapterId, chronology);
     return status === "deceased" ? deadFrom : null;
-  }
-  const revived = character.revivedIn;
-  if (revived === "" || !chronology.numbers.has(chapterId) || statusProgressions(character).length === 0 || !happensAfter(chronology, revived, character.diedIn)) {
-    return null;
   }
   let status = "alive";
   let deadFrom = "";

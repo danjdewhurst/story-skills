@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { chapterChronology, orderedChronology, renumberedChronology } from "../src/chronology.js";
+import { chapterChronology, deathWindow, orderedChronology, renumberedChronology } from "../src/chronology.js";
 import { checkContinuity } from "../src/continuity.js";
 import { characterLifeline } from "../src/deaths.js";
 import { entityStateAt, happensAfter, sortProgressions, validateProgressions } from "../src/progressions.js";
@@ -34,6 +34,53 @@ function chronologyOf(numbers, days = {}, choices = {}) {
     choices: choices[number]?.map((to) => ({ text: `To ${to}`, to: id(to) }))
   }));
   return chapterChronology({ root: "/book", chapters, scenes: [], calendar: null });
+}
+
+test("loop exits use the earliest route from any entrance, including intervening dates", () => {
+  // Enter at 4 on day 30 or at 5 on day 20. From 5, reaching 4 requires
+  // passing through day 24, so the earliest date at exit 7 is day 24.
+  const book = chronologyOf(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    { 2: 30, 3: 20, 6: 24, 8: 23, 9: 25 },
+    { 1: [2, 3], 2: [4], 3: [5], 4: [5, 7], 5: [6], 6: [4], 7: [8, 9] }
+  );
+  expect(book.after(id(8), id(7))).toBe(false);
+  expect(book.after(id(9), id(7))).toBe(true);
+  expect(book.after(id(7), id(9))).toBe(true);
+});
+
+test("an undated flash-forward needs a timely recovery on every ending", () => {
+  const choices = { 1: [2, 3], 2: [7], 7: [4], 3: [4], 4: [5, 6] };
+  for (const day of [15, 25]) {
+    const book = chronologyOf([1, 2, 3, 4, 5, 6, 7], { 2: 1, 7: 20, 3: 30, 5: 10, 6: day }, choices);
+    // Chapter 4 inherits day 20 on the path through the loss in 2.
+    expect(book.deadOnPath(id(4), id(2), new Set([id(5), id(6)]))).toBe(day === 25);
+  }
+});
+
+for (const split of [false, true]) {
+  test(`death windows at a rejoin agree with reading each path separately (split again: ${split})`, () => {
+    const numbers = [1, 2, 3, 4, 5, 6, 7];
+    const choices = { 1: [2, 3, 4], 2: [4], 3: [4], 4: [5], ...(split ? { 5: [6, 7] } : { 5: [6], 6: [7] }) };
+    const endings = split ? [[6], [7]] : [[6, 7]];
+    for (const days of [{ 2: 30, 3: 10, 5: 20, 6: 25, 7: 15 }, { 2: 10, 3: 30, 6: 15, 7: 20 }]) {
+      const book = chronologyOf(numbers, days, choices);
+      const paths = [[2], [3], []].flatMap((branch) => endings.map((end) => chronologyOf([1, ...branch, 4, 5, ...end], days)));
+      for (const diedIn of book.order) {
+        for (const revivedIn of book.order) {
+          if (!book.after(revivedIn, diedIn)) {
+            continue;
+          }
+          const character = { diedIn, revivedIn };
+          const window = deathWindow(character, book);
+          for (const chapter of book.order) {
+            const expected = paths.some((path) => path.numbers.has(chapter) && deathWindow(character, path)?.deadIn(chapter));
+            expect(window.deadIn(chapter)).toBe(expected);
+          }
+        }
+      }
+    }
+  });
 }
 
 function permutations(list) {

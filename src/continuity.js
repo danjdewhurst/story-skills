@@ -1,3 +1,4 @@
+import { stillOnPath } from "./branch-state.js";
 import { fieldLine } from "./frontmatter.js";
 import path from "node:path";
 import { DEFAULT_HOURS_PER_DAY, MAX_HOURS_PER_DAY, calendarShaped, dayHours, dayLengthKnown, parseCalendarDate } from "./calendar.js";
@@ -1143,10 +1144,10 @@ function chapterOf(record) {
 // ends a destruction. A destroyed artifact stays destroyed.
 function checkPropCustody(project, context, errors) {
   const { after } = context.chronology;
-  for (const { artifact, since, beforeStory, until } of goneWindows(project, context)) {
+  for (const { artifact, since, beforeStory, until, recoveries, reported } of goneWindows(project, context)) {
     const inWindow = (chapterId) => context.chapterNumbers.has(chapterId)
-      && (beforeStory || after(chapterId, since))
-      && (until === "" || after(until, chapterId));
+      && (!since || after(chapterId, since))
+      && (recoveries ? stillOnPath(context.chronology, since, chapterId, recoveries) : until === "" || after(until, chapterId));
     // How a chapter or scene names the artifact: in its mentions, or in its
     // characters list, which an artifact id can also sit in. Null when it
     // does not name it.
@@ -1157,24 +1158,24 @@ function checkPropCustody(project, context, errors) {
       return record.characters.includes(artifact) ? "lists" : null;
     };
     for (const scene of project.scenes) {
-      if (!inWindow(scene.chapter)) {
+      const named = beforeStory ? null : namedAs(scene);
+      const used = scene.stateChanges.some((change) => stateChangeTargets(change, artifact));
+      if ((!named && !used) || reported?.has(scene) || !inWindow(scene.chapter)) {
         continue;
       }
+      reported?.add(scene);
       const sceneLabel = relative(project, scene.file);
-      if (scene.stateChanges.some((change) => stateChangeTargets(change, artifact))) {
+      if (used) {
         errors.push(err("gone-artifact-used", `${sceneLabel} uses ${artifact}, destroyed/lost ${beforeStory ? "before the story" : `since ${since}`}`, sceneLabel, chapterOf(scene)));
       }
-      const named = beforeStory ? null : namedAs(scene);
       if (named) {
         errors.push(err("gone-artifact-mentioned", `${sceneLabel} ${named} ${artifact}, destroyed/lost since ${since}`, sceneLabel, chapterOf(scene)));
       }
     }
     for (const chapter of project.chapters) {
-      if (beforeStory || !inWindow(chapter.id)) {
-        continue;
-      }
-      const named = namedAs(chapter);
-      if (named) {
+      const named = beforeStory ? null : namedAs(chapter);
+      if (named && !reported?.has(chapter) && inWindow(chapter.id)) {
+        reported?.add(chapter);
         errors.push(err("gone-artifact-mentioned", `${relative(project, chapter.file)} ${named} ${artifact}, destroyed/lost since ${since}`, relative(project, chapter.file), chapter.id));
       }
     }
@@ -1184,7 +1185,7 @@ function checkPropCustody(project, context, errors) {
 export function artifactsGoneSince(project, chapterId) {
   const chronology = chapterChronology(project);
   const windows = goneWindows(project, { chronology, chapterNumbers: chronology.numbers });
-  return new Set(windows.filter(({ since }) => since === chapterId).map(({ artifact }) => artifact));
+  return new Set(windows.filter(({ since, beforeStory }) => !beforeStory && since === chapterId).map(({ artifact }) => artifact));
 }
 
 // Each artifact's object-state entries in story-time `since` order (no
@@ -1215,6 +1216,22 @@ function goneWindows(project, context) {
   const windows = [];
   for (const [artifact, history] of histories) {
     history.sort((left, right) => (right.since === "") - (left.since === "") || (left.since === "" ? 0 : context.chronology.compare(left.since, right.since)));
+    if (context.chronology.branching) {
+      // Sibling losses can overlap at a join. Share the records already
+      // checked for this artifact so each reference is reported once.
+      const reported = new Set();
+      const recoveries = history.filter((entry) => !entry.gone && entry.since).map((entry) => entry.since);
+      const carried = history.find((entry) => entry.gone && !entry.since);
+      for (const { gone, since, destroyed } of history) {
+        if (!gone) continue;
+        // A repeated loss cannot turn a memory into a forbidden mention.
+        // Keep the destruction date for scene uses even when the original
+        // loss predates the book: later recoveries cannot undo destruction.
+        const beforeStory = !since || Boolean(carried && (carried.destroyed || !recoveries.some((id) => context.chronology.after(since, id))));
+        windows.push({ artifact, since, beforeStory, recoveries: destroyed ? [] : recoveries, reported });
+      }
+      continue;
+    }
     let open = null;
     for (const entry of history) {
       if (entry.gone && open === null) {
