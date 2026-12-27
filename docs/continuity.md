@@ -1248,7 +1248,7 @@ It looks for the entity's `name`, its `aliases`, a character's given name, and e
 `story continuity` runs half of this on every drafted chapter: it warns `named-not-listed` when the prose names a character that `pov`, `characters`, and `mentions` all leave out (see [Casts and locations](#casts-and-locations)). To keep it quiet on ordinary prose:
 
 - Only characters are checked. A place is often named without being where the chapter happens, and an artifact has no list for being on the page.
-- A one-word name that opens a sentence is not counted when the chapter also uses it as an ordinary word, so "Rose from her chair" in a chapter that has "a rose" in it is not a mention of Rose. This also applies after `¿` or `¡` and when quoted speech starts after a comma or colon. Wrapping a sentence onto another line in the same paragraph does not start a new sentence.
+- A one-word name that opens a sentence is not counted when the chapter also uses it as an ordinary word, so "Rose from her chair" in a chapter that has "a rose" in it is not a mention of Rose. This also applies after `¿` or `¡` and when quoted speech starts after a comma or colon. A soft wrap keeps the sentence together. A verse line, a Markdown hard break or a new list item starts a fresh check for ordinary words.
 - A name two characters share is not counted, since it does not say which one is meant.
 - Outline chapters and `status: cut` characters are not checked.
 

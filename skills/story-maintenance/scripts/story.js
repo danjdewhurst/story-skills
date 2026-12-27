@@ -19893,7 +19893,7 @@ function findMentions(text, names) {
     const depth = quoteDepth(text.slice(text.lastIndexOf(`
 `, start - 1) + 1, start));
     return written.split(`
-`).slice(1).every((line) => quoteDepth(line) <= depth);
+`).slice(1).every((line) => quoteDepth(line) === depth);
   };
   for (const entry of names) {
     for (const [start, end] of find(entry.pattern, { name: entry.name, accept: sameBlock })) {
@@ -19917,13 +19917,13 @@ function findMentions(text, names) {
   }
   return kept.sort((left, right) => left.start - right.start);
 }
-function ambiguousMention(text, mention, pack, uses = wordUse(text)) {
+function ambiguousMention(text, mention, pack, uses = wordUse(text), verse = false) {
   if (/\s/u.test(mention.text)) {
     return false;
   }
   const written = nfc(mention.text);
   const lower = lowerCase(written, pack);
-  return lower !== written && opensSentence(text, mention.start, pack) && uses(lower);
+  return lower !== written && opensSentence(text, mention.start, pack, verse) && uses(lower);
 }
 function wordUse(text) {
   const find = wordMatcher(text);
@@ -19937,10 +19937,14 @@ function wordUse(text) {
 }
 function startsBlock(text, newline, end) {
   const previous = text.slice(text.lastIndexOf(`
-`, newline - 1) + 1, newline).trimEnd();
+`, newline - 1) + 1, newline).replace(/\r$/, "");
+  if (previous.endsWith("  ") || escaped(previous, previous.length))
+    return true;
   const prefix = text.slice(newline + 1, end);
-  const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
-  return !content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content) || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix);
+  const quote = /^(?:[ \t]*>)+[ \t]?/u;
+  const content = previous.trimEnd().replace(quote, "");
+  const depth = quoteDepth(prefix);
+  return !content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content) || depth > 0 && depth !== quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix.replace(quote, ""));
 }
 function hasSpeechOpener(text, end, quote, pack) {
   for (let i = end - 1;i >= 0; i -= 1) {
@@ -19956,6 +19960,8 @@ function hasSpeechOpener(text, end, quote, pack) {
     if (quote === "'" || quote === "’") {
       if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1]))
         continue;
+      if (/\p{L}in$/iu.test(text.slice(Math.max(0, i - 3), i)) && /\s/u.test(text[i + 1]))
+        continue;
       const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack)))
         return false;
@@ -19964,7 +19970,7 @@ function hasSpeechOpener(text, end, quote, pack) {
   }
   return false;
 }
-function opensSentence(text, start, pack = languagePack()) {
+function opensSentence(text, start, pack = languagePack(), verse) {
   const { openers, closers, spacedEnds, fullWidthEnds } = punctuation(pack);
   let quoted = false;
   let wrapped = false;
@@ -19976,7 +19982,7 @@ function opensSentence(text, start, pack = languagePack()) {
         return true;
       }
       wrapped = true;
-      if (startsBlock(text, index, start)) {
+      if (verse || startsBlock(text, index, start)) {
         return true;
       }
     } else if (openers.includes(mark)) {
@@ -20060,7 +20066,7 @@ function auditMentions(project, { unnamed = false } = {}) {
       if (kind !== "character" || cut.has(id) || listed.has(id) || unlisted.has(id)) {
         continue;
       }
-      if (!ambiguousMention(prose.text, mention, pack, uses)) {
+      if (!ambiguousMention(prose.text, mention, pack, uses, chapter.verse)) {
         unlisted.set(id, mention.text);
       }
     }
@@ -20191,7 +20197,7 @@ function proseRenames(project, kind, id, newName) {
       if (replacement === mention.text) {
         return;
       }
-      const reason = references.some(([start, end]) => mention.start < end && start < mention.end) ? "reference-label" : uncertainRename(text, mention, form, pack, uses, calendar) ? "ordinary-word" : null;
+      const reason = references.some(([start, end]) => mention.start < end && start < mention.end) ? "reference-label" : uncertainRename(text, mention, form, pack, uses, calendar, chapter.verse) ? "ordinary-word" : null;
       if (reason !== null) {
         result.review.push({ ...where, text: mention.text, excerpt: located[index].excerpt, reason });
         return;
@@ -20208,9 +20214,9 @@ function proseRenames(project, kind, id, newName) {
   }
   return result;
 }
-function uncertainRename(text, mention, form, pack, uses, calendar) {
+function uncertainRename(text, mention, form, pack, uses, calendar, verse) {
   const [first] = Array.from(form.from);
-  return form.part && !/\s/u.test(mention.text) && calendar.has(lowerCase(nfc(mention.text), pack)) || first !== lowerCase(first, pack) && ambiguousMention(text, mention, pack, uses);
+  return form.part && !/\s/u.test(mention.text) && calendar.has(lowerCase(nfc(mention.text), pack)) || first !== lowerCase(first, pack) && ambiguousMention(text, mention, pack, uses, verse);
 }
 function renamedText(written, from, to, pack) {
   const gaps = written.match(NAME_GAP) ?? [];

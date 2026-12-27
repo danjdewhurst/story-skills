@@ -2,7 +2,7 @@ import { warn } from "./findings.js";
 import { projectPath } from "./files.js";
 import { checkList, languagePack } from "./languages/index.js";
 import { lowerCase, upperCase } from "./languages/locale.js";
-import { breaksParagraph, escapeRegExp, isHeadingLine, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
+import { breaksParagraph, escaped, escapeRegExp, isHeadingLine, maskLinkTargets, maskMarkup, proseStart } from "./markdown.js";
 import { existingNames, givenName, isInitial, isTitleWord } from "./names.js";
 import { punctuation, SENTENCE_OPENERS } from "./punctuation.js";
 import { readMarkdown } from "./scan.js";
@@ -142,7 +142,7 @@ export function findMentions(text, names) {
       return true;
     }
     const depth = quoteDepth(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
-    return written.split("\n").slice(1).every((line) => quoteDepth(line) <= depth);
+    return written.split("\n").slice(1).every((line) => quoteDepth(line) === depth);
   };
   for (const entry of names) {
     for (const [start, end] of find(entry.pattern, { name: entry.name, accept: sameBlock })) {
@@ -175,13 +175,13 @@ export function findMentions(text, names) {
 // name's. Used by the continuity check and rename --prose; story mentions
 // lists every match. `uses` is wordUse(text), shared by every mention in
 // the text.
-export function ambiguousMention(text, mention, pack, uses = wordUse(text)) {
+export function ambiguousMention(text, mention, pack, uses = wordUse(text), verse = false) {
   if (/\s/u.test(mention.text)) {
     return false;
   }
   const written = nfc(mention.text);
   const lower = lowerCase(written, pack);
-  return lower !== written && opensSentence(text, mention.start, pack) && uses(lower);
+  return lower !== written && opensSentence(text, mention.start, pack, verse) && uses(lower);
 }
 
 // Whether `text` uses a word (in NFC) as a whole word, as written: the
@@ -198,11 +198,14 @@ function wordUse(text) {
 }
 
 function startsBlock(text, newline, end) {
-  const previous = text.slice(text.lastIndexOf("\n", newline - 1) + 1, newline).trimEnd();
+  const previous = text.slice(text.lastIndexOf("\n", newline - 1) + 1, newline).replace(/\r$/, "");
+  if (previous.endsWith("  ") || escaped(previous, previous.length)) return true;
   const prefix = text.slice(newline + 1, end);
-  const content = previous.replace(/^(?:[ \t]*>)+[ \t]?/u, "");
+  const quote = /^(?:[ \t]*>)+[ \t]?/u;
+  const content = previous.trimEnd().replace(quote, "");
+  const depth = quoteDepth(prefix);
   return !content || content.endsWith(BLANKED) || isHeadingLine(content) || breaksParagraph(content)
-    || quoteDepth(prefix) > quoteDepth(previous) || /^\s*[-*+#]\s/u.test(prefix);
+    || (depth > 0 && depth !== quoteDepth(previous)) || /^\s*[-*+#]\s/u.test(prefix.replace(quote, ""));
 }
 
 function hasSpeechOpener(text, end, quote, pack) {
@@ -215,6 +218,8 @@ function hasSpeechOpener(text, end, quote, pack) {
     if (text[i] !== quote) continue;
     if (quote === "'" || quote === "’") {
       if (i > 0 && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
+      // A dropped g inside speech, as in "I'm goin' now".
+      if (/\p{L}in$/iu.test(text.slice(Math.max(0, i - 3), i)) && /\s/u.test(text[i + 1])) continue;
       // An abbreviated year or an elision can look like an opening quote.
       const word = text.slice(i + 1, end).match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
       if (/^[0-9]{2}s?$/iu.test(word) || checkList(pack, "elisions")?.includes(lowerCase(word, pack))) return false;
@@ -224,7 +229,7 @@ function hasSpeechOpener(text, end, quote, pack) {
   return false;
 }
 
-function opensSentence(text, start, pack = languagePack()) {
+function opensSentence(text, start, pack = languagePack(), verse) {
   const { openers, closers, spacedEnds, fullWidthEnds } = punctuation(pack);
   let quoted = false;
   let wrapped = false;
@@ -236,7 +241,7 @@ function opensSentence(text, start, pack = languagePack()) {
         return true;
       }
       wrapped = true;
-      if (startsBlock(text, index, start)) {
+      if (verse || startsBlock(text, index, start)) {
         return true;
       }
     } else if (openers.includes(mark)) {
@@ -347,7 +352,7 @@ export function auditMentions(project, { unnamed = false } = {}) {
       if (kind !== "character" || cut.has(id) || listed.has(id) || unlisted.has(id)) {
         continue;
       }
-      if (!ambiguousMention(prose.text, mention, pack, uses)) {
+      if (!ambiguousMention(prose.text, mention, pack, uses, chapter.verse)) {
         unlisted.set(id, mention.text);
       }
     }
@@ -535,7 +540,7 @@ export function proseRenames(project, kind, id, newName) {
         return;
       }
       const reason = references.some(([start, end]) => mention.start < end && start < mention.end) ? "reference-label"
-        : uncertainRename(text, mention, form, pack, uses, calendar) ? "ordinary-word" : null;
+        : uncertainRename(text, mention, form, pack, uses, calendar, chapter.verse) ? "ordinary-word" : null;
       if (reason !== null) {
         result.review.push({ ...where, text: mention.text, excerpt: located[index].excerpt, reason });
         return;
@@ -561,10 +566,10 @@ export function proseRenames(project, kind, id, newName) {
 // come in?", "late in May" for a character called May Dunn). A name
 // written in lower case (a term called aether) is the word itself, and a
 // one-word name that is a month (a character called April) is the name.
-function uncertainRename(text, mention, form, pack, uses, calendar) {
+function uncertainRename(text, mention, form, pack, uses, calendar, verse) {
   const [first] = Array.from(form.from);
   return (form.part && !/\s/u.test(mention.text) && calendar.has(lowerCase(nfc(mention.text), pack)))
-    || (first !== lowerCase(first, pack) && ambiguousMention(text, mention, pack, uses));
+    || (first !== lowerCase(first, pack) && ambiguousMention(text, mention, pack, uses, verse));
 }
 
 // `to` in the shape of `written`, the prose's match for name form `from`:
