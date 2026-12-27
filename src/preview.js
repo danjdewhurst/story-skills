@@ -26,11 +26,14 @@ import { translationSourceToCopy } from "./translation.js";
 // project root. An error is rethrown the same way, so it names project
 // files.
 export function previewChanges(root, run) {
-  const projectRoot = path.resolve(root);
-  requireStoryFile(projectRoot);
+  const requested = path.resolve(root);
+  requireStoryFile(requested);
+  // Series links and backlink suggestions use the physical path. Mirror
+  // that same path even when an ancestor is a symlink (macOS /var).
+  const projectRoot = realPath(requested);
   return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs.mkdirSync(path.dirname(copyRoot), { recursive: true });
-    copyProject(projectRoot, copyRoot, { realSource: realPath(projectRoot), copyRoot, ...previewAssets(projectRoot) });
+    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }

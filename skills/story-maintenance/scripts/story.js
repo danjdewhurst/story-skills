@@ -32978,11 +32978,12 @@ import fs14 from "node:fs";
 import os3 from "node:os";
 import path28 from "node:path";
 function previewChanges(root, run) {
-  const projectRoot = path28.resolve(root);
-  requireStoryFile(projectRoot);
+  const requested = path28.resolve(root);
+  requireStoryFile(requested);
+  const projectRoot = realPath3(requested);
   return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
-    copyProject(projectRoot, copyRoot, { realSource: realPath3(projectRoot), copyRoot, ...previewAssets(projectRoot) });
+    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
