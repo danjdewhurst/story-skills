@@ -49,7 +49,12 @@ export function previewChanges(root, run) {
       fs.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
     // The editor keys unsaved buffers by the path it opened.
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, alias, ...previewAssets(requested) });
+    // A copied parent link can point into a directory the scan skips.
+    // Mirror both spellings of the route, without following the final link.
+    const aliases = !useAlias && alias !== copyRoot
+      ? [alias, path.join(mirror(realPath(path.dirname(requested))), path.basename(requested))]
+      : [];
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -488,11 +493,13 @@ function copyProject(source, target, roots, depth = 0) {
     if (entry.isDirectory()) {
       if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs.existsSync(path.join(from, "story.md"))) {
         copyProject(from, to, roots, depth + 1);
-      } else if (roots.alias && isPathInside(to, roots.alias)) {
+      } else {
+        const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
+        if (!alias) continue;
         // Keep only the requested route through a skipped folder. This
         // subtree is new, so no copied link can redirect these writes.
-        fs.mkdirSync(path.dirname(roots.alias), { recursive: true });
-        fs.symlinkSync(roots.copyRoot, roots.alias, "junction");
+        fs.mkdirSync(path.dirname(alias), { recursive: true });
+        fs.symlinkSync(roots.copyRoot, alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
       // Typed as its target is: on Windows a folder link made before its
@@ -513,15 +520,16 @@ function copyProject(source, target, roots, depth = 0) {
 // For a folder the copy leaves out (a dot-folder, such as .snapshots/)
 // that a command reads only the names in: makes `copy` with an empty
 // folder or file for each entry of `source`, and the access the original
-// gives this user. Nothing is made when `source` is not a real folder, or
-// when something is already at `copy` (a symlink or file copyProject kept
-// is the copy's own), so nothing is written outside the scratch folder.
+// gives this user. A nested alias may already occupy one of these names.
+// Leave it intact and never populate a symlink or a file as a directory.
 export function mirrorFolderNames(source, copy) {
-  if (lstatIfExists(source)?.isDirectory() !== true || lstatIfExists(copy) !== null) {
+  const existing = lstatIfExists(copy);
+  if (lstatIfExists(source)?.isDirectory() !== true || (existing && !existing.isDirectory())) {
     return;
   }
-  fs.mkdirSync(copy);
+  if (!existing) fs.mkdirSync(copy);
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    if (existing && lstatIfExists(path.join(copy, entry.name))) continue;
     if (entry.isDirectory()) {
       fs.mkdirSync(path.join(copy, entry.name));
     } else {

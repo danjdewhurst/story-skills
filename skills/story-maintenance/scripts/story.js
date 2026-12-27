@@ -32994,7 +32994,8 @@ function previewChanges(root, run) {
       fs14.mkdirSync(path28.dirname(link), { recursive: true });
       fs14.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, alias, ...previewAssets(requested) });
+    const aliases = !useAlias && alias !== copyRoot ? [alias, path28.join(mirror(realPath3(path28.dirname(requested))), path28.basename(requested))] : [];
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -33298,9 +33299,12 @@ function copyProject(source, target, roots, depth = 0) {
     if (entry.isDirectory()) {
       if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs14.existsSync(path28.join(from, "story.md"))) {
         copyProject(from, to, roots, depth + 1);
-      } else if (roots.alias && isPathInside(to, roots.alias)) {
-        fs14.mkdirSync(path28.dirname(roots.alias), { recursive: true });
-        fs14.symlinkSync(roots.copyRoot, roots.alias, "junction");
+      } else {
+        const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
+        if (!alias)
+          continue;
+        fs14.mkdirSync(path28.dirname(alias), { recursive: true });
+        fs14.symlinkSync(roots.copyRoot, alias, "junction");
       }
     } else if (entry.isSymbolicLink()) {
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
@@ -33313,11 +33317,15 @@ function copyProject(source, target, roots, depth = 0) {
   fs14.chmodSync(target, copyMode(source, true));
 }
 function mirrorFolderNames(source, copy) {
-  if (lstatIfExists(source)?.isDirectory() !== true || lstatIfExists(copy) !== null) {
+  const existing = lstatIfExists(copy);
+  if (lstatIfExists(source)?.isDirectory() !== true || existing && !existing.isDirectory()) {
     return;
   }
-  fs14.mkdirSync(copy);
+  if (!existing)
+    fs14.mkdirSync(copy);
   for (const entry of fs14.readdirSync(source, { withFileTypes: true })) {
+    if (existing && lstatIfExists(path28.join(copy, entry.name)))
+      continue;
     if (entry.isDirectory()) {
       fs14.mkdirSync(path28.join(copy, entry.name));
     } else {
