@@ -1435,6 +1435,19 @@ describe("import manuscript boundaries", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  for (const heading of ["# Chapter 2: Interlude", "# Epilogue"]) {
+    test(`a sibling ${heading} still starts a chapter after an outline`, () => {
+      const { root } = draft(`---\ntitle: Arrival\nnumber: 1\n---\n# Chapter 1: Arrival\n## Outline\n- beat\n\n---\n\nA.\n\n${heading}\nB.`);
+      expect(titles(scanProject(root))).toEqual(["Arrival", heading.endsWith("Interlude") ? "Interlude" : "Epilogue"]);
+    });
+  }
+
+  test("reports unused text after a multiline heading comment", () => {
+    const result = draft("---\ntitle: Bell\nnumber: 1\n---\n# Chapter 1: Bell <!-- retitle?\nmaybe Salt --> Keep this sentence.\n## Chapter Text\n\nA.");
+    expect(chapterText(result.root, 1).trim()).toBe("<!-- retitle?\nmaybe Salt -->\n\nA.");
+    expect(result.warnings[0].message).toContain("Keep this sentence.");
+  });
+
   test("splits chapters after an opening outline with chapter metadata", () => {
     const { root } = draft("---\nstatus: draft\n---\n## Outline\n- beat\n\n---\n\n# Chapter 1: Bell\nA.\n# Chapter 2: Salt\nB.");
     expect(titles(scanProject(root))).toEqual(["Bell", "Salt"]);

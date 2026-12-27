@@ -811,10 +811,8 @@ function storySkillsChapter(text, rules) {
     // Several chapters before the outline belong to a manuscript. A
     // single chapter keeps its frontmatter even when the heading is stale.
     const { sections } = splitByChapterHeadings(before, rules, null);
-    const following = sections.length > 1 ? null : splitByChapterHeadings(prose, rules, null);
-    // A lone section such as Interlude within a named chapter is prose.
-    const subsection = own && title && following?.headingCount === 1 && rules.sectionHeading.test(following.sections.at(-1).title.normalize());
-    if (sections.length > 1 || (!subsection && sections.length + following.headingCount > 1)) {
+    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null, Boolean(own && title)).headingCount;
+    if (sections.length + following > 1) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
@@ -841,6 +839,8 @@ function storySkillsChapter(text, rules) {
       const note = fromHeading.slice(start, end);
       notes.push(note);
       lastLine += note.split("\n").length - 1;
+      // Retain the warning for anything written after the closing marker.
+      if (lastLine > own.line && fromHeading.slice(end).split("\n", 1)[0].trim()) lastLine -= 1;
     }
     chapter.skipped = chapter.skipped.filter(({ line }) => line < own.line || line > lastLine);
     chapter.prose = [...notes, prose].filter(Boolean).join("\n\n");
@@ -1070,7 +1070,7 @@ function protectComments(text, change) {
 // line, or a prologue or epilogue line, standing alone between blank lines,
 // as in a manuscript saved as text. Lines inside code fences and HTML
 // comments never split.
-function splitByChapterHeadings(text, rules, bylines) {
+function splitByChapterHeadings(text, rules, bylines, insideChapter = false) {
   const { lines, hidden } = manuscriptLines(text);
   const underlines = new Set();
   const markdownTitles = lines.map((line, index) => {
@@ -1079,6 +1079,10 @@ function splitByChapterHeadings(text, rules, bylines) {
     }
     const setext = setextHeadingText(lines, index, hidden);
     const heading = setext ?? atxHeadingText(line);
+    // Inside a copied chapter, a nested Interlude is prose. A sibling
+    // heading or an explicit Chapter 2: Interlude still starts a chapter.
+    if (insideChapter && heading !== null && rules.sectionHeading.test(heading.normalize()) &&
+        (setext !== null ? lines[index + 1].trimStart().startsWith("-") : line.trimStart().startsWith("##"))) return null;
     const title = heading === null ? null : chapterTitle(heading, rules.chapterHeading, rules.sectionHeading);
     if (title !== null && setext !== null) {
       underlines.add(index + 1);
