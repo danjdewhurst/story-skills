@@ -239,6 +239,58 @@ describe("review placement", () => {
     expect(commentedNotes(book, (text) => text.includes("Chapter 1: One")).map((note) => note.label)).toEqual(["ch01"]);
   });
 
+  const center = (line) => line.replace("</w:pPr>", '<w:jc w:val="center"/></w:pPr>');
+
+  test("centred opening Shunn prose keeps its paragraph label", () => {
+    const book = draftBook(opening, ["--shunn"]);
+    const line = book.paragraphs.find((paragraph) => paragraph.includes("The boat"));
+    const file = returned(book, (xml) => xml.replace(line, commentOn(center(line), "1")), { comments: comment("1", "Keep this.") });
+    expect(notesJson(book.dir, file).json.data.notes[0]).toMatchObject({ label: "ch01-p1", match: "unchanged" });
+  });
+
+  test("a centred line and a typed list after a Shunn footnote are still prose", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
+        "## Chapter Text\n\nThe lamp.[^1]\n\nThe Rules\n\n1. No lamps.\n\nThe door shut.\n\n[^1]: First lamp.");
+    });
+    const rules = book.paragraphs.find((line) => line.includes("The Rules"));
+    const last = book.paragraphs.find((line) => line.includes("The door shut."));
+    const file = returned(book, (xml) => xml.replace(rules, commentOn(center(rules), "1")).replace(last, commentOn(last, "2")),
+      { comments: comment("1", "Title") + comment("2", "Prose") });
+    expect(notesJson(book.dir, file).json.data.notes.map((note) => note.label)).toEqual(["ch01-p2", "ch01-p4"]);
+    // Either exact line protects the rest of the section after a rewrite.
+    const chapter = path.join(book.root, "chapters/chapter-01.md");
+    const sent = fs.readFileSync(chapter, "utf8");
+    for (const line of ["The Rules", "1. No lamps."]) {
+      fs.writeFileSync(chapter, sent.replace(line, "Instructions"));
+      expect(notesJson(book.dir, file).json.data.notes[1].label).toBe("ch01-p4");
+    }
+  });
+
+  test("a raised ordinal before a rewritten list is not a Shunn footnote marker", () => {
+    const book = draftBook(opening + "\nInstructions\n\nNo lights.\n\nThey left.\n", ["--shunn"]);
+    const first = book.paragraphs.find((line) => line.includes("The boat"));
+    const rules = book.paragraphs.find((line) => line.includes("Instructions"));
+    const last = book.paragraphs.find((line) => line.includes("They left."));
+    const ordinal = '<w:r><w:t>1</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>st</w:t></w:r>';
+    const file = returned(book, (xml) => xml.replace(first, first.replace("</w:p>", ordinal + "</w:p>"))
+      .replace(rules, center(rules).replace("Instructions", "The Rules")).replace("No lights.", "1. No lamps.")
+      .replace(last, commentOn(last, "1")), { comments: comment("1", "Here") });
+    expect(notesJson(book.dir, file).json.data.notes[0].label).toBe("ch01-p4");
+  });
+
+  test("a page break inside Shunn notes does not turn them into prose", () => {
+    const book = draftBook(opening, ["--shunn"], (root) => {
+      writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft",
+        "## Chapter Text\n\nThe lamps.[^1][^2]\n\n[^1]: First lamp.\n[^2]: The last lamp.");
+    });
+    const second = book.paragraphs.find((line) => line.includes("The last lamp."));
+    const file = returned(book, (xml) => xml.replace(second, commentOn(second.replace("</w:pPr>", "</w:pPr>" + page), "1")),
+      { comments: comment("1", "Here") });
+    fs.appendFileSync(path.join(book.root, "chapters/chapter-01.md"), "\n\nThe last lamp.\n");
+    expect(notesJson(book.dir, file).json.data.notes[0].label).toBeNull();
+  });
+
   test("a left-aligned Shunn heading ends the preceding chapter's generated notes", () => {
     const book = draftBook(opening + "\n" + repeated, ["--shunn"], (root) => {
       writeMarkdown(path.join(root, "chapters/chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nThe lamp.[^1]\n\n[^1]: The last lamp.");
