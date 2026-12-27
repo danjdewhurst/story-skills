@@ -693,7 +693,7 @@ describe("story merge", () => {
     const row = (artifact, status, chapter) => `  - artifact: ${artifact}\n    status: ${status}\n    since: chapter-0${chapter}`;
     edit(root, "continuity/state.md", (text) => text.replace("object-state: []", [
       "object-state:", row("key", "active", 2), row("key", "lost", 1),
-      row("map", "destroyed", 1), row("map", "active", 2), row("key", "lost", 3)
+      row("map", "destroyed", 1), row("map", "active", 2), row("map", "lost", 2), row("key", "lost", 3)
     ].join("\n")));
     const result = mergeChapters(root, { id: "chapter-01", next: "chapter-02" });
     expect(codes(result).filter((code) => code === "merge-conflicts")).toHaveLength(2);
