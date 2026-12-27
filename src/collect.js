@@ -192,11 +192,18 @@ function planCollection(root, sourceRoot, force, cwd) {
   });
   // A story whose folder was renamed or moved keeps its chapter, and the
   // fields set on it, when that chapter still holds what collect wrote.
-  for (const entry of planned.filter((candidate) => candidate.previous === undefined)) {
-    const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && entry.content.hashes.includes(candidate.markdown.data["collected-hash"]));
-    if (renamed) {
-      claimed.add(renamed);
-      entry.previous = renamed;
+  // Reserve every exact match first. A legacy hash can also match another
+  // story whose prose differs only by an opening ideographic indent.
+  for (const hashesFor of [(content) => [content.hash], (content) => content.legacyHashes()]) {
+    for (const entry of planned) {
+      if (claimed.size === collected.length) break;
+      if (entry.previous) continue;
+      const hashes = hashesFor(entry.content);
+      const renamed = collected.find((candidate) => !claimed.has(candidate) && candidate.intact && hashes.includes(candidate.markdown.data["collected-hash"]));
+      if (renamed) {
+        claimed.add(renamed);
+        entry.previous = renamed;
+      }
     }
   }
   const leaving = collected.filter((entry) => !claimed.has(entry));
@@ -366,12 +373,15 @@ function storyContent(story, ownAuthors, cwd) {
   // For folder renames, also recognize collections made before footnote
   // separation (0.29.0 and earlier) and before we kept ideographic indents.
   // Older versions trimmed each chapter before dropping empty parts.
-  const hashes = [hash, hashOf(texts.join(CHAPTER_JOIN))];
-  if (texts.some((text) => text.trim() !== text)) {
-    const trimmed = texts.map((text) => text.trim()).filter(Boolean);
-    hashes.push(hashOf(trimmed.join(CHAPTER_JOIN)), hashOf(separateFootnotes(trimmed, 0).join(CHAPTER_JOIN)));
+  function legacyHashes() {
+    const hashes = [hashOf(texts.join(CHAPTER_JOIN))];
+    if (texts.some((text) => text.trim() !== text)) {
+      const trimmed = texts.map((text) => text.trim()).filter(Boolean);
+      hashes.push(hashOf(trimmed.join(CHAPTER_JOIN)), hashOf(separateFootnotes(trimmed, 0).join(CHAPTER_JOIN)));
+    }
+    return hashes;
   }
-  return { title, authors, prose, verseModes, hash, hashes };
+  return { title, authors, prose, verseModes, hash, legacyHashes };
 }
 
 // Chapters in number order, then by id, compared by code point so the order
