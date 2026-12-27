@@ -43588,10 +43588,18 @@ function movedChapters(previous, current) {
       moved.delete(old.id);
     } else {
       moved.set(old.id, now.id);
-      const first = byId.get(old.id)?.paragraphs;
-      if (first?.length && first.length + now.paragraphs.length === old.paragraphs.length && first.every((paragraph, index) => paragraph === old.paragraphs[index]) && now.paragraphs.every((paragraph, index) => paragraph === old.paragraphs[first.length + index])) {
-        retained.add(old.id);
-      }
+    }
+  }
+  const sameParagraph = (before, after) => before === after || before.replace(/\[([^\[\]\n]*)\]\((\s*<?(?:\.\/|\.\.\/chapters\/)?)(chapter-\d+)(?=\.md(?:[?#>\s)]))/g, (link, label, prefix, id) => {
+    const destination = moved.get(id);
+    return destination ? `[${label === id ? destination : label}](${prefix}${destination}` : link;
+  }) === after;
+  for (const [old, now] of pairs) {
+    if (old.id === now.id)
+      continue;
+    const first = byId.get(old.id)?.paragraphs;
+    if (first?.length && first.length + now.paragraphs.length === old.paragraphs.length && first.every((paragraph, index) => sameParagraph(old.paragraphs[index], paragraph)) && now.paragraphs.every((paragraph, index) => sameParagraph(old.paragraphs[first.length + index], paragraph))) {
+      retained.add(old.id);
     }
   }
   return { moved, retained };

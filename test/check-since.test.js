@@ -615,10 +615,10 @@ test("since keeps the stylesheet bytes at the ref", () => {
   expect(since(root).code).toBe(0);
 });
 
-test("since keeps a death on the first half when the longer half moves", () => {
+test.each(["", "\n\nSee [later](chapter-02.md)."])("since keeps a death on the first half when the longer half moves with suffix %j", (suffix) => {
   const root = book({
     "characters/edran-vale.md": EDRAN.replace("chapter-02", "chapter-01"),
-    [chapterFile(1)]: chapterText(1, "One", "", "Edran falls.\n\n* * *\n\nThe mill burns.\n\nThe bells ring."),
+    [chapterFile(1)]: chapterText(1, "One", "", "Edran falls.\n\n* * *\n\nThe mill burns.\n\nThe bells ring." + suffix),
     [chapterFile(2)]: chapterText(2, "Two", "characters:\n  - edran-vale\n", "Edran Vale walks in.")
   });
   invoke(root, ["reindex"]);
