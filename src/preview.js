@@ -35,15 +35,24 @@ export function previewChanges(root, run) {
     // alias for folder-derived ids, Markdown targets and reported paths.
     const alias = mirror(requested);
     const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    const runRoot = useAlias ? alias : copyRoot;
     if (useAlias) {
-      fs.mkdirSync(path.dirname(alias), { recursive: true });
-      fs.symlinkSync(copyRoot, alias, "junction");
+      // When only the parent is aliased, sibling paths must work through
+      // both names (as with /var and /private/var on macOS).
+      const parent = path.dirname(alias);
+      const physical = path.dirname(copyRoot);
+      const linkParent = path.basename(alias) === path.basename(copyRoot)
+        && !isPathInside(parent, physical) && !isPathInside(physical, parent)
+        && realPath(path.dirname(requested)) === path.dirname(projectRoot);
+      const link = linkParent ? parent : alias;
+      fs.mkdirSync(path.dirname(link), { recursive: true });
+      fs.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot, ...previewAssets(projectRoot) });
+    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-    return { runRoot: useAlias ? alias : copyRoot };
+    return { runRoot };
   });
 }
 

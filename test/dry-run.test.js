@@ -587,7 +587,7 @@ describe("--dry-run", () => {
     const linked = path.join(makeTempDir(), "linked");
     fs.symlinkSync(fs.realpathSync(parent), linked, "junction");
     for (const folder of [fs.realpathSync(parent), linked]) {
-      const { result } = previewChanges(path.join(folder, "book-0"), (copy) => fs.readdirSync(path.dirname(fs.realpathSync(copy))).length);
+      const { result } = previewChanges(path.join(folder, "book-0"), (copy) => fs.readdirSync(path.dirname(copy)).length);
       expect(result).toBe(MAX_SERIES_BOOKS + 1);
     }
   });
