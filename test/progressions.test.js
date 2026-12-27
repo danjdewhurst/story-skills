@@ -352,6 +352,24 @@ progressions:
     expect(() => entityStateAtChapter(root, "character", "mara-finn", "chapter-01")).toThrow(`${"chapters/chapter-04.md"}: `);
   });
 
+  test("knowledge omits whitespace-only previous values but keeps false and zero", () => {
+    const { root, cwd } = progressionProject();
+    writeMara(root, `  - from: chapter-02
+    field: title
+    value: Admiral
+  - from: chapter-02
+    field: retired
+    value: true
+  - from: chapter-02
+    field: ships
+    value: 3`, 'title: "   "\nretired: false\nships: 0\n');
+    const result = invoke(cwd, ["knowledge", "mara-finn", "--at", "chapter-02", "--path", root]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("- title: Admiral (from chapter-02)\n");
+    expect(result.out).toContain("- retired: true (from chapter-02, was false)\n");
+    expect(result.out).toContain("- ships: 3 (from chapter-02, was 0)\n");
+  });
+
   test("story knowledge --at prints the character's state changes", () => {
     const { root, cwd } = sharedProject();
     const early = invoke(cwd, ["knowledge", "mara-finn", "--at", "chapter-01", "--path", root]);
