@@ -526,7 +526,7 @@ function afterDeterminer(prose, index, rules, pack) {
 
 // Stopwords are listed with a straight apostrophe (Qu'il).
 function straight(word) {
-  return word.replace(/’/g, "'");
+  return nfc(word).replace(/’/g, "'");
 }
 
 // "Élodie’s" counts as "Élodie"; "King’s Road" keeps its inner possessive.

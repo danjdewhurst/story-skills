@@ -172,6 +172,10 @@ export function projectLanguage(storyData) {
   return String(value).trim();
 }
 
+// Object spread carries this marker into buildLabels without adding a
+// public label key. A book that supplies its own conjunction clears it.
+export const SPANISH_JOINER = Symbol("Spanish default conjunction");
+
 const RESOLVED = new Map();
 
 // Languages that write the family name first (浅野 千尋, Szabó Magda), by
@@ -211,6 +215,9 @@ function resolvePack(language) {
       checks: { ...pack.checks, ...layer.checks },
       labels: { ...pack.labels, ...layer.labels }
     });
+  }
+  if (layers.includes(es)) {
+    pack.labels[SPANISH_JOINER] = true;
   }
   pack.tag = language;
   // Only for passing to Intl APIs (collation, plural rules, segmenting): the
@@ -304,7 +311,7 @@ export function fillLabel(labels, key, values = {}, escape = (text) => text) {
 // Spanish y becomes e before an i sound (Inés, Hilda), except when
 // unaccented i starts a diphthong (Hierro). Import reads both forms.
 export function spanishJoiner(labels) {
-  return labels?.and === es.labels.and;
+  return labels?.[SPANISH_JOINER] === true && labels.and === es.labels.and;
 }
 
 const I_SOUND = /^h?(?:í|i(?![aeiouáéóú]))/iu;

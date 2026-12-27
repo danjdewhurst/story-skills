@@ -40,6 +40,11 @@ describe("build labels", () => {
     expect(joinNames(names.slice(0, 2), buildLabels({ language: "es", labels: [{ and: "{a} & {b}" }] }))).toBe("Ana & Inés");
   });
 
+  test.each(["es", "en"])("an explicit Spanish conjunction stays literal in %s", (language) => {
+    const labels = buildLabels({ language, labels: [{ and: "{a} y {b}" }] });
+    expect(joinNames(["Ana", "Inés"], labels)).toBe("Ana y Inés");
+  });
+
   test("French editor and contributor credits stand alone before vowel sounds", () => {
     const root = project("Livre", "language: fr\neditor: Émile Roux\n");
     writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Un\nnumber: 1\nstatus: draft\nauthor: Alice Petit", "## Chapter Text\n\nBonjour.");
