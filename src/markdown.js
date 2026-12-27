@@ -1419,6 +1419,12 @@ export function commentRanges(text) {
   return scanMarkup(String(text)).ranges.filter((range) => range.kind === "comment").map(({ start, end }) => ({ start, end }));
 }
 
+// Keep line numbers and code fences visible when checking what follows a note.
+export function maskComments(text) {
+  if (!text.includes("<!--")) return text;
+  return blankRanges(text, commentRanges(text).map(({ start, end }) => [start, end]));
+}
+
 // A `<!--` that never closes hides nothing, until its text is joined with
 // another that holds a `-->`: then it hides everything up to there. Returns
 // the index of the first of `texts` whose unclosed comment would do that in

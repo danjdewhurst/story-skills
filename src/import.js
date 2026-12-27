@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { composedText } from "./unicode.js";
 import { UNSPACED_LETTERS } from "./words.js";
+import { importFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
 import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter, stringifyFrontmatter, withoutLeadingFrontmatter } from "./frontmatter.js";
 import { checkList, checkSet, isLanguageTag, languagePack, projectLanguage } from "./languages/index.js";
@@ -732,7 +733,9 @@ function splitChapters(documents, warnings, rules, bylines) {
     // Line numbers in warnings count from the top of the file, frontmatter
     // included.
     const offset = source.slice(0, source.length - body.length).split("\n").length - 1;
-    const text = normalizeSource(own?.manuscript ?? body, document.name);
+    const manuscript = own?.manuscript ?? body;
+    const plain = /\.te?xt$/i.test(document.name);
+    const text = normalizeSource(manuscript, document.name, plain);
     const { sections, unused, markdown, authors } = splitByChapterHeadings(text, rules, bylines);
     if (unused.length > 0) {
       const count = unused.length === 1 ? "1 plain-text chapter line was" : `${unused.length} plain-text chapter lines were`;
@@ -745,7 +748,12 @@ function splitChapters(documents, warnings, rules, bylines) {
       warnings.push({ ...warn("unsplit-chapter-lines", `${shownText(document.name)}: ${count} not used to split chapters (first "${shownText(unused[0].text)}" at line ${unused[0].index + 1 + offset}): ${why}. See "How chapters are split" in docs/manuscripts.md`), source: document.path });
     }
     const found = sections.length > 0 ? sections : [singleChapter(text, document, rules)];
-    chapters.push(...(bylines === null ? found : withBylines(found, authors.length > 0 ? authors : frontmatterAuthors(source, body), bylines)));
+    const entries = bylines === null ? found : withBylines(found, authors.length > 0 ? authors : frontmatterAuthors(source, body), bylines);
+    const plainSource = plain && text !== manuscript ? { original: manuscript, normalized: text } : null;
+    for (const unresolved of importFootnotes(entries, MAX_IMPORT_FILE_BYTES, plainSource)) {
+      warnings.push({ ...warn("unresolved-import-footnote", `${shownText(document.name)}: could not safely match footnote [^${shownText(unresolved.label)}] across chapters because ${unresolved.reason}. Put each note in the chapter that uses it`), source: document.path });
+    }
+    chapters.push(...entries);
   }
 
   // A chapter whose prose was only its by-line is still a story, such as an
@@ -1002,8 +1010,8 @@ function withoutEmphasis(text) {
 // markdown source gets real dashes (outside code). Plain text has no markdown
 // indentation, so leading tabs and spaces (a Scrivener paragraph indent) are
 // dropped rather than turning paragraphs into code blocks.
-function normalizeSource(text, name) {
-  if (/\.te?xt$/i.test(name)) {
+function normalizeSource(text, name, plain) {
+  if (plain) {
     return text.replace(/^[ \t]+/gm, "");
   }
   if (archiveReader(name) !== null) {
