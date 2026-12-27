@@ -2,7 +2,7 @@
 // headings following it.
 import fs from "node:fs";
 import path from "node:path";
-import { chapterChronology, renumberedChronology } from "./chronology.js";
+import { linearChapterChronology, renumberedChronology } from "./chronology.js";
 import { PROGRESSION_KINDS, sortProgressions } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { projectPath, readTextFile } from "./files.js";
@@ -144,7 +144,7 @@ export function moveChapter(project, oldId, options, action = "move") {
   followExemptionPatterns(project.root, plan, "chapter", oldId, newId);
   followQueryFilters(project.root, plan, "chapter", oldId, newId, sceneContexts);
   followSamples(project.root, plan, oldId, newId);
-  reorderProgressions(project, plan, renumberedChronology(chapterChronology(project), oldId, newId, number));
+  reorderProgressions(project, plan, renumberedChronology(linearChapterChronology(project), oldId, newId, number));
   const moves = [{ oldFile: chapter.file, newFile }, ...sceneMoves];
   // The number is taken, unless an earlier run of this move was interrupted
   // after writing the chapter there.
@@ -182,13 +182,14 @@ function renumberedHeading(body, number) {
   return `${body.slice(0, heading.index)}${body.slice(heading.index).replace(CHAPTER_NUMBER_HEADING, `$1${number}`)}`;
 }
 
-// A renumbered chapter can move past another progression's chapter, so the
-// progressions of every character, location, and faction the move rewrote
-// are put back in story order, which validate requires.
+// A dated chapter can change where an undated one falls even in a list
+// that never names the moved chapter. Check all originals the plan read,
+// sorting the rewritten text wherever references have already changed.
 export function reorderProgressions(project, plan, chronology) {
   const dirs = PROGRESSION_KINDS.map((kind) => entityConfig(kind).dir);
-  for (const [file, text] of plan) {
-    if (!dirs.includes(projectPath(project.root, path.dirname(file)))) {
+  for (const [file, original] of plan.originals) {
+    const text = plan.get(file) ?? original;
+    if (!text.includes("progressions") || !dirs.includes(projectPath(project.root, path.dirname(file)))) {
       continue;
     }
     const data = parseFrontmatter(text, file).data;
@@ -250,6 +251,11 @@ export function moveScene(project, oldId, options, action = "move") {
   }
   if (project.scenes.some((entry) => entry.id === newId) && !interruptedMove(plan, moves)) {
     throw refusedError(`${newId} already exists: move it first`);
+  }
+  // Merge sorts once both chapters and their scenes have been combined.
+  if (chapterId !== scene.chapter && action !== "merge" && scene.date && !scene.flashbackTo) {
+    const scenes = project.scenes.map((entry) => entry === scene ? { ...entry, chapter: chapterId } : entry);
+    reorderProgressions(project, plan, linearChapterChronology({ ...project, scenes }));
   }
   const warnings = project.scenes.some((entry) => entry.id === newId) ? [] : adoptedReferenceWarnings(project.root, "scene", newId, scene.file, action);
   // The chapter gains the scene's cast before the old scene is deleted, so a

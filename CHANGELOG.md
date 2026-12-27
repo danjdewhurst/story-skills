@@ -230,6 +230,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - The message names the chapter to fix, and nothing is changed. A chapter whose unclosed comment hides nothing in the joined text still merges.
 - `story remove chapter` leaves an exemption's `chapter` as written and warns about the entry, instead of clearing it and making the exemptions log invalid. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - `story remove chapter` warns when `current-chapter` in `continuity/state.md` is now past the last chapter, and gives the number to set. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
+- `story move`, `split` and `merge` now keep character, location and faction progressions in story order when only some chapters have dates. ([#1081](https://github.com/danjdewhurst/story-skills/issues/1081))
+- `story impact die` now reuses the chapter’s existing status progression when testing a second death after a revival. ([#1130](https://github.com/danjdewhurst/story-skills/issues/1130))
+- `story knowledge` now omits the previous value when a progression sets a blank or cleared field. ([#1068](https://github.com/danjdewhurst/story-skills/issues/1068))
 - `story move`, `split`, and `merge` keep `style-sheet.md` `samples` pointing at the chapters you approved when chapter numbers change. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - Before, `story prose` could take another chapter as your sample and report the approved one for drifting from it.
   - `split` warns when it splits a listed chapter, `merge` when only one of the two chapters was listed, and `remove` when the removed chapter is still listed.

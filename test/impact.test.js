@@ -311,6 +311,25 @@ describe("story impact", () => {
     expect(treeSnapshot(root)).toEqual(before);
   });
 
+  for (const status of ["missing", "deceased"]) {
+    test(`die after revival reuses a ${status} progression from the same chapter`, () => {
+      const root = copyBook();
+      edit(root, "characters/old-pike.md", "status: alive\n", `status: deceased
+died-in: chapter-01
+revived-in: chapter-02
+progressions:
+  - from: chapter-03
+    field: status
+    value: ${status}
+`);
+      reindexProject(root);
+      const { code, envelope } = invokeJson(root, ["impact", "die", "old-pike", "chapter-03"]);
+      expect(envelope.data.added.errors).toBe(0);
+      expect(code).toBe(0);
+      expect(envelope.data.changes).toEqual(status === "deceased" ? [] : [{ action: "update", path: "characters/old-pike.md" }]);
+    });
+  }
+
   test("die after a revival is a second death; at or before it, the first death moves", () => {
     const root = copyBook();
     edit(root, "characters/old-pike.md", "status: alive\n", "status: alive\ndied-in: chapter-01\nrevived-in: chapter-03\n");

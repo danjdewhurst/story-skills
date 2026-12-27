@@ -7,9 +7,9 @@ import { branchGraph } from "./scan.js";
 // are both dated compare by date, so a 2034 prologue read first comes after
 // a 2024 chapter 3, and a dual-timeline book
 // compares its 1990 and 2020 strands correctly. An undated chapter happens
-// after every chapter read before it on its path. Same-day chapters compare
-// by reading order. See storyOrder.
-export function chapterChronology(project) {
+// after every chapter read before it, and on the same day chapters compare
+// by chapter number (reading order); see storyOrder.
+export function linearChapterChronology(project) {
   const numbers = new Map(project.chapters.map((chapter) => [chapter.id, chapter.number]));
   const days = new Map();
   for (const chapter of project.chapters) {
@@ -31,12 +31,16 @@ export function chapterChronology(project) {
     days.set(id, value);
   }
   const outline = new Set(project.chapters.filter((chapter) => chapter.status === "outline").map((chapter) => chapter.id));
-  const linear = { ...chronologyFrom(numbers, days), outline };
+  return { ...chronologyFrom(numbers, days), outline };
+}
+
+export function chapterChronology(project) {
+  const linear = linearChapterChronology(project);
   const graph = project.chapters.length > 0 ? branchGraph(project) : null;
   if (!graph || !graph.branching) {
     return linear;
   }
-  return { ...pathChronology(linear, graph.passages), outline, linear };
+  return { ...pathChronology(linear, graph.passages), outline: linear.outline, linear };
 }
 
 // A branching book's chronology: chapters compare only along a path of

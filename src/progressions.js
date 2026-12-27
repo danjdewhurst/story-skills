@@ -201,7 +201,7 @@ export function formatStateChanges(changes, atChapterId) {
   }
   const lines = [`State at ${atChapterId}:`];
   for (const change of changes) {
-    const previous = change.previous === undefined ? "" : `, was ${change.previous}`;
+    const previous = change.previous === undefined || change.previous === "" ? "" : `, was ${change.previous}`;
     lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
   }
   return `${lines.join("\n")}\n`;
