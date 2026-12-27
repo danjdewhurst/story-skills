@@ -9,7 +9,7 @@ import { pairChapters } from "./compare.js";
 import { findingOverrides, readCliConfig } from "./config.js";
 import { projectError, usageError, withFlags } from "./exit-codes.js";
 import { MAX_READ_BYTES, fileIdentity, isPathInside, lstatIfExists, nearestExistingAncestor, readFilePrefix } from "./files.js";
-import { unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
+import { scenePath, unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
 import { withoutLineNumbers } from "./finding-locations.js";
 import { outputText, withoutReferenceHint } from "./findings.js";
 import { blobSizes, catBlobs, filesAtRef, gitAtRef, hasStoryAtRef, repositoryOf } from "./git.js";
@@ -350,10 +350,11 @@ function movedChapters(previous, current) {
     } else {
       moved.set(old.id, now.id);
       // The longer second half can win the prose match after a split.
-      // Only keep the old reference if the opening stayed at the old id.
+      // Require both halves to reconstruct the original prose in order.
       const first = byId.get(old.id)?.paragraphs;
-      if (first?.length && first.length < old.paragraphs.length && now.paragraphs.length < old.paragraphs.length &&
-          first.every((paragraph, index) => paragraph === old.paragraphs[index])) {
+      if (first?.length && first.length + now.paragraphs.length === old.paragraphs.length &&
+          first.every((paragraph, index) => paragraph === old.paragraphs[index]) &&
+          now.paragraphs.every((paragraph, index) => paragraph === old.paragraphs[first.length + index])) {
         retained.add(old.id);
       }
     }
@@ -382,7 +383,8 @@ function movedIds(old, project) {
   const current = titles(project.scenes);
   const scenes = [...titles(old.scenes)]
     .map(([title, id]) => [id, current.get(title)])
-    .filter(([id, now]) => id && now && withCurrentIds(id, moved) !== now);
+    .filter(([id, now]) => id && now && withCurrentIds(scenePath(id), moved) !== scenePath(now))
+    .map(([id, now]) => [scenePath(id), now]);
   return { moved: new Map([...moved, ...scenes]), retained };
 }
 

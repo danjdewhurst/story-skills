@@ -26,6 +26,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Restore and compare refuse to substitute another draft when the requested snapshot ID is missing during replacement. If rollback fails, the error reports both failures and the backup path.
 - Private files stay private when `story rename`, `story move` or `story snapshot --restore` creates them at a new or missing path. ([#1094](https://github.com/danjdewhurst/story-skills/issues/1094))
 - Word import, notes and apply now keep prose and tracked changes when a document uses a different XML prefix or the default Word namespace.
+- `story check --since` reports a new posthumous appearance when a replacement chapter repeats the opening of a shortened, moved chapter.
+- `story impact` and `story check --since` keep chapter and scene findings separate when a move repairs a scene filename that matches the chapter's.
+
 - In branching books, flashbacks and flash-forwards now respect when characters die, return and learn facts. ([#1055](https://github.com/danjdewhurst/story-skills/issues/1055), [#1064](https://github.com/danjdewhurst/story-skills/issues/1064))
   - A later choice to revive a character or recover an artifact only clears an earlier flash-forward if every ending includes a timely recovery. Unreachable loops no longer change the order of reachable chapters.
   - At a rejoin, each path keeps its own dates for deaths, revivals and knowledge. Changes in a loop apply before changes at its exit on the same day.
