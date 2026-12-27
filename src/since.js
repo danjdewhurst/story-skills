@@ -56,13 +56,14 @@ function findingsAt(oldRoot, ref, project) {
   try {
     const old = scanProject(oldRoot);
     const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
-    const identify = identifier(oldRoot);
+    const { moved, retained } = movedIds(old, project);
+    const identify = identifier(oldRoot, retained);
     const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identify);
     return {
       errors: listed("errors"),
       warnings: listed("warnings"),
       dismissed: listed("dismissed", (entry) => entry.finding),
-      moved: [...movedIds(old, project)]
+      moved: [...moved]
     };
   } catch (error) {
     error.message = `At git ref ${ref}: ${error.message}`;
@@ -340,22 +341,31 @@ function movedChapters(previous, current) {
     ...sameTitle,
     ...pairChapters(previous.filter((old) => !usedOld.has(old)), current.filter((now) => !usedNow.has(now)))
   ];
+  const retained = new Set();
+  const byId = new Map(current.map((chapter) => [chapter.id, chapter]));
   const moved = new Map(previous.map((old) => [old.id, null]));
   for (const [old, now] of pairs) {
     if (old.id === now.id) {
       moved.delete(old.id);
     } else {
       moved.set(old.id, now.id);
+      // The longer second half can win the prose match after a split.
+      // Only keep the old reference if the opening stayed at the old id.
+      const first = byId.get(old.id)?.paragraphs;
+      if (first?.length && first.length < old.paragraphs.length && now.paragraphs.length < old.paragraphs.length &&
+          first.every((paragraph, index) => paragraph === old.paragraphs[index])) {
+        retained.add(old.id);
+      }
     }
   }
-  return moved;
+  return { moved, retained };
 }
 
 // The ids that changed, as movedChapters gives them, with the scenes whose
 // new id does not follow from their chapter's. A scene pairs with the only
 // scene of the same title.
 function movedIds(old, project) {
-  const moved = movedChapters(comparableChapters(old), comparableChapters(project));
+  const { moved, retained } = movedChapters(comparableChapters(old), comparableChapters(project));
   // A chapter whose file no longer parses is still there.
   for (const [id, now] of moved) {
     if (now === null && project.fileErrors.some((error) => error.file === `chapters/${id}.md`)) {
@@ -373,7 +383,7 @@ function movedIds(old, project) {
   const scenes = [...titles(old.scenes)]
     .map(([title, id]) => [id, current.get(title)])
     .filter(([id, now]) => id && now && withCurrentIds(id, moved) !== now);
-  return new Map([...moved, ...scenes]);
+  return { moved: new Map([...moved, ...scenes]), retained };
 }
 
 const COUNTS = {
@@ -411,7 +421,7 @@ const LIST_ENTRY = /(?<![\p{L}\p{N}_-])([a-z][a-z-]*)\[(\d+)\]/gu;
 // key by name.
 // Findings pair one to one, so a second copy of an earlier finding is new.
 // `root` is the project the findings are about.
-function identifier(root) {
+function identifier(root, retained) {
   const files = new Map();
   const dataOf = (file) => {
     if (!files.has(file)) {
@@ -443,6 +453,7 @@ function identifier(root) {
     const loose = loosened(finding);
     return {
       code: finding.code,
+      requireMappedReferences: finding.code === "posthumous-appearance" && !retained?.has(/who died in (chapter-\d+);/.exec(finding.message)?.[1]),
       file: file ?? "",
       tally: tally === undefined ? listedLines(finding) : Number(tally) || 1,
       texts: [

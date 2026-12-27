@@ -664,3 +664,18 @@ test("since keeps an example chapter id when its number moves", () => {
   expect(invoke(root, ["check"]).err).toContain("such as chapter-03");
   expect(since(root).err).not.toContain("such as chapter-03");
 });
+
+test("since reports an appearance when died-in names a replacement chapter", () => {
+  const root = book({
+    "characters/edran-vale.md": EDRAN.replace("chapter-02", "chapter-01"),
+    [chapterFile(1)]: chapterText(1, "One", "", "The river rises.\n\nEdran falls."),
+    [chapterFile(3)]: chapterText(3, "Three", "characters:\n  - edran-vale\n", "Edran Vale walks in.")
+  });
+  invoke(root, ["reindex"]);
+  commit(root);
+  expect(invoke(root, ["move", "chapter", "chapter-01", "--number", "2"]).code).toBe(0);
+  write(root, { [chapterFile(1)]: chapterText(1, "Replacement", "", "The river rises.") });
+  expect(since(root).err).not.toContain("who died");
+  edit(root, "characters/edran-vale.md", "died-in: chapter-02", "died-in: chapter-01");
+  expect(since(root).err).toContain("chapter-03.md lists edran-vale, who died in chapter-01");
+});
