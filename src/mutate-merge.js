@@ -122,7 +122,11 @@ function mergeNow(root, options) {
     warnings.push(warn("merge-conflicts", `${STYLE_SHEET_FILE} samples listed ${firstSampled ? first.id : second.id} but not ${firstSampled ? second.id : first.id}, and now lists the merged ${first.id}, with the text of both: take it out if ${firstSampled ? second.id : first.id}'s text should not be a sample`, STYLE_SHEET_FILE));
   }
   // Moving scenes can change the dates inferred for both chapters.
-  const [earlier, later] = [first.id, second.id].sort(chapterChronology(project).compare);
+  // Match custody checks, which ignore inherited path dates when either
+  // chapter is unreachable.
+  const chronology = chapterChronology(project);
+  const entryAfter = chronology.objectEntryAfter ?? chronology.after;
+  const [earlier, later] = entryAfter(first.id, second.id) ? [second.id, first.id] : [first.id, second.id];
   restructureWrites(project.root, () => {
     // The scenes go first, so the chapter they leave is the only file that
     // still names it by id.
