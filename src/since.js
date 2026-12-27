@@ -13,6 +13,7 @@ import { scenePath, unmatched, withChapterNumbers, withCurrentIds } from "./find
 import { withoutLineNumbers } from "./finding-locations.js";
 import { outputText, withoutReferenceHint } from "./findings.js";
 import { blobSizes, catBlobs, filesAtRef, gitAtRef, hasStoryAtRef, repositoryOf } from "./git.js";
+import { resolveLinkTarget, rewriteLinkTargets } from "./mutate-references.js";
 import { plural } from "./plural.js";
 import { IMAGE_EXTENSIONS, isFolder, lookUp, stylesheetOf, whereAllowed, withProjectVersion } from "./preview.js";
 import { checkProject } from "./report.js";
@@ -322,7 +323,7 @@ function comparableChapters(project) {
 // one, or to null for a chapter that is gone. Chapters pair as story compare
 // pairs them. A planned chapter has no prose to pair by, so it pairs with
 // the only planned chapter of the same title before it pairs by id.
-function movedChapters(previous, current) {
+function movedChapters(previous, current, root) {
   const planned = (chapter) => chapter.paragraphs.length === 0;
   const titles = (chapters) => {
     const byTitle = new Map();
@@ -353,15 +354,17 @@ function movedChapters(previous, current) {
   }
   // A split can shift later chapters and rewrite links in either half.
   // Compare only after all the old and new chapter ids have been paired.
-  const sameParagraph = (before, after) => before === after || before.replace(
-    /\[([^\[\]\n]*)\]\((\s*<?(?:\.\/|\.\.\/chapters\/)?)(chapter-\d+)(?=\.md(?:[?#>\s)]))/g,
-    (link, label, prefix, id) => {
-      const destination = moved.get(id);
-      return destination ? `[${label === id ? destination : label}](${prefix}${destination}` : link;
-    }
-  ) === after;
+  const chapterDir = path.join(root, "chapters");
   for (const [old, now] of pairs) {
     if (old.id === now.id) continue;
+    const file = path.join(chapterDir, `${old.id}.md`);
+    const sameParagraph = (before, after) => before === after || rewriteLinkTargets(before, (target) => {
+      const resolved = resolveLinkTarget(root, file, target);
+      if (!resolved || path.dirname(resolved) !== chapterDir) return null;
+      const id = path.basename(resolved, ".md");
+      const newId = moved.get(id);
+      return newId && id !== old.id ? { id, newId } : null;
+    }) === after;
     // The longer second half can win the prose match after a split.
     // Require both halves to reconstruct the original prose in order.
     const first = byId.get(old.id)?.paragraphs;
@@ -378,7 +381,7 @@ function movedChapters(previous, current) {
 // new id does not follow from their chapter's. A scene pairs with the only
 // scene of the same title.
 function movedIds(old, project) {
-  const { moved, retained } = movedChapters(comparableChapters(old), comparableChapters(project));
+  const { moved, retained } = movedChapters(comparableChapters(old), comparableChapters(project), old.root);
   // A chapter whose file no longer parses is still there.
   for (const [id, now] of moved) {
     if (now === null && project.fileErrors.some((error) => error.file === `chapters/${id}.md`)) {

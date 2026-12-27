@@ -448,8 +448,17 @@ function targetFileName(target, id) {
 // `body` with each link to the entity's file pointing at `newId`, and the
 // text of an inline link too where it is the bare id.
 export function renameLinkTargets(root, file, body, context, newId) {
-  const { id } = context;
-  const nameIn = (target) => (resolveLinkTarget(root, file, target) === context.entityFile ? targetFileName(target, id) : null);
+  return rewriteLinkTargets(body, (target) => resolveLinkTarget(root, file, target) === context.entityFile
+    ? { id: context.id, newId } : null);
+}
+
+// Resolve each original target once, even when several files shift together.
+export function rewriteLinkTargets(body, lookup) {
+  const nameIn = (target) => {
+    const move = lookup(target);
+    const name = move && targetFileName(target, move.id);
+    return name ? { ...move, name } : null;
+  };
   let result = "";
   let position = 0;
   const replace = (start, end, text) => {
@@ -457,8 +466,9 @@ export function renameLinkTargets(root, file, body, context, newId) {
     position = end;
   };
   for (const [start, end] of inlineLinkTargets(body)) {
-    const name = nameIn(body.slice(start, end));
-    if (name !== null) {
+    const move = nameIn(body.slice(start, end));
+    if (move) {
+      const { id, newId, name } = move;
       const open = start - 2;
       const text = open - id.length;
       if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
@@ -468,9 +478,11 @@ export function renameLinkTargets(root, file, body, context, newId) {
     }
   }
   return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
-    const name = nameIn(target);
+    const move = nameIn(target);
+    if (!move) return match;
+    const { name, newId } = move;
     const start = match.length - target.length;
-    return name === null ? match : `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
+    return `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
   });
 }
 

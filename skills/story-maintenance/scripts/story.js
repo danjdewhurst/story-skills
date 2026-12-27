@@ -33416,8 +33416,14 @@ function targetFileName(target, id) {
   return name === `${id}.md` ? [start, filePart.length] : null;
 }
 function renameLinkTargets(root, file, body, context, newId) {
-  const { id } = context;
-  const nameIn = (target) => resolveLinkTarget(root, file, target) === context.entityFile ? targetFileName(target, id) : null;
+  return rewriteLinkTargets(body, (target) => resolveLinkTarget(root, file, target) === context.entityFile ? { id: context.id, newId } : null);
+}
+function rewriteLinkTargets(body, lookup) {
+  const nameIn = (target) => {
+    const move = lookup(target);
+    const name = move && targetFileName(target, move.id);
+    return name ? { ...move, name } : null;
+  };
   let result = "";
   let position = 0;
   const replace = (start, end, text) => {
@@ -33425,8 +33431,9 @@ function renameLinkTargets(root, file, body, context, newId) {
     position = end;
   };
   for (const [start, end] of inlineLinkTargets(body)) {
-    const name = nameIn(body.slice(start, end));
-    if (name !== null) {
+    const move = nameIn(body.slice(start, end));
+    if (move) {
+      const { id, newId, name } = move;
       const open = start - 2;
       const text = open - id.length;
       if (text > position && body[text - 1] === "[" && body.startsWith(id, text)) {
@@ -33436,9 +33443,12 @@ function renameLinkTargets(root, file, body, context, newId) {
     }
   }
   return `${result}${body.slice(position)}`.replace(LINK_DEFINITION_PATTERN, (match, open, label, target) => {
-    const name = nameIn(target);
+    const move = nameIn(target);
+    if (!move)
+      return match;
+    const { name, newId } = move;
     const start = match.length - target.length;
-    return name === null ? match : `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
+    return `${match.slice(0, start + name[0])}${newId}.md${match.slice(start + name[1])}`;
   });
 }
 function replaceEntityReferences(root, kind, oldId, newId, overrides) {
@@ -43196,7 +43206,7 @@ function imageHead(entry, content) {
 function comparableChapters(project) {
   return project.chapters.map((chapter) => comparableChapter(chapter.id, readMarkdown(chapter.file, project.root), chapter.verse));
 }
-function movedChapters(previous, current) {
+function movedChapters(previous, current, root) {
   const planned = (chapter) => chapter.paragraphs.length === 0;
   const titles = (chapters) => {
     const byTitle = new Map;
@@ -43223,13 +43233,19 @@ function movedChapters(previous, current) {
       moved.set(old.id, now.id);
     }
   }
-  const sameParagraph = (before, after) => before === after || before.replace(/\[([^\[\]\n]*)\]\((\s*<?(?:\.\/|\.\.\/chapters\/)?)(chapter-\d+)(?=\.md(?:[?#>\s)]))/g, (link, label, prefix, id) => {
-    const destination = moved.get(id);
-    return destination ? `[${label === id ? destination : label}](${prefix}${destination}` : link;
-  }) === after;
+  const chapterDir = path45.join(root, "chapters");
   for (const [old, now] of pairs) {
     if (old.id === now.id)
       continue;
+    const file = path45.join(chapterDir, `${old.id}.md`);
+    const sameParagraph = (before, after) => before === after || rewriteLinkTargets(before, (target) => {
+      const resolved = resolveLinkTarget(root, file, target);
+      if (!resolved || path45.dirname(resolved) !== chapterDir)
+        return null;
+      const id = path45.basename(resolved, ".md");
+      const newId = moved.get(id);
+      return newId && id !== old.id ? { id, newId } : null;
+    }) === after;
     const first = byId.get(old.id)?.paragraphs;
     if (first?.length && first.length + now.paragraphs.length === old.paragraphs.length && first.every((paragraph, index) => sameParagraph(old.paragraphs[index], paragraph)) && now.paragraphs.every((paragraph, index) => sameParagraph(old.paragraphs[first.length + index], paragraph))) {
       retained.add(old.id);
@@ -43238,7 +43254,7 @@ function movedChapters(previous, current) {
   return { moved, retained };
 }
 function movedIds(old, project) {
-  const { moved, retained } = movedChapters(comparableChapters(old), comparableChapters(project));
+  const { moved, retained } = movedChapters(comparableChapters(old), comparableChapters(project), old.root);
   for (const [id, now] of moved) {
     if (now === null && project.fileErrors.some((error) => error.file === `chapters/${id}.md`)) {
       moved.delete(id);
@@ -43340,6 +43356,7 @@ var init_since = __esm(() => {
   init_finding_locations();
   init_findings();
   init_git();
+  init_mutate_references();
   init_preview();
   init_report();
   init_scan();
