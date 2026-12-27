@@ -30,7 +30,7 @@ export function previewChanges(root, run) {
   requireStoryFile(projectRoot);
   return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs.mkdirSync(path.dirname(copyRoot), { recursive: true });
-    copyProject(projectRoot, copyRoot, { realSource: realPath(projectRoot), copyRoot, cover: coverOf(projectRoot) });
+    copyProject(projectRoot, copyRoot, { realSource: realPath(projectRoot), copyRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -115,7 +115,7 @@ export function previewNewProject(root, run) {
       // nowhere, so nothing can be written through it.
       fs.symlinkSync(path.join(path.dirname(copyRoot), ".story-dry-run-link"), copyRoot);
     } else if (stats?.isDirectory()) {
-      copyProject(target, copyRoot, { realSource: realPath(target), copyRoot, cover: coverOf(target) });
+      copyProject(target, copyRoot, { realSource: realPath(target), copyRoot, ...previewAssets(target) });
     } else if (stats) {
       copyRegularFile(target, copyRoot);
     }
@@ -272,7 +272,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
           continue;
         } else {
           fs.mkdirSync(path.dirname(target), { recursive: true });
-          copyProject(real, target, { realSource: real, copyRoot: target });
+          copyProject(real, target, { realSource: real, copyRoot: target, ...previewAssets(real) });
         }
         copies.set(real, home(real));
       }
@@ -462,7 +462,7 @@ function copyProject(source, target, roots, depth = 0) {
       // target exists would otherwise be a file link, and unusable.
       fs.symlinkSync(linkTarget(fs.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
-      copyRegularFile(from, to, IMAGE_EXTENSIONS.test(entry.name) || (Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover));
+      copyRegularFile(from, to, IMAGE_EXTENSIONS.test(entry.name) || (Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover), from === roots.css);
     }
     // A FIFO, socket, or device is never read by a command, so it is not
     // copied (reading a FIFO would block).
@@ -492,11 +492,11 @@ export function mirrorFolderNames(source, copy) {
   fs.chmodSync(copy, copyMode(source, true));
 }
 
-// Write commands read the text of markdown files only (and import the
+// Write commands read markdown and the configured stylesheet (and import the
 // .gitignore it keeps, and rename its marker), and no file over the read
 // limit; of any other file (the story.md cover, an image in the prose) they
 // check at most the size and, for an image, the first bytes, which say
-// what kind of image it is. So only readable markdown, the .gitignore, and
+// what kind of image it is. So only readable markdown, the stylesheet, the .gitignore, and
 // the marker are copied whole, and the undo log a stopped command left (see
 // copyUndoLog). Every other file is a sparse file of the same size, which
 // takes no disk space, and only the cover and files named as images
@@ -505,7 +505,7 @@ export function mirrorFolderNames(source, copy) {
 // stays unreadable. The copy is read as a command reads it, so a file
 // swapped for a FIFO or a symlink since the folder was listed is refused
 // rather than followed or waited on.
-function copyRegularFile(from, to, keepHead = false) {
+function copyRegularFile(from, to, keepHead = false, stylesheet = false) {
   // The undo log of a command still running (it holds the project lock) is
   // its own, so the copy previews the project without it.
   if (path.basename(from) === UNDO_LOG && lockedByAnother(path.dirname(from))) {
@@ -515,7 +515,7 @@ function copyRegularFile(from, to, keepHead = false) {
   const readable = allowed(from, fs.constants.R_OK);
   if (path.basename(from) === UNDO_LOG && readable) {
     copyUndoLog(from, to);
-  } else if ((from.endsWith(".md") || [".gitignore", RENAME_MARKER].includes(path.basename(from))) && size <= MAX_READ_BYTES && readable) {
+  } else if ((stylesheet || from.endsWith(".md") || [".gitignore", RENAME_MARKER].includes(path.basename(from))) && size <= MAX_READ_BYTES && readable) {
     fs.writeFileSync(to, readFileBytes(from));
   } else {
     fs.writeFileSync(to, keepHead && readable ? readFilePrefix(from, IMAGE_SIGNATURE_BYTES) : "");
@@ -544,12 +544,26 @@ const LINE_FEED = Buffer.from("\n");
 // proseImage), whose first bytes a check reads.
 export const IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
 
-// The lowercase real path of the cover the story.md at `root` names, as
-// coverImage resolves it, or null when there is none to read.
-function coverOf(root) {
-  const cover = existingStoryData(root)?.cover;
+// Only the named build stylesheet needs its bytes for validation.
+export function stylesheetOf(root, data = existingStoryData(root)) {
+  const settings = data?.["build-style"];
+  const css = Array.isArray(settings) && settings.find((entry) => entry?.css !== undefined)?.css;
+  if (typeof css !== "string" || !/\.css$/i.test(css.trim()) || PATH_CONTROL_CHARACTERS.test(css)) {
+    return null;
+  }
+  const file = path.resolve(root, css.trim());
+  return isPathInside(root, file) ? file : null;
+}
+
+// The cover uses its lowercase real path, as coverImage resolves it.
+function previewAssets(root) {
+  const data = existingStoryData(root);
+  const cover = data?.cover;
   const text = typeof cover === "string" ? cover.trim() : "";
-  return text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath(path.resolve(root, text)).toLowerCase();
+  return {
+    cover: text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath(path.resolve(root, text)).toLowerCase(),
+    css: stylesheetOf(root, data)
+  };
 }
 
 // The copy belongs to this user, so its permissions are set to give this

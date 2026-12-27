@@ -298,7 +298,7 @@ function splitNow(root, options) {
 
   restructureWrites(project.root, () => {
     const shiftedWarnings = [];
-    shiftChapters(project.root, run, 1, shiftedWarnings, "split");
+    shiftChapters(project.root, run, 1, shiftedWarnings, "split", options.tracking);
     const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
     if (referencing.length > 0) {
       warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
@@ -363,7 +363,9 @@ function splitNow(root, options) {
     // The latest drafted chapter is now the second half.
     setCurrentChapter(project.root, chapter.number, number);
     for (const [index, scene] of moving.entries()) {
-      warnings.push(...moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split").warnings);
+      const result = moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split");
+      options.tracking?.moved.set(result.oldId, result.id);
+      warnings.push(...result.warnings);
     }
   });
   const reindexed = reindexProject(project.root);

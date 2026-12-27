@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
@@ -341,4 +342,49 @@ progressions:
     expect(moved.envelope.data.added).toEqual({ errors: 0, warnings: 0 });
     expect(moved.envelope.data.changes).toContainEqual({ action: "update", path: "characters/old-pike.md" });
   });
+});
+
+test("impact separates backward clocks on different scenes", () => {
+  const root = copyBook();
+  for (const [chapter, scene, title, day] of [[1, 1, "Ball", 20], [1, 2, "Memory", 12], [2, 1, "Wreck", 25]]) {
+    writeMarkdown(path.join(root, "scenes", `chapter-0${chapter}-scene-0${scene}.md`), `title: ${title}\nchapter: chapter-0${chapter}\nscene: ${scene}\nstatus: draft\ndate: 2020-01-${day}`, "");
+  }
+  reindexProject(root);
+  const { code, envelope: { data, diagnostics } } = invokeJson(root, ["impact", "move", "scene", "chapter-01-scene-01", "--chapter", "chapter-02", "--strict"]);
+  expect(diagnostics).toContainEqual(expect.objectContaining({ code: "clock-backward", file: "scenes/chapter-02-scene-02.md" }));
+  expect(data.cleared).toContainEqual(expect.objectContaining({ code: "clock-backward", file: "scenes/chapter-01-scene-02.md" }));
+  expect(code).toBe(1);
+});
+
+test("impact carries numbered dates and state through a split", () => {
+  const root = copyBook();
+  edit(root, "continuity/state.md", "current-chapter: 5", "current-chapter: 9");
+  edit(root, "chapters/chapter-01.md", "The town waited.", "The town waited.\n\n* * *\n\nNobody came.");
+  edit(root, "chapters/chapter-01.md", "word-count: 3", "word-count: 5\ndate: 2020-01-02");
+  edit(root, "chapters/chapter-02.md", "status: draft", "status: draft\ndate: 2020-01-01");
+  const { code, envelope: { data, diagnostics } } = invokeJson(root, ["impact", "split", "chapter-01", "--at", "1"]);
+  expect(data.carried.map((entry) => entry.code)).toContain("current-chapter-ahead");
+  expect(data.carried.map((entry) => entry.code)).toContain("clock-backward");
+  expect(diagnostics.map((entry) => entry.file)).toEqual(["chapters/chapter-02.md"]);
+  expect(code).toBe(0);
+});
+
+test("impact carries a quoted character name through a prose rename", () => {
+  const root = copyBook();
+  edit(root, "chapters/chapter-02.md", "The town waited.", "Old Pike waited.");
+  const { envelope: { data } } = invokeJson(root, ["impact", "rename", "character", "old-pike", "Anna Vale", "--prose"]);
+  expect(data.carried).toContainEqual(expect.objectContaining({ code: "named-not-listed", message: expect.stringContaining('"Anna Vale"') }));
+});
+
+test("doctor and impact read the build stylesheet on the copy", () => {
+  const root = copyBook();
+  edit(root, "story.md", "title: Book", "title: Book\nbuild-style:\n  - css: book.CSS");
+  fs.writeFileSync(path.join(root, "book.CSS"), "</style>");
+  expect(invokeJson(root, ["impact", "remove", "character", "mara"]).envelope.data.before.errors).toBe(1);
+  fs.writeFileSync(path.join(root, "book.CSS"), Buffer.from([0xe9]));
+  for (const flags of [["--dry-run"], []]) {
+    const result = invoke(root, ["doctor", "--fix", ...flags]);
+    expect(result.out).toContain("Validate: failed (1 errors");
+    expect(result.code).toBe(1);
+  }
 });

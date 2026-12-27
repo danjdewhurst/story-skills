@@ -9,11 +9,12 @@ import { pairChapters } from "./compare.js";
 import { findingOverrides, readCliConfig } from "./config.js";
 import { projectError, usageError, withFlags } from "./exit-codes.js";
 import { MAX_READ_BYTES, isPathInside, lstatIfExists, nearestExistingAncestor, readFilePrefix } from "./files.js";
+import { unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
 import { withoutLineNumbers } from "./finding-locations.js";
 import { outputText, withoutReferenceHint } from "./findings.js";
 import { blobSizes, catBlobs, filesAtRef, gitAtRef, hasStoryAtRef, repositoryOf } from "./git.js";
 import { plural } from "./plural.js";
-import { IMAGE_EXTENSIONS, isFolder, lookUp, whereAllowed, withProjectVersion } from "./preview.js";
+import { IMAGE_EXTENSIONS, isFolder, lookUp, stylesheetOf, whereAllowed, withProjectVersion } from "./preview.js";
 import { checkProject } from "./report.js";
 import { IMAGE_SIGNATURE_BYTES, SKIPPED_SCAN_DIRECTORIES, readMarkdown, scanProject } from "./scan.js";
 import { MAX_COVER_BYTES } from "./scan-cover.js";
@@ -184,7 +185,7 @@ function versionAt(projectRoot, ref) {
   return {
     base,
     version: {
-      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf }),
+      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf, root: copyOf(base) }),
       writeSymlinks(copyOf, isInside) {
         // Every folder first, and then no folder or symlink through one that
         // leads out of the scratch folder, as a linked book's may.
@@ -221,7 +222,7 @@ function versionAt(projectRoot, ref) {
 // Writes what a check reads of each file to its `copy`: markdown whole, the
 // first bytes of an image, and only the size of any other file or of one
 // over the read limit.
-function writeFiles(files, { read, sizesOf }) {
+function writeFiles(files, { read, sizesOf, root }) {
   const sizes = sizesOf(files);
   const bytes = files.reduce((total, entry, index) => total + (entry.name.endsWith(".md") && sizes[index] <= MAX_READ_BYTES ? sizes[index] : 0), 0);
   if (files.length > MAX_VERSION_FILES || bytes > MAX_VERSION_BYTES) {
@@ -255,6 +256,15 @@ function writeFiles(files, { read, sizesOf }) {
     waiting += size;
   });
   flush();
+  // Resolve the setting from the old story.md. Only read a blob already
+  // listed in the tree, before any symlinks are installed.
+  const css = stylesheetOf(root);
+  if (css) {
+    const index = files.findIndex((entry) => entry.copy === css);
+    if (index >= 0 && sizes[index] <= MAX_READ_BYTES) {
+      whereAllowed(() => fs.writeFileSync(css, read([files[index]])[0]));
+    }
+  }
 }
 
 // A file of `size` bytes that starts with `head`. No check needs a size past
@@ -356,32 +366,7 @@ function movedIds(old, project) {
   return new Map([...moved, ...scenes]);
 }
 
-const CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
-
-// Text from the old version with the ids its chapters and scenes have now.
-function withCurrentIds(text, moved) {
-  return text.replace(CHAPTER_OR_SCENE_ID, (id, chapter, scene = "") => {
-    if (scene !== "" && moved.has(id)) {
-      return moved.get(id);
-    }
-    const now = moved.get(chapter);
-    return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;
-  });
-}
-
-// Counts that change as the book grows, by the codes whose messages hold
-// them. Any other number may be what the finding is about, such as a
-// footnote label or a file name.
-const chapterOf = (number) => `chapter-${number.padStart(2, "0")}`;
-const NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf(number)];
 const COUNTS = {
-  "clock-backward": NAMED_CHAPTERS,
-  "malformed-date": NAMED_CHAPTERS,
-  "malformed-time": NAMED_CHAPTERS,
-  "travel-too-fast": NAMED_CHAPTERS,
-  "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf(from)} to ${chapterOf(to)}`],
-  "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
-  "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"],
   "form-length-range": [/^Manuscript length \d+/, "Manuscript length"],
   "stale-word-count": [/ (?:has no (\S+) \(contains|declares \d+ (\S+?)s? but contains) \d+\)?$/, (match, field, noun) => ` count is stale: ${field ?? noun}`]
 };
@@ -440,7 +425,7 @@ function identifier(root) {
   const byIndex = (field, entry, place) => `${place} ${JSON.stringify(entry?.character ?? entry?.artifact ?? sorted(entry)[0]?.[1] ?? entry)}`;
   const loosened = (finding) => {
     const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
-    return text.replace(...(COUNTS[finding.code] ?? ["", ""])).replace(TALLIES[finding.code] ?? "", "");
+    return withChapterNumbers(finding.code, text).replace(...(COUNTS[finding.code] ?? ["", ""])).replace(TALLIES[finding.code] ?? "", "");
   };
   return (finding) => {
     const file = finding.file ?? null;
@@ -458,40 +443,6 @@ function identifier(root) {
     };
   };
 }
-
-// Pairs findings with those of the old version, both as identifier() gives
-// them, and returns what is left of each. An earlier one is looked for under
-// the chapter ids its chapters have now.
-function unmatched(current, earlier, moved) {
-  let left = current;
-  let pool = earlier;
-  for (let index = 0; index < 3; index += 1) {
-    const keyOf = ({ code, file, texts }, ids) => [code, withCurrentIds(file, ids), withCurrentIds(texts[index], ids)].join("\n");
-    const waiting = new Map();
-    for (const entry of pool) {
-      const key = keyOf(entry, moved);
-      if (waiting.has(key)) {
-        waiting.get(key).push(entry);
-      } else {
-        waiting.set(key, [entry]);
-      }
-    }
-    const matched = new Set();
-    left = left.filter((entry) => {
-      const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
-      const at = candidates.findLastIndex((old) => old.tally >= entry.tally);
-      if (at === -1) {
-        return true;
-      }
-      matched.add(...candidates.splice(at, 1));
-      return false;
-    });
-    pool = pool.filter((entry) => !matched.has(entry));
-  }
-  return { current: left, earlier: pool };
-}
-
-const NOT_MOVED = new Map();
 
 // The current findings the old version's check did not report, by check. The
 // level does not matter: a warning that story.md now makes an error was

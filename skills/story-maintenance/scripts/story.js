@@ -32975,7 +32975,7 @@ function previewChanges(root, run) {
   requireStoryFile(projectRoot);
   return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
-    copyProject(projectRoot, copyRoot, { realSource: realPath3(projectRoot), copyRoot, cover: coverOf(projectRoot) });
+    copyProject(projectRoot, copyRoot, { realSource: realPath3(projectRoot), copyRoot, ...previewAssets(projectRoot) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -33026,7 +33026,7 @@ function previewNewProject(root, run) {
     if (stats?.isSymbolicLink()) {
       fs14.symlinkSync(path28.join(path28.dirname(copyRoot), ".story-dry-run-link"), copyRoot);
     } else if (stats?.isDirectory()) {
-      copyProject(target, copyRoot, { realSource: realPath3(target), copyRoot, cover: coverOf(target) });
+      copyProject(target, copyRoot, { realSource: realPath3(target), copyRoot, ...previewAssets(target) });
     } else if (stats) {
       copyRegularFile(target, copyRoot);
     }
@@ -33135,7 +33135,7 @@ function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
           continue;
         } else {
           fs14.mkdirSync(path28.dirname(target), { recursive: true });
-          copyProject(real, target, { realSource: real, copyRoot: target });
+          copyProject(real, target, { realSource: real, copyRoot: target, ...previewAssets(real) });
         }
         copies.set(real, home(real));
       }
@@ -33275,7 +33275,7 @@ function copyProject(source, target, roots, depth = 0) {
     } else if (entry.isSymbolicLink()) {
       fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
-      copyRegularFile(from, to, IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath3(from).toLowerCase() === roots.cover);
+      copyRegularFile(from, to, IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath3(from).toLowerCase() === roots.cover, from === roots.css);
     }
   }
   fs14.chmodSync(target, copyMode(source, true));
@@ -33294,7 +33294,7 @@ function mirrorFolderNames(source, copy) {
   }
   fs14.chmodSync(copy, copyMode(source, true));
 }
-function copyRegularFile(from, to, keepHead = false) {
+function copyRegularFile(from, to, keepHead = false, stylesheet = false) {
   if (path28.basename(from) === UNDO_LOG && lockedByAnother(path28.dirname(from))) {
     return;
   }
@@ -33302,7 +33302,7 @@ function copyRegularFile(from, to, keepHead = false) {
   const readable = allowed(from, fs14.constants.R_OK);
   if (path28.basename(from) === UNDO_LOG && readable) {
     copyUndoLog(from, to);
-  } else if ((from.endsWith(".md") || [".gitignore", RENAME_MARKER].includes(path28.basename(from))) && size <= MAX_READ_BYTES && readable) {
+  } else if ((stylesheet || from.endsWith(".md") || [".gitignore", RENAME_MARKER].includes(path28.basename(from))) && size <= MAX_READ_BYTES && readable) {
     fs14.writeFileSync(to, readFileBytes(from));
   } else {
     fs14.writeFileSync(to, keepHead && readable ? readFilePrefix(from, IMAGE_SIGNATURE_BYTES) : "");
@@ -33318,10 +33318,23 @@ function copyUndoLog(from, to) {
     fs14.appendFileSync(to, LINE_FEED);
   }
 }
-function coverOf(root) {
-  const cover = existingStoryData(root)?.cover;
+function stylesheetOf(root, data = existingStoryData(root)) {
+  const settings = data?.["build-style"];
+  const css = Array.isArray(settings) && settings.find((entry) => entry?.css !== undefined)?.css;
+  if (typeof css !== "string" || !/\.css$/i.test(css.trim()) || PATH_CONTROL_CHARACTERS.test(css)) {
+    return null;
+  }
+  const file = path28.resolve(root, css.trim());
+  return isPathInside(root, file) ? file : null;
+}
+function previewAssets(root) {
+  const data = existingStoryData(root);
+  const cover = data?.cover;
   const text = typeof cover === "string" ? cover.trim() : "";
-  return text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath3(path28.resolve(root, text)).toLowerCase();
+  return {
+    cover: text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath3(path28.resolve(root, text)).toLowerCase(),
+    css: stylesheetOf(root, data)
+  };
 }
 function copyMode(source, directory) {
   let mode = fs14.statSync(source).mode & 4095;
@@ -34846,6 +34859,9 @@ function renameNow(root, options) {
   const prose = options.prose ? planProseRename(project, kind, oldId, name) : null;
   const proseFiles = prose?.files ?? new Map;
   const markdown = readMarkdown(oldFile, project.root);
+  if (options.tracking && prose) {
+    options.tracking.name = { from: markdown.data[config.titleField], to: name };
+  }
   const data = { ...markdown.data, [config.titleField]: name };
   const retitled = retitleHeading(replaceFrontmatter(markdown.rawMarkdown, data), markdown.data[config.titleField], name);
   if (newFile === oldFile) {
@@ -35363,9 +35379,10 @@ function followingRun(project, number) {
   }
   return run;
 }
-function shiftChapters(root, run, step, warnings, action) {
+function shiftChapters(root, run, step, warnings, action, tracking) {
   for (const chapter of step > 0 ? [...run].reverse() : run) {
     const result = moveChapter(scanProject(root), chapter.id, { number: String(chapter.number + step) }, action);
+    tracking?.moved.set(result.oldId, result.id);
     warnings.push(...result.warnings);
   }
 }
@@ -35672,7 +35689,7 @@ function splitNow(root, options) {
   const dead = new Set(project.characters.filter((character) => character.diedIn === chapter.id).map((character) => character.id));
   restructureWrites(project.root, () => {
     const shiftedWarnings = [];
-    shiftChapters(project.root, run, 1, shiftedWarnings, "split");
+    shiftChapters(project.root, run, 1, shiftedWarnings, "split", options.tracking);
     const referencing = chapterReferenceFiles(project.root, chapter.id, [chapter.file, ...scenes.map((scene) => scene.file)]);
     if (referencing.length > 0) {
       warnings.push(warn("split-references", `${referencing.join(", ")} still ${referencing.length === 1 ? "names" : "name"} ${chapter.id}, which now holds only the text before the split: check whether ${referencing.length === 1 ? "it" : "any of them"} should name ${newId} instead`, referencing.length === 1 ? referencing[0] : null));
@@ -35733,7 +35750,9 @@ ${CHAPTER_TEXT}${split.second}`;
     writeFile(chapter.file, replaceFrontmatter(markdown.rawMarkdown, { ...kept, ...leadOn, ...chapterLengthFields(firstBody, current.unit) }, firstBody), { root: project.root, unchangedFrom: markdown.rawMarkdown });
     setCurrentChapter(project.root, chapter.number, number);
     for (const [index, scene] of moving.entries()) {
-      warnings.push(...moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split").warnings);
+      const result = moveScene(scanProject(project.root), scene.id, { chapter: newId, scene: String(index + 1) }, "split");
+      options.tracking?.moved.set(result.oldId, result.id);
+      warnings.push(...result.warnings);
     }
   });
   const reindexed = reindexProject(project.root);
@@ -35822,7 +35841,9 @@ function mergeNow(root, options) {
   }
   restructureWrites(project.root, () => {
     for (const [index, scene] of scenes.entries()) {
-      warnings.push(...moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge").warnings);
+      const result = moveScene(scanProject(project.root), scene.id, { chapter: first.id, scene: String(firstScene + index) }, "merge");
+      options.tracking?.moved.set(result.oldId, result.id);
+      warnings.push(...result.warnings);
     }
     const current = scanProject(project.root);
     const kept = readMarkdown(first.file, project.root);
@@ -35859,7 +35880,7 @@ function mergeNow(root, options) {
       }
       throw error;
     }
-    shiftChapters(project.root, run, -1, warnings, "merge");
+    shiftChapters(project.root, run, -1, warnings, "merge", options.tracking);
   });
   const reindexed = reindexProject(project.root);
   return {
@@ -43059,11 +43080,90 @@ var init_json = __esm(() => {
   init_options();
 });
 
+// src/finding-ids.js
+function withCurrentIds(text, moved) {
+  return text.replace(CHAPTER_OR_SCENE_ID, (id, chapter, scene = "") => {
+    if (scene !== "" && moved.has(id)) {
+      return moved.get(id);
+    }
+    const now = moved.get(chapter);
+    return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;
+  });
+}
+function withChapterNumbers(code, text) {
+  const rule = CHAPTER_COUNTS[code];
+  return rule ? text.replace(...rule) : text;
+}
+function unmatched(current, earlier, moved, onMatch) {
+  let left = current;
+  let pool = earlier;
+  const variants = current[0]?.texts.length ?? 0;
+  for (let pass = 0;pass < variants * (moved.size ? 2 : 1); pass += 1) {
+    if (!left.length || !pool.length) {
+      break;
+    }
+    const index = pass % variants;
+    const flexible = pass >= variants;
+    const keyOf = ({ code, file, texts }, ids) => {
+      const text = flexible ? texts[index].replace(CHAPTER_OR_SCENE_ID, "#") : withCurrentIds(texts[index], ids);
+      return [code, withCurrentIds(file, ids), text].join(`
+`);
+    };
+    const waiting = new Map;
+    for (const entry of pool) {
+      const key = keyOf(entry, moved);
+      if (waiting.has(key)) {
+        waiting.get(key).push(entry);
+      } else {
+        waiting.set(key, [entry]);
+      }
+    }
+    const matched = new Set;
+    left = left.filter((entry) => {
+      const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
+      const matches = (old) => old.tally >= entry.tally && (!flexible || sameReferences(old.texts[index], entry.texts[index], moved));
+      const kept = candidates.length > 1 ? candidates.findLastIndex((old) => old.file === entry.file && matches(old)) : -1;
+      const at = kept === -1 ? candidates.findLastIndex(matches) : kept;
+      if (at === -1) {
+        return true;
+      }
+      const [old] = candidates.splice(at, 1);
+      matched.add(old);
+      onMatch?.(old, entry);
+      return false;
+    });
+    pool = pool.filter((entry) => !matched.has(entry));
+  }
+  return { current: left, earlier: pool };
+}
+function sameReferences(old, current, moved) {
+  const ids = current.match(CHAPTER_OR_SCENE_ID) ?? [];
+  let index = 0;
+  const mapped = old.replace(CHAPTER_OR_SCENE_ID, (id) => ids[index++] === id ? id : withCurrentIds(id, moved));
+  return mapped === current;
+}
+var CHAPTER_OR_SCENE_ID, chapterOf2 = (number) => `chapter-${number.padStart(2, "0")}`, NAMED_CHAPTERS, CHAPTER_COUNTS, NOT_MOVED;
+var init_finding_ids = __esm(() => {
+  CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
+  NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf2(number)];
+  CHAPTER_COUNTS = {
+    "clock-backward": NAMED_CHAPTERS,
+    "malformed-date": NAMED_CHAPTERS,
+    "malformed-time": NAMED_CHAPTERS,
+    "travel-too-fast": NAMED_CHAPTERS,
+    "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf2(from)} to ${chapterOf2(to)}`],
+    "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
+    "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"]
+  };
+  NOT_MOVED = new Map;
+});
+
 // src/impact.js
 function projectImpact(root, change, { overridesAt, strict = false }) {
+  const tracking = { moved: new Map };
   const { result, changes } = previewChanges(root, (copyRoot) => {
     const before = projectCheck(copyRoot, { overrides: overridesAt(copyRoot) });
-    const outcome = change(copyRoot);
+    const outcome = change(copyRoot, tracking);
     const after = projectCheck(copyRoot, { overrides: overridesAt(copyRoot) });
     return { outcome, before, after };
   });
@@ -43071,31 +43171,17 @@ function projectImpact(root, change, { overridesAt, strict = false }) {
   const added = { errors: [], warnings: [] };
   const cleared = { errors: [], warnings: [] };
   const carried = { errors: [], warnings: [] };
-  const carry = carriedText(outcome);
+  const identify = impactIdentifier(outcome, tracking);
   for (const severity of ["errors", "warnings"]) {
-    const was = taggedFindings(before, severity);
-    const now = taggedFindings(after, severity);
-    const gone = difference(was, now);
-    const waiting = new Map;
-    for (const finding of carry === null ? [] : gone) {
-      const key = carriedKey(finding, carry);
-      if (waiting.has(key)) {
-        waiting.get(key).push(finding);
-      } else {
-        waiting.set(key, [finding]);
+    const was = taggedFindings(before, severity).map((finding) => identify(finding, true));
+    const now = taggedFindings(after, severity).map((finding) => identify(finding, false));
+    const remaining = unmatched(now, was, tracking.moved, (old, current) => {
+      if (findingKey(old.finding) !== findingKey(current.finding)) {
+        carried[severity].push(current.finding);
       }
-    }
-    const paired = new Set;
-    for (const finding of difference(now, was)) {
-      const match = carry === null ? undefined : waiting.get(carriedKey(finding, carry))?.shift();
-      if (match === undefined) {
-        added[severity].push(finding);
-      } else {
-        paired.add(match);
-        carried[severity].push(finding);
-      }
-    }
-    cleared[severity] = gone.filter((finding) => !paired.has(finding));
+    });
+    added[severity] = remaining.current.map((entry) => entry.finding);
+    cleared[severity] = remaining.earlier.map((entry) => entry.finding);
   }
   return {
     root: before.root,
@@ -43113,28 +43199,44 @@ function projectImpact(root, change, { overridesAt, strict = false }) {
 function taggedFindings(result, severity) {
   return Object.entries(result.findings).flatMap(([check, found]) => found[severity].map(({ locations, todoLine, ...finding }) => ({ ...finding, check })));
 }
-function difference(list, other) {
-  const keys = new Set(other.map(findingKey));
-  return list.filter((finding) => !keys.has(findingKey(finding)));
-}
 function findingKey(finding) {
   return [finding.check, finding.code, finding.file ?? "", finding.chapter ?? "", withoutReferenceHint(finding)].join(`
 `);
 }
-function carriedText(outcome) {
-  const steps = [];
-  if (typeof outcome.oldId === "string" && typeof outcome.id === "string" && outcome.oldId !== outcome.id) {
-    const old = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
-    steps.push((text) => text.replace(old, outcome.id));
+function impactIdentifier(outcome, { moved, name }) {
+  const chapters = outcome.renumbered !== undefined || outcome.kind === "chapter" && outcome.moved;
+  let rename;
+  if (outcome.mergedId) {
+    moved.set(outcome.mergedId, outcome.id);
   }
-  if (outcome.renumbered !== undefined || ["chapter", "scene"].includes(outcome.kind) && typeof outcome.oldId === "string") {
-    steps.push((text) => text.replace(CHAPTER_IDS, "chapter-#"));
+  if (outcome.oldId && outcome.oldId !== outcome.id) {
+    if (outcome.moved) {
+      moved.set(outcome.oldId, outcome.id);
+    } else {
+      rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
+    }
   }
-  return steps.length === 0 ? null : (text) => steps.reduce((value, step) => step(value), text);
-}
-function carriedKey(finding, carry) {
-  return [finding.check, finding.code, carry(finding.file ?? ""), carry(withoutReferenceHint(finding))].join(`
+  return (finding, earlier) => {
+    let file = finding.file ?? "";
+    let chapter = finding.chapter ?? "";
+    const message = withoutReferenceHint(finding);
+    let text = chapters ? withChapterNumbers(finding.code, message) : message;
+    if (earlier) {
+      if (rename) {
+        file = file.replace(rename, outcome.id);
+        text = text.replace(rename, outcome.id);
+      }
+      if (name && finding.code === "named-not-listed") {
+        text = text.replace(`("${name.from}")`, () => `("${name.to}")`);
+      }
+      if (chapter) {
+        chapter = sceneChapterFromFile(withCurrentIds(file, moved)) || withCurrentIds(chapter, moved);
+      }
+    }
+    const code = [finding.check, finding.code, chapter].join(`
 `);
+    return { finding, code, file, texts: rename || name ? [text, message] : [text], tally: 1 };
+  };
 }
 function counts(result) {
   return { errors: result.errors.length, warnings: result.warnings.length, dismissed: result.dismissed.length };
@@ -43183,22 +43285,22 @@ function markDeath(root, options) {
   const warnings = chapter.status === "outline" ? [warn("planned-death", `${relative(project, chapter.file)} is an outline chapter, so continuity treats a death there as planned and checks no later cast against it until the chapter is drafted`, relative(project, chapter.file))] : [];
   return { kind: "character", id, chapter: chapter.id, file: character.file, changed, warnings };
 }
-var CHAPTER_IDS;
 var init_impact = __esm(() => {
   init_files();
+  init_finding_ids();
   init_findings();
   init_frontmatter();
   init_exit_codes();
   init_markdown();
   init_chronology();
   init_continuity();
+  init_scan_fields();
   init_progressions();
   init_mutate_maintenance();
   init_mutate_restructure();
   init_preview();
   init_report();
   init_scan();
-  CHAPTER_IDS = /(?<![\p{L}\p{N}-])chapter-\d+(?:-scene-\d+)?(?![\p{L}\p{N}-])/gu;
 });
 
 // src/since.js
@@ -43320,7 +43422,7 @@ function versionAt(projectRoot, ref) {
   return {
     base,
     version: {
-      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf }),
+      writeFiles: (copyOf) => writeFiles(files.map((entry) => ({ ...entry, copy: copyOf(entry.file) })), { read, sizesOf, root: copyOf(base) }),
       writeSymlinks(copyOf, isInside) {
         const placed = links.map(({ link, target }) => ({ copy: copyOf(link), target: copyOf(target) })).filter(({ copy }) => isInside(path45.dirname(copy)));
         for (const { copy } of placed) {
@@ -43350,7 +43452,7 @@ function versionAt(projectRoot, ref) {
     }
   };
 }
-function writeFiles(files, { read, sizesOf }) {
+function writeFiles(files, { read, sizesOf, root }) {
   const sizes = sizesOf(files);
   const bytes = files.reduce((total, entry, index) => total + (entry.name.endsWith(".md") && sizes[index] <= MAX_READ_BYTES ? sizes[index] : 0), 0);
   if (files.length > MAX_VERSION_FILES || bytes > MAX_VERSION_BYTES) {
@@ -43384,6 +43486,13 @@ function writeFiles(files, { read, sizesOf }) {
     waiting += size;
   });
   flush();
+  const css = stylesheetOf(root);
+  if (css) {
+    const index = files.findIndex((entry) => entry.copy === css);
+    if (index >= 0 && sizes[index] <= MAX_READ_BYTES) {
+      whereAllowed(() => fs31.writeFileSync(css, read([files[index]])[0]));
+    }
+  }
 }
 function writeSized(file, head, size) {
   whereAllowed(() => {
@@ -43450,15 +43559,6 @@ function movedIds(old, project) {
   const scenes = [...titles(old.scenes)].map(([title, id]) => [id, current.get(title)]).filter(([id, now]) => id && now && withCurrentIds(id, moved) !== now);
   return new Map([...moved, ...scenes]);
 }
-function withCurrentIds(text, moved) {
-  return text.replace(CHAPTER_OR_SCENE_ID, (id, chapter, scene = "") => {
-    if (scene !== "" && moved.has(id)) {
-      return moved.get(id);
-    }
-    const now = moved.get(chapter);
-    return `${now === undefined ? chapter : now ?? `(gone) ${chapter}`}${scene}`;
-  });
-}
 function listedLines2(finding) {
   if (withoutLineNumbers(finding) === withoutReferenceHint(finding)) {
     return 0;
@@ -43487,7 +43587,7 @@ function identifier(root) {
   const byIndex = (field, entry, place) => `${place} ${JSON.stringify(entry?.character ?? entry?.artifact ?? sorted(entry)[0]?.[1] ?? entry)}`;
   const loosened = (finding) => {
     const text = withoutLineNumbers(finding).replace(CHAPTERS_AGO, ", and has no ").replace(OVERSIZED, " exceeds the ");
-    return text.replace(...COUNTS[finding.code] ?? ["", ""]).replace(TALLIES[finding.code] ?? "", "");
+    return withChapterNumbers(finding.code, text).replace(...COUNTS[finding.code] ?? ["", ""]).replace(TALLIES[finding.code] ?? "", "");
   };
   return (finding) => {
     const file = finding.file ?? null;
@@ -43504,35 +43604,6 @@ function identifier(root) {
       ]
     };
   };
-}
-function unmatched(current, earlier, moved) {
-  let left = current;
-  let pool = earlier;
-  for (let index = 0;index < 3; index += 1) {
-    const keyOf = ({ code, file, texts }, ids) => [code, withCurrentIds(file, ids), withCurrentIds(texts[index], ids)].join(`
-`);
-    const waiting = new Map;
-    for (const entry of pool) {
-      const key = keyOf(entry, moved);
-      if (waiting.has(key)) {
-        waiting.get(key).push(entry);
-      } else {
-        waiting.set(key, [entry]);
-      }
-    }
-    const matched = new Set;
-    left = left.filter((entry) => {
-      const candidates = waiting.get(keyOf(entry, NOT_MOVED)) ?? [];
-      const at = candidates.findLastIndex((old) => old.tally >= entry.tally);
-      if (at === -1) {
-        return true;
-      }
-      matched.add(...candidates.splice(at, 1));
-      return false;
-    });
-    pool = pool.filter((entry) => !matched.has(entry));
-  }
-  return { current: left, earlier: pool };
 }
 function newFindings(current, then, root) {
   const identify = identifier(root);
@@ -43562,12 +43633,13 @@ function newFindings(current, then, root) {
     }
   };
 }
-var FLAG = "check --since", MAX_VERSION_FILES = 20000, MAX_VERSION_BYTES, BATCH_BYTES, MAX_SYMLINK_BYTES = 4096, MAX_SYMLINK_HOPS = 40, LFS_POINTER = "version https://git-lfs.github.com/spec/", SIGNATURES, CHAPTER_OR_SCENE_ID, chapterOf2 = (number) => `chapter-${number.padStart(2, "0")}`, NAMED_CHAPTERS, COUNTS, CHAPTERS_AGO, OVERSIZED, TALLIES, LIST_ENTRY, NOT_MOVED;
+var FLAG = "check --since", MAX_VERSION_FILES = 20000, MAX_VERSION_BYTES, BATCH_BYTES, MAX_SYMLINK_BYTES = 4096, MAX_SYMLINK_HOPS = 40, LFS_POINTER = "version https://git-lfs.github.com/spec/", SIGNATURES, COUNTS, CHAPTERS_AGO, OVERSIZED, TALLIES, LIST_ENTRY;
 var init_since = __esm(() => {
   init_compare();
   init_config();
   init_exit_codes();
   init_files();
+  init_finding_ids();
   init_finding_locations();
   init_findings();
   init_git();
@@ -43585,16 +43657,7 @@ var init_since = __esm(() => {
     ".png": Buffer15.from([137, 80, 78, 71, 13, 10, 26, 10]),
     ".webp": Buffer15.from("RIFF\x00\x00\x00\x00WEBP")
   };
-  CHAPTER_OR_SCENE_ID = /(?<![\p{L}\p{N}-])(chapter-\d+)(-scene-\d+)?(?![\p{L}\p{N}])/gu;
-  NAMED_CHAPTERS = [/\bChapter (\d+)(?= (?:allows|date|has) )/g, (match, number) => chapterOf2(number)];
   COUNTS = {
-    "clock-backward": NAMED_CHAPTERS,
-    "malformed-date": NAMED_CHAPTERS,
-    "malformed-time": NAMED_CHAPTERS,
-    "travel-too-fast": NAMED_CHAPTERS,
-    "chapter-numbering-gap": [/from (\d+) to (\d+)$/, (match, from, to) => `from ${chapterOf2(from)} to ${chapterOf2(to)}`],
-    "current-chapter-ahead": [/current-chapter \d+ is ahead of the latest chapter \d+/, "current-chapter is ahead"],
-    "current-chapter-behind": [/current-chapter \d+ is behind the latest chapter \d+/, "current-chapter is behind"],
     "form-length-range": [/^Manuscript length \d+/, "Manuscript length"],
     "stale-word-count": [/ (?:has no (\S+) \(contains|declares \d+ (\S+?)s? but contains) \d+\)?$/, (match, field, noun) => ` count is stale: ${field ?? noun}`]
   };
@@ -43606,7 +43669,6 @@ var init_since = __esm(() => {
     "ambiguous-scene-break": / has (a|\d+) --- scene break.*$/
   };
   LIST_ENTRY = /(?<![\p{L}\p{N}_-])([a-z][a-z-]*)\[(\d+)\]/gu;
-  NOT_MOVED = new Map;
 });
 
 // src/workflows.js
@@ -48516,7 +48578,7 @@ var init_commands = __esm(() => {
           name: nameWords2(parsed, 3, cwd, command).join(" "),
           prose: isTruthy(parsed.options.prose)
         };
-        return (projectRoot) => renameEntity(projectRoot, options);
+        return (projectRoot, tracking) => renameEntity(projectRoot, { ...options, tracking });
       },
       run(context) {
         return runWrite(context, "rename", this.change(context), (result) => `${result.resumed ? "Finished an interrupted rename of" : "Renamed"} ${result.kind} ${result.oldId} to ${result.id}: ${result.file}
@@ -48571,7 +48633,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
       recovers: true,
       change({ parsed }) {
         const options = { id: parsed.positionals[1], at: parsed.options.at, title: parsed.options.title };
-        return (projectRoot) => splitChapter(projectRoot, options);
+        return (projectRoot, tracking) => splitChapter(projectRoot, { ...options, tracking });
       },
       run(context) {
         return runWrite(context, "split", this.change(context), (result) => `Split chapter ${result.id}: the rest is ${result.newId} "${result.title}": ${result.file}${restructureDetails(result)}
@@ -48587,7 +48649,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
       recovers: true,
       change({ parsed }) {
         const options = { id: parsed.positionals[1], next: parsed.positionals[2] };
-        return (projectRoot) => mergeChapters(projectRoot, options);
+        return (projectRoot, tracking) => mergeChapters(projectRoot, { ...options, tracking });
       },
       run(context) {
         return runWrite(context, "merge", this.change(context), (result) => `Merged chapter ${result.mergedId} into ${result.id}: ${result.file}${restructureDetails(result)}
