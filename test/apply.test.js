@@ -661,6 +661,7 @@ describe("story apply: what it reports and does not write", () => {
   testTextRule("a chapter with a # line in a quoted code fence still takes edits, and keeps it", () => {
     for (const [log, shown] of [
       ["> ```\n> # Station log\n> 03:10 lamp out\n> ```", ["# Station log 03:10 lamp out"]],
+      ["> ```html\n> <!-- keep this -->\n>\n> [^1]: sample\n>\n> lamp out\n> ```", ["<!-- keep this -->", "[^1]: sample", "lamp out"]],
       ["> Mara read:\n> ```\n> # Station log\n>\n> # Later\n> > lamp out\n>\n> 03:10\n> ```", ["Mara read:", "# Station log", "# Later > lamp out", "03:10"]],
       ["> ```\n> # Station log\n> #\n> 03:10 lamp out\n> ```", ["# Station log # 03:10 lamp out"]],
       ["> ```\n> # Station log\n>\n>     #\n>\n> 03:10 lamp out\n> ```", ["# Station log", "#", "03:10 lamp out"]]

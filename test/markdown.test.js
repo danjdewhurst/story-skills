@@ -902,3 +902,10 @@ test("a code fence in a block quote ends with its own quote", () => {
   // A line in fewer quotes ends the quote, and the fence it left open.
   expect(fenced("> > ```\n> > log\n> Ines arrived.\n> ```\n> # log\n> ```")).toEqual([[3, "```"], [4, "# log"], [5, "```"]]);
 });
+
+test("quoted fences mask their contents at the opening depth only", () => {
+  const code = "> ```html\r\n> > ```\r\n> <!-- keep -->\r\n> [^1]: sample\r\n> ```";
+  expect(maskMarkup(code)).toBe(code.replace(/[^\r\n]/g, " "));
+  expect(chapterProse(code)).toContain("<!-- keep -->");
+  expect(chapterProse("> > ```html\n> <!-- remove -->\n> ```")).not.toContain("remove");
+});
