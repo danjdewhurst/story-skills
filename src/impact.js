@@ -18,7 +18,7 @@ import { reindexProject } from "./mutate-maintenance.js";
 import { existingChapter } from "./mutate-restructure.js";
 import { previewChanges } from "./preview.js";
 import { projectCheck } from "./report.js";
-import { assertProjectParses, relative, requireKebabId, scanProject } from "./scan.js";
+import { assertProjectParses, entityConfig, relative, requireKebabId, scanProject } from "./scan.js";
 
 // Runs `change(copyRoot)` on a copy of the project at `root`, between two
 // runs of story check on that copy, and returns what changed: the change's
@@ -95,6 +95,7 @@ function findingKey(finding) {
 function impactIdentifier(outcome, { moved, footnotes }) {
   const chapters = outcome.renumbered !== undefined || (outcome.kind === "chapter" && outcome.moved);
   let rename;
+  let renameDir;
   if (outcome.mergedId) {
     moved.set(outcome.mergedId, outcome.id);
   }
@@ -104,6 +105,7 @@ function impactIdentifier(outcome, { moved, footnotes }) {
     } else if (outcome.moved && /^chapter-\d+$/.test(outcome.oldId)) {
       moved.set(outcome.oldId, outcome.id);
     } else {
+      renameDir = entityConfig(outcome.kind).dir;
       rename = new RegExp(`(?<![\\p{L}\\p{N}-])${escapeRegExp(outcome.oldId)}(?![\\p{L}\\p{N}-])`, "gu");
     }
   }
@@ -118,8 +120,8 @@ function impactIdentifier(outcome, { moved, footnotes }) {
       });
     }
     if (earlier && rename) {
-      if (!outcome.moved || file === `${outcome.kind}s/${outcome.oldId}.md`) {
-        file = file.replace(rename, outcome.id);
+      if (file === `${renameDir}/${outcome.oldId}.md`) {
+        file = `${renameDir}/${outcome.id}.md`;
       }
       text = text.replace(rename, outcome.id);
     }
