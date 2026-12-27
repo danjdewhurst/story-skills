@@ -217,6 +217,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - `story collect` keeps poems’ line breaks and line counts and warns when one verse setting cannot match every source chapter. ([#1123](https://github.com/danjdewhurst/story-skills/issues/1123))
+  - Collection chapters follow later changes between verse and prose unless you set the chapter’s verse mode yourself.
 - `story links`, `story check` and `story collect` find sibling projects when you open a book through a symlink in another folder. ([#1124](https://github.com/danjdewhurst/story-skills/issues/1124))
   - Series checks resolve backlinks and suggest repairs relative to the linked book’s real folder.
 - `story collect` keeps the opening ideographic indent of each chapter it joins. ([#1157](https://github.com/danjdewhurst/story-skills/issues/1157))

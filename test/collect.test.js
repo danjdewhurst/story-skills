@@ -125,6 +125,8 @@ describe("story collect (#885)", () => {
     fs.writeFileSync(file, text.replace("verse: true", "verse: false"));
     expect(run(collection).err).toContain("[collect-verse]");
     expect(parseFrontmatter(readChapter(collection, 1)).data.verse).toBe(false);
+    expect(parseFrontmatter(readChapter(collection, 1)).data["collected-verse"]).toBeUndefined();
+    expect(run(collection).out).toContain("no story changed");
   });
 
   test("keeps the opening ideographic indent in each joined chapter (#1157)", () => {
@@ -584,4 +586,24 @@ describe("story collect (#885)", () => {
     expect(result.err).toContain("another story command is changing story ../low-tide");
     expect(treeSnapshot(collection)).toEqual(before);
   });
+});
+
+test.each([false, true])("collect follows later source edits with poetry default %j", (poetry) => {
+  const { collection, lowTide } = shelf();
+  if (poetry) {
+    const file = path.join(collection, "story.md");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^title: /m, "form: poetry-collection\ntitle: "));
+  }
+  const source = (verse) => chapter(lowTide, 1, "Low Tide", "One.\nTwo.", "\nverse: " + verse);
+  source(!poetry);
+  expect(run(collection).code).toBe(0);
+  expect(parseFrontmatter(readChapter(collection, 1)).data.verse).toBe(!poetry);
+  source(poetry);
+  const updated = run(collection);
+  expect(updated.err).not.toContain("[collect-verse]");
+  expect(updated.out).toContain('"Low Tide" (changed)');
+  const data = parseFrontmatter(readChapter(collection, 1)).data;
+  expect(data.verse).toBeUndefined();
+  expect(data["collected-verse"]).toBeUndefined();
+  expect(run(collection).out).toContain("no story changed");
 });

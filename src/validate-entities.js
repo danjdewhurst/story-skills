@@ -383,8 +383,10 @@ export function validateChapters(project, errors, warnings) {
       warnings.push(warn("todo-placeholder", `${label} author is still a [TODO] placeholder; builds leave it out`, label));
     }
     errors.push(...chapterChoices(chapter, label).problems);
-    if (data.verse !== undefined && typeof data.verse !== "boolean") {
-      errors.push(err("field-not-boolean", `${label} verse must be true or false`, label));
+    for (const field of ["verse", "collected-verse"]) {
+      if (data[field] !== undefined && typeof data[field] !== "boolean") {
+        errors.push(err("field-not-boolean", `${label} ${field} must be true or false`, label));
+      }
     }
     if (data.numbered !== undefined && typeof data.numbered !== "boolean") {
       errors.push(err("field-not-boolean", `${label} numbered must be true or false`, label));

@@ -221,18 +221,18 @@ function planCollection(root, sourceRoot, force, cwd) {
     if (!ownFiles.has(file) && lstatIfExists(file) !== null) {
       throw refusedError(`Cannot collect: ${projectPath(project.root, file)} is in the way of story ${outputText(entry.story.path)}, and story collect did not write it; nothing was changed. Rename it, or give its chapter the number in its file name`);
     }
-    // Keep a writer's explicit choice. Otherwise match a uniform source,
-    // including chapters collected before collect carried verse settings.
-    const previousVerse = entry.previous?.markdown.data.verse;
+    // A value without our matching record belongs to the writer.
+    const previous = entry.previous?.markdown.data;
+    const managed = previous?.verse === undefined || previous.verse === previous["collected-verse"];
     const modes = entry.content.verseModes;
-    const defaultVerse = isVerseChapter(data);
-    const addVerse = previousVerse === undefined && modes.size === 1 && !modes.has(defaultVerse);
-    const verse = addVerse ? modes.has(true) : previousVerse;
+    const override = modes.size === 1 && !modes.has(isVerseChapter(data)) ? modes.has(true) : undefined;
+    const verse = managed ? override : previous.verse;
+    const verseChanged = verse !== previous?.verse || (!managed && previous["collected-verse"] !== undefined);
     const asVerse = isVerseChapter(data, { verse });
     const warning = modes.has(!asVerse)
       ? warn("collect-verse", `Story ${outputText(entry.story.path)} contains ${asVerse ? "prose" : "verse"} but the whole collected chapter builds as ${asVerse ? "verse" : "prose"}. Check its line breaks and verse setting.`, projectPath(project.root, file))
       : null;
-    return { ...entry, file, warning, verseChanged: addVerse, text: chapterText(entry, unit, verse), original: currentText(file) };
+    return { ...entry, file, warning, verseChanged, text: chapterText(entry, unit, verse, managed), original: currentText(file) };
   });
   const written = new Set(writes.map((entry) => entry.file));
   const removals = collected.filter((entry) => !written.has(entry.chapter.file));
@@ -420,7 +420,7 @@ function isIntact(markdown) {
 // The chapter file for a story at its number. A new chapter has the
 // frontmatter import gives one; a chapter collected before keeps the
 // fields collect does not own, such as its status and cast.
-function chapterText({ story, number, content, previous }, unit, verse) {
+function chapterText({ story, number, content, previous }, unit, verse, managed) {
   const words = wordCount(scanComments(content.prose).text);
   const counts = unit.name === "characters"
     ? { "word-count": words, "character-count": characterCount(scanComments(content.prose).text) }
@@ -428,6 +428,7 @@ function chapterText({ story, number, content, previous }, unit, verse) {
   const collectedFields = { "collected-from": story.path, "collected-hash": content.hash };
   if (verse !== undefined) {
     collectedFields.verse = verse;
+    if (managed) collectedFields["collected-verse"] = verse;
   }
   if (previous === undefined) {
     return importedChapterText({ ...importedChapterData(content.title, number, counts, false, content.authors), ...collectedFields }, content.prose);
@@ -436,6 +437,8 @@ function chapterText({ story, number, content, previous }, unit, verse) {
   // in its place, comments and formatting too, with only the fields collect
   // owns rewritten, and `author` set or taken out where it is.
   const data = { ...previous.markdown.data, title: content.title, number, ...counts, ...collectedFields };
+  if (verse === undefined) delete data.verse;
+  if (!managed || verse === undefined) delete data["collected-verse"];
   if (content.authors.length === 0) {
     delete data.author;
   } else {
