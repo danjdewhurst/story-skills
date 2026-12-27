@@ -406,3 +406,36 @@ test("a rejected match across blocks can overlap a name inside the quote", () =>
   expect(invoke(root, ["rename", "location", "bora-bora", "Port Kestrel", "--prose"]).code).toBe(0);
   expect(prose(file)).toBe("Bora\n> Port Kestrel\n");
 });
+
+test.each([
+  "She picked a rose and passed it\nover to the\nRose.",
+  'She picked a rose. Tom said, "Wait, Rose is here."',
+  "She picked a rose. 'I'm goin' now,' Rose said."
+])("rename keeps a name in context in %j", (text) => {
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.next).toBe(text.replace("Rose", "Lily") + "\n");
+});
+
+test.each([
+  ["> She picked a rose\n> - Rose petals fell.", ""],
+  ["She picked a rose  \nRose petals fell.", ""],
+  ["She picked a rose\\\nRose petals fell.", ""],
+  ["She picked a rose\nRose petals fell.", "verse: true"]
+])("ordinary words at line boundaries stay for review in %j", (text, fields) => {
+  const root = emptyProject();
+  character(root, "rose-hale", "name: Rose Hale");
+  const file = chapter(root, 1, text);
+  if (fields) fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("status: draft", "status: draft\n" + fields));
+  expect(invoke(root, ["continuity"]).err).not.toContain("named-not-listed");
+  expect(invoke(root, ["rename", "character", "rose-hale", "Lily Hale", "--prose"]).code).toBe(0);
+  expect(prose(file)).toBe(text + "\n");
+});
+
+test("rename does not join the end of a nested quote with its parent", () => {
+  const root = emptyProject();
+  location(root, "port-kestrel", "name: Port Kestrel");
+  const text = ">> Port\n> Kestrel.";
+  const file = chapter(root, 1, text);
+  expect(invoke(root, ["rename", "location", "port-kestrel", "Port Osprey", "--prose"]).code).toBe(0);
+  expect(prose(file)).toBe(text + "\n");
+});
