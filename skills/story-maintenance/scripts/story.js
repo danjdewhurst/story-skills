@@ -39848,9 +39848,8 @@ function storySkillsChapter(text, rules) {
   const chapter = { title, prose, unnumbered: data.numbered === false, authors: importedNames(data.author), skipped };
   if (!heading) {
     const { sections } = splitByChapterHeadings(before, rules, null);
-    const following = sections.length > 1 ? null : splitByChapterHeadings(prose, rules, null);
-    const subsection = own && title && following?.headingCount === 1 && rules.sectionHeading.test(following.sections.at(-1).title.normalize());
-    if (sections.length > 1 || !subsection && sections.length + following.headingCount > 1) {
+    const following = sections.length > 1 ? 0 : splitByChapterHeadings(prose, rules, null, Boolean(own && title)).headingCount;
+    if (sections.length + following > 1) {
       const blank = parsed.body.slice(boundary.index, start).replace(/[^\n]/g, "");
       return { manuscript: before + blank + parsed.body.slice(start) };
     }
@@ -39882,6 +39881,9 @@ function storySkillsChapter(text, rules) {
       notes.push(note);
       lastLine += note.split(`
 `).length - 1;
+      if (lastLine > own.line && fromHeading.slice(end).split(`
+`, 1)[0].trim())
+        lastLine -= 1;
     }
     chapter.skipped = chapter.skipped.filter(({ line }) => line < own.line || line > lastLine);
     chapter.prose = [...notes, prose].filter(Boolean).join(`
@@ -40032,7 +40034,7 @@ function protectComments(text, change) {
   }
   return result;
 }
-function splitByChapterHeadings(text, rules, bylines) {
+function splitByChapterHeadings(text, rules, bylines, insideChapter = false) {
   const { lines, hidden } = manuscriptLines(text);
   const underlines = new Set;
   const markdownTitles = lines.map((line, index) => {
@@ -40041,6 +40043,8 @@ function splitByChapterHeadings(text, rules, bylines) {
     }
     const setext = setextHeadingText(lines, index, hidden);
     const heading = setext ?? atxHeadingText(line);
+    if (insideChapter && heading !== null && rules.sectionHeading.test(heading.normalize()) && (setext !== null ? lines[index + 1].trimStart().startsWith("-") : line.trimStart().startsWith("##")))
+      return null;
     const title = heading === null ? null : chapterTitle(heading, rules.chapterHeading, rules.sectionHeading);
     if (title !== null && setext !== null) {
       underlines.add(index + 1);
