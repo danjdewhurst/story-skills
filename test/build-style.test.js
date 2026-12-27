@@ -115,7 +115,7 @@ describe("build-style presets", () => {
       `body { font-family: ${body}; }`,
       "h1 { text-align: center; font-weight: normal; font-variant: small-caps; letter-spacing: 0.08em; }",
       "p { margin: 0; text-indent: 1.5em; }",
-      "h1 + p, p.byline + p, figure + p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
+      "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }",
       "body.matter p { margin: 0 0 0.8em; }",
       "p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }",
       `body > p.first::first-letter { ${dropCap} }`,

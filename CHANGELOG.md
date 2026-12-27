@@ -85,7 +85,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Print title pages now centre author and editor credits under the title. ([#1035](https://github.com/danjdewhurst/story-skills/issues/1035))
 - Print interiors now centre scene breaks in front and back matter. ([#1037](https://github.com/danjdewhurst/story-skills/issues/1037))
 - WeasyPrint now sets the opening line beside the drop cap so readers can see the first words. ([#1036](https://github.com/danjdewhurst/story-skills/issues/1036))
-  - In custom print CSS, use `span.drop-cap` instead of `::first-letter` for floated initials. Print keeps `p.first` on chapter and scene openings and adds `.after-break` after a scene break.
+  - With `drop-caps: true` (including the elegant preset), target `span.drop-cap` in print CSS. The default raised initial still uses `::first-letter`. Print keeps `p.first` on chapter and scene openings and adds `.after-break` after a scene break.
 - An illustration at the start of a chapter now preserves the first paragraph’s initial and indentation in EPUB, HTML and print builds. ([#1029](https://github.com/danjdewhurst/story-skills/issues/1029))
 - Vertical EPUB, HTML and print builds now scale portrait and landscape illustrations to fit the page. ([#1026](https://github.com/danjdewhurst/story-skills/issues/1026))
 - Vertical print books now leave space between columns for bylines, footnotes, figures and matter paragraphs. ([#1039](https://github.com/danjdewhurst/story-skills/issues/1039))

@@ -188,6 +188,16 @@ describe("images in builds", () => {
     }
   });
 
+  test("a quoted illustration does not indent the opening EPUB paragraph", () => {
+    const root = project();
+    const story = path.join(root, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace("---\n", "---\nbuild-style:\n  - paragraphs: indented\n"));
+    writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: Night\nnumber: 1\nstatus: draft", `## Chapter Text\n\n> ${PROSE}\n`);
+    const epub = entries(buildBook(root, { format: "epub" }).outFile);
+    expect(text(epub, "OEBPS/chapter-01.xhtml")).toContain('</figure></blockquote><p class="first">Every night');
+    expect(text(epub, "OEBPS/style.css")).toMatch(/, p\.first, [^{]+\{ text-indent: 0; \}/);
+  });
+
   test("vertical books bound both image axes and space print columns across the page", () => {
     const root = project();
     const story = path.join(root, "story.md");
