@@ -16689,7 +16689,7 @@ function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
   }
   const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
   if (style.paragraphs === "indented") {
-    rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, figure + p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
+    rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
   } else if (style.paragraphs === "block") {
     rules.push(`p { margin: ${after}; text-indent: 0; }`);
   }
