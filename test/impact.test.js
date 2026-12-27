@@ -560,3 +560,11 @@ test("renaming a location leaves errors on a character with the same id alone", 
   expect(result.envelope.data.cleared).not.toContainEqual(expect.objectContaining({ file: "characters/old-pike.md" }));
   expect(result.code).toBe(0);
 });
+
+test("renaming a character carries errors on its own file to the new id", () => {
+  const root = copyBook();
+  edit(root, "characters/old-pike.md", "status: alive", "status: invalid");
+  const result = invokeJson(root, ["impact", "rename", "character", "old-pike", "New Pike"]);
+  expect(result.envelope.data.carried).toContainEqual(expect.objectContaining({ file: "characters/new-pike.md", code: "unsupported-value" }));
+  expect(result.code).toBe(0);
+});
