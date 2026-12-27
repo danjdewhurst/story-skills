@@ -446,6 +446,7 @@ function documentParagraphs(xml, styles, comments) {
       const kind = LEFT_OUT.get(name);
       if (kind !== undefined) {
         leaveOut(kind);
+        if (paragraph && kind === "images") paragraph.drawing = true;
       }
       skip = { name, depth: 1 };
       continue;

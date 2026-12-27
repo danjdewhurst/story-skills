@@ -1589,8 +1589,12 @@ export function verseLineCount(prose) {
 // A footnote marker prints nothing in the text: its number is Word's own.
 // `verse` reads a verse chapter, and `defined` (a Map from footnoteLabel to
 // the note) adds the notes a whole chapter defines, for a part of one.
-export function wordParagraphs(body, verse = false, defined = null) {
-  return bookBody(body, { ownIndent: true, defined, verse }).paragraphs.map((paragraph) => (paragraph.sceneBreak ? { sceneBreak: true } : { quote: paragraph.quote, code: paragraph.code, runs: textRuns(paragraph.runs) }));
+export function wordParagraphs(body, verse = false, defined = null, images = null) {
+  return bookBody(body, { ownIndent: true, defined, verse, images }).paragraphs.map((paragraph) => {
+    if (paragraph.sceneBreak) return { sceneBreak: true };
+    if (paragraph.figure) return { figure: true };
+    return { quote: paragraph.quote, code: paragraph.code, runs: textRuns(paragraph.runs.filter((run) => run.image === undefined)) };
+  });
 }
 
 // Runs without the footnote markers, the text runs on either side of one

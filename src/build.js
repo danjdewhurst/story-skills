@@ -291,14 +291,22 @@ export function buildBook(root, options = {}, scan = scanProject) {
 // docxEntries), and the manuscript it was built from. Every matter page is
 // in it, pending permission or not, so a file built with --include-pending
 // matches too.
-export function wordBuild(project, { shunn = false } = {}) {
+export function wordBuild(project, { shunn = false, imageProject = project } = {}) {
   const manuscript = manuscriptParts(project, "apply", { includePending: true, warnLeftOut: false });
   if (!shunn) {
-    withImages(project, manuscript);
+    // A snapshot or ref holds markdown only. Resolve the sent paths
+    // against the current project's assets with the usual image checks.
+    withImages(project, manuscript, { imageProject });
   }
   const trace = [];
   const meta = shunn ? shunnMeta(project) : null;
   const entries = shunn ? shunnDocxEntries(manuscript, meta, DEFAULT_PAPER, trace) : docxEntries(manuscript, trace);
+  // Default builds omit uncleared matter. Its absence alone cannot show
+  // that the editor cut it from a proof built with --include-pending.
+  const pending = new Set(project.matter.filter(unclearedPermission).map((entry) => entry.id));
+  for (const { part } of trace) {
+    if (pending.has(part?.id)) part.pending = true;
+  }
   const part = (name) => entries.find((entry) => entry.name === name).content;
   // A Shunn build's meta goes with the manuscript, so story apply reads an
   // edited chapter back as the same kind of build (see readKeys there).
@@ -1160,7 +1168,7 @@ const PAGE_IMAGES = { limit: MAX_PAGE_IMAGE_BYTES, perUse: true };
 // story validate reports the same images. A chapter with no words and an
 // image placed, a wordless spread, is no heading-only page, so its
 // empty-chapter warning goes.
-function withImages(project, manuscript, { limit = MAX_ARCHIVE_IMAGE_BYTES, perUse = false } = {}) {
+function withImages(project, manuscript, { imageProject = project, limit = MAX_ARCHIVE_IMAGE_BYTES, perUse = false } = {}) {
   // The bytes of the distinct image files placed so far, against `limit`.
   const placed = new Map();
   let total = 0;
@@ -1190,7 +1198,7 @@ function withImages(project, manuscript, { limit = MAX_ARCHIVE_IMAGE_BYTES, perU
       }
       let image;
       try {
-        image = proseImage(project, file, destination);
+        image = proseImage(imageProject, file, destination);
       } catch (error) {
         images.set(destination, null);
         manuscript.warnings.push(warn("image-left-out", `${error.message}, so it is left out`, file));

@@ -26,6 +26,14 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
 
 - `story context` now directs you to filtered text when the budget leaves items out. Drafting guides clarify when to mark scenes as drafted, and copied skills link to examples online.
+- After a merge, `story apply` places the second chapter’s new or moved opening paragraphs after the scene break and preserves their order on repeat runs. ([#983](https://github.com/danjdewhurst/story-skills/issues/983))
+- Cutting a footnoted paragraph in a Shunn Word file no longer blocks other edits when the remaining notes renumber. ([#984](https://github.com/danjdewhurst/story-skills/issues/984))
+- `story apply` accepts edits to prose with literal brackets or speech in angle brackets. ([#985](https://github.com/danjdewhurst/story-skills/issues/985))
+- `story apply` keeps added and moved paragraphs on the correct side of standalone images. ([#986](https://github.com/danjdewhurst/story-skills/issues/986))
+  - A pending matter image can no longer stand in for a missing chapter image and cause a rewrite to be applied as a cut. This also protects tracked edits accepted without a snapshot or Git ref. The warning names each affected pending page.
+  - If a missing asset prevents placement, the warning explains how to restore the image. Removing an opening image no longer blocks a new paragraph when another chapter has an image.
+- With a snapshot or Git ref, `story apply` reports cuts to matter paragraphs and missing matter pages, excluding uncleared pages omitted by default. ([#987](https://github.com/danjdewhurst/story-skills/issues/987))
+  - A standalone image on an omitted page without a heading no longer blocks edits to the preceding chapter.
 - Word import warns about omitted equations and handles long runs of no-break spaces faster. Import and apply drop repeated line breaks at paragraph edges.
 - Word import, notes and edits keep emoji stored as extended symbols. Notes and edits also keep known Insert Symbol characters and warn when they omit an unknown symbol.
 - Footnotes stay with their markers after links, adjacent notes and stray backticks. ([#1247](https://github.com/danjdewhurst/story-skills/pull/1247))
@@ -33,6 +41,13 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - If moving a definition would split a multiline comment, `story split` stops without changing the chapter. Close the comment before the definition or move the note beside its marker, then retry.
 - Snapshot recovery and comparison commands now keep the project path when you run them outside the book. ([#1168](https://github.com/danjdewhurst/story-skills/issues/1168))
 - An explicit `story apply --ref` or `--snapshot` now overrides a default for the other option. ([#1167](https://github.com/danjdewhurst/story-skills/issues/1167))
+- When a Word heading changes, `story apply` ignores scene breaks when counting the paragraphs that identify the chapter. ([#989](https://github.com/danjdewhurst/story-skills/issues/989))
+- `story apply --snapshot` and `--ref` recognise images from the sent manuscript that are still in the project. ([#990](https://github.com/danjdewhurst/story-skills/issues/990))
+- `story apply` ignores no-break and ideographic spaces at paragraph edges when checking for formatting changes. ([#991](https://github.com/danjdewhurst/story-skills/issues/991))
+- `story apply` removes unused quote markers when the editor cuts or replaces quoted paragraphs or cuts a quoted scene break. ([#992](https://github.com/danjdewhurst/story-skills/issues/992))
+- `story apply` labels a conflicting addition as added instead of saying the project cut it. ([#993](https://github.com/danjdewhurst/story-skills/issues/993))
+- `story apply` keeps no-break indents in edited stanzas, including lines in italics or bold, and escapes Markdown after ordinary spaces. ([#994](https://github.com/danjdewhurst/story-skills/issues/994))
+- When a Word heading loses its style, `story apply` counts lightly edited paragraphs there when matching the book and leaves that chapter untouched. ([#995](https://github.com/danjdewhurst/story-skills/issues/995))
 - `story passes` reports unreadable project or chapter records instead of silently omitting revision passes. ([#1196](https://github.com/danjdewhurst/story-skills/issues/1196))
 - `story import` recognises more German, French and Spanish ordinal headings, including `Dreizehntes Kapitel`, `Chapitre Ier` and `Capítulo 1.º`. ([#1255](https://github.com/danjdewhurst/story-skills/pull/1255))
   - Set `first-ordinals` and `ordinal-suffixes` in the style sheet to customise these forms. Spanish headings also accept `Vigésimo primer capítulo`.
