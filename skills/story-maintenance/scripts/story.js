@@ -32994,7 +32994,7 @@ function previewChanges(root, run) {
       fs14.mkdirSync(path28.dirname(link), { recursive: true });
       fs14.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    copyProject(projectRoot, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(projectRoot) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }

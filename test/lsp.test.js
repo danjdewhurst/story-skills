@@ -1163,8 +1163,10 @@ describe("language server edits", () => {
     expect(client.request("textDocument/rename", { textDocument: { uri: uri(root, "chapters/chapter-02.md") }, position: at(text, "edran-vale", 1), newName: "Edran Vane" }).error.message).toBe("This change needs to delete and create files, which this editor cannot do in an edit: run the story command in a terminal instead");
   });
 
-  test("offers quick fixes for stale word counts and registries", () => {
-    const root = storyProject();
+  test.each(["direct", "aliased"])("offers quick fixes for stale word counts and registries through the %s path", (kind) => {
+    const book = storyProject();
+    const root = kind === "direct" ? book : path.join(makeTempDir(), "book-alias");
+    if (kind === "aliased") fs.symlinkSync(book, root, "junction");
     // This editor cannot create the registries the small book leaves out.
     reindexProject(root);
     fs.writeFileSync(path.join(root, "characters/mara-quill.md"), "---\nname: Mara Quill\nrole: supporting\nstatus: alive\n---\n\n# Mara Quill\n");
