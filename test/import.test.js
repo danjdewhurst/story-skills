@@ -1424,6 +1424,12 @@ describe("import manuscript boundaries", () => {
     expect(chapterText(root, 1)).toContain("## Interlude");
   });
 
+  test("nested headings keep Markdown precedence over plain chapter lines", () => {
+    const { root } = draft("---\ntitle: Arrival\nnumber: 1\nauthor: Ana\n---\n# Chapter 1: Arrival\n## Outline\n- beat\n\n---\n\nA.\n\n## Interlude\n\nChapter 2\n\nB.");
+    expect(titles(scanProject(root))).toEqual(["Arrival"]);
+    expect(chapterText(root, 1)).toContain("Chapter 2");
+  });
+
   test("an inferred heading keeps its editorial note", () => {
     const { root } = draft("---\nstatus: draft\n---\n# Prologue <!-- note -->\n## Outline\n- beat\n\n---\n\nA.");
     expect(chapterText(root, 1).trim()).toBe("<!-- note -->\n\nA.");
