@@ -774,6 +774,37 @@ state-changes:
     }
   });
 
+  for (const [label, current, since, stale] of [
+    ["after a fork", 1, 2, false],
+    ["at a rejoin", 2, 4, false],
+    ["after a stale record", 2, 4, true]
+  ]) {
+    test(`a newer object record ${label} counts beyond current-chapter`, () => {
+      const root = diamond();
+      brassKey(root);
+      scene(root, current, "  - target: brass-key\n    owner: mara-finn");
+      const record = "  - artifact: brass-key\n    owner: jonas-reed\n";
+      setState(root, current, {
+        "object-state": record + `    since: ${id(since)}\n` + (stale ? record : "")
+      });
+      const result = checkProjectContinuity(root);
+      expect(codes(result, "object-not-recorded")).toEqual([]);
+      expect(codes(result, "state-object-drift")).toEqual([]);
+    });
+  }
+
+  test("a downstream flashback counts as a record but cannot settle a later change", () => {
+    const root = diamond();
+    brassKey(root);
+    chapter(root, 2, { links: [4], extra: "date: 2020-01-01\n" });
+    chapter(root, 4, { extra: "date: 2005-01-05\n" });
+    scene(root, 2, "  - target: brass-key\n    owner: mara-finn");
+    setState(root, 2, { "object-state": "  - artifact: brass-key\n    owner: jonas-reed\n    since: chapter-04\n" });
+    const result = checkProjectContinuity(root);
+    expect(codes(result, "object-not-recorded")).toEqual([]);
+    expect(codes(result, "state-object-drift")).toHaveLength(1);
+  });
+
   test("an earlier-dated reunion cannot overwrite a later change on every path", () => {
     const root = diamond();
     brassKey(root);

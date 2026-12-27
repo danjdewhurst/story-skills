@@ -984,11 +984,16 @@ function checkStateAgainstStory(project, context, warnings) {
     byField.set(key, [...(byField.get(key) ?? []), set]);
   }
   const settled = [];
+  // Only scenes stop at current-chapter. Object history can continue
+  // along any path through it, but a sibling record cannot settle drift.
+  const onPath = byPath
+    ? (since) => tracked(since) || chronology.readAfter(since, current.id)
+    : null;
   const entryAfter = byPath ? chronology.objectEntryAfter : chronology.after;
   for (const sets of byField.values()) {
     const values = [...new Set(sets.map((set) => set.value))];
     // With no object-state entry, object-not-recorded is the finding.
-    const entry = latestObjectEntry(data, sets[0].artifact, context, byPath ? tracked : null);
+    const entry = latestObjectEntry(data, sets[0].artifact, context, onPath);
     const since = idText(entry?.since);
     // A newer entry settles a change. Even when paths agree, retain a
     // change the entry does not supersede, if there is one.
@@ -1032,7 +1037,7 @@ export function normalizeKnowledge(value) {
 // The object-state entry with the latest `since` in story time for an
 // artifact (no `since`, or a missing chapter, counts as before the story;
 // ties go to the later entry in the file).
-function latestObjectEntry(data, artifactId, context, tracked = null) {
+function latestObjectEntry(data, artifactId, context, onPath = null) {
   const { after, objectEntryAfter } = context.chronology;
   const history = [];
   let latest = null;
@@ -1042,8 +1047,8 @@ function latestObjectEntry(data, artifactId, context, tracked = null) {
       continue;
     }
     const since = context.chapterNumbers.has(idText(entry.since)) ? idText(entry.since) : "";
-    if (tracked) {
-      if (!since || tracked(since)) {
+    if (onPath) {
+      if (!since || onPath(since)) {
         history.push({ entry, since });
       }
     } else if (latest === null || compareSince(since, latestSince, after) >= 0) {
