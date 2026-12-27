@@ -86,6 +86,40 @@ describe("a chapter of nothing but an image", () => {
       expect(text(book, "OEBPS/chapter-02.xhtml")).toContain("images/figure-1.png");
       expect(book.has("OEBPS/images/figure-1.png")).toBe(true);
     }
+    for (const format of ["markdown", "docx", "print"]) {
+      expect(buildBook(root, { format, maxWords: "3" }).chapters).toBe(2);
+    }
+    for (const options of [{ format: "shunn" }, { format: "docx", shunn: true }]) {
+      const sample = buildBook(root, { ...options, maxWords: "10" });
+      expect(sample.chapters).toBe(1);
+      expect(empty(sample.warnings)).toEqual([]);
+      const body = options.shunn ? text(entries(sample.outFile), "word/document.xml") : fs.readFileSync(sample.outFile, "utf8");
+      expect(body).not.toContain("Dream");
+    }
+  });
+
+  test("a spread alone fits unless the first prose paragraph was cut", () => {
+    const root = spread();
+    expect(buildBook(root, { format: "epub", maxWords: "1" }).chapters).toBe(1);
+    writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Day\nnumber: 2\nstatus: draft", "## Chapter Text\n\nBo woke up.\n");
+    for (const format of ["epub", "markdown", "shunn"]) {
+      const io = memoryIo(root);
+      expect(runCli(["build", "--format", format, "--max-words", "1"], io)).toBe(2);
+      expect(io.error()).toContain("--max-words leaves no complete prose paragraph");
+    }
+  });
+
+  test("a trailing image must reach the sample to keep its chapter", () => {
+    const root = project("Bo looked up.");
+    for (const image of ["../art/missing.png", "https://example.com/moon.png"]) {
+      writeMarkdown(path.join(root, "chapters", "chapter-02.md"), "title: Dream\nnumber: 2\nstatus: draft", `## Chapter Text\n\n![Moon](${image})\n`);
+      expect(buildBook(root, { format: "markdown", maxWords: "10" }).chapters).toBe(2);
+      for (const format of ["epub", "docx", "print"]) {
+        const sample = buildBook(root, { format, maxWords: "10" });
+        expect(sample.chapters).toBe(1);
+        expect(empty(sample.warnings)).toEqual([]);
+      }
+    }
   });
 
   test("is not reported as a heading-only page by the builds that print the image", () => {
