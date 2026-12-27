@@ -393,6 +393,18 @@ describe("docxMarkdown on hand-made zips", () => {
     expect(docxMarkdown(rawZip([root("draft.xml"), main, actual])).text).toBe("Selected.\n");
   });
 
+  test("selects the document by its Word namespace even when the root prefix differs", () => {
+    for (const [tag, declaration] of [
+      ["document", 'xmlns="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'],
+      ["ms:document", 'xmlns:ms="http://purl.oclc.org/ooxml/wordprocessingml/main"']
+    ]) {
+      const main = { name: "draft.xml", content: `<${tag} ${declaration} ${W}><w:body>${paragraph(run("Selected."))}</w:body></${tag}>` };
+      const parts = [root(main.name), main];
+      expect(docxMarkdown(rawZip(parts)).text).toBe("Selected.\n");
+      expect(docxMarkdown(rawZip([...parts, document(paragraph(run("Old.")))])).text).toBe("Selected.\n");
+    }
+  });
+
   test("never imports comment paragraphs as the main document", () => {
     const comments = { name: "word/comments.xml", content: `<w:comments ${W}><w:comment w:id="1">${paragraph(run("Feedback."))}</w:comment></w:comments>` };
     const rel = root(comments.name);
