@@ -2715,7 +2715,7 @@ Every scan skips dot-folders, so `validate`, `links`, `continuity`, `check`, `re
 | Option | Effect |
 |---|---|
 | `--id <kebab-id>` | The snapshot's folder name, instead of one derived from the name. `snapshot.json` keeps the name as typed, and `compare --snapshot` finds the snapshot by either |
-| `--force` | Replace a snapshot with the same ID. The folder name must match the ID exactly, even on a disk that ignores case. The old copy is replaced whole: files the project no longer has are deleted from it. The old copy is kept aside until the new one is complete, so a failed replacement leaves it as it was |
+| `--force` | Replace a snapshot with the same ID. The folder name must match the ID exactly, even on a disk that ignores case. The old copy is replaced whole: files the project no longer has are deleted from it. The old copy stays in place until the new one is complete |
 | `--list` | List the snapshots, oldest first, instead of taking one. A folder in `.snapshots/` without a readable `snapshot.json` is listed by its name, with its date and counts unknown |
 | `--restore <name>` | Put a snapshot back over the project instead of taking one (see [Restoring a snapshot](#restoring-a-snapshot)). It finds the snapshot as `compare --snapshot` does |
 | `--dry-run` | List the files it would create, update, or delete, and change nothing (see [Previewing changes](#previewing-changes-with---dry-run)) |
@@ -2723,6 +2723,10 @@ Every scan skips dot-folders, so `validate`, `links`, `continuity`, `check`, `re
 | `--path <path>` | Project root (default: current directory) |
 
 When you select a snapshot, an exact ID takes priority over a name. If several names match, the command lists their IDs and stops. Use one of those IDs to select the draft. If neither an ID nor a name matches, the command tries the ID derived from your input.
+
+If replacement stops between the two folder renames, the snapshot name can be missing. Run `story snapshot --list` to find the hidden work folder. After the command stops, look inside it for `old/`. This is the previous copy. Older versions kept that copy in `.<id>.story-<pid>.backup/`. Move any current snapshot aside before moving the previous copy to `.snapshots/<id>/`. Check it with `story snapshot --restore <id> --dry-run` before deleting leftover files. The work folder’s `new/` can be incomplete.
+
+On systems with Unix permissions, `rename` and `move` keep the source file’s permissions at its new path. A restore uses the snapshot copy’s permissions when recreating a missing file. An existing file keeps its current permissions.
 
 Snapshot and restore errors for unreadable Markdown show the path inside the project. In JSON, the diagnostic gives that path in `file`.
 
@@ -3753,7 +3757,7 @@ An error means the project is broken or a check failed, so it cannot be turned d
 | `stray-file` | warning | A markdown file at the project root is not part of the project model. |
 | `nested-file` | warning | A markdown file sits in a subfolder of an entity folder, which the scan ignores. |
 | `symlinked-file` | warning | An entity file is a symlink, which the scan ignores. |
-| `interrupted-write` | warning | A temporary file from an interrupted write is left in the project, or a symlink, folder, or other entry that is not a regular file has a temporary file's name. |
+| `interrupted-write` | warning | A temporary file from an interrupted write is left in the project, or a symlink, folder, or other entry that is not a regular file has a temporary file's name. `snapshot --list` also reports work folders and backups left by a replacement. |
 | `interrupted-change` | error | A `split`, `merge`, `move`, `rename`, or `remove` stopped part way and left its undo log, `.story-undo.tmp`, so the project holds only part of that change. Run `story doctor --fix`, or the same command again, to put it back (see [Interrupted changes](#interrupted-changes)). |
 | `stale-registry` | warning | A registry (`_index.md`) is out of date, for example after a deletion, a name change or a change to the total count. Run `story reindex`. |
 | `stale-word-count` | warning | A chapter's `word-count` is missing or differs from its prose. Run `story wordcount --write`. |
