@@ -296,7 +296,7 @@ describe("story doctor --fix", () => {
     expect(readAll(root)).toEqual(before);
 
     fs.writeFileSync(path.join(root, "plot", "_index.md"), "---\ntype: plot-index\n");
-    expect(invoke(root, ["doctor", "--fix"]).out).toContain("- Stopped: Cannot fix: fix this file first (story validate reports it):\n- plot/_index.md has unclosed YAML frontmatter");
+    expect(invoke(root, ["doctor", "--fix"]).out).toContain("- Stopped: Cannot fix: fix this file first (story validate reports it):\n- plot/_index.md: has unclosed YAML frontmatter");
     expect(readAll(root)).toEqual({ ...before, [path.join("plot", "_index.md")]: "---\ntype: plot-index\n" });
   });
 

@@ -252,6 +252,18 @@ export function scanProject(root, { chapterHash, unsavedFiles = new Set() } = {}
   const storyId = deriveStoryId(story.data.title, projectRoot);
   const titleText = typeof story.data.title === "string" || typeof story.data.title === "number" ? String(story.data.title).trim() : "";
 
+  // Reindex preserves the writer's plot structure. Read it before any
+  // command that will rebuild registries starts changing files.
+  let plotStructure;
+  const plotPath = path.join(projectRoot, "plot", "_index.md");
+  if (fs.existsSync(plotPath)) {
+    try {
+      plotStructure = readMarkdown(plotPath, projectRoot).data.structure;
+    } catch (error) {
+      scanErrors.push(fileErrorFinding("plot/_index.md", error));
+    }
+  }
+
   let continuity = null;
   const continuityPath = path.join(projectRoot, "continuity", "state.md");
   if (fs.existsSync(continuityPath)) {
@@ -288,6 +300,7 @@ export function scanProject(root, { chapterHash, unsavedFiles = new Set() } = {}
     // geography.js); with no travel modes the distance check is off.
     geography: parseGeography(story.data).geography,
     fileErrors: scanErrors,
+    plotStructure,
     characters: entities("characters", (id, file, data) => ({
       id,
       file,

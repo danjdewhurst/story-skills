@@ -345,6 +345,29 @@ describe("init and the project lock", () => {
   });
 });
 
+describe("broken plot registry (#1095)", () => {
+  for (const args of [["add", "character", "Ann"], ["rename", "chapter", "chapter-01", "New Title"], ["reindex"], ["wordcount", "--write"], ["migrate"]]) {
+    test(`${args.join(" ")} names the registry before writing`, () => {
+      const root = newProject();
+      expect(invoke(root, ["add", "chapter", "One"]).code).toBe(0);
+      setFrontmatterLine(path.join(root, "plot", "_index.md"), /^structure: .*/m, "$&\nstructure: four-act");
+      const before = treeSnapshot(root);
+      const result = invoke(root, args);
+      expect(result.code).toBe(3);
+      expect(result.err).toContain("plot/_index.md: Duplicate frontmatter key: structure");
+      expect(treeSnapshot(root)).toEqual(before);
+    });
+  }
+
+  test("validate recommends manual repair for an empty plot registry", () => {
+    const root = newProject();
+    fs.writeFileSync(path.join(root, "plot", "_index.md"), "");
+    const result = invoke(root, ["validate"]);
+    expect(result.err).toContain("plot/_index.md: is missing YAML frontmatter (repair");
+    expect(result.err).not.toContain("run story reindex to rebuild it");
+  });
+});
+
 describe("add", () => {
   test("rejects unsupported faction, artifact, arc, and scene status", () => {
     const root = newProject();

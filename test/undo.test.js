@@ -427,6 +427,21 @@ describe("undo logs (#604)", () => {
     expect(snapshot(root)).toEqual(stopped);
   });
 
+  for (const flag of ["--follows", "--precedes"]) {
+    test(`init ${flag} leaves an interrupted book recoverable (#1091)`, () => {
+      const { root, original } = stoppedMerge();
+      const cwd = path.dirname(root);
+      const stopped = snapshot(root);
+      const result = invoke(cwd, ["init", "New Book", flag, path.basename(root)]);
+      expect(result.code).toBe(4);
+      expect(result.err).toContain(UNDO_LOG);
+      expect(fs.existsSync(path.join(cwd, "new-book"))).toBe(false);
+      expect(snapshot(root)).toEqual(stopped);
+      invoke(root, ["doctor", "--fix"]);
+      expect(snapshot(root)).toEqual(original);
+    });
+  }
+
   test("while the log is there, validate reports it, other write commands are refused, and doctor --fix puts the change back", () => {
     const { root, original } = stoppedMerge();
     expect(validateProject(root).errors.filter((finding) => finding.code === "interrupted-change")).toEqual([{
