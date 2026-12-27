@@ -62,7 +62,7 @@ export function previewChanges(root, run) {
       }
     }
     // The editor keys unsaved buffers by the path it opened.
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliases: [...routes], ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, scratch, aliases: [...routes], ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
@@ -526,7 +526,11 @@ function copyProject(source, target, roots, depth = 0) {
         if (isPathInside(roots.realSource, real)) {
           fs.symlinkSync(path.join(roots.copyRoot, path.relative(roots.realSource, real)), to, "junction");
         } else {
-          copyAliasRoute(alias, roots.copyRoot);
+          // Keep the parent a link so scans still reject symlinked project
+          // directories. Only the requested route belongs in its scratch target.
+          const parent = fs.mkdtempSync(path.join(roots.scratch, "alias-"));
+          copyAliasRoute(path.join(parent, path.relative(to, alias)), roots.copyRoot);
+          fs.symlinkSync(parent, to, "junction");
         }
         continue;
       }
