@@ -36168,9 +36168,15 @@ function replaceSnapshot(project, target, id, options) {
     assertSafeProjectDirectory(staged, project.root);
     for (const directory of [...previous.directories].reverse()) {
       const copy = path38.join(staged, path38.relative(target, directory));
-      if (lstatIfExists(copy)?.isDirectory()) {
-        fs23.chmodSync(copy, fs23.statSync(directory).mode & 511);
+      try {
+        if (!lstatIfExists(copy)?.isDirectory())
+          continue;
+      } catch (error) {
+        if (error.code === "ENOTDIR")
+          continue;
+        throw error;
       }
+      fs23.chmodSync(copy, fs23.statSync(directory).mode & 511);
     }
     fs23.renameSync(target, backup);
     keepBackup = true;

@@ -169,9 +169,14 @@ function replaceSnapshot(project, target, id, options) {
     // Restore child permissions before restricting their parents.
     for (const directory of [...previous.directories].reverse()) {
       const copy = path.join(staged, path.relative(target, directory));
-      if (lstatIfExists(copy)?.isDirectory()) {
-        fs.chmodSync(copy, fs.statSync(directory).mode & 0o777);
+      try {
+        if (!lstatIfExists(copy)?.isDirectory()) continue;
+      } catch (error) {
+        // A former parent folder can now be a Markdown file.
+        if (error.code === "ENOTDIR") continue;
+        throw error;
       }
+      fs.chmodSync(copy, fs.statSync(directory).mode & 0o777);
     }
     fs.renameSync(target, backup);
     keepBackup = true;
