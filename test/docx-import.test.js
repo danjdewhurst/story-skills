@@ -383,6 +383,16 @@ describe("docxMarkdown on hand-made zips", () => {
     expect(docxMarkdown(rawZip([root("text/draft.xml"), main, rels, styles])).text).toBe("> Hello.\n");
   });
 
+  test("keeps a conventional document when its package relationships are stale or unreadable", () => {
+    const main = document(paragraph(run("Original.")));
+    for (const rel of [root("missing.xml"), root("../old.xml"), { name: "_rels/.rels", content: "<Relationships" },
+      { ...root("old.xml"), size: MAX_DOCX_PART_BYTES + 1 }]) {
+      expect(docxMarkdown(rawZip([rel, main])).text).toBe("Original.\n");
+    }
+    const actual = { name: "draft.xml", content: documentXml(paragraph(run("Selected."))) };
+    expect(docxMarkdown(rawZip([root("draft.xml"), main, actual])).text).toBe("Selected.\n");
+  });
+
   test("only reads internal main parts within the package and checks relationship XML", () => {
     const main = { name: "draft.xml", content: documentXml(paragraph(run("Hello."))) };
     for (const rel of [root("draft.xml", "External"), root("../draft.xml"), root("//draft.xml"), root("https://draft.xml"), root("missing.xml")]) {
