@@ -33361,7 +33361,7 @@ function followExemptionEntry(entry, kind, oldId, newId) {
   const scene = new RegExp(`^${escapeRegExp(oldId)}-scene-\\d+$`);
   const followPath = (file, folder, id) => {
     const directory = folder.replaceAll("\\", "/");
-    if (directory === dir && id === oldId || kind === "chapter" && directory === "scenes" && scene.test(id)) {
+    if ((directory === dir || directory === path29.posix.basename(dir)) && id === oldId || kind === "chapter" && directory === "scenes" && scene.test(id)) {
       return `${file.slice(0, folder.length + 1)}${newId}${id.slice(oldId.length)}.md`;
     }
     return file;
@@ -33809,7 +33809,7 @@ var init_mutate_references = __esm(() => {
   init_scan();
   EXEMPTION_TEXT_KEYS = ["pattern", "file", "chapter"];
   SEPARATOR = String.raw`[/\\]`;
-  ENTITY_DIR = ENTITY_SCAN_DIRS.map((dir) => escapeRegExp(dir).replaceAll("/", SEPARATOR)).join("|");
+  ENTITY_DIR = [...new Set(ENTITY_SCAN_DIRS.flatMap((dir) => [dir, path29.posix.basename(dir)]))].map((dir) => escapeRegExp(dir).replaceAll("/", SEPARATOR)).join("|");
   ENTITY_PATH = String.raw`(${ENTITY_DIR})${SEPARATOR}([^/\\\s]+?)\.md`;
   ID_TOKEN_REGISTRIES = new Set(["plot/timeline.md", "plot/_index.md"]);
   ENTRY_IDENTITY_FIELDS = {
@@ -35786,23 +35786,31 @@ function mergeObjectState(root, plan, earlier, later) {
   if (!Array.isArray(original)) {
     return [];
   }
-  const laterRows = new Map;
+  const collisions = new Map;
   original.forEach((entry, index) => {
-    if (entry?.since === later && idText(entry.artifact)) {
-      laterRows.set(idText(entry.artifact), index);
+    if (entry?.since !== earlier && entry?.since !== later)
+      return;
+    const artifact = idText(entry.artifact);
+    if (!artifact)
+      return;
+    const rows = collisions.get(artifact) ?? { first: [], second: [], destroyed: false };
+    if (entry.since === earlier) {
+      rows.first.push(index);
+      rows.destroyed ||= String(entry.status).trim().toLowerCase() === "destroyed";
+    } else {
+      rows.second.push(index);
     }
+    collisions.set(artifact, rows);
   });
   const dropped = new Set;
   const warnings = [];
-  original.forEach((entry, index) => {
-    const artifact = idText(entry?.artifact);
-    if (entry?.since !== earlier || !laterRows.has(artifact)) {
-      return;
-    }
-    const destroyed = String(entry.status).trim().toLowerCase() === "destroyed";
-    dropped.add(destroyed ? laterRows.get(artifact) : index);
-    warnings.push(warn("merge-conflicts", `${label} records ${artifact} in both chapters. Kept the object-state from ${destroyed ? earlier : later}${destroyed ? " because destruction is permanent" : ""} and dropped the one from ${destroyed ? later : earlier}`, label));
-  });
+  for (const [artifact, { first, second, destroyed }] of collisions) {
+    if (!first.length || !second.length)
+      continue;
+    for (const index of destroyed ? second : first)
+      dropped.add(index);
+    warnings.push(warn("merge-conflicts", `${label} records ${artifact} in both chapters. Kept the object-state from ${destroyed ? earlier : later}${destroyed ? " because destruction is permanent" : ""} and dropped the state from ${destroyed ? later : earlier}`, label));
+  }
   if (dropped.size) {
     const data = parseFrontmatter(text, file).data;
     data["object-state"] = data["object-state"].filter((_, index) => !dropped.has(index));

@@ -346,7 +346,7 @@ describe("exemption patterns follow rename and move (#104)", () => {
     expect(continuity.err).not.toContain("warning:");
   });
 
-  test.each(["continuity/clues/", "continuity\\clues\\", "continuity\\clues/"])("a dismissal under %s survives renaming and removing an artifact with the same id", (folder) => {
+  test.each(["clues/", "clues\\", "continuity/clues/", "continuity\\clues\\", "continuity\\clues/"])("a dismissal under %s survives renaming and removing an artifact with the same id", (folder) => {
     const root = newProject();
     for (const name of ["One", "Two"]) {
       createEntity(root, { kind: "chapter", name });
