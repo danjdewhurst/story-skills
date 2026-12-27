@@ -788,10 +788,14 @@ describe("#1092 book identity follows the filesystem's spelling", () => {
   });
 
   for (const [stored, typed] of [["book-one", "Book-One"], ["cafe\u0301", "café"]]) {
-    const cwd = makeTempDir();
-    const root = book(cwd, "Book One", { dir: stored });
-    const alias = path.join(cwd, typed);
-    test.if(fs.existsSync(alias))(`links and series recognise ${typed} as the same book`, () => {
+    const probe = makeTempDir();
+    fs.mkdirSync(path.join(probe, stored));
+    const same = fs.existsSync(path.join(probe, typed));
+    fs.rmSync(probe, { recursive: true });
+    test.if(same)(`links and series recognise ${typed} as the same book`, () => {
+      const cwd = makeTempDir();
+      const root = book(cwd, "Book One", { dir: stored });
+      const alias = path.join(cwd, typed);
       book(cwd, "Book Two", { follows: [typed] });
       for (const folder of [root, alias]) {
         expect(invoke(cwd, ["links", folder]).code).toBe(0);
