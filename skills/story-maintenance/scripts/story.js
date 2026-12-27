@@ -3891,7 +3891,7 @@ var init_en = __esm(() => {
       speechPronouns: ["he", "she", "they", "i", "we"],
       contractionSuffixes: ["n't", "'re", "'ll", "'ve", "'m", "'d"],
       contractedIs: ["it", "that", "let", "what", "there", "here", "where", "who", "he", "she", "how", "when", "why"],
-      elisions: ["em", "tis", "twas", "cause", "cos", "til", "till", "bout", "round", "n", "nuff"],
+      elisions: ["em", "tis", "twas", "twill", "twould", "twere", "cause", "cos", "til", "till", "bout", "round", "n", "nuff"],
       voiceStopwords: [
         "that",
         "this",

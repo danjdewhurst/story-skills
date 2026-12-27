@@ -380,6 +380,7 @@ test("an opening quote touching a comma before a wrap protects ordinary words", 
 
 test("an abbreviated year or a quote in another paragraph cannot open speech", () => {
   for (const text of [
+    "'Twill be a rose. Tom said,'\nRose petals.'",
     "She picked a rose in the '90s.\nTom said,'\nRose petals.'",
     'She picked a rose. "Please wait.\n\nTom said,"\nRose petals."',
     'Tom said,"\nRose petals." She picked a rose.',
