@@ -39,10 +39,12 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Completion waits for a space after a list dash. Comments, block scalar text and the narrative `pov` in `story.md` no longer count as id fields.
   - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
 - `story init` now rejects a separate trailing `.` and explains how to use `--dir`. ([#1088](https://github.com/danjdewhurst/story-skills/issues/1088))
+- `story init --follows` and `--precedes` now stop before creating a book if a linked book has an interrupted change. ([#1091](https://github.com/danjdewhurst/story-skills/issues/1091))
 - The CLI option index now includes zero and decimal book numbers for prequels and novellas. ([#1089](https://github.com/danjdewhurst/story-skills/issues/1089))
 - `story add` now completes links between characters and locations when you add the entity named by an earlier reference. ([#1086](https://github.com/danjdewhurst/story-skills/issues/1086))
 - Rerunning an interrupted `story add matter` without `--order` now finishes the registry update. ([#1087](https://github.com/danjdewhurst/story-skills/issues/1087))
 - `story build` now drops the default `--spoilers` setting when you specify a format other than `codex`. ([#1085](https://github.com/danjdewhurst/story-skills/issues/1085))
+- A broken `plot/_index.md` now stops edits before they write, and snapshot restores defer reindexing until you repair the file. ([#1095](https://github.com/danjdewhurst/story-skills/issues/1095))
 - Snapshot commands now prefer exact IDs and list the matching IDs when a name is ambiguous. ([#1096](https://github.com/danjdewhurst/story-skills/issues/1096))
 - Snapshot and restore errors for unreadable Markdown now identify the project-relative file in text and JSON. ([#1097](https://github.com/danjdewhurst/story-skills/issues/1097))
 

@@ -397,6 +397,7 @@ function resolveSeriesOptions(root, cwd, options) {
       if (!areSiblingBooks(bookRoot, root)) {
         throw usageError(`--${field} ${value} is not in the same parent folder as the new book; story series only follows links between sibling book folders, so create the book beside it`);
       }
+      assertNoInterruptedChange(bookRoot, options.command ?? "story init");
       linked.push({ field, inverse, value, key, root: bookRoot, data });
     }
   }

@@ -902,6 +902,22 @@ describe("story snapshot --restore", () => {
     expect(preview.out).toContain("delete  chapters/chapter-03.md\n");
   });
 
+  test("restoring a broken plot registry defers reindexing (#1095)", () => {
+    const cwd = makeTempDir();
+    const { root } = createStoryProject({ cwd, title: "Book" });
+    expect(invoke(cwd, ["snapshot", "good", "--path", root]).code).toBe(0);
+    const plot = path.join(root, "plot", "_index.md");
+    const good = fs.readFileSync(plot, "utf8");
+    const broken = good.replace(/^structure: .*/m, "$&\nstructure: four-act");
+    fs.writeFileSync(plot, broken);
+    expect(invoke(cwd, ["snapshot", "--restore", "good", "--path", root]).code).toBe(0);
+    expect(fs.readFileSync(plot, "utf8")).toBe(good);
+    const undo = invoke(cwd, ["snapshot", "--restore", "before-restore-good-1", "--path", root]);
+    expect(undo.code).toBe(0);
+    expect(undo.out).toContain("Registries not rebuilt: some restored files do not parse");
+    expect(fs.readFileSync(plot, "utf8")).toBe(broken);
+  });
+
   test("restores over a chapter that no longer parses, keeping it in the safety snapshot", () => {
     const { cwd, root } = small();
     invoke(cwd, ["snapshot", "good", "--path", root]);

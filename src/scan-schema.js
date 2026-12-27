@@ -265,6 +265,9 @@ export const REGISTRY_FILES = new Set(INDEX_SCHEMAS.map(([relativePath]) => rela
 
 // Reindex only refreshes the story field in the writer's own timeline.
 export function registryHint(label) {
+  if (label === "plot/_index.md") {
+    return " (repair the plot registry by hand and keep its structure)";
+  }
   if (label === "plot/timeline.md") {
     return " (repair the timeline by hand and keep its events)";
   }

@@ -39,13 +39,7 @@ export function reindexProject(root) {
   assertProjectParses(project, "reindex");
   const changed = [];
   const at = (...parts) => path.join(project.root, ...parts);
-  const existingPlot = readRegistrySource(at("plot", "_index.md"), project.root);
-  let plotStructure = "three-act";
-  if (fs.existsSync(at("plot", "_index.md"))) {
-    plotStructure = parseFrontmatter(existingPlot, "plot/_index.md").data.structure ?? "three-act";
-  }
-
-  for (const [file, build] of registryBuilders(project, plotStructure)) {
+  for (const [file, build] of registryBuilders(project, project.plotStructure ?? "three-act")) {
     const dir = path.dirname(file);
     if ((dir === MATTER_DIR || dir === RESEARCH_DIR) && !fs.existsSync(at(dir))) continue;
     const filePath = at(file);
@@ -296,11 +290,12 @@ function assertRepairable(root) {
     if (!label.endsWith("/_index.md")) continue;
     const file = path.join(project.root, label);
     if (!fs.existsSync(file)) continue;
-    const source = readRegistrySource(file, project.root);
-    if (label !== "plot/_index.md" && !FRONTMATTER_OPENING_PATTERN.test(source)) continue;
+    const source = label === "plot/_index.md" ? null : readRegistrySource(file, project.root);
+    if (source !== null && !FRONTMATTER_OPENING_PATTERN.test(source)) continue;
     try {
-      const { data } = parseFrontmatter(source, label);
-      if (label === "plot/_index.md" && (typeof data.structure !== "string" || !data.structure.trim())) {
+      if (source !== null) {
+        parseFrontmatter(source, label);
+      } else if (typeof project.plotStructure !== "string" || !project.plotStructure.trim()) {
         throw projectError("Set the plot structure before rebuilding the registry.");
       }
     } catch (error) {
