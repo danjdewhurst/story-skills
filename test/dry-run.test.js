@@ -266,6 +266,34 @@ describe("--dry-run", () => {
     expect(fs.existsSync(path.join(root, "characters", "ada-quill.md"))).toBe(false);
   });
 
+  test("an alias inside the book keeps its own name and story id", () => {
+    const book = castBook();
+    const alias = path.join(book, "current");
+    fs.symlinkSync(book, alias, "junction");
+    const story = path.join(book, "story.md");
+    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
+    const { result } = previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]);
+    expect(result).toEqual([alias, "current"]);
+  });
+
+  test.if(process.platform === "win32" && path.parse(os.tmpdir()).root !== path.parse(process.cwd()).root)(
+    "a junction on another drive preserves returned paths and external targets", () => {
+      const desk = fs.mkdtempSync(path.join(process.cwd(), "story-junction-"));
+      try {
+        const book = castBook();
+        const alias = path.join(desk, "book");
+        fs.symlinkSync(book, alias, "junction");
+        fs.writeFileSync(path.join(desk, "notes.md"), "Notes");
+        writeMarkdown(path.join(book, "plot/timeline.md"), "type: timeline", "[Notes](../../notes.md)\n");
+        const { result } = previewChanges(alias, (copy) => [copy, fs.existsSync(path.join(copy, "../notes.md"))]);
+        expect(result).toEqual([alias, true]);
+        expect(() => previewChanges(alias, (copy) => { throw new Error(copy); })).toThrow(alias);
+      } finally {
+        fs.rmSync(desk, { recursive: true, force: true });
+      }
+    }
+  );
+
   test("recordChanges drops a file created and deleted in one run and nests", () => {
     const root = makeTempDir();
     fs.writeFileSync(path.join(root, "kept.md"), "old");
