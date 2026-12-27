@@ -439,3 +439,19 @@ test("rename does not join the end of a nested quote with its parent", () => {
   expect(invoke(root, ["rename", "location", "port-kestrel", "Port Osprey", "--prose"]).code).toBe(0);
   expect(prose(file)).toBe(text + "\n");
 });
+
+test("a closing quote after again cannot turn a later speech opener into a closer", () => {
+  const text = "She picked a rose. He whispered 'again' and said,'\nRose petals fell.'";
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.edits).toEqual([]);
+  expect(plan.review).toHaveLength(1);
+});
+
+test("a lazy quote continuation keeps the original depth across a name", () => {
+  const root = emptyProject();
+  location(root, "new-york-city", "name: New York City");
+  const file = chapter(root, 1, "> New\nYork\n> City");
+  expect(invoke(root, ["mentions", "location", "new-york-city"]).out).toContain("1 mention of location");
+  expect(invoke(root, ["rename", "location", "new-york-city", "New York Town", "--prose"]).code).toBe(0);
+  expect(prose(file)).toBe("> New\nYork\n> Town\n");
+});
