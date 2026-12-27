@@ -41,6 +41,19 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - With a snapshot or Git ref, `story apply` reports cuts to matter paragraphs and missing matter pages, excluding uncleared pages omitted by default. ([#987](https://github.com/danjdewhurst/story-skills/issues/987))
   - A standalone image on an omitted page without a heading no longer blocks edits to the preceding chapter.
 - Word import warns about omitted equations and handles long runs of no-break spaces faster. Import and apply drop repeated line breaks at paragraph edges.
+- Word import keeps a word upright when its character style toggles italics off inside an italic paragraph, and does the same for bold. ([#1010](https://github.com/danjdewhurst/story-skills/issues/1010))
+- Word import keeps drop cap emphasis and warns about drawings beside rules.
+- EPUB import skips contents pages with quoted links and keeps typed dash lines within prose.
+- Word import omits text hidden by character and paragraph styles unless the run explicitly makes it visible. ([#1002](https://github.com/danjdewhurst/story-skills/issues/1002))
+- Word import warns about list numbering inherited from a style and skips the warning when numbering is off. ([#1001](https://github.com/danjdewhurst/story-skills/issues/1001))
+- Word import keeps a drop cap with its opening word. ([#999](https://github.com/danjdewhurst/story-skills/issues/999))
+- Word import preserves the paragraph break when a tracked deletion precedes an empty paragraph. ([#998](https://github.com/danjdewhurst/story-skills/issues/998))
+- Word horizontal rules and empty OpenDocument paragraphs styled as horizontal lines now import as scene breaks. ([#1004](https://github.com/danjdewhurst/story-skills/issues/1004))
+- OpenDocument import warns about drawings and leaves their labels out of the prose. ([#1007](https://github.com/danjdewhurst/story-skills/issues/1007))
+- EPUB import adds quotation marks around `<q>` dialogue, with single marks for nested quotes. ([#1008](https://github.com/danjdewhurst/story-skills/issues/1008))
+- EPUB import leaves out MathML annotations so an equation’s TeX source no longer appears beside it. ([#1009](https://github.com/danjdewhurst/story-skills/issues/1009))
+- `story import` keeps the full title when a heading puts `One Night in Rome` on the line after `Chapter Twenty`. ([#1006](https://github.com/danjdewhurst/story-skills/issues/1006))
+- `story import` preserves typed `--` and `---` in Word, OpenDocument and EPUB prose. ([#1000](https://github.com/danjdewhurst/story-skills/issues/1000))
 - Word import, notes and edits keep emoji stored as extended symbols. Notes and edits also keep known Insert Symbol characters and warn when they omit an unknown symbol.
 - Footnotes stay with their markers after links, adjacent notes and stray backticks. ([#1247](https://github.com/danjdewhurst/story-skills/pull/1247))
   - Validation now finds TODOs immediately after links and brackets and recognises footnote definitions after comments.

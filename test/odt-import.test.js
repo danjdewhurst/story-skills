@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { MAX_ODT_TEXT_BYTES, odtMarkdown } from "../src/odt.js";
-import { writeZip } from "../src/packaging.js";
+import { wordParagraphs, writeZip } from "../src/packaging.js";
 import { declaredZip, makeTempDir, memoryIo } from "./helpers.js";
 
 const NS = [
@@ -88,6 +88,38 @@ function importCli(cwd, ...argv) {
 }
 
 describe("odtMarkdown", () => {
+  test("keeps a final dash line as a scene break", () => {
+    const { text } = markdown(p("Yours, Ann<text:line-break/>---"));
+    expect(wordParagraphs(text).at(-1)).toEqual({ sceneBreak: true });
+  });
+
+  test("turns empty Horizontal Line paragraphs and derived styles into scene breaks (#1004)", () => {
+    const styles = STYLES.replace("</office:styles>", `
+      <style:style style:name="Horizontal_20_Line" style:family="paragraph"/>
+      <style:style style:name="Rule" style:family="paragraph" style:parent-style-name="Horizontal_20_Line"/>
+    </office:styles>`);
+    const hidden = p('<text:span text:style-name="T4">label</text:span>', "Rule");
+    expect(markdown(hidden, { styles }).text).toBe("***\n");
+    const body = p("One.") + '<text:p text:style-name="Horizontal_20_Line"/>' + p("Two.") + p("", "Rule") + p("Three.", "Rule");
+    expect(markdown(body, { styles })).toEqual({ text: "One.\n\n***\n\nTwo.\n\n***\n\nThree.\n", notes: [] });
+  });
+
+  test("warns and omits labels in drawing shapes (#1007)", () => {
+    for (const shape of ["circle", "connector", "caption", "regular-polygon", "polyline", "measure"]) {
+      const body = p(`A map.<draw:${shape}>${p("HARBOR")}</draw:${shape}> It was old.`);
+      const { text, notes } = markdown(body);
+      expect(text).toBe("A map. It was old.\n");
+      expect(notes.map((note) => note.code)).toEqual(["images"]);
+    }
+  });
+
+  test("imports typed hyphens unchanged (#1000)", () => {
+    const dir = makeTempDir();
+    odtFile(path.join(dir, "draft.odt"), p("Wait--here---now."));
+    expect(importCli(dir, "draft.odt", "--title", "Draft", "--dir", "book").code).toBe(0);
+    expect(chapterText(path.join(dir, "book", "chapters", "chapter-01.md"))).toBe("Wait--here---now.");
+  });
+
   test("writes headings, emphasis, quotes, breaks, and scene breaks as markdown", () => {
     const body = [
       p("The Salt Road", "Title"),

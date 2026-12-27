@@ -26339,7 +26339,7 @@ function proseText(text) {
 function paragraphMarkdown(runs, { quote = false, verse = false } = {}) {
   return blockMarkdown(runs.map((run) => ({ text: run.text.replace(/\u00ad/g, ""), italic: run.italic === true, bold: run.bold === true })), 0, quote, () => null, { verse });
 }
-function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false } = {}) {
+function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false, literalDashes = false } = {}) {
   const pieces = [[]];
   for (const run of runs) {
     const parts = run.text.replace(/\u00ad/g, "").split(PARAGRAPH_BREAK);
@@ -26350,7 +26350,7 @@ function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false
       pieces.at(-1).push({ ...run, text: part });
     });
   }
-  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, { importing: true, preformatted })).filter((block) => block !== "");
+  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, { importing: true, preformatted, literalDashes })).filter((block) => block !== "");
 }
 function blockBytes(block) {
   return Buffer.byteLength(block, "utf8") + 2;
@@ -26381,8 +26381,11 @@ function markdownBlocks(maxBytes = Infinity) {
     }
   };
 }
-function blockMarkdown(runs, level, quote, chapterLine, { importing = false, verse = false, preformatted = false }) {
+function blockMarkdown(runs, level, quote, chapterLine, { importing = false, verse = false, preformatted = false, literalDashes = false }) {
   const plain = runs.map((run) => run.text).join("").replace(/[\t ]+/g, " ").trim();
+  if (plain === DRAWING_RULE) {
+    return "***";
+  }
   const lines = plain.split(LINE_BREAK4).map((line) => line.trim()).filter((line) => line !== "");
   if (lines.length === 0) {
     return "";
@@ -26393,21 +26396,18 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   if (!preformatted && level === 0 && plain === "#") {
     return "***";
   }
-  if (level === 0) {
-    const heading = lines.length === 1 && chapterLine(lines[0]) !== null ? lines[0] : lines.length === 2 && chapterLine(lines[0])?.bare === true ? `${lines[0]}: ${lines[1]}` : null;
-    if (heading !== null) {
-      return `# ${escapeInline(heading)}`;
-    }
+  if ((lines.length === 2 || level > 0 && lines.length > 2) && chapterLine(lines[0])?.bare === true) {
+    return `${"#".repeat(level || 1)} ${escapeInline(lines[0] + ": " + lines.slice(1).join(" "))}`;
   }
-  if (level > 0) {
-    return `${"#".repeat(level)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
+  if (level > 0 || lines.length === 1 && chapterLine(lines[0]) !== null) {
+    return `${"#".repeat(level || 1)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
   }
   const trim = (line, index) => preformatted || (importing || verse) && index > 0 ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK4).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
-  if (preformatted) {
+  if (preformatted || literalDashes && lines.length > 1) {
     for (const [index, line] of kept.entries()) {
-      if (isSceneBreakLine(line)) {
+      if ((preformatted || line.trimStart().startsWith("-")) && isSceneBreakLine(line)) {
         kept[index] = line.replace(/\\?([*_~#-])/, (_, mark) => `&#${mark.charCodeAt(0)};`);
       }
     }
@@ -26467,7 +26467,7 @@ function escapeBlockStart(text) {
 `).map((line) => line.replace(/^(#{1,6})(?=\s|$)/, "\\$1").replace(/^>/, "\\>").replace(/^([-+])(?=\s)/, "\\$1").replace(/^(\d+)([.)])(?=\s)/, "$1\\$2").replace(/^(=+|-+)$/, (marks) => `\\${marks}`)).join(`
 `);
 }
-var LINE_BREAK4 = "", PARAGRAPH_BREAK = "", HARD_BREAK;
+var LINE_BREAK4 = "", PARAGRAPH_BREAK = "", DRAWING_RULE = "\x00", HARD_BREAK;
 var init_rich_text = __esm(() => {
   init_entities();
   init_markdown();
@@ -26562,7 +26562,7 @@ function readStyles(xml) {
   let inRunProperties = false;
   for (const token of xmlTokens(xml)) {
     if (token.type === "start" && token.name === "w:style") {
-      style = { id: token.attributes["w:styleId"], name: "", outline: null, italic: null, bold: null, hidden: null, basedOn: null };
+      style = { id: token.attributes["w:styleId"], name: "", outline: null, numbered: null, italic: null, bold: null, hidden: null, basedOn: null };
       if (token.attributes["w:type"] === "paragraph" && isOn({ "w:val": token.attributes["w:default"] ?? "0" }) && defaultParagraph === null) {
         defaultParagraph = style.id ?? null;
       }
@@ -26592,6 +26592,8 @@ function readStyles(xml) {
       style.basedOn = value ?? null;
     } else if (token.name === "w:outlineLvl" && !inRunProperties) {
       style.outline = Number.parseInt(value, 10);
+    } else if (token.name === "w:numId" && !inRunProperties) {
+      style.numbered = Number(value) > 0;
     } else if (token.name === "w:i" && inRunProperties) {
       style.italic = isOn(token.attributes);
     } else if (token.name === "w:b" && inRunProperties) {
@@ -26624,6 +26626,7 @@ function readStyles(xml) {
     const result = {
       level,
       quote: base.quote || /^(?:quote|intense quote|block text|block quote|blockquote)$/.test(name),
+      numbered: style.numbered ?? base.numbered,
       italic: style.italic ?? base.italic,
       bold: style.bold ?? base.bold,
       hidden: style.hidden ?? base.hidden
@@ -26650,6 +26653,7 @@ function documentMarkdown(xml, styles, chapterLine) {
   let skipping = null;
   let depth = 0;
   let tableDepth = 0;
+  let pictureRule = false;
   let paragraph = null;
   let run = null;
   let inParagraphProperties = false;
@@ -26660,15 +26664,30 @@ function documentMarkdown(xml, styles, chapterLine) {
   const controls = [];
   let joined = null;
   let joinedInTable = false;
-  const hidden = () => fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
+  const hidden = () => (run.hidden ?? styles.character(run.style).hidden ?? styles.paragraph(paragraph.style).hidden) || fields.some((field) => field.result && GENERATED_FIELD.test(field.instruction)) || controls.some((control) => control.skip);
   for (const token of xmlTokens(xml)) {
     if (skipping !== null) {
+      if (skipping === "w:pict" && token.type !== "end" && token.name?.startsWith("v:")) {
+        if (/^(?:t|true|1)$/i.test(token.attributes["o:hr"])) {
+          pictureRule = true;
+        } else if (/^v:(?:arc|curve|image|imagedata|line|oval|polyline|rect|roundrect|shape)$/.test(token.name)) {
+          notes.add("images");
+        }
+      }
       if (token.name === "w:txbxContent" && SKIPPED.get(skipping) === "images") {
         notes.add("text-boxes");
       }
       if (token.name === skipping) {
         depth += token.type === "start" ? 1 : token.type === "end" ? -1 : 0;
         if (depth === 0) {
+          if (skipping === "w:pict") {
+            if (!pictureRule) {
+              notes.add("images");
+            } else if (run !== null && !hidden()) {
+              run.text += `${PARAGRAPH_BREAK}${DRAWING_RULE}${PARAGRAPH_BREAK}`;
+            }
+            pictureRule = false;
+          }
           skipping = null;
         }
       }
@@ -26677,7 +26696,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     const { type, name, attributes } = token;
     if (type === "start" && SKIPPED.has(name)) {
       const note = SKIPPED.get(name);
-      if (note !== null) {
+      if (note !== null && name !== "w:pict") {
         notes.add(note);
       }
       skipping = name;
@@ -26687,7 +26706,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     if (type === "text") {
       if (inInstruction && fields.length > 0) {
         fields.at(-1).instruction += token.text;
-      } else if (inText && run !== null && !run.hidden && !hidden()) {
+      } else if (inText && run !== null && !hidden()) {
         run.text += proseText(token.text);
         run.typed ||= token.text.trim() !== "";
       }
@@ -26728,7 +26747,7 @@ function documentMarkdown(xml, styles, chapterLine) {
     if (type === "empty" && SKIPPED.get(name) === "tracked-changes") {
       notes.add("tracked-changes");
       if (paragraph !== null && inParagraphProperties && inRunProperties && name === "w:del") {
-        paragraph.markDeleted = true;
+        paragraph.joinNext ??= "deleted";
       }
       continue;
     }
@@ -26750,11 +26769,15 @@ function documentMarkdown(xml, styles, chapterLine) {
       continue;
     }
     if (name === "w:p") {
-      if (type === "start") {
-        paragraph = { style: null, outline: null, runs: joined ?? [], markDeleted: false, inTable: tableDepth > 0 };
+      if (type !== "end") {
+        paragraph = { style: null, outline: null, numbered: null, runs: joined ?? [], joinNext: null, inTable: tableDepth > 0 };
         joined = null;
-      } else if (type === "end" && paragraph !== null) {
-        if (paragraph.markDeleted) {
+      }
+      if (type !== "start" && paragraph !== null) {
+        if (paragraph.numbered ?? styles.paragraph(paragraph.style).numbered) {
+          notes.add("numbering");
+        }
+        if (paragraph.joinNext) {
           joined = paragraph.runs;
           joinedInTable = paragraph.inTable;
         } else {
@@ -26782,14 +26805,17 @@ function documentMarkdown(xml, styles, chapterLine) {
         paragraph.style = attributes["w:val"] ?? null;
       } else if (name === "w:outlineLvl") {
         paragraph.outline = Number.parseInt(attributes["w:val"], 10);
-      } else if (name === "w:numPr") {
-        notes.add("numbering");
+      } else if (name === "w:framePr" && ["drop", "margin"].includes(attributes["w:dropCap"])) {
+        paragraph.joinNext = "dropCap";
+      } else if (name === "w:numId") {
+        paragraph.numbered = Number(attributes["w:val"]) > 0;
       }
       continue;
     }
     if (name === "w:r") {
       if (type === "start") {
-        run = { text: "", italic: null, bold: null, style: null, hidden: false, typed: false, ornament: false };
+        const dropCapStyle = paragraph.joinNext === "dropCap" ? styles.paragraph(paragraph.style) : null;
+        run = { text: "", dropCapStyle, italic: null, bold: null, style: null, hidden: null, typed: false, ornament: false };
       } else if (run !== null) {
         paragraph.runs.push(run);
         run = null;
@@ -26809,14 +26835,14 @@ function documentMarkdown(xml, styles, chapterLine) {
         run.bold = isOn(attributes);
       } else if (name === "w:rStyle") {
         run.style = attributes["w:val"] ?? null;
-      } else if (name === "w:vanish") {
-        run.hidden = isOn(attributes);
+      } else if (name === "w:vanish" || name === "w:specVanish") {
+        run.hidden = run.hidden === true || isOn(attributes);
       }
       continue;
     }
     if (name === "w:t") {
       inText = type === "start";
-    } else if (type !== "end" && !run.hidden && !hidden()) {
+    } else if (type !== "end" && !hidden()) {
       if (name === "w:tab" || name === "w:ptab") {
         run.text += "\t";
       } else if (name === "w:br" || name === "w:cr") {
@@ -26862,11 +26888,15 @@ function wordParagraphBlocks(paragraph, styles, chapterLine) {
   if (level === 0 && !paragraph.inTable && paragraph.runs.some((run) => run.ornament) && !paragraph.runs.some((run) => run.typed)) {
     return ["***"];
   }
-  const runs = paragraph.runs.map((run) => ({
-    text: run.text,
-    italic: level === 0 && (run.italic ?? styles.character(run.style).italic ?? style.italic) === true,
-    bold: level === 0 && (run.bold ?? styles.character(run.style).bold ?? style.bold) === true
-  }));
+  const runs = paragraph.runs.map((run) => {
+    const base = run.dropCapStyle ?? style;
+    const character = styles.character(run.style);
+    return {
+      text: run.text,
+      italic: level === 0 && (run.italic ?? Boolean(character.italic) !== Boolean(base.italic)),
+      bold: level === 0 && (run.bold ?? Boolean(character.bold) !== Boolean(base.bold))
+    };
+  });
   return paragraphBlocks(runs, level, style.quote, chapterLine);
 }
 var MAX_STYLE_DEPTH = 64, DOCUMENT_PART = "word/document.xml", STYLES_PART = "word/styles.xml", EMPTY_STYLE, SKIPPED, NOTE_MESSAGES, NAMED_SYMBOLS = 10, GENERATED_FIELD;
@@ -26876,7 +26906,7 @@ var init_docx = __esm(() => {
   init_symbol_fonts();
   init_archive();
   init_rich_text();
-  EMPTY_STYLE = { level: 0, quote: false, italic: null, bold: null, hidden: null };
+  EMPTY_STYLE = { level: 0, quote: false, numbered: null, italic: null, bold: null, hidden: null };
   SKIPPED = new Map([
     ["w:del", "tracked-changes"],
     ["w:moveFrom", "tracked-changes"],
@@ -26945,13 +26975,16 @@ function epubMarkdown(bytes, { chapterLine = () => null, partHeading = () => fal
     let linkedBytes = 0;
     try {
       xhtmlParagraphs2(xml, own, leadsToDocument, (paragraph) => {
-        const text = paragraph.runs.filter((run) => run.text.trim() !== "");
+        const text = paragraph.runs.filter((run) => !run.generatedQuote && run.text.trim() !== "");
         const allLinks = text.length > 0 && text.every((run) => run.link);
         if (paragraph.level === 0 || allLinks) {
           paragraphs += 1;
           linked += allLinks ? 1 : 0;
         }
-        const found = paragraphBlocks(paragraph.runs, paragraph.level, paragraph.quote, chapterLine, { preformatted: paragraph.runs.every((run) => run.pre) });
+        const found = paragraphBlocks(paragraph.runs, paragraph.level, paragraph.quote, chapterLine, {
+          literalDashes: true,
+          preformatted: paragraph.runs.every((run) => run.pre)
+        });
         const bytes = found.reduce((total, block) => total + blockBytes(block), 0);
         keptBytes += allLinks ? 0 : bytes;
         linkedBytes += allLinks ? bytes : 0;
@@ -27133,17 +27166,57 @@ function preformattedSpaces(text, startsLine) {
   const indented = startsLine ? spaced.replace(/^ +/, (spaces) => " ".repeat(spaces.length)) : spaced;
   return indented.replace(/ {2,}/g, (spaces) => ` ${" ".repeat(spaces.length - 1)}`);
 }
+function removeDuplicateQuotes(runs) {
+  const openings = [];
+  for (const [index, run] of runs.entries()) {
+    if (!run.generatedQuote) {
+      continue;
+    }
+    if (run.text === "“" || run.text === "‘") {
+      openings.push(index);
+      continue;
+    }
+    const start = openings.pop();
+    if (start === undefined) {
+      continue;
+    }
+    const opening = runs[start];
+    const typedPair = (first, last, outside = false) => {
+      if (!first || !last || first.generatedQuote || last.generatedQuote) {
+        return false;
+      }
+      const left = outside ? first.text.at(-1) : first.text.trimStart()[0];
+      const right = outside ? last.text[0] : last.text.trimEnd().at(-1);
+      return left === opening.text && right === run.text || left === '"' && right === '"';
+    };
+    let first = start + 1;
+    let last = index - 1;
+    while (first <= last && runs[first].text.trim() === "" && !runs[first].generatedQuote)
+      first += 1;
+    while (last >= first && runs[last].text.trim() === "" && !runs[last].generatedQuote)
+      last -= 1;
+    if (typedPair(runs[first], runs[last]) || typedPair(runs[start - 1], runs[index + 1], true)) {
+      opening.text = "";
+      run.text = "";
+    }
+  }
+}
 function xhtmlParagraphs2(xml, notes, leadsToDocument, emit) {
   const frames = [{ italic: false, bold: false, level: 0, quote: false, pre: false, body: false, link: false }];
   let paragraph = null;
   let skipping = 0;
+  let quoteDepth = 0;
   const flush = () => {
     if (paragraph !== null && paragraph.runs.some((run) => run.text.trim() !== "")) {
+      if (paragraph.runs.some((run) => run.generatedQuote)) {
+        removeDuplicateQuotes(paragraph.runs);
+        paragraph.runs = paragraph.runs.filter((run) => run.text !== "");
+      }
       emit(paragraph);
     }
     paragraph = null;
   };
-  const add = (text) => {
+  const add = (text, generatedQuote = false) => {
     const frame = frames.at(-1);
     if (!frame.body) {
       return;
@@ -27151,7 +27224,7 @@ function xhtmlParagraphs2(xml, notes, leadsToDocument, emit) {
     if (paragraph === null) {
       paragraph = { runs: [], level: frame.level, quote: frame.quote };
     }
-    paragraph.runs.push({ text, italic: frame.level === 0 && frame.italic, bold: frame.level === 0 && frame.bold, link: frame.link, pre: frame.pre });
+    paragraph.runs.push({ text, generatedQuote, italic: frame.level === 0 && frame.italic, bold: frame.level === 0 && frame.bold, link: frame.link, pre: frame.pre });
   };
   for (const token of xmlTokens(xml, HTML_ENTITIES)) {
     if (skipping > 0) {
@@ -27174,6 +27247,10 @@ function xhtmlParagraphs2(xml, notes, leadsToDocument, emit) {
     if (token.type === "end") {
       if (BLOCKS.has(name)) {
         flush();
+      }
+      if (name === "q") {
+        quoteDepth -= 1;
+        add(quoteDepth % 2 === 0 ? "”" : "’", true);
       }
       frames.pop();
       continue;
@@ -27226,6 +27303,10 @@ function xhtmlParagraphs2(xml, notes, leadsToDocument, emit) {
       body: parent.body || name === "body",
       link: parent.link || name === "a" && leadsToDocument(attributes.href ?? "")
     });
+    if (name === "q") {
+      add(quoteDepth % 2 === 0 ? "“" : "‘", true);
+      quoteDepth += 1;
+    }
     if (sceneBreak) {
       skipping = 1;
       frames.pop();
@@ -27263,6 +27344,8 @@ var init_epub = __esm(() => {
     ["nav", null],
     ["del", null],
     ["rp", null],
+    ["annotation", null],
+    ["annotation-xml", null],
     ["rt", "ruby"],
     ["svg", "images"],
     ["object", "images"],
@@ -27439,6 +27522,7 @@ function readStyles2(parts) {
     }
     const result = {
       level,
+      rule: base.rule || label === "horizontal line",
       quote: base.quote || /^(?:quotations|quote|intense quote|block text|block quote|blockquote)$/.test(label),
       italic: style.italic ?? base.italic,
       bold: style.bold ?? base.bold,
@@ -27476,6 +27560,9 @@ function documentMarkdown2(xml, styles, chapterLine, maxTextBytes) {
       italic: level === 0 && (run.italic ?? style.italic) === true,
       bold: level === 0 && (run.bold ?? style.bold) === true
     }));
+    if (style.rule && !style.hidden && runs.every((run) => run.text.trim() === "")) {
+      blocks.push("***");
+    }
     for (const block of paragraphBlocks(runs, level, style.quote, chapterLine)) {
       blocks.push(block);
     }
@@ -27514,8 +27601,8 @@ function documentMarkdown2(xml, styles, chapterLine, maxTextBytes) {
       }
       continue;
     }
-    if (type !== "end" && SKIPPED3.has(name)) {
-      const note = SKIPPED3.get(name);
+    const note = name.startsWith("draw:") && name !== "draw:text-box" ? "images" : SKIPPED3.get(name);
+    if (type !== "end" && note !== undefined) {
       if (note !== null) {
         notes.add(note);
       }
@@ -27621,21 +27708,11 @@ var init_odt = __esm(() => {
     numbering: "it has lists or numbered headings, whose bullets and numbers the import leaves out, so a chapter number made that way is lost",
     ruby: "it has ruby (furigana) readings, which the import leaves out, keeping the base text"
   };
-  EMPTY_STYLE2 = { level: 0, quote: false, italic: null, bold: null, hidden: null };
+  EMPTY_STYLE2 = { level: 0, quote: false, rule: false, italic: null, bold: null, hidden: null };
   SKIPPED3 = new Map([
     ["text:tracked-changes", "tracked-changes"],
     ["text:note", "footnotes"],
     ["office:annotation", "comments"],
-    ["draw:frame", "images"],
-    ["draw:a", "images"],
-    ["draw:g", "images"],
-    ["draw:custom-shape", "images"],
-    ["draw:rect", "images"],
-    ["draw:ellipse", "images"],
-    ["draw:line", "images"],
-    ["draw:polygon", "images"],
-    ["draw:path", "images"],
-    ["draw:image", "images"],
     ["draw:text-box", "text-boxes"],
     ["text:ruby-text", "ruby"],
     ["text:number", "numbering"],
@@ -40218,6 +40295,9 @@ function withoutEmphasis(text) {
 function normalizeSource(text, name) {
   if (/\.te?xt$/i.test(name)) {
     return text.replace(/^[ \t]+/gm, "");
+  }
+  if (archiveReader(name) !== null) {
+    return text;
   }
   return splitFences(text).map((part) => part.fenced ? part.text : protectComments(part.text, (prose) => {
     let inList = false;

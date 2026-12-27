@@ -21,6 +21,8 @@ export function proseText(text) {
 // from the document's own text.
 export const LINE_BREAK = "\uE010";
 export const PARAGRAPH_BREAK = "\uE011";
+// A Word drawing rule is a block even in a heading. proseText strips NUL.
+export const DRAWING_RULE = "\u0000";
 
 // One paragraph of body text as markdown, as the import writes it: `runs`
 // are { text, italic, bold }, with HARD_BREAK for each line break, and
@@ -42,7 +44,7 @@ export const HARD_BREAK = LINE_BREAK;
 // where bare is true when the line has no title of its own. A
 // `preformatted` paragraph keeps the no-break spaces that open or end its
 // lines, so an indented line keeps its indent.
-export function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false } = {}) {
+export function paragraphBlocks(runs, level, quote, chapterLine, { preformatted = false, literalDashes = false } = {}) {
   const pieces = [[]];
   for (const run of runs) {
     const parts = run.text.replace(/\u00ad/g, "").split(PARAGRAPH_BREAK);
@@ -53,7 +55,7 @@ export function paragraphBlocks(runs, level, quote, chapterLine, { preformatted 
       pieces.at(-1).push({ ...run, text: part });
     });
   }
-  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, { importing: true, preformatted })).filter((block) => block !== "");
+  return pieces.map((piece) => blockMarkdown(piece, level, quote && level === 0, chapterLine, { importing: true, preformatted, literalDashes })).filter((block) => block !== "");
 }
 
 // The bytes a block adds to the markdown: its own, and the blank line
@@ -96,8 +98,11 @@ export function markdownBlocks(maxBytes = Infinity) {
 // hard break needs no backslash, unless a blank line inside the paragraph
 // would end it, or a line shaped like a scene break (`***`), which only a
 // backslash at a line end keeps in the paragraph.
-function blockMarkdown(runs, level, quote, chapterLine, { importing = false, verse = false, preformatted = false }) {
+function blockMarkdown(runs, level, quote, chapterLine, { importing = false, verse = false, preformatted = false, literalDashes = false }) {
   const plain = runs.map((run) => run.text).join("").replace(/[\t ]+/g, " ").trim();
+  if (plain === DRAWING_RULE) {
+    return "***";
+  }
   const lines = plain.split(LINE_BREAK).map((line) => line.trim()).filter((line) => line !== "");
   if (lines.length === 0) {
     return "";
@@ -111,19 +116,13 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   if (!preformatted && level === 0 && plain === "#") {
     return "***";
   }
-  if (level === 0) {
-    // A chapter line in a plain paragraph, bold or not, is a chapter
-    // heading, as is a bare one ("Chapter 1") with its title on the next
-    // line of the same paragraph.
-    const heading = lines.length === 1 && chapterLine(lines[0]) !== null
-      ? lines[0]
-      : lines.length === 2 && chapterLine(lines[0])?.bare === true ? `${lines[0]}: ${lines[1]}` : null;
-    if (heading !== null) {
-      return `# ${escapeInline(heading)}`;
-    }
+  // Keep the title separate so "Chapter Twenty" followed by "One Night"
+  // cannot become "Chapter Twenty One". A plain chapter line is level 1.
+  if ((lines.length === 2 || (level > 0 && lines.length > 2)) && chapterLine(lines[0])?.bare === true) {
+    return `${"#".repeat(level || 1)} ${escapeInline(lines[0] + ": " + lines.slice(1).join(" "))}`;
   }
-  if (level > 0) {
-    return `${"#".repeat(level)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
+  if (level > 0 || (lines.length === 1 && chapterLine(lines[0]) !== null)) {
+    return `${"#".repeat(level || 1)} ${escapeInline(lines.join(" ").replace(/[ \t]+/g, " "))}`;
   }
   // A preformatted line keeps the no-break spaces that indent it (the
   // reader turns every space that opens a line into one), and loses only
@@ -131,11 +130,11 @@ function blockMarkdown(runs, level, quote, chapterLine, { importing = false, ver
   const trim = (line, index) => preformatted || ((importing || verse) && index > 0) ? trimSourceSpace(line).trimEnd() : line.trim();
   const formatted = inlineMarkdown(runs, importing).split(LINE_BREAK).map(trim);
   const kept = formatted.slice(formatted.findIndex(Boolean), formatted.findLastIndex(Boolean) + 1);
-  // In an EPUB pre block these are literal lines of the passage. A
+  // Protect EPUB preformatted lines and typed dashes inside prose. A
   // backslash alone would still let the build recognise a scene break.
-  if (preformatted) {
+  if (preformatted || (literalDashes && lines.length > 1)) {
     for (const [index, line] of kept.entries()) {
-      if (isSceneBreakLine(line)) {
+      if ((preformatted || line.trimStart().startsWith("-")) && isSceneBreakLine(line)) {
         kept[index] = line.replace(/\\?([*_~#-])/, (_, mark) => `&#${mark.charCodeAt(0)};`);
       }
     }

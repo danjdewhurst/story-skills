@@ -5,7 +5,7 @@ import zlib from "node:zlib";
 import { runCli } from "../src/cli.js";
 import { docxMarkdown, MAX_DOCX_PART_BYTES } from "../src/docx.js";
 import { scanComments } from "../src/markdown.js";
-import { writeZip } from "../src/packaging.js";
+import { wordParagraphs, writeZip } from "../src/packaging.js";
 import { declaredZip, expectLinearGrowth, makeTempDir, memoryIo, REPEATS_LINUX_CI, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
@@ -78,6 +78,96 @@ function importCli(cwd, ...argv) {
 }
 
 describe("docxMarkdown", () => {
+  test("keeps a final dash line as a scene break", () => {
+    const { text } = docxMarkdown(docxBytes(paragraph(run("Yours, Ann") + "<w:r><w:br/></w:r>" + run("---"))));
+    expect(wordParagraphs(text).at(-1)).toEqual({ sceneBreak: true });
+  });
+
+  test("character styles toggle paragraph emphasis unless the run sets it directly (#1010)", () => {
+    for (const [property, mark] of [["i", "*"], ["b", "**"]]) {
+      const styles = `<w:styles ${W}>
+        <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:rPr><w:${property}/></w:rPr></w:style>
+        <w:style w:type="character" w:styleId="Accent"><w:rPr><w:${property}/></w:rPr></w:style>
+      </w:styles>`;
+      const accent = '<w:rStyle w:val="Accent"/>';
+      const body = paragraph(run("It was ") + run("never", accent) + run(" mine.", accent + `<w:${property}/>`), '<w:pStyle w:val="Quote"/>');
+      expect(docxMarkdown(docxBytes(body, { styles })).text).toBe(`> ${mark}It was${mark} never ${mark}mine.${mark}\n`);
+    }
+  });
+
+  test("leaves out hidden styles and symbols unless the run overrides them (#1002)", () => {
+    const styles = `<w:styles ${W}>
+      <w:style w:type="paragraph" w:styleId="Private"><w:rPr><w:vanish/></w:rPr></w:style>
+      <w:style w:type="character" w:styleId="Note"><w:rPr><w:vanish/></w:rPr></w:style>
+    </w:styles>`;
+    const note = '<w:rStyle w:val="Note"/>';
+    const body = paragraph(run("Seen.") + run(" secret", note) + run(" hidden", "<w:specVanish/>"))
+      + paragraph(run("Private.") + run("Visible.", '<w:vanish w:val="0"/>'), '<w:pStyle w:val="Private"/>')
+      + paragraph(`<w:r><w:rPr>${note}</w:rPr>${symbol("Wingdings", "F0AB")}</w:r>`);
+    expect(docxMarkdown(docxBytes(body, { styles }))).toEqual({ text: "Seen.\n\nVisible.\n", notes: [] });
+  });
+
+  test("warns only for effective Word numbering, including inherited numbering (#1001)", () => {
+    const dir = makeTempDir();
+    const off = '<w:numPr><w:numId w:val="0"/></w:numPr>';
+    const styles = `<w:styles ${W}>
+      <w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style>
+      <w:style w:type="paragraph" w:styleId="Heading"><w:name w:val="heading 1"/><w:basedOn w:val="Base"/></w:style>
+    </w:styles>`;
+    const heading = '<w:pStyle w:val="Heading"/>';
+    for (const [properties, code] of [[heading, 4], [off, 0], [heading + off, 0]]) {
+      docxFile(path.join(dir, "draft.docx"), paragraph(run("The Arrival"), properties) + paragraph(run("Text.")), { styles });
+      const result = importCli(dir, "draft.docx", "--title", "Book", "--dir", `book-${properties.length}`, "--fail-on-loss");
+      expect(result.code).toBe(code);
+      expect(result.err.includes("list numbering")).toBe(code === 4);
+    }
+  });
+
+  test("reports a non-rule shape beside a Word rule", () => {
+    const body = paragraph('<w:r><w:pict><v:rect o:hr="t"/><v:rect o:hr="f"/></w:pict></w:r>');
+    const result = docxMarkdown(docxBytes(body));
+    expect(result.text).toBe("***\n");
+    expect(result.notes.map((note) => note.code)).toEqual(["images"]);
+  });
+
+  test("keeps a horizontal rule without treating ordinary pictures as rules (#1004)", () => {
+    const mixed = paragraph('<w:r><w:pict><v:rect o:hr="t"/><v:shape><v:imagedata r:id="rId1"/></v:shape></w:pict></w:r>');
+    const result = docxMarkdown(docxBytes(mixed));
+    expect(result.text).toBe("***\n");
+    expect(result.notes.map((note) => note.code)).toEqual(["images"]);
+    const rule = paragraph('<w:r><w:pict><v:rect o:hr="t"><v:stroke/></v:rect></w:pict></w:r>');
+    expect(docxMarkdown(docxBytes(rule))).toEqual({ text: "***\n", notes: [] });
+    const picture = (hr, props) => paragraph(`<w:r><w:pict><v:rect o:hr="${hr}"/></w:pict></w:r>`, props);
+    const body = paragraph(run("One.")) + picture("t") + paragraph(run("Two."));
+    expect(docxMarkdown(docxBytes(body))).toEqual({ text: "One.\n\n***\n\nTwo.\n", notes: [] });
+    expect(docxMarkdown(docxBytes(picture("t", '<w:outlineLvl w:val="0"/>'))).text).toBe("***\n");
+    expect(docxMarkdown(docxBytes(picture("f"))).notes.map((note) => note.code)).toEqual(["images"]);
+  });
+
+  test("keeps the title after a line break in a numbered heading (#1006)", () => {
+    const dir = makeTempDir();
+    const br = "<w:r><w:br/></w:r>";
+    const cases = [
+      ["Chapter Twenty", "One Night in Rome"],
+      ["Chapter Twenty:", "One Night in Rome"],
+      ["Chapter Twenty", "One Night", "in Rome"]
+    ];
+    for (const [index, lines] of cases.entries()) {
+      const heading = paragraph(lines.map((line) => run(line)).join(br), '<w:outlineLvl w:val="0"/>');
+      const book = `book-${index}`;
+      docxFile(path.join(dir, "rome.docx"), heading + paragraph(run("He waited.")));
+      expect(importCli(dir, "rome.docx", "--title", "Rome", "--dir", book).code).toBe(0);
+      expect(chapterTitle(chapterFiles(path.join(dir, book))[0])).toBe("One Night in Rome");
+    }
+  });
+
+  test("imports typed hyphens unchanged (#1000)", () => {
+    const dir = makeTempDir();
+    docxFile(path.join(dir, "draft.docx"), paragraph(run("Wait--here---now.")));
+    expect(importCli(dir, "draft.docx", "--title", "Draft", "--dir", "book").code).toBe(0);
+    expect(chapterText(path.join(dir, "book", "chapters", "chapter-01.md"))).toBe("Wait--here---now.");
+  });
+
   test("keeps internal Word breaks but trims repeated breaks at both ends", () => {
     const br = "<w:r><w:br/></w:r>";
     for (const count of [2, 3]) {
@@ -347,6 +437,37 @@ describe("docxMarkdown on hand-made zips", () => {
     const many = Array.from({ length: 12 }, (_, index) => symbol(`${"Dingbats".repeat(9)}`, `F0${(index + 33).toString(16)}`)).join("");
     const [note] = docxMarkdown(docxBytes(paragraph(`${run("Many")}<w:r>${many}</w:r>`))).notes;
     expect(note.message).toEndWith(`, ${"Dingbats".repeat(5)} F02a, and 2 more`);
+  });
+
+  test("a deleted mark before an empty paragraph preserves the next paragraph (#998)", () => {
+    const first = paragraph(run("He left."), "<w:rPr><w:del/></w:rPr>");
+    for (const blank of ["<w:p/>", "<w:p></w:p>"]) {
+      const body = first + blank + paragraph(run("Morning came."));
+      expect(docxMarkdown(docxBytes(body)).text).toBe("He left.\n\nMorning came.\n");
+    }
+  });
+
+  test("keeps each paragraph's emphasis when joining a drop cap", () => {
+    const styles = STYLES.replace("</w:styles>", '<w:style w:type="paragraph" w:styleId="Italic"><w:rPr><w:i/></w:rPr></w:style></w:styles>');
+    const italic = '<w:pStyle w:val="Italic"/>';
+    const cap = '<w:framePr w:dropCap="drop"/>';
+    const joined = (first, rest) => docxMarkdown(docxBytes(
+      paragraph(run("T"), first + cap) + paragraph(run("he storm."), rest), { styles }
+    )).text;
+    expect([joined(italic, ""), joined("", italic)]).toEqual(["*T*he storm.\n", "T*he storm.*\n"]);
+  });
+
+  test("joins drop caps but leaves ordinary frames separate (#999)", () => {
+    for (const kind of ["drop", "margin", "none"]) {
+      const body = paragraph(run("T"), `<w:framePr w:dropCap="${kind}"/>`) + paragraph(run("he storm."));
+      expect(docxMarkdown(docxBytes(body)).text).toBe(kind === "none" ? "T\n\nhe storm.\n" : "The storm.\n");
+    }
+  });
+
+  test("a deleted paragraph mark leaves the surviving paragraph style in effect", () => {
+    const deleted = '<w:pStyle w:val="berschrift1"/><w:rPr><w:del w:id="1"/></w:rPr>';
+    const body = paragraph(run("The "), deleted) + paragraph(run("storm."));
+    expect(docxMarkdown(docxBytes(body)).text).toBe("The storm.\n");
   });
 
   test("notes a deleted paragraph mark as a tracked change", () => {
