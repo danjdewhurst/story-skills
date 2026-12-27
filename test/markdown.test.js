@@ -317,6 +317,8 @@ describe("markdown utilities", () => {
       return text + "a\n".repeat(n / 4);
     };
     expectLinearTime(maskMarkup, fences, { length: 512000, pieces: 256 });
+    // No line can close the quoted opener. Scan the quote only once.
+    expectLinearTime(maskMarkup, (n) => "> ```log\n".repeat(n / 8), { length: 128000 });
   });
 
   test("links and images print as their text at any length, in linear time (#587)", () => {
@@ -908,4 +910,26 @@ test("quoted fences mask their contents at the opening depth only", () => {
   expect(maskMarkup(code)).toBe(code.replace(/[^\r\n]/g, " "));
   expect(chapterProse(code)).toContain("<!-- keep -->");
   expect(chapterProse("> > ```html\n> <!-- remove -->\n> ```")).not.toContain("remove");
+});
+
+test("visible code before an ATX or setext heading starts the chapter", () => {
+  for (const heading of ["# Arrival", "Arrival\n==="]) {
+    const root = newProject();
+    const body = `> \`\`\`text\n> Station log\n> \`\`\`\n\n${heading}\nShe came home.`;
+    writeChapter(root, body);
+    expect(chapterProse(body)).toBe(body);
+    expect(computeWordCounts(root).total).toBe(6);
+    expect(build(root, "html")).toContain("Station log");
+    expect(chapterProse(`<!--\n> \`\`\`\n> hidden\n> \`\`\`\n-->\n${heading}\nShe came home.`)).toBe("She came home.");
+  }
+});
+
+test("a commented quote marker cannot close the next quoted fence", () => {
+  const body = "> <!--\n> ```\n> -->\n> ```\n> <!-- keep this -->\n> [^1]: sample\n> ```";
+  expect(splitFootnotes(body).notes.size).toBe(0);
+  expect(chapterProse(body)).toBe(">\n> ```\n> <!-- keep this -->\n> [^1]: sample\n> ```");
+  const root = newProject();
+  writeChapter(root, body);
+  expect(computeWordCounts(root).total).toBe(4);
+  expect(build(root, "html")).toContain("&lt;!-- keep this --&gt; [^1]: sample");
 });

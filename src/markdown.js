@@ -844,45 +844,62 @@ export function flattenHeadings(text) {
 // closing lines are blank. A further `>` is part of the code.
 export function quotedFenceLines(lines, { hideMarkers = false, openings } = {}) {
   const fenced = new Map();
-  for (const { start, end, depth } of quotedFences(lines)) {
+  const read = quotedFenceReader(lines);
+  for (let start = 0; start < lines.length; start += 1) {
+    const fence = read(start);
+    if (!fence) continue;
     openings?.add(start);
-    for (let line = start; line <= end; line += 1) {
-      const marker = line === start || line === end;
-      fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], depth));
+    for (let line = start; line <= fence.end; line += 1) {
+      const marker = line === start || line === fence.end;
+      fenced.set(line, hideMarkers && marker ? "" : withoutQuoteMarkers(lines[line], fence.depth));
     }
+    start = fence.end;
   }
   return fenced;
 }
 
-// Both the comment and footnote mask and the printed lines need the same
-// closing fence, including when a deeper quote contains more backticks.
-function* quotedFences(lines) {
-  let quote = [];
-  for (let index = 0; index <= lines.length; index += 1) {
-    const marker = /^(?:[ \t]*>[ \t]?)+/.exec(lines[index] ?? "");
-    if (marker) {
-      quote.push(marker[0]);
-    } else if (quote.length > 0) {
-      const first = index - quote.length;
-      const depths = quote.map((markers) => markers.split(">").length - 1);
-      for (const [start, end] of closedFences(quote.map((markers, line) => lines[first + line].slice(markers.length)), depths)) {
-        yield { start: first + start, end: first + end, depth: depths[start] };
+const FENCE_OPEN = /^ {0,3}(`{3,})(?=[^`]*$)/;
+
+// Only try openers reached by the caller, so a marker inside a comment
+// cannot take the next real opener as its closer. A shallower line ends the
+// quote. Even on a failed search we need never scan its interior again.
+function quotedFenceReader(lines) {
+  const prefix = /^(?:[ \t]*>[ \t]?)+/;
+  let next = 0;
+  return (start) => {
+    if (start < next || !lines[start].includes("```")) return null;
+    const quote = prefix.exec(lines[start])?.[0];
+    if (!quote) return null;
+    const marker = FENCE_OPEN.exec(lines[start].slice(quote.length))?.[1];
+    if (!marker) return null;
+    const depth = quote.split(">").length - 1;
+    for (next = start + 1; next < lines.length; next += 1) {
+      const markers = prefix.exec(lines[next])?.[0] ?? "";
+      const level = markers.split(">").length - 1;
+      if (level < depth) break;
+      if (level > depth) continue;
+      const line = lines[next].slice(markers.length);
+      const close = FENCE_OPEN.exec(line)?.[1];
+      if (close && close.length >= marker.length && line.trim() === close) {
+        return { end: next, depth };
       }
-      quote = [];
     }
-  }
+    return null;
+  };
 }
 
-// Map the opening offset to just past the closing line, as fenceCloser does.
-function quotedFenceEnds(text) {
+// Translate the scanner's increasing source offsets to line indexes.
+function quotedFenceCloser(text) {
   const lines = text.split("\n");
+  const read = quotedFenceReader(lines);
   const starts = [0];
   for (const line of lines) starts.push(starts.at(-1) + line.length + 1);
-  const ends = new Map();
-  for (const { start, end } of quotedFences(lines)) {
-    ends.set(starts[start], Math.min(starts[end + 1], text.length));
-  }
-  return ends;
+  let index = 0;
+  return (position) => {
+    while (starts[index] < position) index += 1;
+    const fence = read(index);
+    return fence ? Math.min(starts[fence.end + 1], text.length) : -1;
+  };
 }
 
 // The line without its first `depth` block-quote markers.
@@ -2362,14 +2379,14 @@ function scanMarkup(text) {
       // A backtick opener has no backtick after its run, as CommonMark reads
       // one, so ```x``` is a code span and not a fence.
       const line = text.slice(position, lineEnd);
-      const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
+      const marker = FENCE_OPEN.exec(line);
       let end = -1;
       if (marker) {
         fences ??= fenceCloser(text);
         end = fences(lineEnd, marker[1].length);
       } else if (line.includes("```") && /^[ \t]*>/.test(line)) {
-        quoted ??= quotedFenceEnds(text);
-        end = quoted.get(position) ?? -1;
+        quoted ??= quotedFenceCloser(text);
+        end = quoted(position);
       }
       if (end !== -1) {
         ranges.push({ kind: "fence", start: position, end });
@@ -2535,24 +2552,18 @@ export function fencedLineIndexes(lines, openings = null) {
 }
 
 // [opening line, closing line] index pairs of the closed backtick fences.
-// `depths` gives how many block quotes each line is in, when any: a fence
-// line in a deeper quote than the one that opened the fence is code in it,
-// and a line in fewer quotes ends that quote, its unclosed fence with it.
-function closedFences(lines, depths = []) {
+function closedFences(lines) {
   const fences = [];
   let open = null;
   for (const [index, line] of lines.entries()) {
-    if (open !== null && depths[index] < depths[open.index]) {
-      open = null;
-    }
     // As in scanMarkup, a line with a backtick after its run opens no fence.
-    const marker = /^ {0,3}(`{3,})(?=[^`]*$)/.exec(line);
+    const marker = FENCE_OPEN.exec(line);
     if (!marker) {
       continue;
     }
     if (open === null) {
       open = { index, fence: marker[1] };
-    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1] && !(depths[index] > depths[open.index])) {
+    } else if (marker[1].length >= open.fence.length && line.trim() === marker[1]) {
       fences.push([open.index, index]);
       open = null;
     }
@@ -2627,7 +2638,12 @@ export function proseStart(markdownBody, masked = maskMarkup(markdownBody)) {
 
   const outlineMatch = sectionHeadingPattern("Outline").exec(masked);
   if (!outlineMatch) {
-    return leadingHeadingLength(masked);
+    const length = leadingHeadingLength(masked);
+    // A comment above a title is invisible, but fenced code is already
+    // prose. Only check the candidate prefix when it contains backticks.
+    const prefix = markdownBody.slice(0, length);
+    if (prefix.includes("```") && scanMarkup(prefix).ranges.some((range) => range.kind === "fence")) return 0;
+    return length;
   }
 
   const start = outlineMatch.index + outlineMatch[0].length;
