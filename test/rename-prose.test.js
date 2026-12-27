@@ -365,6 +365,13 @@ test("a straight quote can close speech before a name or open quoted prose", () 
   expect(plan.review).toHaveLength(1);
 });
 
+test("an opening quote touching a comma before a wrap protects ordinary words", () => {
+  const text = 'She picked a rose. Tom said,"\nRose petals."';
+  const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");
+  expect(plan.edits).toEqual([]);
+  expect(plan.review).toHaveLength(1);
+});
+
 test("sentence endings from the language pack protect ordinary words across soft wraps", () => {
   const text = "She picked a rose。\nRose petals fell。Rose petals fell۔ Rose petals fell۔\nRose petals fell.";
   const plan = planned((root) => character(root, "rose-hale", "name: Rose Hale"), text, "character", "rose-hale", "Lily Hale");

@@ -197,6 +197,15 @@ function wordUse(text) {
   };
 }
 
+function hasSpeechOpener(text, end, quote) {
+  for (let i = end - 1; i >= 0 && text[i] !== "\n"; i -= 1) {
+    if (text[i] !== quote) continue;
+    if (quote === "'" && /[\p{L}\p{N}]/u.test(text[i - 1]) && /[\p{L}\p{N}]/u.test(text[i + 1])) continue;
+    return (i === 0 || /[\s,:—–(>]/u.test(text[i - 1])) && /\S/u.test(text[i + 1]);
+  }
+  return false;
+}
+
 function opensSentence(text, start, pack) {
   const { openers, closers, spacedEnds, fullWidthEnds } = punctuation(pack);
   let quoted = false;
@@ -220,7 +229,8 @@ function opensSentence(text, start, pack) {
       // In '"Wait," Rose said' the quote touches the comma and closes
       // speech. In 'said, "Rose petals."' it opens speech, even if the
       // first word wraps onto the next line.
-      const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1]);
+      const closesSpeech = closers.includes(mark) && ",:".includes(text[index - 1]) && /\s/u.test(text[index + 1])
+        && hasSpeechOpener(text, index, mark);
       if (!closesSpeech) {
         quoted = true;
       }
