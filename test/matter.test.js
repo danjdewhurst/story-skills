@@ -2,10 +2,9 @@ import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { coverImage } from "../src/scan-cover.js";
 import { buildBook, compareProject, createEntity, createStoryProject, exportManuscript, removeEntity, renameEntity, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, readArchiveEntries, readArchiveText, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { CHMOD_IGNORED, makeTempDir, readArchiveEntries, readArchiveText, reusableFixture, writeMarkdown, messages, invoke } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
@@ -32,12 +31,6 @@ function setStoryFields(root, lines) {
   const storyPath = path.join(root, "story.md");
   const raw = fs.readFileSync(storyPath, "utf8");
   fs.writeFileSync(storyPath, raw.replace("tense: past\n", `tense: past\n${lines}\n`), "utf8");
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function withBookMatter(root) {

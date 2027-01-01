@@ -3,7 +3,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { importFootnotes } from "../src/footnotes.js";
-import { runCli } from "../src/cli.js";
 import { compareImportNames, extractNameCandidates, importManuscript } from "../src/import.js";
 import { lstatIfExists } from "../src/files.js";
 import { cleanHeadingText } from "../src/packaging.js";
@@ -12,7 +11,7 @@ import { withStyleLists } from "../src/languages/style.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { exportManuscript, scanProject, validateProject } from "../src/story.js";
 import { validateProjectOf } from "../src/validate.js";
-import { CHMOD_IGNORED, otherLivePid, makeTempDir, memoryIo, messages, reusableFixture, SYMLINKS_SUPPORTED, treeDiff, treeSnapshot, whileWriting, writeMarkdown, expectLinearGrowth, expectLinearTime } from "./helpers.js";
+import { CHMOD_IGNORED, otherLivePid, makeTempDir, messages, reusableFixture, SYMLINKS_SUPPORTED, treeDiff, treeSnapshot, whileWriting, writeMarkdown, expectLinearGrowth, expectLinearTime, invoke } from "./helpers.js";
 
 const PROSE = [
   "Mara Quill walked The Long Pier at dawn. The gulls followed Mara Quill past the locked door,",
@@ -20,12 +19,6 @@ const PROSE = [
   "Old Harrow laughed on The Long Pier, so they paid Harrow in salt and told Harrow nothing more.",
   "It was over. And Then he ran."
 ].join(" ");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // Import splits each file on its own, so tests that only read what one
 // manuscript became share one folder import with the same options. Register a

@@ -1,17 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { analyzeChapter, proseRules } from "../src/prose.js";
 import { createEntity, createStoryProject, validateProject, voicesReport } from "../src/story.js";
 import { buildVoices, formatVoices, quotedSpans, splitOpenSpeech } from "../src/voices.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { makeTempDir, reusableFixture, writeMarkdown, messages, invoke, appendProse } from "./helpers.js";
 
 function writeCharacter(root, id, name, extra = "", status = "alive") {
   writeMarkdown(path.join(root, "characters", `${id}.md`), `
@@ -48,10 +40,6 @@ const emptyBook = reusableFixture("story-voices-", (cwd) => {
 
 function newProject() {
   return path.join(emptyBook().copy, "sweep");
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 describe("story voices", () => {

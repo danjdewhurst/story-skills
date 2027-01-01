@@ -1,4 +1,4 @@
-import { happensAfter } from "./progressions.js";
+import { happensAfter } from "./chronology.js";
 
 // The caller has checked that the loss or death applies by this chapter.
 // Block all recoveries together: different branches can each have their

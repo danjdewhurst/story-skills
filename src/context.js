@@ -1,6 +1,7 @@
-import path from "node:path";
 import { chapterChronology, deathWindow, formatKnowledgeMark, knowledgeAudience } from "./chronology.js";
-import { idText, normalizeKnowledge, parseStoryDate } from "./continuity.js";
+import { normalizeKnowledge } from "./continuity.js";
+import { parseStoryDate } from "./story-dates.js";
+import { idText, isMapping } from "./values.js";
 import { characterAgeOn, formatAge } from "./ages.js";
 import { warn } from "./findings.js";
 import { projectPath } from "./files.js";
@@ -659,10 +660,6 @@ function earlierScenes(project, target, upToTarget) {
 
 function asList(value) {
   return Array.isArray(value) ? value : [];
-}
-
-function isMapping(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function describeMapping(entry, skip) {

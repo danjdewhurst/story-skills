@@ -21,7 +21,7 @@ import {
   isShortNameOf
 } from "../src/files.js";
 import { computeWordCounts, createEntity, createStoryProject, exportManuscript, validateLinks, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, realFsync, reusableFixture } from "./helpers.js";
+import { CHMOD_IGNORED, REPEATS_LINUX_CI, makeTempDir, memoryIo, messages, realFsync, reusableFixture, invoke, appendProse } from "./helpers.js";
 
 const SRC = path.join(import.meta.dir, "..", "src");
 
@@ -44,12 +44,6 @@ function checkedAsFile(file, standIn, run) {
 }
 
 const BIN = path.join(import.meta.dir, "..", "bin", "story.js");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 const emptyBook = reusableFixture("story-files-", (cwd) => {
   createStoryProject({ cwd, title: "Safety" });
@@ -105,10 +99,6 @@ function thrown(run) {
     return error;
   }
   throw new Error("expected a throw");
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 describe("bounded reads (#548)", () => {

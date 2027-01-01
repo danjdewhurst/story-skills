@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { proseRenames } from "../src/mentions.js";
 import { createStoryProject, scanProject } from "../src/story.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function chapter(root, number, text, { status = "draft", outline = "" } = {}) {
   const id = `chapter-${String(number).padStart(2, "0")}`;

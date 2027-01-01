@@ -1,23 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { EXIT_CODES, exitCodeFor, projectError, refusedError, usageError, withDefaultExitCode, withExitCode } from "../src/exit-codes.js";
 import { LOCK_FILE } from "../src/lock.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, reusableFixture, treeSnapshot, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, invoke, makeTempDir, reusableFixture, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const { ok, findings, usage, project, refused } = EXIT_CODES;
-
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // A --json run: stdout must be one envelope whose `ok` is true exactly when
 // the exit code is 0, and nothing goes to stderr.

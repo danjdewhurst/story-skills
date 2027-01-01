@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { refusedError } from "./exit-codes.js";
-import { FILE_ERROR_REASONS, isPlanning, readFileAndStats, readTextFile, refuseWrites } from "./files.js";
+import { FILE_ERROR_REASONS, isPlanning, readFileAndStats, readTextFile, realPath, refuseWrites, sleep } from "./files.js";
 
 // The lock a write command holds on its project, so two commands (two agent
 // sessions, or an editor hook running reindex while the user runs rename)
@@ -307,18 +307,6 @@ function lockWaitMs() {
   return Number.isInteger(value) && value >= 0 ? value : DEFAULT_WAIT_MS;
 }
 
-function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
 function isDirectory(target) {
   return fs.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true;
-}
-
-function realPath(target) {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return target;
-  }
 }

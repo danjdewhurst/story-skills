@@ -1,6 +1,6 @@
 // Frontmatter field checks for story validate: the helpers each kind's
 // check calls, and the checks of a field across every kind.
-import { storyDateError } from "./continuity.js";
+import { storyDateError } from "./story-dates.js";
 import { scalarText } from "./frontmatter.js";
 import { nearMissKeys } from "./frontmatter-keys.js";
 import { kebabCase } from "./markdown.js";

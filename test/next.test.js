@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, projectActions, validateProject } from "../src/story.js";
-import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const emptyBook = reusableFixture("story-next-", (cwd) => path.basename(createStoryProject({ cwd, title: "Gull" }).root));
 
@@ -14,12 +13,6 @@ function newProject() {
 
 function actionLines(root, options) {
   return projectActions(root, options).actions.map((item) => `[${item.priority}] ${item.title}: ${item.detail}`).join("\n");
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function writeChapter(root, number, body, extra = "status: draft") {

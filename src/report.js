@@ -1,6 +1,5 @@
 // Project report and the next-action planner.
 import { checkContinuity, continuityCoverage, isDraftedProse } from "./continuity.js";
-import { characterCount, wordCount } from "./markdown.js";
 import { applySeverity } from "./config.js";
 import { DEFAULT_PASSES, nextPass, passChecks, readPasses } from "./passes.js";
 import { formatPercent, todayOption } from "./progress.js";

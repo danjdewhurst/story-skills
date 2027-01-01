@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { COUNT_UNITS, STORY_FORMS, countUnit, formRangeWarning, formRanges } from "../src/forms.js";
 import { estimateBookPages } from "../src/html.js";
 import { languagePack } from "../src/languages/index.js";
@@ -21,13 +20,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { characterCountFailures } from "../scripts/check-examples.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function editStory(root, from, to) {
   const storyPath = path.join(root, "story.md");

@@ -18,7 +18,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { formatTimeline } from "../src/timeline.js";
-import { REPEATS_LINUX_CI, expectLinearTime, makeTempDir, writeMarkdown, messages, memoryIo } from "./helpers.js";
+import { REPEATS_LINUX_CI, expectLinearTime, makeTempDir, writeMarkdown, messages, memoryIo, pad } from "./helpers.js";
 
 function writeChapter(root, number, frontmatter) {
   writeMarkdown(path.join(root, "chapters", `chapter-${String(number).padStart(2, "0")}.md`), `
@@ -28,10 +28,6 @@ ${frontmatter.trim()}
 status: draft
 word-count: 0
 `, `# Chapter ${number}\n\n## Chapter Text\n\nWords.\n`);
-}
-
-function pad(number) {
-  return String(number).padStart(2, "0");
 }
 
 function writeBaseChapter(root, number, fields = "", status = "draft") {

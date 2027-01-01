@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { DEFAULT_PASSES, formatPasses, nextPass, passChecks, readPasses, updatePasses } from "../src/passes.js";
 import { createEntity, createStoryProject, formatActionReport, projectActions, projectPasses, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, messages, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
 const newBook = reusableFixture("story-passes-", (cwd) => path.basename(createStoryProject({ cwd, title: "Revise Me", force: false }).root));
 

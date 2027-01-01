@@ -1,6 +1,7 @@
 import { dayHours } from "./calendar.js";
-import { parseClockTime, parseStoryDate, readingUnits } from "./continuity.js";
-import { roundedShares } from "./plural.js";
+import { readingUnits } from "./continuity.js";
+import { parseClockTime, parseStoryDate } from "./story-dates.js";
+import { formatNumber, roundedShares } from "./plural.js";
 import { projectPath } from "./files.js";
 
 // Read-only views over the project: story events in chronological order,
@@ -307,8 +308,4 @@ function describe(entry) {
 
 function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-function formatNumber(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }

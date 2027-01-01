@@ -3,10 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { chapterChronology } from "../src/chronology.js";
 import { characterStateAt, formatContext } from "../src/context.js";
-import { runCli } from "../src/cli.js";
 import { checkProjectContinuity, createStoryProject, draftingContext, knowledgeAtChapter, scanProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -69,12 +68,6 @@ status: alive
 function dualTimelineProject() {
   const cwd = dualTimelineBook().copy;
   return { root: path.join(cwd, "dual-timeline"), cwd };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 describe("dual-timeline knowledge (#341)", () => {

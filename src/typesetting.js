@@ -1,6 +1,5 @@
 import { err } from "./findings.js";
 import { chineseScript, hanScript, languagePack, PACKS, parseTag, projectLanguage } from "./languages/index.js";
-import { textDirection } from "./publishing.js";
 
 // How a book is set for its language's script: the fonts the HTML, print,
 // EPUB, and DOCX builds name, whether the script has capitals to set in
@@ -102,6 +101,15 @@ export function writtenTag(language) {
     }
     return index === at && region !== null ? subtag.toUpperCase() : subtag;
   }).join("-");
+}
+
+// Scripts written right to left.
+const RTL_SCRIPTS = new Set(["Adlm", "Arab", "Armi", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"]);
+
+// The direction of the script the tag is written in (languageScript), so
+// fa-Latn is left to right, and ku-IQ is right to left as ku-Arab is.
+export function textDirection(language) {
+  return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";
 }
 
 // The ISO 15924 script a book in `language` is written in: the tag's script

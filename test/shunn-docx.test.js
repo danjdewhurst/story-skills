@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { languagePack } from "../src/languages/index.js";
 import { shunnHeadParts, shunnHtml } from "../src/packaging.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, messages, readArchiveEntries, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function shunnProject() {
   const cwd = makeTempDir();
@@ -84,12 +83,6 @@ function columns(text) {
 // a manuscript reaches.
 function fullHead(meta) {
   return `${shunnHeadParts(meta).map((part) => `${part} / `).join("")}9999`;
-}
-
-function invoke(root, argv) {
-  const io = memoryIo(root);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 describe("the Shunn DOCX running head (#525)", () => {

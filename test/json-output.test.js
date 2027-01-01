@@ -1,13 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { err, warn } from "../src/findings.js";
 import { API_VERSION, diagnostic, diagnosticsFrom, failureDiagnostic, resultData, writeJsonResult } from "../src/json.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, REPEATS_LINUX_CI, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, memoryIo, REPEATS_LINUX_CI, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
@@ -27,16 +25,6 @@ const EXAMPLE_COMMANDS = {
   "tide-tables": ["continuity", "check", "progress"],
   "the-gull-rock-light": ["report", "continuity", "check"]
 };
-
-// `stdin`, when given, stands in for text piped to `story <command> -`.
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // Runs a --json command and checks the contract every result keeps: one
 // JSON object on stdout, nothing on stderr, the schema, and ok matching the

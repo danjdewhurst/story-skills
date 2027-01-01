@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { createStoryProject, migrateProject, projectActions, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
+import { invoke, makeTempDir, messages, reusableFixture } from "./helpers.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const examplesRoot = path.join(repoRoot, "examples");
@@ -26,12 +25,6 @@ function copyExample(name) {
 
 function editFile(file, edit) {
   fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")), "utf8");
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 describe("#57 migrate creates plot/timeline.md", () => {

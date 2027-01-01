@@ -1,4 +1,4 @@
-import { parseStoryDate } from "./continuity.js";
+import { parseStoryDate } from "./story-dates.js";
 import { branchGraph } from "./scan.js";
 
 // Story-time order of chapters, shared by the death, knowledge, and state
@@ -490,6 +490,31 @@ export function plannedChapterNumber(id) {
   const match = /^chapter-(\d+)$/.exec(id);
   const number = match ? Number(match[1]) : Number.NaN;
   return Number.isFinite(number) && number > 0 ? number : Number.NaN;
+}
+
+// A chapter's place in the story: a written chapter's number, or for a
+// chapter not written yet, the number in its planned `chapter-NN` id. NaN
+// for anything else.
+export function chapterPosition(chronology, id) {
+  return chronology.numbers.has(id) ? chronology.numbers.get(id) : plannedChapterNumber(id);
+}
+
+// True when chapter `later` comes strictly after `earlier` in story time.
+// Two written chapters use the chronology. A planned chapter takes the place
+// an undated chapter with its number would have (see storyOrder), so a
+// change planned for chapter 20 stays out of chapter 5 before chapter 20
+// exists; in a branching book, where no choice reaches it yet, it compares
+// by number. An id that is neither comes after nothing.
+export function happensAfter(chronology, later, earlier) {
+  if (chronology.numbers.has(later) && chronology.numbers.has(earlier)) {
+    return chronology.after(later, earlier);
+  }
+  const laterPosition = chapterPosition(chronology, later);
+  const earlierPosition = chapterPosition(chronology, earlier);
+  if (chronology.branching || Number.isNaN(laterPosition) || Number.isNaN(earlierPosition)) {
+    return laterPosition > earlierPosition;
+  }
+  return chronology.compare(later, earlier) > 0;
 }
 
 // The total story order over the written chapters in `reading`, listed in

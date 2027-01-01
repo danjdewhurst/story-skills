@@ -2,10 +2,9 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { ICS_LINE_OCTETS, escapeText, foldLine } from "../src/ics.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const repoRoot = path.join(import.meta.dir, "..");
 
@@ -23,12 +22,6 @@ function project(storyFields, chapters = []) {
     writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: ${JSON.stringify(chapter.title ?? `Chapter ${number}`)}\nnumber: ${number}\nstatus: draft\n${chapter.extra ?? ""}`, `## Chapter Text\n\n${"word ".repeat(chapter.words ?? 100)}\n`);
   });
   return { root, cwd };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 // A small RFC 5545 reader: checks the physical lines, unfolds them, and

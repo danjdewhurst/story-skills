@@ -13,6 +13,8 @@
 // writer's own figure, so it wins; a straight line is never longer than the
 // real way, so it comes before a chain, which may take the long way round.
 
+import { foldText, idText, isMapping } from "./values.js";
+
 export const DEFAULT_DISTANCE_UNIT = "units";
 
 function isPositive(value) {
@@ -29,23 +31,6 @@ function shown(value) {
     return "a list";
   }
   return value !== null && typeof value === "object" ? "a mapping" : String(value);
-}
-
-function isEntry(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-// An id as story continuity reads it (idText there): text, or the number or
-// boolean YAML read, as written.
-export function referenceText(value) {
-  if (typeof value === "string") {
-    return value;
-  }
-  return typeof value === "number" || typeof value === "boolean" ? String(value) : "";
-}
-
-export function foldMode(value) {
-  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 // The geography story.md describes, and every problem with it. `modes` is
@@ -81,17 +66,17 @@ export function parseGeography(data = {}) {
   const seen = new Set();
   (Array.isArray(value) ? value : []).forEach((entry, index) => {
     const at = `travel-modes entry ${index + 1}`;
-    if (!isEntry(entry)) {
+    if (!isMapping(entry)) {
       problems.push(`${at} must be a mode with a speed, such as - mode: horse then speed: 8`);
       return;
     }
     const before = problems.length;
     if (typeof entry.mode !== "string" || entry.mode.trim() === "") {
       problems.push(`${at} mode must be text, such as horse or "on foot", got ${shown(entry.mode)}`);
-    } else if (seen.has(foldMode(entry.mode))) {
+    } else if (seen.has(foldText(entry.mode))) {
       problems.push(`${at} mode ${entry.mode.trim()} appears more than once`);
     } else {
-      seen.add(foldMode(entry.mode));
+      seen.add(foldText(entry.mode));
     }
     if (!isPositive(entry.speed)) {
       problems.push(`${at} speed must be a number greater than 0, in ${unit} an hour, got ${shown(entry.speed)}`);
@@ -100,7 +85,7 @@ export function parseGeography(data = {}) {
       problems.push(`${at} per-day must be a number greater than 0, in ${unit}, got ${shown(entry["per-day"])}`);
     }
     if (problems.length === before) {
-      modes.push({ mode: entry.mode.trim(), key: foldMode(entry.mode), speed: entry.speed, perDay: entry["per-day"] });
+      modes.push({ mode: entry.mode.trim(), key: foldText(entry.mode), speed: entry.speed, perDay: entry["per-day"] });
     }
   });
   return { geography: { unit, scale, modes }, problems };
@@ -122,10 +107,10 @@ export function usableDistances(locations) {
   const shortest = new Map();
   for (const location of locations) {
     for (const entry of location.distances ?? []) {
-      if (!isEntry(entry)) {
+      if (!isMapping(entry)) {
         continue;
       }
-      const to = referenceText(entry.to);
+      const to = idText(entry.to);
       if (!known.has(to) || to === location.id || !isPositive(entry.distance)) {
         continue;
       }

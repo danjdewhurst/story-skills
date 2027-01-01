@@ -1,5 +1,4 @@
 import { editDistance } from "./edit-distance.js";
-export { editDistance };
 import { usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
 import { checkList, checkSet, hasLists, languagePack, skippedCheck, skippedChecks, skippedLines } from "./languages/index.js";
@@ -8,7 +7,7 @@ import { breaksParagraph, escapeRegExp, fencedLineIndexes, isSceneBreakLine, quo
 import { givenName } from "./names.js";
 import { splitSentences } from "./sentences.js";
 import { nfc } from "./unicode.js";
-import { narrationOnly, quoteMatches, replaceQuotes, tagTitle } from "./voices.js";
+import { narrationOnly, quoteMatches, tagTitle } from "./voices.js";
 import { UNSPACED_LETTER, filterMatcher, isNumberWord, wholeWords, wordMatcher } from "./words.js";
 
 // Deterministic prose checks for `story prose`. Everything here is counting:

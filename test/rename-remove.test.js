@@ -1,7 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { UNDO_LOG } from "../src/files.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { applyEntityBacklinks, entityReferenceContext, renameLinkTargets } from "../src/mutate-references.js";
@@ -19,7 +18,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { CHMOD_IGNORED, REPEATS_LINUX_CI, expectLinearGrowthFresh, startTimer, memoryIo, messages, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, REPEATS_LINUX_CI, expectLinearGrowthFresh, startTimer, messages, reusableFixture, whileWriting, writeMarkdown, invoke } from "./helpers.js";
 
 // A new, empty project whose story id is book, without the files no test
 // here reads and the empty folders, which place makes as it needs them:
@@ -77,12 +76,6 @@ function snapshot(root) {
   };
   walk(root);
   return files;
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function edit(root, relativePath, from, to) {

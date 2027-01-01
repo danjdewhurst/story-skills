@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { formatClueMatrix } from "../src/clues.js";
 import { clueReport, createEntity, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { makeTempDir, writeMarkdown, messages, invoke } from "./helpers.js";
 
 function clueProject(chapters) {
   const cwd = makeTempDir();

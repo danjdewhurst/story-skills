@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { importManuscript } from "../src/import.js";
 import { buildBook, createStoryProject } from "../src/story.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir } from "./helpers.js";
 
 const NOTE = "note: .gitignore was kept and does not ignore dist/";
 

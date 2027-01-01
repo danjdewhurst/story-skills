@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { COMMANDS } from "../src/commands.js";
 import { SEVERITY_LEVELS, applyDefaults, applySeverity, parseCliConfig, readCliConfig, severityCodes } from "../src/config.js";
 import { RETIRED_CODES, warn } from "../src/findings.js";
@@ -12,16 +11,7 @@ import { OPTIONS, optionFamily } from "../src/options.js";
 import { PROSE_THRESHOLDS, proseThresholds } from "../src/prose.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
 import { createStoryProject, proseReport, validateProject } from "../src/story.js";
-import { expectLinearGrowth, makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
-
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { expectLinearGrowth, makeTempDir, writeMarkdown, messages, invoke } from "./helpers.js";
 
 // Runs `run` with these environment variables set, then puts them back.
 function withEnv(env, run) {

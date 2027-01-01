@@ -21,7 +21,6 @@ import { countUnit, isVerseChapter } from "./forms.js";
 import { PROGRESS_FILE } from "./progress-file.js";
 import { languagePack, projectLanguage } from "./languages/index.js";
 import { withStyleLists } from "./languages/style.js";
-import { readBookFrontmatter } from "./series.js";
 import { parseExemptions } from "./exemptions.js";
 import { projectError } from "./exit-codes.js";
 import { STYLE_SHEET_FILE, MATTER_DIR, RESEARCH_DIR } from "./scan-schema.js";
@@ -29,6 +28,7 @@ import { deriveStoryId } from "./scan-ids.js";
 import {
   MAX_SCAN_FILES,
   requireStoryFile,
+  readBookFrontmatter,
   readMarkdown,
   relativePathError,
   fileErrorFinding
@@ -177,8 +177,6 @@ export {
   promiseIndex,
   clueIndex,
   glossaryIndex,
-  matterIndex,
-  researchIndex,
   styleSheet
 } from "./scan-registries.js";
 
@@ -186,7 +184,6 @@ export {
   buildEntity,
   BEAT_MAX_LENGTH,
   beatText,
-  chapterFile,
   nextSceneNumber
 } from "./scan-entity-files.js";
 

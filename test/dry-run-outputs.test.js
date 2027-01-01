@@ -5,7 +5,7 @@ import path from "node:path";
 import { runCli } from "../src/cli.js";
 import { planChanges, removeFile, writeFile } from "../src/files.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
+import { CHMOD_IGNORED, invoke, makeTempDir, memoryIo, treeDiff, treeSnapshot } from "./helpers.js";
 
 // --dry-run for the commands that write their output (build, export,
 // diagram --out, synopsis --out), make a project (init, import), or record
@@ -39,16 +39,6 @@ function copyBook() {
     fs.copyFileSync(path.join(examplesRoot, "the-unraveled-thread", file), path.join(root, file));
   }
   return { parent, root };
-}
-
-// `stdin`, when given, stands in for text piped to `story <command> -`.
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function invokeJson(cwd, argv, stdin) {

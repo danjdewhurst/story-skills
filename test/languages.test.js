@@ -1,29 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { compareImportNames, extractNameCandidates, importManuscript } from "../src/import.js";
 import { DEFAULT_LANGUAGE, canonicalTag, checkList, checkSet, hasLists, isLanguageTag, languagePack, lookupTag, projectLanguage, skippedCheck, skippedChecks, skippedLines } from "../src/languages/index.js";
 import { givenName } from "../src/names.js";
 import { adverbLabel, contentWords, proseRules, repeatedPhrases, sentenceLengths } from "../src/prose.js";
-import { endsSentence, splitSentences } from "../src/sentences.js";
+import { splitSentences } from "../src/sentences.js";
 import { createStoryProject, existingStoryLanguage, namesReport, newProjectRoot, proseReport, scanProject, synopsisBook, validateProject, voicesReport } from "../src/story.js";
 import { formatVoices, quoteMatches } from "../src/voices.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
-
-// `stdin`, when given, stands in for text piped to `story <command> -`.
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // A new project whose story.md names `language`.
 function languageProject(language) {
@@ -432,10 +420,6 @@ describe("analysis without a language's word lists", () => {
     const storyPath = path.join(root, "story.md");
     fs.writeFileSync(storyPath, fs.readFileSync(storyPath, "utf8").replace("Add a 2-3 sentence synopsis here.", "- वह आया।\n- क्या वह गया؟"));
     expect(synopsisBook(root).text).toContain("Logline: वह आया।\n");
-    expect(endsSentence("क्या वह गया؟", languagePack("hi"))).toBe(true);
-    expect(endsSentence("She left")).toBe(false);
-    expect(endsSentence("She said, \"Go.\"")).toBe(true);
-    expect(endsSentence("She waited…")).toBe(true);
   });
 });
 

@@ -2,15 +2,14 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { proseParagraphs } from "./compare.js";
 import { projectError, usageError } from "./exit-codes.js";
-import { portablePath, projectPath, writeFile } from "./files.js";
+import { assertWritable, portablePath, projectPath, writeFile } from "./files.js";
 import { err, outputText, warn } from "./findings.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { chapterProse } from "./markdown.js";
-import { assertWritable } from "./mutate-writes.js";
 import { assertProjectParses } from "./scan.js";
-import { readMarkdown } from "./scan-files.js";
+import { readBookFrontmatter, readMarkdown } from "./scan-files.js";
 import { PATH_CONTROL_CHARACTERS } from "./scan-ids.js";
-import { canonicalPath, readBookFrontmatter } from "./series.js";
+import { canonicalPath } from "./series.js";
 import { nfc } from "./unicode.js";
 
 // A translated edition is its own story project with the source's ids (see

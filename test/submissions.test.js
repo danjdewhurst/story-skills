@@ -1,20 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { createStoryProject, shellWord } from "../src/story.js";
 import { SUBMISSION_STATUSES, submissionsReport } from "../src/submissions.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { SYMLINKS_SUPPORTED, expectLinearGrowth, makeTempDir, memoryIo, reusableFixture, treeDiff, treeSnapshot } from "./helpers.js";
+import { SYMLINKS_SUPPORTED, expectLinearGrowth, makeTempDir, reusableFixture, treeDiff, treeSnapshot, invoke } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const TODAY = "2026-11-14";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function json(cwd, argv) {
   const result = invoke(cwd, [...argv, "--json"]);

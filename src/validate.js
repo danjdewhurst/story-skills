@@ -19,7 +19,7 @@ import { queryFindings } from "./list.js";
 import { checkDefinitionFindings } from "./custom-checks.js";
 import { plural } from "./plural.js";
 import { hasUnclosedComment } from "./markdown.js";
-import { isBookNumber } from "./series.js";
+import { isBookNumber } from "./scan-ids.js";
 import { err, warn } from "./findings.js";
 import {
   STORY_SCHEMA_VERSION,

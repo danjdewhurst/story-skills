@@ -2,16 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { codexPages } from "../src/codex.js";
 import { buildBook, createStoryProject, scanProject } from "../src/story.js";
-import { CHMOD_IGNORED, expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { CHMOD_IGNORED, expectLinearTime, invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // A small mystery: a detective, a victim who dies in chapter 2, a place, a
 // relic, an arc, a clue, an open and a resolved question, and a secret in

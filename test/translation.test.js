@@ -1,21 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter, replaceFrontmatter } from "../src/frontmatter.js";
 import { scanProject, translationReport, validateLinks, validateProject } from "../src/story.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { assertTranslationLink, buildTranslation, sourceHash, translationLabel, validateTranslationLink } from "../src/translation.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { REPEATS_LINUX_CI, SYMLINKS_SUPPORTED, makeTempDir, memoryIo, messages, treeSnapshot, writeMarkdown } from "./helpers.js";
+import { REPEATS_LINUX_CI, SYMLINKS_SUPPORTED, makeTempDir, messages, treeSnapshot, writeMarkdown, invoke } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // What counts as a change is text work no system can alter.
 const testRule = test.skipIf(REPEATS_LINUX_CI);

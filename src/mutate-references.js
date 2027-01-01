@@ -2,7 +2,7 @@
 // links, bare chapter and scene ids, exemption entries, and backlinks.
 import fs from "node:fs";
 import path from "node:path";
-import { idText } from "./continuity.js";
+import { idText } from "./values.js";
 import { FRONTMATTER_PATTERN, parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import {
   assertSafeProjectPath,

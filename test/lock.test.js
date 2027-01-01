@@ -3,11 +3,10 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { TEMPORARY_FILE_PATTERN, writeFile } from "../src/files.js";
 import { FOREIGN_LOCK_STALE_MS, LOCK_FILE, processIdentity, processStartTime, TAKEOVER_FILE, withProjectLock, withProjectLocks } from "../src/lock.js";
 import { createEntity, renameEntity, validateLinks } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, otherLivePid, reusableFixture } from "./helpers.js";
+import { CHMOD_IGNORED, invoke, makeTempDir, messages, otherLivePid, reusableFixture } from "./helpers.js";
 
 const EXAMPLES = path.join(import.meta.dir, "..", "examples");
 
@@ -34,12 +33,6 @@ Atomics.wait = (...args) => {
   return wait(...args);
 };
 `;
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function copyExample(name) {
   const root = path.join(makeTempDir(), name);

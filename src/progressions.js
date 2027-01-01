@@ -1,8 +1,10 @@
-import { plannedChapterNumber } from "./chronology.js";
-import { idText } from "./continuity.js";
+import { chapterPosition, happensAfter } from "./chronology.js";
+import { idText } from "./values.js";
 import { usageError } from "./exit-codes.js";
 import { err } from "./findings.js";
 import { kebabCase } from "./markdown.js";
+
+export { happensAfter };
 
 // Timeline-scoped changes to a character, location, or faction. The
 // frontmatter describes the entity as the story opens; each `progressions`
@@ -42,31 +44,6 @@ function setOwn(target, key, value) {
   // A `__proto__` field stays an own property instead of changing the
   // prototype.
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
-}
-
-// A chapter's place in the story: a written chapter's number, or for a
-// chapter not written yet, the number in its planned `chapter-NN` id. NaN
-// for anything else.
-function chapterPosition(chronology, id) {
-  return chronology.numbers.has(id) ? chronology.numbers.get(id) : plannedChapterNumber(id);
-}
-
-// True when chapter `later` comes strictly after `earlier` in story time.
-// Two written chapters use the chronology. A planned chapter takes the place
-// an undated chapter with its number would have (see storyOrder in
-// chronology.js), so a change planned for chapter 20 stays out of chapter 5
-// before chapter 20 exists; in a branching book, where no choice reaches it
-// yet, it compares by number. An id that is neither comes after nothing.
-export function happensAfter(chronology, later, earlier) {
-  if (chronology.numbers.has(later) && chronology.numbers.has(earlier)) {
-    return chronology.after(later, earlier);
-  }
-  const laterPosition = chapterPosition(chronology, later);
-  const earlierPosition = chapterPosition(chronology, earlier);
-  if (chronology.branching || Number.isNaN(laterPosition) || Number.isNaN(earlierPosition)) {
-    return laterPosition > earlierPosition;
-  }
-  return chronology.compare(later, earlier) > 0;
 }
 
 // Whether chapter `earlier` happens at or before `later` in story time. In a

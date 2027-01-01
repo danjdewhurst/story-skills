@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { buildBook, createStoryProject, scanProject, validateProject } from "../src/story.js";
-import { memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const EPISODE = `The bell rang *twice* and then **stopped**.
 
@@ -33,12 +32,6 @@ function project(storyFields = "") {
 
 function chapter(root, number, { id = `chapter-${String(number).padStart(2, "0")}`, title = `Part ${number}`, extra = "", body = `Episode ${number} begins.` } = {}) {
   writeMarkdown(path.join(root, "chapters", `${id}.md`), `title: ${JSON.stringify(title)}\nnumber: ${number}\nstatus: draft\n${extra}`, `## Chapter Text\n\n${body}\n`);
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 // The folder's files, without the manifest that every build writes.

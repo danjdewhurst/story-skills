@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { buildDiagram, DIAGRAM_KINDS } from "../src/diagram.js";
 import { createEntity, createStoryProject, diagramProject, scanProject } from "../src/story.js";
-import { makeTempDir, memoryIo, REPEATS_LINUX_CI, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, pad, REPEATS_LINUX_CI, reusableFixture, sweepProject, writeMarkdown } from "./helpers.js";
 
 function writeCharacter(root, id, name, status, relationships) {
   writeMarkdown(path.join(root, "characters", `${id}.md`), `
@@ -82,10 +75,6 @@ function diagramFixture() {
   return { root: path.join(copy, value), cwd: copy };
 }
 
-function pad(number) {
-  return String(number).padStart(2, "0");
-}
-
 function writeBaseChapter(root, number, fields = "", status = "draft") {
   writeMarkdown(path.join(root, "chapters", `chapter-${pad(number)}.md`), `
 title: C${number}
@@ -138,11 +127,6 @@ function reviewProject(fields = "") {
   }
   writeMarkdown(path.join(root, "chapters", "chapter-01.md"), "title: One\nnumber: 1\nstatus: draft", "## Chapter Text\n\nWords.\n");
   return { root, cwd };
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("story diagram", () => {

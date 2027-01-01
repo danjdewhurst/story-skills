@@ -7,7 +7,7 @@ import { FRONTMATTER_KEYS } from "./frontmatter-keys.js";
 import { isPathInside, lstatIfExists, portablePath, TEMPORARY_FILE_PATTERN } from "./files.js";
 import { PROGRESS_FILE } from "./progress.js";
 import { canonicalPath } from "./series.js";
-import { err, warn } from "./findings.js";
+import { warn } from "./findings.js";
 import {
   STYLE_SHEET_FILE,
   SKIPPED_SCAN_DIRECTORIES,

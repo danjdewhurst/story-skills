@@ -12,7 +12,7 @@
 // header, so their order does not matter, and any other table (such as the
 // Publication History) is left alone.
 import path from "node:path";
-import { parseClockDate } from "./continuity.js";
+import { parseClockDate } from "./story-dates.js";
 import { projectError, usageError } from "./exit-codes.js";
 import { assertSafeProjectDirectory, lstatIfExists, readTextFile } from "./files.js";
 import { err, outputText, warn } from "./findings.js";

@@ -1,14 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { BUILD_EXTENSIONS } from "../src/build.js";
 import { API_VERSION } from "../src/json.js";
 import { PDF_ENGINES } from "../src/pdf.js";
 import { shellWord } from "../src/report.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, REPEATS_LINUX_CI, whileWriting, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, REPEATS_LINUX_CI, whileWriting, writeMarkdown } from "./helpers.js";
 
 // --json on names, compare, passes, diagram, synopsis, export, build, init,
 // and import.
@@ -28,16 +26,6 @@ const EXAMPLE_COMMANDS = {
   "salt-and-lantern": [["passes"], ["grid"], ["diagram", "relationships"], ["diagram", "locations"]],
   "tide-tables": [SCENES]
 };
-
-// `stdin`, when given, stands in for text piped to `story <command> -`.
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // One JSON object on stdout, nothing on stderr, the schema, and ok matching
 // the exit code.

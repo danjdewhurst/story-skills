@@ -2,20 +2,13 @@ import { afterAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { LIST_KINDS, parseWhere, queryFindings } from "../src/list.js";
 import { createStoryProject, scanProject, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowthFresh, startTimer, memoryIo, messages, REPEATS_LINUX_CI, reusableFixture, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, messages, REPEATS_LINUX_CI, reusableFixture, writeMarkdown, invoke } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const storySchema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function writeChapter(root, number, frontmatter = "") {
   const id = `chapter-${String(number).padStart(2, "0")}`;
@@ -431,13 +424,15 @@ describe("story list reads a filter in linear time", () => {
   test("on long runs of spaces, by --where and by the schema's where pattern", () => {
     const n = 80000;
     for (const text of ["a" + " ".repeat(n) + "x", "a=b" + " ".repeat(n) + "\nc", "a=" + "b ".repeat(n / 2) + "\nc", "a" + " =".repeat(n / 2) + "\n"]) {
-      const start = performance.now();
+      const elapsed = startTimer();
       accepts(text);
       pattern.test(text);
       // A backstop, not a ratio. Bun's regex engine is about a hundred times
       // slower on the pattern above about 100,000 characters than below it,
       // so a ratio between a short and a long input would not show growth.
-      expect(performance.now() - start).toBeLessThan(1000);
+      // Each text takes a few milliseconds. The earlier schema pattern takes
+      // 6 to 8 seconds on the first two.
+      expect(elapsed().work).toBeLessThan(2000);
     }
   });
 

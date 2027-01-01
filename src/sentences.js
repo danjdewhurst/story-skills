@@ -183,12 +183,6 @@ function openQuotes(text, rules) {
   };
 }
 
-// Whether `text` already ends a sentence with one of the pack's stops, so
-// a list item needs no full stop added.
-export function endsSentence(text, pack = languagePack()) {
-  return sentenceRules(pack).finished.test(String(text).trim());
-}
-
 // With `capitalStart` (the default), only a capital, digit, letter without
 // case, or opening quote starts the next sentence, so `"Why?" she asked`
 // stays one sentence. The synopsis turns it off because its list items may

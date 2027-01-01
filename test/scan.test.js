@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCli } from "../src/cli.js";
 import { characterIndex, extractMarkdownLinkTargets, mapOutsideLinks, visitChapterAndSceneIds } from "../src/scan.js";
 import {
   buildBook,
@@ -18,19 +17,13 @@ import {
   synopsisBook,
   validateProject
 } from "../src/story.js";
-import { expectComparableTime, expectLinearTime, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
+import { expectComparableTime, expectLinearTime, invoke, makeTempDir, messages, reusableFixture } from "./helpers.js";
 
 const upper = (text) => mapOutsideLinks(text, (part) => part.toUpperCase());
 const row = (name) => characterIndex("s", [{ id: "a", name, role: "lead", status: "alive" }], new Map(), []).split("\n").find((line) => line.includes("[a]"));
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const examplesRoot = path.join(repoRoot, "examples");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 const copyProject = reusableFixture("story-scan-", (cwd) => path.basename(createStoryProject({ cwd, title: "Bugs" }).root));
 function newProject() {

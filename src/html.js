@@ -556,11 +556,6 @@ export function htmlRoot(language) {
   return `<html lang="${escapeHtml(language)}"${dir}>`;
 }
 
-export function estimatePages(words, trimName = DEFAULT_TRIM) {
-  const trim = TRIM_SIZES.get(trimName) ?? TRIM_SIZES.get(DEFAULT_TRIM);
-  return Math.max(1, Math.ceil(words / trim.wordsPerPage));
-}
-
 // The chapter heading's 1.5in sink and heading take about this much of a
 // section's first page.
 const OPENING_SINK_PAGES = 0.3;

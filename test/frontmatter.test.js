@@ -2,19 +2,12 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter, replaceFrontmatter, stringifyFrontmatter, withoutLeadingFrontmatter } from "../src/frontmatter.js";
 import { createEntity, createStoryProject } from "../src/story.js";
-import { expectLinearTime, makeTempDir, memoryIo, REPEATS_LINUX_CI } from "./helpers.js";
+import { expectLinearTime, invoke, makeTempDir, REPEATS_LINUX_CI } from "./helpers.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const examplesRoot = path.join(repoRoot, "examples");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function newProject(title = "Bugs") {
   const cwd = makeTempDir();

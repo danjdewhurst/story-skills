@@ -1,4 +1,4 @@
-import { COMMAND_HELP } from "./help.js";
+import { ADD_KIND_OPTIONS, COMMAND_HELP, WRITE_OPTIONS } from "./help.js";
 import fs from "node:fs";
 import path from "node:path";
 import { formatClueMatrix } from "./clues.js";
@@ -94,42 +94,12 @@ import { EXIT_CODES, usageError } from "./exit-codes.js";
 // How --json names a piped passage in a diagnostic, as the text output does.
 const STDIN_LABEL = "stdin";
 
-// The options each kind of `story add` reads; every kind also takes
-// --dry-run and --json, and an option only other kinds read is an error. A
-// chapter or scene takes no --id, as its id comes from its number.
-const ADD_KIND_OPTIONS = {
-  character: ["id", "role", "status", "born", "location", "locations", "arc"],
-  location: ["id", "type", "status", "region", "population", "controlled-by", "character", "characters", "coordinates"],
-  system: ["id", "type", "prevalence"],
-  faction: ["id", "type", "status", "member", "members", "character", "characters", "location", "locations"],
-  artifact: ["id", "type", "status", "owner", "location"],
-  arc: ["id", "type", "status", "character", "characters", "theme", "themes", "acts", "act"],
-  chapter: ["number", "pov", "location", "locations", "character", "characters", "mention", "mentions", "arc", "arcs", "status", "mode", "date", "time", "hook", "beat"],
-  scene: [
-    "chapter", "scene", "pov", "location", "character", "characters", "mention", "mentions", "arc", "arcs", "status", "date", "time",
-    "travel-hours", "travel-mode", "sequel", "outcome", "dilemma"
-  ],
-  question: ["id", "status", "introduced", "resolved", "character", "characters"],
-  promise: ["id", "status", "planted", "payoff", "arc", "arcs", "character", "characters"],
-  clue: ["id", "status", "planted", "payoff", "significance-delayed", "red-herring", "character", "characters", "arc", "arcs"],
-  term: ["id", "category", "alias", "aliases"],
-  matter: ["id", "placement", "order", "heading"],
-  research: ["id", "status", "source", "sources", "used-in", "accuracy", "confidence", "method", "risk"]
-};
-
-// The flags of every command that writes files: --dry-run previews the
-// changes and --json reports them (see runWrite and writeFilesJson).
-const WRITE_OPTIONS = ["dry-run", "json"];
-
-// Every CLI command, in help order. `project` says how the command finds its
-// story project: "positional" takes an optional path as its first argument
-// (or --path), "flag" takes only --path, and "none" means the command makes a
-// new project and refuses --path. `args` caps the positional arguments after
-// the command name (default: 1 for "positional", 0 otherwise) and `options`
-// lists the flags the command reads besides --path, so a stray argument or
-// flag is an error rather than silently ignored. `kinds`, for a command whose
-// first argument is an entity kind, maps each kind to the flags it reads, so
-// a flag meant for another kind is an error too. `writes` marks a command
+// Every CLI command, in help order, with its help text, `project` and
+// `options` from COMMAND_HELP. `args` caps the positional arguments after the command name
+// (default: 1 for "positional", 0 otherwise), so a stray argument is an error
+// rather than silently ignored. `kinds`, for a command whose first argument
+// is an entity kind, maps each kind to the flags it reads, so a flag meant
+// for another kind is an error too. `writes` marks a command
 // that changes the project in place: true, or a function of the parsed
 // options for one that writes only with a flag (wordcount --write). runCli
 // holds the project lock around such a run, except with --dry-run (see
@@ -149,9 +119,7 @@ const WRITE_OPTIONS = ["dry-run", "json"];
 export const COMMANDS = [
   {
     ...COMMAND_HELP["init"],
-    project: "none",
     args: Infinity,
-    options: ["dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "form", "synopsis", "series", "book-number", "follows", "precedes", "force", ...WRITE_OPTIONS],
     run({ parsed, io, cwd }) {
       const dryRun = isTruthy(parsed.options["dry-run"]);
       const title = nameWords(parsed, 1, cwd, "init").join(" ");
@@ -204,9 +172,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["import"],
-    project: "none",
     args: 1,
-    options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "fail-on-loss", "force", ...WRITE_OPTIONS],
     run({ parsed, io, cwd }) {
       const dryRun = isTruthy(parsed.options["dry-run"]);
       const options = {
@@ -271,8 +237,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["collect"],
-    project: "positional",
-    options: ["force", ...WRITE_OPTIONS],
     writes: true,
     recovers: true,
     change({ parsed, root, cwd }) {
@@ -290,14 +254,10 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["validate"],
-    project: "positional",
-    options: ["json"],
     run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "validate", applySeverity(validateProject(root()), overrides), "Project is valid", "Project validation failed")
   },
   {
     ...COMMAND_HELP["reindex"],
-    project: "positional",
-    options: WRITE_OPTIONS,
     writes: true,
     run: (context) => runWrite(context, "reindex", reindexProject, (result) => (result.changed.length === 0
       ? "Registries already up to date\n"
@@ -305,8 +265,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["wordcount"],
-    project: "positional",
-    options: ["write", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.write),
     run(context) {
       const write = isTruthy(context.parsed.options.write);
@@ -325,20 +283,14 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["links"],
-    project: "positional",
-    options: ["json"],
     run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "links", applySeverity(validateLinks(root()), overrides), "Links are valid", "Link check failed")
   },
   {
     ...COMMAND_HELP["continuity"],
-    project: "positional",
-    options: ["json"],
     run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root(), { proseReview: wantsJson(parsed) }), overrides), "No continuity errors in recorded data", "Continuity check failed")
   },
   {
     ...COMMAND_HELP["check"],
-    project: "positional",
-    options: ["strict", "since", "format", "json"],
     run({ parsed, io, cwd, root, overrides }) {
       const format = checkFormat(parsed.options.format);
       const projectRoot = root();
@@ -371,9 +323,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["knowledge"],
-    project: "flag",
     args: 1,
-    options: ["at", "json"],
     run({ parsed, io, root }) {
       const characterId = parsed.positionals[1];
       const atChapterId = parsed.options.at;
@@ -405,9 +355,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["context"],
-    project: "flag",
     args: 1,
-    options: ["budget", "scenes", "json"],
     run({ parsed, io, root, overrides }) {
       const targetId = parsed.positionals[1];
       if (!targetId) {
@@ -428,8 +376,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["compare"],
-    project: "positional",
-    options: ["ref", "against", "snapshot", "anchor", "diff", "json"],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const comparison = applySeverity(compareProject(root(), {
         ref: parsed.options.ref,
@@ -449,9 +395,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["notes"],
-    project: "flag",
     args: 1,
-    options: ["json"],
     run({ parsed, io, cwd, root, overrides }) {
       const result = applySeverity(projectNotes(root(), parsed.positionals[1], { cwd }), overrides);
       if (wantsJson(parsed)) {
@@ -463,9 +407,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["apply"],
-    project: "flag",
     args: 1,
-    options: ["tracked", "ref", "snapshot", ...WRITE_OPTIONS],
     writes: true,
     recovers: true,
     run({ parsed, io, cwd, root, overrides }) {
@@ -501,8 +443,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["similarity"],
-    project: "positional",
-    options: ["against", "snapshot", "min-words", "json"],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const report = applySeverity(similarityReport(root(), { ...parsed.options, cwd, againstFromProject: defaulted.has("against") }), overrides);
       if (wantsJson(parsed)) {
@@ -514,8 +454,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["progress"],
-    project: "positional",
-    options: ["log", "date", "weeks", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.log),
     run({ parsed, io, root, overrides }) {
       const log = isTruthy(parsed.options.log);
@@ -541,8 +479,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["submissions"],
-    project: "positional",
-    options: ["date", "days", "json"],
     run({ parsed, io, root, overrides }) {
       const today = todayOption(parsed.options.date, "submissions");
       const days = followUpDays(parsed.options);
@@ -556,8 +492,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["timeline"],
-    project: "positional",
-    options: ["json"],
     run({ parsed, io, root, overrides }) {
       const timeline = applySeverity(storyTimeline(root()), overrides);
       if (wantsJson(parsed)) {
@@ -569,8 +503,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["prose"],
-    project: "positional",
-    options: ["json", "max-filter-words", "max-adverbs", "max-bookisms", "baseline"],
     run({ parsed, io, cwd, root, overrides }) {
       const report = applySeverity(parsed.positionals[1] === STDIN_ARG
         ? proseReport(passageRoot(parsed, cwd, false), { ...parsed.options, passage: pipedText(io, "prose") })
@@ -587,9 +519,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["diagram"],
-    project: "flag",
     args: 1,
-    options: ["out", ...WRITE_OPTIONS],
     run({ parsed, io, root }) {
       const kind = parsed.positionals[1];
       const dryRun = outputDryRun(parsed, "diagram");
@@ -614,9 +544,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["names"],
-    project: "flag",
     args: Infinity,
-    options: ["json"],
     run({ parsed, io, cwd, root, overrides }) {
       const report = applySeverity(namesReport(root(), nameWords(parsed, 1, cwd, "names")), overrides);
       if (wantsJson(parsed)) {
@@ -629,9 +557,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["mentions"],
-    project: "flag",
     args: 2,
-    options: ["json"],
     run({ parsed, io, root, overrides }) {
       const report = applySeverity(mentionsReport(root(), { kind: parsed.positionals[1], id: parsed.positionals[2] }), overrides);
       if (wantsJson(parsed)) {
@@ -645,8 +571,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["pacing"],
-    project: "positional",
-    options: ["json"],
     run({ parsed, io, root, overrides }) {
       const report = applySeverity(pacingReport(root()), overrides);
       if (wantsJson(parsed)) {
@@ -658,8 +582,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["clues"],
-    project: "positional",
-    options: ["json"],
     run({ parsed, io, root, overrides }) {
       const report = applySeverity(clueReport(root()), overrides);
       if (wantsJson(parsed)) {
@@ -671,8 +593,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["grid"],
-    project: "positional",
-    options: ["format", "from", "to", "json"],
     run({ parsed, io, root }) {
       const format = gridFormat(parsed.options.format);
       const report = gridReport(root(), { from: parsed.options.from, to: parsed.options.to });
@@ -691,9 +611,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["list"],
-    project: "flag",
     args: 1,
-    options: ["where", "query", "json"],
     run({ parsed, io, root, overrides }) {
       const list = listReport(root(), parsed.positionals[1], parsed.options.where, parsed.options.query);
       const report = applySeverity(list, overrides);
@@ -715,8 +633,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["voices"],
-    project: "positional",
-    options: ["json"],
     run({ parsed, io, cwd, root, overrides }) {
       const report = applySeverity(parsed.positionals[1] === STDIN_ARG
         ? voicesReport(passageRoot(parsed, cwd, true), { passage: pipedText(io, "voices") })
@@ -730,8 +646,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["series"],
-    project: "positional",
-    options: ["json"],
     run({ parsed, io, root, overrides }) {
       const report = applySeverity(seriesReport(root()), overrides);
       if (wantsJson(parsed)) {
@@ -743,8 +657,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["translation"],
-    project: "positional",
-    options: ["record", "chapter", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.record),
     run({ parsed, io, root, overrides }) {
       const record = isTruthy(parsed.options.record);
@@ -782,8 +694,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["passes"],
-    project: "positional",
-    options: ["init", "start", "done", "chapter", "expect-hash", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.init) || options.start !== undefined || options.done !== undefined,
     run({ parsed, io, root }) {
       const change = { chapter: parsed.options.chapter, expectHash: parsed.options["expect-hash"], init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
@@ -820,9 +730,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["snapshot"],
-    project: "flag",
     args: 1,
-    options: ["id", "list", "restore", "only", "force", ...WRITE_OPTIONS],
     writes: (options) => !isTruthy(options.list),
     run(context) {
       const { parsed, io, root } = context;
@@ -887,8 +795,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["report"],
-    project: "positional",
-    options: ["actionable", "json"],
     run({ parsed, io, root, overrides }) {
       const report = projectReport(root(), { displayPath: displayPath(parsed), overrides });
       if (wantsJson(parsed)) {
@@ -900,8 +806,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["next"],
-    project: "positional",
-    options: ["date", "days", "json"],
     run({ parsed, io, root, overrides }) {
       const { releaseFindings, ...report } = projectActions(root(), { displayPath: displayPath(parsed), overrides, release: true, date: parsed.options.date, days: followUpDays(parsed.options) });
       if (wantsJson(parsed)) {
@@ -913,8 +817,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["doctor"],
-    project: "positional",
-    options: ["fix", ...WRITE_OPTIONS],
     writes: (options) => isTruthy(options.fix),
     recovers: true,
     run(context) {
@@ -937,8 +839,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["migrate"],
-    project: "positional",
-    options: WRITE_OPTIONS,
     writes: true,
     // The count is of the changes recorded, as --dry-run counts them: a
     // folder made with its parent is two, and a registry migrate creates
@@ -949,9 +849,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["add"],
-    project: "flag",
     args: Infinity,
-    options: [...new Set(Object.values(ADD_KIND_OPTIONS).flat()), ...WRITE_OPTIONS],
     kinds: ADD_KIND_OPTIONS,
     writes: true,
     run(context) {
@@ -967,9 +865,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["rename"],
-    project: "flag",
     args: Infinity,
-    options: ["id", "prose", ...WRITE_OPTIONS],
     writes: true,
     recovers: true,
     change({ parsed, cwd }, command = "rename") {
@@ -993,9 +889,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["remove"],
-    project: "flag",
     args: 2,
-    options: WRITE_OPTIONS,
     writes: true,
     recovers: true,
     change({ parsed }) {
@@ -1010,9 +904,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["move"],
-    project: "flag",
     args: 2,
-    options: ["number", "chapter", "scene", ...WRITE_OPTIONS],
     writes: true,
     recovers: true,
     change({ parsed }) {
@@ -1032,9 +924,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["split"],
-    project: "flag",
     args: 1,
-    options: ["at", "title", ...WRITE_OPTIONS],
     writes: true,
     recovers: true,
     change({ parsed }) {
@@ -1049,9 +939,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["merge"],
-    project: "flag",
     args: 2,
-    options: WRITE_OPTIONS,
     writes: true,
     recovers: true,
     change({ parsed }) {
@@ -1066,11 +954,7 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["impact"],
-    project: "flag",
     args: Infinity,
-    // Its own flags, then every flag a change it tests reads (see
-    // impactOptions); impactParsed refuses one the change does not read.
-    options: ["strict", "json", "id", "prose", "number", "chapter", "scene", "at", "title"],
     run(context) {
       const { parsed, io, root, overrides } = context;
       const name = String(parsed.positionals[1] ?? "").trim();
@@ -1114,8 +998,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["export"],
-    project: "positional",
-    options: ["out", "include-pending", ...WRITE_OPTIONS],
     run({ parsed, io, root, overrides }) {
       const dryRun = isTruthy(parsed.options["dry-run"]);
       const projectRoot = root();
@@ -1137,8 +1019,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["build"],
-    project: "positional",
-    options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", "max-words", ...WRITE_OPTIONS],
     run({ parsed, io, cwd, root, overrides, defaulted }) {
       const pdf = isTruthy(parsed.options.pdf);
       const dryRun = isTruthy(parsed.options["dry-run"]);
@@ -1188,8 +1068,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["synopsis"],
-    project: "positional",
-    options: ["pages", "out", ...WRITE_OPTIONS],
     run({ parsed, io, root }) {
       const dryRun = outputDryRun(parsed, "synopsis");
       const projectRoot = root();
@@ -1211,8 +1089,6 @@ export const COMMANDS = [
   },
   {
     ...COMMAND_HELP["lsp"],
-    project: "none",
-    options: ["stdio"],
     // The server answers the editor until it says exit; the exit code it
     // returns here is only the one the process keeps meanwhile.
     run({ io }) {

@@ -1,17 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { checkProjectContinuity, createEntity, createStoryProject, mentionsReport } from "../src/story.js";
 import { ambiguousMention, auditMentions, formatMentions } from "../src/mentions.js";
 import { scanProject } from "../src/scan.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function chapter(root, number, frontmatter, text, { outline = "" } = {}) {
   const id = `chapter-${String(number).padStart(2, "0")}`;

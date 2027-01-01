@@ -1,5 +1,6 @@
-import { parseClockDate, storyDateError } from "./continuity.js";
+import { parseClockDate, storyDateError } from "./story-dates.js";
 import { usageError } from "./exit-codes.js";
+import { formatNumber } from "./plural.js";
 import { formatNextRelease } from "./release-schedule.js";
 
 // Progress in words or characters against the book target, per-chapter targets, the
@@ -375,8 +376,4 @@ export function formatPercent(percent, places) {
     value = 1 / scale;
   }
   return value.toFixed(places);
-}
-
-function formatNumber(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }

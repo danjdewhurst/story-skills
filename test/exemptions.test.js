@@ -4,8 +4,7 @@ import path from "node:path";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { checkContinuity } from "../src/continuity.js";
 import { checkProjectContinuity, createEntity, createStoryProject, moveEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
-import { runCli } from "../src/cli.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, reusableFixture, writeMarkdown, messages, invoke } from "./helpers.js";
 
 const exemptionBook = reusableFixture("story-exemptions-", (cwd) => {
   const created = createStoryProject({ cwd, title: "Exemptions", force: false });
@@ -50,12 +49,6 @@ function writeExemptions(root, entries) {
     lines.push(`  - pattern: ${JSON.stringify(entry.pattern)}`, `    reason: "${entry.reason}"`);
   }
   writeMarkdown(path.join(root, "continuity", "exemptions.md"), `\n${lines.join("\n")}\n`, "# Exemptions\n");
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 const newBook = reusableFixture("story-exemptions-new-", (cwd) => path.basename(createStoryProject({ cwd, title: "Safety", force: false }).root));

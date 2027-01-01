@@ -6,7 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
+import { runCli } from "../src/cli.js";
 import { TEMPORARY_FILE_PATTERN } from "../src/files.js";
+import { createStoryProject } from "../src/story.js";
 
 const tempDirs = [];
 
@@ -286,6 +288,34 @@ export function memoryIo(cwd) {
       return err.join("");
     }
   };
+}
+
+// Runs a story command in this process from `cwd` and returns its exit code
+// and output. `stdin`, when given, stands in for text piped to
+// `story <command> -`.
+export function invoke(cwd, argv, stdin) {
+  const io = memoryIo(cwd);
+  if (stdin !== undefined) {
+    io.readStdin = () => Buffer.from(stdin);
+  }
+  const code = runCli(argv, io);
+  return { code, out: io.output(), err: io.error() };
+}
+
+// Makes an empty story project in a temp dir of its own and returns its root.
+export function sweepProject(title = "Sweep") {
+  const cwd = makeTempDir();
+  return createStoryProject({ cwd, title }).root;
+}
+
+// A chapter or scene number as file names write it: 1 is "01".
+export function pad(number) {
+  return String(number).padStart(2, "0");
+}
+
+// Adds a paragraph to the end of a project file.
+export function appendProse(root, file, prose) {
+  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 let emptyFile;

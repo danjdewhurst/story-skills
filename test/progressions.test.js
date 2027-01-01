@@ -16,7 +16,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { memoryIo, reusableFixture, writeMarkdown, messages, invoke } from "./helpers.js";
 
 function writeChapter(root, number, extra = "") {
   const id = `chapter-${String(number).padStart(2, "0")}`;
@@ -99,12 +99,6 @@ function progressionProject({ maraProgressions, extraMara } = {}) {
     writeMara(root, maraProgressions, extraMara);
   }
   return { root, cwd };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));

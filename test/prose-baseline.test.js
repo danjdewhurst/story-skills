@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { BASELINE_TOLERANCES, analyzeChapter, baselineFigures, baselineFindings, baselineProfile, contentWords, proseRules, sentenceLengths } from "../src/prose.js";
 import { createStoryProject, proseReport, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -43,15 +42,6 @@ function project({ samples, chapter, style = "" } = {}) {
   }
   writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\ndialect: unspecified\n${samples === undefined ? "" : "samples:\n  - research/samples.txt\n"}${style}`, "# Style Sheet\n");
   return { cwd, root };
-}
-
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 const codes = (report) => report.warnings.map((warning) => warning.code);

@@ -1,4 +1,4 @@
-import { formatNumber } from "./compare.js";
+import { formatNumber } from "./plural.js";
 import { usageError } from "./exit-codes.js";
 import { warn } from "./findings.js";
 import { lowerCase } from "./languages/locale.js";

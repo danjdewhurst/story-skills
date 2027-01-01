@@ -3,12 +3,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runCli } from "../src/cli.js";
 import { languagePack } from "../src/languages/index.js";
 import { analyzeChapter, chapterFindings, contentWords, proseRules, repeatedPhrases, similarNames } from "../src/prose.js";
 import { splitSentences } from "../src/sentences.js";
 import { computeWordCounts, createEntity, createStoryProject, proseReport, validateProject } from "../src/story.js";
-import { expectLinearGrowth, expectLinearGrowthFresh, startTimer, expectLinearTime, memoryIo, NODE_ON_PATH, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowth, expectLinearGrowthFresh, startTimer, expectLinearTime, NODE_ON_PATH, reusableFixture, writeMarkdown, messages, invoke, appendProse } from "./helpers.js";
 
 const proseStory = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Prose Story", force: false }).root));
 
@@ -30,12 +29,6 @@ function writeStyleSheet(root, frontmatter) {
   writeMarkdown(path.join(root, "style-sheet.md"), `type: style-sheet\n${frontmatter.trim()}`, "# Style Sheet\n");
 }
 
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
-
 function analyze(prose, style = {}, names = []) {
   return analyzeChapter(prose, proseRules(style, names));
 }
@@ -50,10 +43,6 @@ const chapterStory = reusableFixture("story-skills-", (cwd) => {
 function chapterProject() {
   const { copy, value } = chapterStory();
   return path.join(copy, value);
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 describe("style sheet", () => {

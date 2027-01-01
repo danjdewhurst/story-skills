@@ -12,7 +12,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { makeTempDir, memoryIo, messages, pad, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const GEOGRAPHY = `distance-unit: leagues
 map-scale: 4
@@ -25,10 +25,6 @@ travel-modes:
     per-day: 15
   - mode: wyvern
     speed: 12`;
-
-function pad(number) {
-  return String(number).padStart(2, "0");
-}
 
 function setStoryFields(root, fields) {
   const file = path.join(root, "story.md");

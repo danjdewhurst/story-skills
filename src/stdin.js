@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import tty from "node:tty";
 import { usageError } from "./exit-codes.js";
+import { sleep } from "./files.js";
 
 // `-` in place of a file or project path means "read standard input", as it
 // does for cat and git. A file really named `-` is reached as `./-`.
@@ -32,7 +33,7 @@ export function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs.
       read = readSync(fd, buffer, 0, buffer.length, null);
     } catch (error) {
       if (error.code === "EAGAIN") {
-        pause(RETRY_MS);
+        sleep(RETRY_MS);
         continue;
       }
       // Windows reports the end of a pipe as an EOF error.
@@ -87,8 +88,4 @@ export function decodeUtf8(bytes, subject, advice, zipAdvice = "Save or export i
     throw usageError(`${subject}: it is not valid UTF-8 text. ${advice}`);
   }
   return text.replace(/^\uFEFF/, "");
-}
-
-function pause(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }

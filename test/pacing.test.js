@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { buildPacing, formatPacing } from "../src/pacing.js";
 import { createEntity, createStoryProject, pacingReport, validateProject } from "../src/story.js";
-import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { reusableFixture, writeMarkdown, messages, invoke } from "./helpers.js";
 
 const newBook = reusableFixture("story-pacing-", (cwd) => path.basename(createStoryProject({ cwd, title: "Pace", force: false }).root));
 

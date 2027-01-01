@@ -1,5 +1,5 @@
 import { DEFAULT_HOURS_PER_DAY } from "./calendar.js";
-import { parseClockTime } from "./continuity.js";
+import { parseClockTime } from "./story-dates.js";
 import { fillLabel, joinNames, languagePack } from "./languages/index.js";
 import { upperCase } from "./languages/locale.js";
 

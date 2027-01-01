@@ -2,11 +2,11 @@
 // progressions combined.
 import path from "node:path";
 import { scenePath } from "./finding-ids.js";
-import { idText } from "./continuity.js";
+import { idText } from "./values.js";
 import { linearChapterChronology } from "./chronology.js";
 import { PROGRESSION_KINDS } from "./progressions.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
-import { lstatIfExists, projectPath, removeFile } from "./files.js";
+import { assertWritable, lstatIfExists, projectPath, removeFile } from "./files.js";
 import { hasOpenOutline, hidingComment, maskMarkup, proseStart } from "./markdown.js";
 import { separateFootnotes } from "./footnotes.js";
 import { warn } from "./findings.js";
@@ -26,8 +26,7 @@ import {
 import {
   withUndo,
   writeReferencePlan,
-  undoReferencePlan,
-  assertWritable
+  undoReferencePlan
 } from "./mutate-writes.js";
 import {
   followExemptionPatterns,

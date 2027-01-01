@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { projectPath, readTextFile } from "./files.js";
+import { projectPath, readTextFile, realPath } from "./files.js";
 import { VERSION } from "./version.js";
 
 // The GitHub Actions templates pin the CLI with an env line such as
@@ -148,14 +148,6 @@ function packageHint(holder, version) {
 
 function docsHint(version) {
   return `update it to ${version} (see Update or pin the CLI in docs/getting-started.md)`;
-}
-
-function realPath(file) {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return file;
-  }
 }
 
 // Whether the clone at `root` has a branch checked out ("branch"), a

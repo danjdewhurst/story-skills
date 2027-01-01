@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { kebabCase } from "../src/markdown.js";
 import {
@@ -13,19 +12,13 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const newBook = reusableFixture("story-ids-", (cwd) => path.basename(createStoryProject({ cwd, title: "Ids", force: false }).root));
 
 function project() {
   const { copy, value } = newBook();
   return path.join(copy, value);
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function frontmatter(root, ...parts) {

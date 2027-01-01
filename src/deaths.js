@@ -1,7 +1,7 @@
 import { stillOnPath } from "./branch-state.js";
-import { deathWindow, orderedChronology } from "./chronology.js";
-import { idText } from "./continuity.js";
-import { entityStateAt, happensAfter, progressionEntry } from "./progressions.js";
+import { deathWindow, happensAfter, orderedChronology } from "./chronology.js";
+import { idText } from "./values.js";
+import { entityStateAt, progressionEntry } from "./progressions.js";
 
 // When a character is dead or alive, from `died-in`, `revived-in`, `status`,
 // and `status` progressions, resolved in story time (see chronology.js).

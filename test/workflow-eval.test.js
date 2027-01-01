@@ -3,14 +3,7 @@ import { main as compareMain, programArgs as compareArgs } from "../evals/compar
 import { main as skillMain, parseArgs as parseSkillArgs, programArgs as skillArgs } from "../evals/run-skill.js";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
-import { makeTempDir, memoryIo } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir } from "./helpers.js";
 
 describe("skill workflow eval", () => {
   test("first-story workflow reaches a valid, exportable project", () => {

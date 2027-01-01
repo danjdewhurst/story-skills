@@ -1,7 +1,7 @@
 // The markdown story add writes for a new entity record, one template per
 // kind.
 import path from "node:path";
-import { storyDateError, storyTimeError } from "./continuity.js";
+import { storyDateError, storyTimeError } from "./story-dates.js";
 import { bornProblem } from "./ages.js";
 import { stringifyFrontmatter } from "./frontmatter.js";
 import { isTruthy, optionValues } from "./options.js";

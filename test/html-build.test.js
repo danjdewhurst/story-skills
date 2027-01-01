@@ -2,18 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
-import { estimatePages, printHtml } from "../src/html.js";
+import { printHtml } from "../src/html.js";
 import { htmlBook, inlineHtml } from "../src/packaging.js";
 import { findCommand } from "../src/pdf.js";
 import { buildBook, createEntity, createStoryProject } from "../src/story.js";
-import { backtickRuns, expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { backtickRuns, expectLinearTime, invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const lampBook = reusableFixture("story-html-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Lamp & Tide", force: false });
@@ -80,9 +73,6 @@ describe("html and print builds", () => {
     expect(printHtml(book(200000), "a5")).toContain("size: 148mm 210mm; margin: 0.75in 0.5in 0.75in 1in;");
     expect(printHtml(book(100))).toContain('@top-center { content: "T";');
     expect(() => printHtml(book(100), "9x12")).toThrow("Unsupported trim size: 9x12. Supported sizes: 5x8, 5.25x8, 5.5x8.5, 6x9, a5");
-    expect(estimatePages(0)).toBe(1);
-    expect(estimatePages(3000, "6x9")).toBe(10);
-    expect(estimatePages(3000, "unknown")).toBe(11);
   });
 
   // CSS reads a form feed as a line break, which ended the running head's
@@ -205,8 +195,9 @@ describe("html and print builds", () => {
 });
 
 // With WeasyPrint and pdftotext (from poppler) on PATH, render the print
-// interior and read the contents page back. CI installs neither, so there
-// the CSS checks above stand alone.
+// interior and read the contents page back. Without them, as in
+// most CI jobs, the CSS checks above stand alone; the print-render job
+// installs both.
 const weasyprint = findCommand("weasyprint");
 const pdftotext = findCommand("pdftotext");
 

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { importManuscript } from "../src/import.js";
 import { LOCK_FILE } from "../src/lock.js";
@@ -17,13 +16,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { otherLivePid, makeTempDir, memoryIo, readArchiveText, treeSnapshot, writeMarkdown, messages, reusableFixture, whileWriting, CHMOD_IGNORED } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { otherLivePid, makeTempDir, readArchiveText, treeSnapshot, writeMarkdown, messages, reusableFixture, whileWriting, CHMOD_IGNORED, invoke } from "./helpers.js";
 
 function frontmatter(file) {
   return parseFrontmatter(fs.readFileSync(file, "utf8"), file).data;

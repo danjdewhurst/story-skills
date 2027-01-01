@@ -2,13 +2,13 @@
 // relationship backlinks, and links and ids in file bodies.
 import fs from "node:fs";
 import path from "node:path";
-import { idText } from "./continuity.js";
+import { idText } from "./values.js";
 import { isPathInside } from "./files.js";
 import { kebabCase } from "./markdown.js";
 import { formatScalar } from "./frontmatter.js";
 import { canonicalPath, seriesLinks, validateSeriesLinks } from "./series.js";
 import { validateTranslationLink } from "./translation.js";
-import { collectionStories } from "./collect.js";
+import { collectionStories } from "./collection-stories.js";
 import { err, warn } from "./findings.js";
 import {
   scanProject,

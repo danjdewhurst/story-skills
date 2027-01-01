@@ -705,6 +705,51 @@ function isPathInside(root, target) {
   const relativePath = path.relative(root, target);
   return !path.isAbsolute(relativePath) && (relativePath === "" || !relativePath.split(path.sep).includes(".."));
 }
+function realPath(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function assertWritable(root, changed, created = [], { logged = true } = {}) {
+  const problems = new Map;
+  const check = (target, label) => {
+    try {
+      fs.accessSync(target, fs.constants.W_OK);
+    } catch (error) {
+      if (!problems.has(label)) {
+        problems.set(label, UNWRITABLE_REASONS[error.code] ?? error.code ?? error.message);
+      }
+    }
+  };
+  const folder = (file) => {
+    const directory = path.dirname(file);
+    const shown = projectPath(root, directory);
+    if (fs.existsSync(directory)) {
+      check(directory, shown === "" ? "the project folder" : `${shown}/`);
+    }
+  };
+  for (const file of changed) {
+    if (fs.existsSync(file)) {
+      check(file, projectPath(root, file));
+    }
+    if (logged && !isUndoablePath(projectPath(root, file))) {
+      problems.set(projectPath(root, file), "the undo log cannot record this file name, so rename the file");
+    }
+    folder(file);
+  }
+  for (const file of created) {
+    folder(file);
+  }
+  if (problems.size > 0) {
+    const list = [...problems].map(([label, reason]) => `${label} (${reason})`).join(", ");
+    throw refusedError(`Cannot write to ${list}; nothing was changed. Fix ${problems.size === 1 ? "it" : "them"} and run the command again`);
+  }
+}
 function fileSystemName(name) {
   return name.split(":")[0].replace(IGNORABLE_CHARACTERS, "").replace(/[. ]+$/, "").toLowerCase();
 }
@@ -731,7 +776,7 @@ function isInsideGitDirectory(target, base) {
 function hasGitDirectoryBelow(start, end) {
   return path.relative(start, end).split(path.sep).some((name) => name !== ".." && isGitDirectoryName(name));
 }
-var MAX_READ_BYTES, SAFE_READ_FLAGS, READ_CHUNK_BYTES, openDocuments = null, FILE_ERROR_REASONS, UTF8, FOLDER_FLAGS, refusals, journals, planning = 0, TEMPORARY_FILE_PATTERN, RENAME_MARKER = ".story-rename.tmp", UNDO_LOG = ".story-undo.tmp", MAX_UNDO_LINE_BYTES, UNSAFE_TEXT, undoLog = null, TEMPORARY_NAME_BYTES, IGNORABLE_CHARACTERS;
+var MAX_READ_BYTES, SAFE_READ_FLAGS, READ_CHUNK_BYTES, openDocuments = null, FILE_ERROR_REASONS, UTF8, FOLDER_FLAGS, refusals, journals, planning = 0, TEMPORARY_FILE_PATTERN, RENAME_MARKER = ".story-rename.tmp", UNDO_LOG = ".story-undo.tmp", MAX_UNDO_LINE_BYTES, UNSAFE_TEXT, undoLog = null, TEMPORARY_NAME_BYTES, UNWRITABLE_REASONS, IGNORABLE_CHARACTERS;
 var init_files = __esm(() => {
   init_exit_codes();
   MAX_READ_BYTES = 5 * 1024 * 1024;
@@ -759,6 +804,7 @@ var init_files = __esm(() => {
   MAX_UNDO_LINE_BYTES = 6 * MAX_READ_BYTES + 64 * 1024;
   UNSAFE_TEXT = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
   TEMPORARY_NAME_BYTES = 255 - ".".length - ".story-".length - 16 - ".tmp".length;
+  UNWRITABLE_REASONS = { EACCES: "permission denied", EPERM: "permission denied", EROFS: "the file system is read-only" };
   IGNORABLE_CHARACTERS = /\p{Default_Ignorable_Code_Point}/gu;
 });
 
@@ -1118,19 +1164,59 @@ function formatCommandsHelp() {
   }
   return lines;
 }
-var COMMAND_HELP, COMMAND_COLUMN = 21, HELP;
+var ADD_KIND_OPTIONS, WRITE_OPTIONS, COMMAND_HELP, COMMAND_COLUMN = 21, HELP;
 var init_help = __esm(() => {
   init_options();
+  ADD_KIND_OPTIONS = {
+    character: ["id", "role", "status", "born", "location", "locations", "arc"],
+    location: ["id", "type", "status", "region", "population", "controlled-by", "character", "characters", "coordinates"],
+    system: ["id", "type", "prevalence"],
+    faction: ["id", "type", "status", "member", "members", "character", "characters", "location", "locations"],
+    artifact: ["id", "type", "status", "owner", "location"],
+    arc: ["id", "type", "status", "character", "characters", "theme", "themes", "acts", "act"],
+    chapter: ["number", "pov", "location", "locations", "character", "characters", "mention", "mentions", "arc", "arcs", "status", "mode", "date", "time", "hook", "beat"],
+    scene: [
+      "chapter",
+      "scene",
+      "pov",
+      "location",
+      "character",
+      "characters",
+      "mention",
+      "mentions",
+      "arc",
+      "arcs",
+      "status",
+      "date",
+      "time",
+      "travel-hours",
+      "travel-mode",
+      "sequel",
+      "outcome",
+      "dilemma"
+    ],
+    question: ["id", "status", "introduced", "resolved", "character", "characters"],
+    promise: ["id", "status", "planted", "payoff", "arc", "arcs", "character", "characters"],
+    clue: ["id", "status", "planted", "payoff", "significance-delayed", "red-herring", "character", "characters", "arc", "arcs"],
+    term: ["id", "category", "alias", "aliases"],
+    matter: ["id", "placement", "order", "heading"],
+    research: ["id", "status", "source", "sources", "used-in", "accuracy", "confidence", "method", "risk"]
+  };
+  WRITE_OPTIONS = ["dry-run", "json"];
   COMMAND_HELP = {
     init: {
       name: "init",
       usage: "init <title>",
-      summary: ["Scaffold a story project"]
+      summary: ["Scaffold a story project"],
+      project: "none",
+      options: ["dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "form", "synopsis", "series", "book-number", "follows", "precedes", "force", ...WRITE_OPTIONS]
     },
     import: {
       name: "import",
       usage: "import <source|->",
-      summary: ["Split an existing manuscript (markdown, text,", ".docx, .odt, or .epub) into a new story project;", "- reads the manuscript from stdin"]
+      summary: ["Split an existing manuscript (markdown, text,", ".docx, .odt, or .epub) into a new story project;", "- reads the manuscript from stdin"],
+      project: "none",
+      options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "fail-on-loss", "force", ...WRITE_OPTIONS]
     },
     collect: {
       name: "collect",
@@ -1139,27 +1225,37 @@ var init_help = __esm(() => {
         "Rewrite a collection's chapters from the story",
         "projects its story.md stories list names, and",
         "report which stories changed"
-      ]
+      ],
+      project: "positional",
+      options: ["force", ...WRITE_OPTIONS]
     },
     validate: {
       name: "validate",
       usage: "validate [path]",
-      summary: ["Check project structure, frontmatter, and registries"]
+      summary: ["Check project structure, frontmatter, and registries"],
+      project: "positional",
+      options: ["json"]
     },
     reindex: {
       name: "reindex",
       usage: "reindex [path]",
-      summary: ["Rebuild registry tables from markdown files"]
+      summary: ["Rebuild registry tables from markdown files"],
+      project: "positional",
+      options: WRITE_OPTIONS
     },
     wordcount: {
       name: "wordcount",
       usage: "wordcount [path]",
-      summary: ["Count chapter prose words"]
+      summary: ["Count chapter prose words"],
+      project: "positional",
+      options: ["write", ...WRITE_OPTIONS]
     },
     links: {
       name: "links",
       usage: "links [path]",
-      summary: ["Check cross-reference targets and backlinks"]
+      summary: ["Check cross-reference targets and backlinks"],
+      project: "positional",
+      options: ["json"]
     },
     continuity: {
       name: "continuity",
@@ -1176,7 +1272,9 @@ var init_help = __esm(() => {
         "Findings matching continuity/exemptions.md are",
         "reported as dismissed. --json includes the prose",
         "review queue"
-      ]
+      ],
+      project: "positional",
+      options: ["json"]
     },
     check: {
       name: "check",
@@ -1188,7 +1286,9 @@ var init_help = __esm(() => {
         "findings. --format github adds GitHub Actions",
         "annotations and a step summary. --format gitlab",
         "prints a GitLab Code Quality report"
-      ]
+      ],
+      project: "positional",
+      options: ["strict", "since", "format", "json"]
     },
     knowledge: {
       name: "knowledge",
@@ -1197,7 +1297,9 @@ var init_help = __esm(() => {
         "List a character's age at a chapter, what they knew,",
         "marked reader-knowledge or character-knowledge, and",
         "the changes its progressions made by then; requires --at"
-      ]
+      ],
+      project: "flag",
+      options: ["at", "json"]
     },
     context: {
       name: "context",
@@ -1206,7 +1308,9 @@ var init_help = __esm(() => {
         "Pack drafting context for a chapter or scene within",
         "a token budget. An unread flashback fact is marked",
         "character-knowledge; do not reveal it"
-      ]
+      ],
+      project: "flag",
+      options: ["budget", "scenes", "json"]
     },
     compare: {
       name: "compare",
@@ -1217,7 +1321,9 @@ var init_help = __esm(() => {
         "requires --ref, --against, or --snapshot; --anchor",
         "maps old review-copy labels to the current",
         "paragraphs. Use --diff to show paragraph edits"
-      ]
+      ],
+      project: "positional",
+      options: ["ref", "against", "snapshot", "anchor", "diff", "json"]
     },
     notes: {
       name: "notes",
@@ -1226,7 +1332,9 @@ var init_help = __esm(() => {
         "List the comments, replies, and tracked changes in",
         "an editor's returned Word file, each placed on its",
         "current review-copy paragraph label (ch03-p12)"
-      ]
+      ],
+      project: "flag",
+      options: ["json"]
     },
     apply: {
       name: "apply",
@@ -1236,7 +1344,9 @@ var init_help = __esm(() => {
         "into the chapters' prose, paragraph by paragraph;",
         "--ref or --snapshot names the version sent, to",
         "keep edits made since; saves a snapshot first"
-      ]
+      ],
+      project: "flag",
+      options: ["tracked", "ref", "snapshot", ...WRITE_OPTIONS]
     },
     similarity: {
       name: "similarity",
@@ -1246,7 +1356,9 @@ var init_help = __esm(() => {
         "words with other text (--against a file, folder, or",
         "git ref, or --snapshot a saved snapshot); advisory,",
         "never proof of copying"
-      ]
+      ],
+      project: "positional",
+      options: ["against", "snapshot", "min-words", "json"]
     },
     progress: {
       name: "progress",
@@ -1256,7 +1368,9 @@ var init_help = __esm(() => {
         "targets, logged sessions, the daily target, the",
         "writing streak, and weekly totals (--weeks);",
         "--log records today"
-      ]
+      ],
+      project: "positional",
+      options: ["log", "date", "weeks", ...WRITE_OPTIONS]
     },
     submissions: {
       name: "submissions",
@@ -1265,7 +1379,9 @@ var init_help = __esm(() => {
         "List submission/tracker.md rows, count each status,",
         "check statuses and dates, and flag replies awaited",
         "--days days or more (default 90); never writes"
-      ]
+      ],
+      project: "positional",
+      options: ["date", "days", "json"]
     },
     timeline: {
       name: "timeline",
@@ -1273,7 +1389,9 @@ var init_help = __esm(() => {
       summary: [
         "Show scenes in story-time order (marking scenes told",
         "out of order), POV balance, and character presence"
-      ]
+      ],
+      project: "positional",
+      options: ["json"]
     },
     prose: {
       name: "prose",
@@ -1283,7 +1401,9 @@ var init_help = __esm(() => {
         "tags, echoes, rhythm, repeated phrases, similar",
         "names, and style-sheet.md spellings and watch words;",
         "- lints a passage from stdin"
-      ]
+      ],
+      project: "positional",
+      options: ["json", "max-filter-words", "max-adverbs", "max-bookisms", "baseline"]
     },
     diagram: {
       name: "diagram",
@@ -1292,7 +1412,9 @@ var init_help = __esm(() => {
         "Print Mermaid source for relationships (family",
         "tree), locations (route map), timeline, clues, or",
         "arcs; --out writes it to a file"
-      ]
+      ],
+      project: "flag",
+      options: ["out", ...WRITE_OPTIONS]
     },
     names: {
       name: "names",
@@ -1301,7 +1423,9 @@ var init_help = __esm(() => {
         "Check candidate names against characters, places,",
         "factions, artifacts, systems, and glossary terms:",
         "clashes are errors, look-alikes are warnings"
-      ]
+      ],
+      project: "flag",
+      options: ["json"]
     },
     mentions: {
       name: "mentions",
@@ -1311,7 +1435,9 @@ var init_help = __esm(() => {
         "name, given name, or alias; with no entity, warn",
         "about names a chapter does not list and mentions",
         "it never names"
-      ]
+      ],
+      project: "flag",
+      options: ["json"]
     },
     pacing: {
       name: "pacing",
@@ -1320,7 +1446,9 @@ var init_help = __esm(() => {
         "Show words, scenes, sequels, scene outcomes, and",
         "chapter hooks per chapter; flag easy-win runs,",
         "missing sequels, and length outliers"
-      ]
+      ],
+      project: "positional",
+      options: ["json"]
     },
     clues: {
       name: "clues",
@@ -1329,7 +1457,9 @@ var init_help = __esm(() => {
         "Show the clue plant/reveal grid by chapter and flag",
         "fair-play problems: late plants, unplanted reveals,",
         "and red herrings never debunked"
-      ]
+      ],
+      project: "positional",
+      options: ["json"]
     },
     grid: {
       name: "grid",
@@ -1339,7 +1469,9 @@ var init_help = __esm(() => {
         "arcs-advanced, with each chapter's beat, hook,",
         "and scene outcomes, as a markdown table or",
         "--format csv"
-      ]
+      ],
+      project: "positional",
+      options: ["format", "from", "to", "json"]
     },
     list: {
       name: "list",
@@ -1348,7 +1480,9 @@ var init_help = __esm(() => {
         "List the chapters, scenes, characters, or other",
         "entities whose frontmatter matches every --where",
         "filter, or a story.md query, in book order"
-      ]
+      ],
+      project: "flag",
+      options: ["where", "query", "json"]
     },
     voices: {
       name: "voices",
@@ -1358,12 +1492,16 @@ var init_help = __esm(() => {
         "voice-avoid words, unused voice-words, and",
         "characters who sound alike; - checks a passage",
         "from stdin"
-      ]
+      ],
+      project: "positional",
+      options: ["json"]
     },
     series: {
       name: "series",
       usage: "series [path]",
-      summary: ["Order linked prequels and sequels and check shared", "canon across books"]
+      summary: ["Order linked prequels and sequels and check shared", "canon across books"],
+      project: "positional",
+      options: ["json"]
     },
     translation: {
       name: "translation",
@@ -1374,7 +1512,9 @@ var init_help = __esm(() => {
         "and ids in one only, paragraph counts, and source",
         "chapters changed since they were translated;",
         "--record notes the source-hash of each chapter"
-      ]
+      ],
+      project: "positional",
+      options: ["record", "chapter", ...WRITE_OPTIONS]
     },
     passes: {
       name: "passes",
@@ -1383,7 +1523,9 @@ var init_help = __esm(() => {
         "Show the named revision passes in story.md;",
         "--init adds the default ladder, --start and --done",
         "mark a pass. Use --chapter for a chapter review"
-      ]
+      ],
+      project: "positional",
+      options: ["init", "start", "done", "chapter", "expect-hash", ...WRITE_OPTIONS]
     },
     snapshot: {
       name: "snapshot",
@@ -1395,12 +1537,16 @@ var init_help = __esm(() => {
         "--restore checks the saved hashes when available,",
         "saves the project and puts the snapshot back.",
         "Use --only to recover a single file"
-      ]
+      ],
+      project: "flag",
+      options: ["id", "list", "restore", "only", "force", ...WRITE_OPTIONS]
     },
     report: {
       name: "report",
       usage: "report [path]",
-      summary: ["Summarize project inventory, progress, and checks"]
+      summary: ["Summarize project inventory, progress, and checks"],
+      project: "positional",
+      options: ["actionable", "json"]
     },
     next: {
       name: "next",
@@ -1409,32 +1555,44 @@ var init_help = __esm(() => {
         "Recommend the next writing and maintenance actions,",
         "the next serial release (--date for today), and",
         "submissions due a follow-up (--days)"
-      ]
+      ],
+      project: "positional",
+      options: ["date", "days", "json"]
     },
     doctor: {
       name: "doctor",
       usage: "doctor [path]",
-      summary: ["Show health checks plus actionable repair steps;", "--fix applies the safe repairs first"]
+      summary: ["Show health checks plus actionable repair steps;", "--fix applies the safe repairs first"],
+      project: "positional",
+      options: ["fix", ...WRITE_OPTIONS]
     },
     migrate: {
       name: "migrate",
       usage: "migrate [path]",
-      summary: ["Upgrade a project to the current schema"]
+      summary: ["Upgrade a project to the current schema"],
+      project: "positional",
+      options: WRITE_OPTIONS
     },
     add: {
       name: "add",
       usage: "add <kind> <name>",
-      summary: ["Create an entity file and reindex registries"]
+      summary: ["Create an entity file and reindex registries"],
+      project: "flag",
+      options: [...new Set(Object.values(ADD_KIND_OPTIONS).flat()), ...WRITE_OPTIONS]
     },
     rename: {
       name: "rename",
       usage: "rename <kind> <id> <name>",
-      summary: ["Rename an entity and update id references"]
+      summary: ["Rename an entity and update id references"],
+      project: "flag",
+      options: ["id", "prose", ...WRITE_OPTIONS]
     },
     remove: {
       name: "remove",
       usage: "remove <kind> <id>",
-      summary: ["Remove an entity and scrub id references"]
+      summary: ["Remove an entity and scrub id references"],
+      project: "flag",
+      options: WRITE_OPTIONS
     },
     move: {
       name: "move",
@@ -1443,7 +1601,9 @@ var init_help = __esm(() => {
         "Renumber a chapter (--number) or move a scene",
         "(--chapter, --scene): renames files and rewrites",
         "references"
-      ]
+      ],
+      project: "flag",
+      options: ["number", "chapter", "scene", ...WRITE_OPTIONS]
     },
     split: {
       name: "split",
@@ -1452,7 +1612,9 @@ var init_help = __esm(() => {
         "Split a chapter in two at --at (a scene break",
         "number, a heading, or a line of its text),",
         "renumbering the chapters after it"
-      ]
+      ],
+      project: "flag",
+      options: ["at", "title", ...WRITE_OPTIONS]
     },
     merge: {
       name: "merge",
@@ -1460,7 +1622,9 @@ var init_help = __esm(() => {
       summary: [
         "Merge the next chapter into a chapter, rewriting",
         "references and renumbering the chapters after it"
-      ]
+      ],
+      project: "flag",
+      options: WRITE_OPTIONS
     },
     impact: {
       name: "impact",
@@ -1470,12 +1634,16 @@ var init_help = __esm(() => {
         "move, split, merge, or die <character-id>",
         "<chapter-id> on a copy of the project and list the",
         "check findings it adds and clears; writes nothing"
-      ]
+      ],
+      project: "flag",
+      options: ["strict", "json", "id", "prose", "number", "chapter", "scene", "at", "title"]
     },
     export: {
       name: "export",
       usage: "export [path]",
-      summary: ["Combine front matter, chapters, and back matter into a", "manuscript markdown file"]
+      summary: ["Combine front matter, chapters, and back matter into a", "manuscript markdown file"],
+      project: "positional",
+      options: ["out", "include-pending", ...WRITE_OPTIONS]
     },
     build: {
       name: "build",
@@ -1493,12 +1661,16 @@ var init_help = __esm(() => {
         "codex (story bible as linked HTML pages in",
         "dist/codex/), or post (each chapter as a serial",
         "episode to paste, HTML and text, in dist/posts/)"
-      ]
+      ],
+      project: "positional",
+      options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", "max-words", ...WRITE_OPTIONS]
     },
     synopsis: {
       name: "synopsis",
       usage: "synopsis [path]",
-      summary: ["Build a deterministic 1- or 3-page synopsis from arcs"]
+      summary: ["Build a deterministic 1- or 3-page synopsis from arcs"],
+      project: "positional",
+      options: ["pages", "out", ...WRITE_OPTIONS]
     },
     lsp: {
       name: "lsp",
@@ -1508,7 +1680,9 @@ var init_help = __esm(() => {
         "stdout: live check diagnostics, go to definition,",
         "references, hover, id completion, rename, and",
         "quick fixes"
-      ]
+      ],
+      project: "none",
+      options: ["stdio"]
     }
   };
   HELP = [
@@ -2080,6 +2254,1435 @@ var init_clues = __esm(() => {
   init_findings();
   init_files();
   LIVE_STATUSES = new Set(["planned", "planted", "paid-off"]);
+});
+
+// src/values.js
+function idText(value) {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  return "";
+}
+function isMapping(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function mappingEntries(value) {
+  return Array.isArray(value) ? value.filter(isMapping).flatMap((entry) => Object.entries(entry)) : [];
+}
+function foldText(value) {
+  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+// src/calendar.js
+function isName(value) {
+  return typeof value === "string" && CALENDAR_NAME.test(value);
+}
+function isCount(value) {
+  return Number.isSafeInteger(value) && value >= 1;
+}
+function isDayLength(value) {
+  return isCount(value) && value <= MAX_HOURS_PER_DAY;
+}
+function dayHours(calendar) {
+  return calendar?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY;
+}
+function dayLengthKnown(calendar) {
+  return calendar?.hoursPerDay !== null;
+}
+function hasDayLength(entry) {
+  return entry !== null && typeof entry === "object" && entry["hours-per-day"] !== undefined;
+}
+function invalidDayLength(entries, hoursPerDay) {
+  const given = entries.filter(hasDayLength).length;
+  if (given === 0) {
+    return DEFAULT_HOURS_PER_DAY;
+  }
+  return given === 1 ? hoursPerDay : null;
+}
+function ordinalSuffix(day) {
+  const tens = day % 100;
+  if (tens >= 11 && tens <= 13) {
+    return "th";
+  }
+  return ["th", "st", "nd", "rd"][day % 10] ?? "th";
+}
+function plainName(value) {
+  return String(value).trim().replace(/\s+/g, " ");
+}
+function parseCalendar(value) {
+  if (value === undefined) {
+    return { calendar: null, problems: [] };
+  }
+  const problems = [];
+  if (!Array.isArray(value)) {
+    return { calendar: { invalid: true, hoursPerDay: invalidDayLength([value], null) }, problems: ["must be a list of month, era, weekdays, and hours-per-day entries"] };
+  }
+  const months = [];
+  const eras = [];
+  let weekdays = null;
+  let firstWeekday = 0;
+  let hoursPerDay = null;
+  value.forEach((entry, index) => {
+    const at = `entry ${index + 1}`;
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      problems.push(`${at} must be a month, era, weekdays, or hours-per-day entry, such as - month: Thaw then days: 30`);
+      return;
+    }
+    const before = problems.length;
+    for (const key of ["month", "era", "abbrev"]) {
+      if (entry[key] !== undefined && !isName(entry[key])) {
+        problems.push(`${at} ${key} must be a name that does not start with a digit and has no comma, got ${entry[key]}`);
+      }
+    }
+    for (const key of ["days", "years"]) {
+      if (entry[key] !== undefined && !isCount(entry[key])) {
+        problems.push(`${at} ${key} must be a whole number 1 or more, got ${entry[key]}`);
+      }
+    }
+    if (entry["hours-per-day"] !== undefined && !isDayLength(entry["hours-per-day"])) {
+      problems.push(`${at} hours-per-day must be a whole number from 1 to ${MAX_HOURS_PER_DAY}, got ${entry["hours-per-day"]}`);
+    }
+    if (entry.direction !== undefined && !ERA_DIRECTIONS.includes(entry.direction)) {
+      problems.push(`${at} direction must be forward or backward, got ${entry.direction}`);
+    }
+    if (entry.weekdays !== undefined && (!Array.isArray(entry.weekdays) || !entry.weekdays.every(isName))) {
+      problems.push(`${at} weekdays must be a list of names that do not start with a digit and have no comma, such as [Hearthday, Stoneday]`);
+    }
+    if (entry["first-weekday"] !== undefined && typeof entry["first-weekday"] !== "string") {
+      problems.push(`${at} first-weekday must be text, got ${entry["first-weekday"]}`);
+    }
+    if (entry.month !== undefined && entry.days === undefined) {
+      problems.push(`${at} month ${entry.month} needs days, such as days: 30`);
+    }
+    const kinds = KINDS.filter((kind) => entry[kind] !== undefined);
+    if (kinds.length !== 1) {
+      problems.push(`${at} must name exactly one of month, era, weekdays, or hours-per-day${kinds.length > 1 ? `, not ${kinds.join(" and ")}` : ""}`);
+      return;
+    }
+    if (problems.length > before) {
+      return;
+    }
+    if (kinds[0] === "month") {
+      months.push({ name: plainName(entry.month), days: entry.days });
+    } else if (kinds[0] === "era") {
+      eras.push({
+        name: plainName(entry.era),
+        abbrev: entry.abbrev === undefined ? "" : plainName(entry.abbrev),
+        backward: entry.direction === "backward",
+        years: entry.years ?? null
+      });
+    } else if (kinds[0] === "hours-per-day") {
+      if (hoursPerDay !== null) {
+        problems.push(`${at} repeats hours-per-day; give it once`);
+      } else {
+        hoursPerDay = entry["hours-per-day"];
+      }
+    } else if (weekdays !== null) {
+      problems.push(`${at} repeats weekdays; list them all in one entry`);
+    } else if (entry.weekdays.length === 0) {
+      problems.push(`${at} weekdays needs at least one name`);
+    } else {
+      weekdays = entry.weekdays.map(plainName);
+      if (entry["first-weekday"] !== undefined) {
+        firstWeekday = weekdays.findIndex((name) => foldText(name) === foldText(entry["first-weekday"]));
+        if (firstWeekday < 0) {
+          problems.push(`${at} first-weekday must be one of the weekdays (${weekdays.join(", ")}), got ${entry["first-weekday"]}`);
+        }
+      }
+    }
+  });
+  if (!value.some((entry) => entry !== null && typeof entry === "object" && entry.month !== undefined)) {
+    problems.push("needs at least one month entry, such as - month: Thaw then days: 30");
+  }
+  repeated(months.map((month) => month.name), "month", problems);
+  repeated(weekdays ?? [], "weekday", problems);
+  repeated(eras.flatMap((era) => [era.name, era.abbrev].filter(Boolean)), "era name or abbrev", problems);
+  eras.forEach((era, index) => {
+    if (era.backward && index > 0) {
+      problems.push(`era ${era.name} counts backward, but only the first era may`);
+    }
+    if (!era.backward && era.years === null && index < eras.length - 1) {
+      problems.push(`era ${era.name} needs years, the number of years it lasts, since another era follows it`);
+    }
+  });
+  if (problems.length > 0) {
+    return { calendar: { invalid: true, hoursPerDay: invalidDayLength(value, hoursPerDay) }, problems };
+  }
+  let start = 1;
+  for (const era of eras) {
+    if (!era.backward) {
+      era.start = start;
+      start += era.years ?? 0;
+    }
+  }
+  let offset = 0;
+  for (const month of months) {
+    month.offset = offset;
+    offset += month.days;
+  }
+  return {
+    calendar: { invalid: false, months, yearDays: offset, weekdays: weekdays ?? [], firstWeekday, eras, hoursPerDay: hoursPerDay ?? DEFAULT_HOURS_PER_DAY },
+    problems: []
+  };
+}
+function repeated(names, what, problems) {
+  const seen = new Set;
+  for (const name of names) {
+    if (seen.has(foldText(name))) {
+      problems.push(`${what} ${name} appears more than once`);
+    }
+    seen.add(foldText(name));
+  }
+}
+function leadingName(text, names) {
+  const lower = text.toLowerCase();
+  const offset = (length) => {
+    let index = 0;
+    let lowered = 0;
+    for (const letter of text) {
+      if (lowered >= length) {
+        break;
+      }
+      lowered += letter.toLowerCase().length;
+      index += letter.length;
+    }
+    return index;
+  };
+  const sorted = [...names].sort((left, right) => right.length - left.length);
+  for (const name of sorted) {
+    const key = name.toLowerCase();
+    if (lower.startsWith(key) && (lower.length === key.length || lower[key.length] === " " || lower[key.length] === ",")) {
+      return { name, rest: text.slice(offset(key.length)).replace(/^,?\s*/, "") };
+    }
+  }
+  return null;
+}
+function calendarShaped(value, calendar) {
+  const text = plainName(value);
+  return /^\d/.test(text) || calendar.weekdays.length > 0 && leadingName(text, calendar.weekdays) !== null;
+}
+function parseCalendarDate(value, calendar) {
+  const original = String(value).trim();
+  let text = plainName(value);
+  let stated = null;
+  if (calendar.weekdays.length > 0) {
+    const weekday = leadingName(text, calendar.weekdays);
+    if (weekday) {
+      stated = weekday.name;
+      text = weekday.rest;
+    }
+  }
+  let day;
+  let month;
+  let rest;
+  const numeric = /^(\d+)-(\d{1,2})-(\d{1,2})(?: (.+))?$/.exec(text);
+  if (numeric) {
+    const index = Number(numeric[2]);
+    if (index < 1 || index > calendar.months.length) {
+      return { problem: `month ${numeric[2]} is not one of the calendar's ${calendar.months.length} months` };
+    }
+    month = calendar.months[index - 1];
+    day = Number(numeric[3]);
+    rest = `${numeric[1]}${numeric[4] === undefined ? "" : ` ${numeric[4]}`}`;
+  } else {
+    const named = /^(\d+)(st|nd|rd|th)? (.+)$/i.exec(text);
+    if (!named) {
+      return { problem: "write it as day, month, and year, such as 3 Thaw 301 AE or 301-02-03 AE" };
+    }
+    day = Number(named[1]);
+    if (named[2] !== undefined && named[2].toLowerCase() !== ordinalSuffix(day)) {
+      return { problem: `write ${named[1]}${ordinalSuffix(day)}, not ${named[1]}${named[2]}` };
+    }
+    const names = calendar.months.map((entry) => entry.name);
+    const readings = [named[3], .../^of /i.test(named[3]) ? [named[3].slice(3)] : []].map((candidate) => leadingName(candidate, names)).filter(Boolean);
+    const found = readings.find((reading) => /^\d/.test(reading.rest)) ?? readings[0];
+    if (!found) {
+      return { problem: `it names no calendar month (${names.join(", ")})` };
+    }
+    month = calendar.months.find((entry) => entry.name === found.name);
+    rest = found.rest;
+  }
+  const yearMatch = /^(\d+)(?: (.+))?$/.exec(rest);
+  if (!yearMatch) {
+    return { problem: "the month must be followed by a year, such as 3 Thaw 301 AE" };
+  }
+  if (day < 1 || day > month.days) {
+    return { problem: `${month.name} has ${month.days} days, not ${day}` };
+  }
+  const year = Number(yearMatch[1]);
+  if (year < 1) {
+    return { problem: "years start at 1" };
+  }
+  const absolute = absoluteYear(year, yearMatch[2], calendar);
+  if (absolute.problem) {
+    return absolute;
+  }
+  const days = (absolute.year - 1) * calendar.yearDays + month.offset + day - 1;
+  if (!Number.isSafeInteger(days)) {
+    return { problem: "the year is too far from year 1 to count its days" };
+  }
+  if (stated !== null) {
+    const actual = calendar.weekdays[mod(days + calendar.firstWeekday, calendar.weekdays.length)];
+    if (actual !== stated) {
+      return { problem: `that day is a ${actual}, not a ${stated}` };
+    }
+  }
+  return { text: original, days };
+}
+function parseCalendarYear(value, calendar) {
+  const original = String(value).trim();
+  const match = /^(\d+)(?: (.+))?$/.exec(plainName(value));
+  if (!match) {
+    return { problem: "write a year alone as a number with an optional era, such as 301 AE" };
+  }
+  const year = Number(match[1]);
+  if (year < 1) {
+    return { problem: "years start at 1" };
+  }
+  const absolute = absoluteYear(year, match[2], calendar);
+  if (absolute.problem) {
+    return absolute;
+  }
+  const first = (absolute.year - 1) * calendar.yearDays;
+  const last = first + calendar.yearDays - 1;
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) {
+    return { problem: "the year is too far from year 1 to count its days" };
+  }
+  return { text: original, first, last };
+}
+function calendarYearDay(days, calendar) {
+  const index = Math.floor(days / calendar.yearDays);
+  return { year: index + 1, day: days - index * calendar.yearDays };
+}
+function absoluteYear(year, eraText, calendar) {
+  if (calendar.eras.length === 0) {
+    return eraText === undefined ? { year } : { problem: `the calendar has no eras, so ${eraText} is not one` };
+  }
+  const era = eraText === undefined ? calendar.eras[calendar.eras.length - 1] : calendar.eras.find((entry) => foldText(entry.name) === foldText(eraText) || entry.abbrev !== "" && foldText(entry.abbrev) === foldText(eraText));
+  if (!era) {
+    return { problem: `${eraText} is not one of the calendar's eras (${calendar.eras.map((entry) => entry.abbrev || entry.name).join(", ")})` };
+  }
+  if (era.years !== null && year > era.years) {
+    return { problem: `${era.name} lasts ${era.years} years, not ${year}` };
+  }
+  return { year: era.backward ? 1 - year : era.start + year - 1 };
+}
+function mod(value, divisor) {
+  return (value % divisor + divisor) % divisor;
+}
+var CALENDAR_NAME, KINDS, ERA_DIRECTIONS, DEFAULT_HOURS_PER_DAY = 24, MAX_HOURS_PER_DAY = 100;
+var init_calendar = __esm(() => {
+  CALENDAR_NAME = /^\s*[^\s\d,][^,]*$/u;
+  KINDS = ["month", "era", "weekdays", "hours-per-day"];
+  ERA_DIRECTIONS = ["forward", "backward"];
+});
+
+// src/story-dates.js
+function dayMinute(minute, hours) {
+  return Math.round(minute * hours / DEFAULT_HOURS_PER_DAY);
+}
+function lastClockTime(hours) {
+  return `${String(hours - 1).padStart(2, "0")}:59`;
+}
+function storyDateError(value, { freeText = false, calendar = null } = {}) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return "";
+  }
+  if (calendar) {
+    if (calendar.invalid) {
+      return freeText ? "" : "date cannot be read until the story.md calendar is fixed (see story validate)";
+    }
+    if (freeText && !calendarShaped(value, calendar)) {
+      return "";
+    }
+    const parsed = parseCalendarDate(value, calendar);
+    return parsed.problem ? `date ${String(value).trim()} is not a day of the story calendar: ${parsed.problem}` : "";
+  }
+  if (freeText && !DATE_SHAPE.test(String(value).trim())) {
+    return "";
+  }
+  if (!parseClockDate(String(value))) {
+    return `date must be a real YYYY-MM-DD calendar day, got ${value}`;
+  }
+  return "";
+}
+function parseStoryDate(value, calendar = null) {
+  if (!calendar) {
+    return parseClockDate(value);
+  }
+  if (calendar.invalid) {
+    return;
+  }
+  const parsed = parseCalendarDate(value, calendar);
+  return parsed.problem ? undefined : parsed;
+}
+function storyTimeError(value, { calendar = null } = {}) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return "";
+  }
+  const text = String(value);
+  if (!dayLengthKnown(calendar) && parseClockTime(text, MAX_HOURS_PER_DAY) !== undefined && !TIME_RANKS.has(text.trim().toLowerCase())) {
+    return "time cannot be read until the story.md calendar's hours-per-day is fixed (see story validate)";
+  }
+  const hours = dayHours(calendar);
+  if (parseClockTime(text, hours) === undefined) {
+    const clock = hours === DEFAULT_HOURS_PER_DAY ? "HH:MM" : `HH:MM from 00:00 to ${lastClockTime(hours)} (the story calendar's ${hours}-hour day)`;
+    return `time must be ${clock} or a named part of day (dawn, morning, midday, afternoon, evening, night), got ${value}`;
+  }
+  return "";
+}
+function parseClockDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) {
+    return;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(2000, month - 1, day));
+  date.setUTCFullYear(year, month - 1, day);
+  const days = date.getTime() / 86400000;
+  const roundtrip = new Date(days * 86400000);
+  if (roundtrip.getUTCFullYear() !== year || roundtrip.getUTCMonth() !== month - 1 || roundtrip.getUTCDate() !== day) {
+    return;
+  }
+  return { text: value.trim(), days };
+}
+function parseClockTime(value, dayLength = DEFAULT_HOURS_PER_DAY) {
+  const text = value.trim().toLowerCase();
+  if (text === "") {
+    return;
+  }
+  const named = TIME_RANKS.get(text);
+  if (named !== undefined) {
+    return dayMinute(named, dayLength);
+  }
+  const match = /^(\d{2}):(\d{2})$/.exec(text);
+  if (!match) {
+    return;
+  }
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours >= dayLength || minutes > 59) {
+    return;
+  }
+  return hours * 60 + minutes;
+}
+var TIME_RANKS, DATE_SHAPE;
+var init_story_dates = __esm(() => {
+  init_calendar();
+  TIME_RANKS = new Map([
+    ["dawn", 300],
+    ["morning", 420],
+    ["midday", 720],
+    ["afternoon", 900],
+    ["evening", 1140],
+    ["night", 1380]
+  ]);
+  DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+});
+
+// src/geography.js
+function isPositive(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+function shown(value) {
+  if (value === undefined) {
+    return "nothing";
+  }
+  if (Array.isArray(value)) {
+    return "a list";
+  }
+  return value !== null && typeof value === "object" ? "a mapping" : String(value);
+}
+function parseGeography(data = {}) {
+  const problems = [];
+  const unitValue = data["distance-unit"];
+  let unit = DEFAULT_DISTANCE_UNIT;
+  if (unitValue !== undefined) {
+    if (typeof unitValue !== "string" || unitValue.trim() === "") {
+      problems.push(`distance-unit must be text, such as miles or leagues, got ${shown(unitValue)}`);
+    } else {
+      unit = unitValue.trim();
+    }
+  }
+  const scaleValue = data["map-scale"];
+  let scale = 1;
+  if (scaleValue !== undefined) {
+    if (isPositive(scaleValue)) {
+      scale = scaleValue;
+    } else {
+      scale = null;
+      problems.push(`map-scale must be a number greater than 0, the distance one coordinate unit spans, got ${shown(scaleValue)}`);
+    }
+  }
+  const modes = [];
+  const value = data["travel-modes"];
+  if (value !== undefined && !Array.isArray(value)) {
+    problems.push("travel-modes must be a list of entries, such as - mode: horse then speed: 8");
+  }
+  const seen = new Set;
+  (Array.isArray(value) ? value : []).forEach((entry, index) => {
+    const at = `travel-modes entry ${index + 1}`;
+    if (!isMapping(entry)) {
+      problems.push(`${at} must be a mode with a speed, such as - mode: horse then speed: 8`);
+      return;
+    }
+    const before = problems.length;
+    if (typeof entry.mode !== "string" || entry.mode.trim() === "") {
+      problems.push(`${at} mode must be text, such as horse or "on foot", got ${shown(entry.mode)}`);
+    } else if (seen.has(foldText(entry.mode))) {
+      problems.push(`${at} mode ${entry.mode.trim()} appears more than once`);
+    } else {
+      seen.add(foldText(entry.mode));
+    }
+    if (!isPositive(entry.speed)) {
+      problems.push(`${at} speed must be a number greater than 0, in ${unit} an hour, got ${shown(entry.speed)}`);
+    }
+    if (entry["per-day"] !== undefined && !isPositive(entry["per-day"])) {
+      problems.push(`${at} per-day must be a number greater than 0, in ${unit}, got ${shown(entry["per-day"])}`);
+    }
+    if (problems.length === before) {
+      modes.push({ mode: entry.mode.trim(), key: foldText(entry.mode), speed: entry.speed, perDay: entry["per-day"] });
+    }
+  });
+  return { geography: { unit, scale, modes }, problems };
+}
+function locationCoordinates(value) {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every((item) => typeof item === "number" && Number.isFinite(item))) {
+    return;
+  }
+  return value;
+}
+function usableDistances(locations) {
+  const known = new Set(locations.map((location) => location.id));
+  const shortest = new Map;
+  for (const location of locations) {
+    for (const entry of location.distances ?? []) {
+      if (!isMapping(entry)) {
+        continue;
+      }
+      const to = idText(entry.to);
+      if (!known.has(to) || to === location.id || !isPositive(entry.distance)) {
+        continue;
+      }
+      const key = `${location.id}>${to}`;
+      if (!shortest.has(key) || shortest.get(key).distance > entry.distance) {
+        shortest.set(key, { from: location.id, to, distance: entry.distance });
+      }
+    }
+  }
+  return [...shortest.values()];
+}
+function hoursNeeded(distance, mode, hoursPerDay) {
+  const moving = distance / mode.speed;
+  if (!isPositive(mode.perDay) || distance <= mode.perDay) {
+    return moving;
+  }
+  const fullDays = Math.ceil(distance / mode.perDay - 0.000000001) - 1;
+  return Math.max(moving, fullDays * hoursPerDay + (distance - fullDays * mode.perDay) / mode.speed);
+}
+function distanceResolver(locations, geography, shortestFrom) {
+  const direct = new Map;
+  const graph = new Map;
+  const addEdge = (from, to, distance) => {
+    if (!graph.has(from)) {
+      graph.set(from, new Map);
+    }
+    const edges = graph.get(from);
+    if (!edges.has(to) || edges.get(to) > distance) {
+      edges.set(to, distance);
+    }
+  };
+  const entries = usableDistances(locations);
+  const declared = new Set(entries.map((entry) => `${entry.from}>${entry.to}`));
+  for (const { from, to, distance } of entries) {
+    direct.set(`${from}>${to}`, distance);
+    addEdge(from, to, distance);
+    if (!declared.has(`${to}>${from}`)) {
+      direct.set(`${to}>${from}`, distance);
+      addEdge(to, from, distance);
+    }
+  }
+  const coordinates = new Map;
+  for (const location of locations) {
+    const point = locationCoordinates(location.coordinates);
+    if (point) {
+      coordinates.set(location.id, point);
+    }
+  }
+  const chains = new Map;
+  return (from, to) => {
+    if (direct.has(`${from}>${to}`)) {
+      return { distance: direct.get(`${from}>${to}`), basis: "listed" };
+    }
+    if (geography.scale !== null && coordinates.has(from) && coordinates.has(to)) {
+      const [x1, y1] = coordinates.get(from);
+      const [x2, y2] = coordinates.get(to);
+      return { distance: Math.hypot(x2 - x1, y2 - y1) * geography.scale, basis: "map" };
+    }
+    if (!graph.has(from) || !graph.has(to)) {
+      return;
+    }
+    if (!chains.has(from)) {
+      chains.set(from, shortestFrom(graph, from));
+    }
+    const distance = chains.get(from).get(to);
+    return distance === undefined ? undefined : { distance, basis: "chain" };
+  };
+}
+var DEFAULT_DISTANCE_UNIT = "units";
+var init_geography = () => {};
+
+// src/frontmatter.js
+function parseFrontmatter(markdown, filePath = "markdown") {
+  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
+  if (!match) {
+    if (FRONTMATTER_OPENING_PATTERN.test(markdown)) {
+      throw projectError(`${filePath} has unclosed YAML frontmatter: add a line holding only --- after the last field`);
+    }
+    throw projectError(`${filePath} is missing YAML frontmatter`);
+  }
+  const [whole, , raw = "", separator] = match;
+  return {
+    data: parseYamlBlocks(yamlSource(raw, separator)).data,
+    body: markdown.slice(whole.length),
+    raw
+  };
+}
+function scalarText(data, key) {
+  return data?.[SCALAR_TEXT]?.[key];
+}
+function fieldLine(data, key, itemIndex = -1) {
+  const source = data?.[FIELD_LINES]?.[key];
+  return source?.items?.[itemIndex] ?? source?.line;
+}
+function unquotedValues(data) {
+  return data?.[UNQUOTED_VALUES] ?? [];
+}
+function stringifyFrontmatter(data) {
+  const lines = ["---"];
+  for (const [key, value] of Object.entries(data)) {
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        lines.push(`${key}: []`);
+        continue;
+      }
+      lines.push(`${key}:`);
+      for (const item of value) {
+        lines.push(...stringifyItem(key, item));
+      }
+    } else {
+      lines.push(`${key}: ${formatScalar(value)}`);
+    }
+  }
+  lines.push("---", "", "");
+  return lines.join(`
+`);
+}
+function replaceFrontmatter(markdown, data, bodyOverride) {
+  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
+  if (!match) {
+    throw new Error("Cannot replace missing YAML frontmatter");
+  }
+  const [whole, opening, raw = "", separator, closingLine] = match;
+  const eol = opening.endsWith(`\r
+`) ? `\r
+` : `
+`;
+  const closing = `${separator ?? eol}${closingLine}`;
+  const crlfClose = closing.startsWith("\r");
+  const { data: original, blocks } = parseYamlBlocks(yamlSource(raw, separator));
+  const generatedEnd = eol === `\r
+` ? "\r" : "";
+  const lines = [];
+  const written = new Set;
+  for (const block of blocks) {
+    if (block.key === undefined) {
+      lines.push(block.line);
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(data, block.key)) {
+      continue;
+    }
+    written.add(block.key);
+    const value = data[block.key];
+    if (isDeepEqual(original[block.key], value)) {
+      lines.push(...block.lines);
+    } else {
+      lines.push(...stringifyEntry(block.key, value, block, generatedEnd));
+    }
+  }
+  for (const [key, value] of Object.entries(data)) {
+    if (!written.has(key)) {
+      lines.push(...stringifyEntry(key, value, undefined, generatedEnd));
+    }
+  }
+  const rest = bodyOverride === undefined ? markdown.slice(whole.length) : String(bodyOverride);
+  if (lines.length === 0) {
+    return `${opening}${separator ?? ""}${closingLine}${rest}`;
+  }
+  let body = lines.join(`
+`);
+  if (crlfClose && body.endsWith("\r")) {
+    body = body.slice(0, -1);
+  }
+  return `${opening}${body}${closing}${rest}`;
+}
+function yamlSource(raw, separator) {
+  return raw !== "" && separator === `\r
+` ? `${raw}\r` : raw;
+}
+function stringifyEntry(key, value, original = {}, lineEnd = "") {
+  if (!Array.isArray(value) || value.length === 0 || original.flow && !value.some(isNested)) {
+    return [`${key}: ${inlineText(value, original)}${lineEnd}`];
+  }
+  const originalItems = original.items ?? [];
+  const indent = original.indent ?? "  ";
+  const lines = [`${key}:${original.comment ?? ""}${lineEnd}`, ...original.leading ?? []];
+  const take = unusedByValue(originalItems);
+  const reused = new Set;
+  const matches = value.map((item) => {
+    const reuse = take(item);
+    if (reuse) {
+      reused.add(reuse);
+    }
+    return reuse;
+  });
+  value.forEach((item, index) => {
+    if (matches[index]) {
+      lines.push(...matches[index].before, ...matches[index].lines);
+      return;
+    }
+    const positional = originalItems[index];
+    let replaced;
+    if (isPlainObject(item)) {
+      const namedPass = key === "revision-passes" && typeof item.pass === "string";
+      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && (namedPass ? candidate.value.pass === item.pass : sameKeys(candidate.value, item)));
+    }
+    if (!replaced && !reused.has(positional))
+      replaced = positional;
+    if (replaced) {
+      reused.add(replaced);
+      lines.push(...replaced.before);
+    }
+    lines.push(...stringifyItem(key, item, indent, replaced, lineEnd));
+  });
+  return lines;
+}
+function inlineText(value, source = {}) {
+  const text = source.flow && Array.isArray(value) ? flowText(value, source.flow) : formatScalar(value);
+  return `${text}${source.comment ?? ""}`;
+}
+function flowText(value, entries) {
+  const take = unusedByValue(entries);
+  return flowList(value, (item) => take(item)?.text ?? formatFlowEntry(item));
+}
+function flowList(value, textOf) {
+  const texts = value.map(textOf);
+  if (/^TODO\b/i.test(texts[0] ?? "")) {
+    texts[0] = quote(String(value[0]));
+  }
+  return `[${texts.join(", ")}]`;
+}
+function unusedByValue(entries) {
+  const queues = new Map;
+  for (const entry of entries) {
+    const entryKey = valueKey(entry.value);
+    if (!queues.has(entryKey)) {
+      queues.set(entryKey, { entries: [], next: 0 });
+    }
+    queues.get(entryKey).entries.push(entry);
+  }
+  return (value) => {
+    const queue = queues.get(valueKey(value));
+    const entry = queue?.entries[queue.next];
+    if (entry && isDeepEqual(entry.value, value)) {
+      queue.next += 1;
+      return entry;
+    }
+    return;
+  };
+}
+function isNested(value) {
+  return Array.isArray(value) || isPlainObject(value);
+}
+function sameKeys(left, right) {
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  return leftKeys.length === rightKeys.length && leftKeys.every((childKey, index) => childKey === rightKeys[index]);
+}
+function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
+  if (!isPlainObject(item)) {
+    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
+  }
+  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
+  let keys = Object.keys(item);
+  if (keys.length === 0) {
+    throw new Error("Cannot stringify empty mapping in " + key);
+  }
+  if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
+    keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
+  }
+  let trailing = [];
+  for (const [key, source] of keyed) {
+    if (!Object.hasOwn(item, key)) {
+      trailing.push(...source.before);
+    } else if (trailing.length) {
+      keyed.set(key, { ...source, before: trailing.concat(source.before) });
+      trailing = [];
+    }
+  }
+  const width = original.keyLines ? original.childIndent : indent.length + 2;
+  const first = indent + "-" + " ".repeat(width - indent.length - 1);
+  const rest = " ".repeat(width);
+  const lines = [];
+  keys.forEach((childKey, index) => {
+    const childValue = item[childKey];
+    const source = keyed.get(childKey);
+    const prefix = index === 0 ? first : rest;
+    const gap = source?.before ?? [];
+    const moveGap = index === 0 && gap.length > 0;
+    if (!moveGap)
+      lines.push(...gap);
+    const next = keys[index + 1];
+    const safeBlock = !source?.block || !moveGap && (source.nextKey === next || next !== undefined && !keyed.has(next) && !source.block.includes("+"));
+    if (source && safeBlock && isDeepEqual(original.value[childKey], childValue)) {
+      lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
+    } else {
+      lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
+    }
+    if (moveGap)
+      lines.push(...gap);
+  });
+  lines.push(...trailing);
+  return lines;
+}
+function valueKey(value) {
+  return JSON.stringify(value) ?? String(value);
+}
+function isDeepEqual(left, right) {
+  if (left === right) {
+    return true;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((entry, index) => isDeepEqual(entry, right[index]));
+  }
+  if (isPlainObject(left) && isPlainObject(right)) {
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index] && isDeepEqual(left[key], right[key]));
+  }
+  return false;
+}
+function frontmatterValues(lines) {
+  const entries = [];
+  const record = (key, index, parsed, item, listKey) => {
+    if (parsed.header) {
+      const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
+      if (column >= 0) {
+        entries.push({ key, listKey, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
+      }
+      return;
+    }
+    const line = lines[index];
+    let from = line.indexOf(item ? "-" : ":") + 1;
+    for (const { value, text } of parsed.flow ?? [parsed]) {
+      if (text === undefined) {
+        continue;
+      }
+      const column = line.indexOf(text, from);
+      from = column + text.length;
+      const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
+      entries.push({ key, listKey, value, line: index + 1, start: column + quote, end: from - quote });
+    }
+  };
+  try {
+    parseYamlBlocks(lines.join(`
+`), record);
+  } catch {
+    return [];
+  }
+  return entries;
+}
+function parseYamlBlocks(source, record) {
+  const rawLines = source === "" ? [] : source.split(`
+`);
+  const lines = rawLines.map((line) => line.replace(/\r$/, ""));
+  const data = Object.create(null);
+  const texts = Object.create(null);
+  const positions = Object.create(null);
+  const unquoted = [];
+  const blocks = [];
+  const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
+    const number = index + 2;
+    const error = projectError(`${problem} (line ${number}). ${hint}`);
+    error.frontmatterLine = { number, hint };
+    throw error;
+  };
+  const strayReturn = lines.findIndex((line) => line.includes("\r"));
+  if (strayReturn >= 0) {
+    fail(strayReturn, 'Remove it, or write it as \\r inside a double-quoted value, such as note: "a\\rb"', "Unsupported line break: a carriage return with no line feed after it");
+  }
+  const nextContent = (index) => {
+    let next = index;
+    while (next < lines.length && isBlankOrComment(lines[next])) {
+      next += 1;
+    }
+    return next;
+  };
+  const inlineValue = (text, index) => {
+    const { value, comment } = splitComment(text);
+    if (value === "") {
+      return { empty: true, comment };
+    }
+    const first = value[0];
+    if (first === "|" || first === ">") {
+      const header = BLOCK_HEADER_PATTERN.exec(value);
+      if (!header) {
+        fail(index, `Quote a value that starts with ${first}, such as epigraph: "${first} text", or put ${first} alone after the colon and the text on indented lines below`);
+      }
+      return { header, comment };
+    }
+    if (first === "[" && !/^\[TODO\b/i.test(value)) {
+      const entries = parseFlowList(value, index);
+      return { value: entries.map((entry) => entry.value), flow: entries.length > 0 ? entries : undefined, comment };
+    }
+    if (first === "{") {
+      fail(index, 'Flow mappings are not supported. Quote the value, such as type: "{family}", or write a list of key: value items, such as relationships: then   - character: sera-voss on the next line');
+    }
+    if (first === "&" || first === "*" || first === "!") {
+      fail(index, `Anchors, aliases, and tags are not supported. Quote the value, such as note: ${JSON.stringify(value)}`);
+    }
+    if (first === "'") {
+      const close = quoteEnd(value, 0);
+      if (close !== value.length - 1) {
+        const hint = close < 0 ? "Add a closing ' at the end of the value. For several lines, use a block scalar, such as summary: | then the text on indented lines" : "Double an apostrophe inside the value, such as title: 'Ember''s End', or move the closing quote to the end";
+        fail(index, `${hint}. For a leading apostrophe, use double quotes, such as title: "'Tis the Season"`, close < 0 ? "Unclosed quoted value" : "Text after closing quote");
+      }
+    }
+    if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
+      fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
+    }
+    if (first !== '"' && first !== "'" && first !== "[") {
+      if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
+        unquoted.push({ line: index + 2, value });
+      }
+    }
+    return { value: parseScalar(value), text: value, comment };
+  };
+  const parseFlowList = (value, index) => {
+    if (!value.endsWith("]")) {
+      fail(index, 'Close the list with ], such as characters: [sera-voss, kael-voss], or quote a value that starts with [, such as note: "[sic] text"');
+    }
+    const end = value.length - 1;
+    const items = [];
+    let at = 1;
+    for (;; ) {
+      while (at < end && isSpace(value[at])) {
+        at += 1;
+      }
+      if (at >= end) {
+        break;
+      }
+      let item;
+      if (value[at] === '"' || value[at] === "'") {
+        const close = quoteEnd(value, at);
+        if (close < 0 || close >= end) {
+          fail(index, 'Close each quoted entry, such as characters: ["Sera Voss", kael-voss]');
+        }
+        item = value.slice(at, close + 1);
+        at = close + 1;
+        while (at < end && isSpace(value[at])) {
+          at += 1;
+        }
+        if (at < end && value[at] !== ",") {
+          fail(index, 'Separate list entries with commas, such as characters: ["Sera Voss", kael-voss]');
+        }
+      } else {
+        let stop = at;
+        while (stop < end && value[stop] !== ",") {
+          stop += 1;
+        }
+        item = trimSpaces(value.slice(at, stop));
+        at = stop;
+        if (item === "") {
+          fail(index, "Remove the empty entry between two commas, such as characters: [sera-voss, kael-voss]");
+        }
+        if (/[[\]{}]/.test(item)) {
+          fail(index, 'Lists inside lists are not supported. Quote an entry that holds brackets or braces, such as tags: ["[draft]", final]');
+        }
+        if (/:([ \t]|$)/.test(item)) {
+          fail(index, 'Flow mappings are not supported. Quote an entry that holds a colon, such as tags: ["note: draft"]');
+        }
+        if (/^[?%@`#|>]|^-[ \t]/.test(item) || item === "-" && isSpace(value[stop - 1])) {
+          unquoted.push({ line: index + 2, value: item });
+        }
+        if (/^[&*!]/.test(item)) {
+          fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
+        }
+      }
+      items.push({ value: parseScalar(item), text: item });
+      if (value[at] === ",") {
+        at += 1;
+      }
+    }
+    return items;
+  };
+  const blockScalar = (header, index, parentIndent) => {
+    const [, style, chompBefore, digitAfter, digitBefore, chompAfter] = header;
+    const chomp = chompBefore ?? chompAfter ?? "";
+    const digit = digitAfter ?? digitBefore;
+    let blockIndent = digit ? parentIndent + Number(digit) : null;
+    const text = [];
+    let end = index + 1;
+    let scan = index + 1;
+    for (;scan < lines.length; scan += 1) {
+      const line = lines[scan];
+      if (line.trim() === "") {
+        text.push("");
+        continue;
+      }
+      const indent = /^ */.exec(line)[0].length;
+      if (indent <= parentIndent) {
+        break;
+      }
+      if (blockIndent === null) {
+        blockIndent = indent;
+      }
+      if (indent < blockIndent) {
+        fail(scan, "Indent every line of a block scalar at least as far as its first line");
+      }
+      text.push(line.slice(blockIndent));
+      end = scan + 1;
+    }
+    const body = text.slice(0, end - index - 1);
+    if (body.length === 0) {
+      return { value: chomp === "+" ? `
+`.repeat(text.length) : "", end };
+    }
+    const joined = style === "|" ? body.join(`
+`) : foldLines(body);
+    const trailing = chomp === "-" ? "" : chomp === "+" ? `
+`.repeat(1 + text.length - body.length) : `
+`;
+    return { value: joined + trailing, end };
+  };
+  const readValue = (target, key, text, index, indent, listKey, plainItem = false) => {
+    const parsed = inlineValue(text, index);
+    const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
+    if (parsed.header) {
+      const block = blockScalar(parsed.header, index, indent);
+      target[key] = block.value;
+      record?.(key, index, { header: parsed.header, value: block.value }, plainItem, listKey);
+      source.block = parsed.header[0];
+      source.end = block.end;
+    } else {
+      target[key] = parsed.empty ? "" : parsed.value;
+      record?.(key, index, parsed, plainItem, listKey);
+    }
+    return source;
+  };
+  const nestedHint = (line) => {
+    const text = line.trim();
+    if (/^-(\s|$)/.test(text)) {
+      return "Lists inside lists are not supported. Give each entry its own item, such as   - sera-voss, or write a flow list, such as   - [sera-voss, kael-voss]";
+    }
+    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
+      return "Line up every key of a list item under its first key, such as   - character: sera-voss then     type: sibling. Deeper nesting is not supported";
+    }
+    return "Write a value that runs over several lines as a block scalar, such as   - | then the text on lines indented past the dash";
+  };
+  const parseList = (start, indent, listKey) => {
+    const items = [];
+    const sources = [];
+    let index = start;
+    let gap = start;
+    while (index < lines.length) {
+      if (isBlankOrComment(lines[index])) {
+        const next = nextContent(index);
+        const following = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
+        if (following && following[1].length === indent) {
+          index = next;
+          continue;
+        }
+        break;
+      }
+      const match = LIST_ITEM_PATTERN.exec(lines[index]);
+      if (!match || match[1].length !== indent) {
+        if (/^ */.exec(lines[index])[0].length > indent) {
+          fail(index, nestedHint(lines[index]));
+        }
+        break;
+      }
+      const itemStart = index;
+      if (listKey === "characters") {
+        positions[listKey].items.push(index + 2);
+      }
+      const before = rawLines.slice(gap, itemStart);
+      const rest = match[2] ?? "";
+      const itemText = trimSpaces(rest);
+      const childIndent = indent + 1 + /^[ \t]*/.exec(rest)[0].length;
+      const objectMatch = ITEM_KEY_PATTERN.exec(itemText);
+      if (!objectMatch) {
+        if (/^-([ \t]|$)/.test(itemText)) {
+          fail(index, nestedHint(itemText));
+        }
+        const holder = Object.create(null);
+        const { end, comment, flow } = readValue(holder, listKey, rest, index, indent, listKey, true);
+        index = end;
+        items.push(holder[listKey]);
+        sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
+        gap = index;
+        continue;
+      }
+      const item = Object.create(null);
+      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent, listKey);
+      index = end;
+      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
+      const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
+      while (index < lines.length) {
+        const next = nextContent(index);
+        const child = next < lines.length ? childPattern.exec(lines[next]) : null;
+        if (!child) {
+          break;
+        }
+        if (Object.prototype.hasOwnProperty.call(item, child[1])) {
+          fail(next, "Remove or rename one of the two keys in this list item", `Duplicate frontmatter key: ${child[1]}`);
+        }
+        const keyGap = index;
+        const source = readValue(item, child[1], child[2], next, childIndent, listKey);
+        index = source.end;
+        keyLines.at(-1).nextKey = child[1];
+        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
+      }
+      items.push(item);
+      sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, keyLines });
+      gap = index;
+    }
+    return { items, sources, nextIndex: index };
+  };
+  for (let index = 0;index < lines.length; ) {
+    const line = lines[index];
+    if (isBlankOrComment(line)) {
+      blocks.push({ line: rawLines[index] });
+      index += 1;
+      continue;
+    }
+    const pair = KEY_PATTERN.exec(line);
+    if (!pair) {
+      fail(index, topLevelHint(line));
+    }
+    const [, key, after] = pair;
+    if (Object.prototype.hasOwnProperty.call(data, key)) {
+      fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
+    }
+    if (key === "characters" || key === "pov" || key === "died-in" || key === "time") {
+      positions[key] = { line: index + 2, items: [] };
+    }
+    const parsed = inlineValue(after, index);
+    const { comment } = parsed;
+    if (parsed.header) {
+      const block = blockScalar(parsed.header, index, 0);
+      data[key] = block.value;
+      record?.(key, index, { header: parsed.header, value: block.value });
+      blocks.push({ key, lines: rawLines.slice(index, block.end), items: [], comment });
+      index = block.end;
+      continue;
+    }
+    if (!parsed.empty) {
+      data[key] = parsed.value;
+      record?.(key, index, parsed);
+      if (parsed.text !== undefined) {
+        texts[key] = parsed.text;
+      }
+      blocks.push({ key, lines: [rawLines[index]], items: [], comment, flow: parsed.flow });
+      index += 1;
+      continue;
+    }
+    const next = nextContent(index + 1);
+    const first = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
+    if (!first) {
+      data[key] = "";
+      blocks.push({ key, lines: [rawLines[index]], items: [], comment });
+      index += 1;
+      continue;
+    }
+    const list = parseList(index + 1, first[1].length, key);
+    data[key] = list.items;
+    const leading = list.sources[0].before;
+    list.sources[0].before = [];
+    blocks.push({
+      key,
+      lines: rawLines.slice(index, list.nextIndex),
+      indent: first[1],
+      leading,
+      comment,
+      items: list.items.map((item, itemIndex) => ({ value: toPlainObject(item), ...list.sources[itemIndex] }))
+    });
+    index = list.nextIndex;
+  }
+  const plain = toPlainObject(data);
+  if (unquoted.length)
+    Object.defineProperty(plain, UNQUOTED_VALUES, { value: unquoted });
+  Object.defineProperty(plain, FIELD_LINES, { value: positions });
+  Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
+  return { data: plain, blocks };
+}
+function isBlankOrComment(line) {
+  const text = line.trimStart();
+  return text === "" || text.startsWith("#");
+}
+function topLevelHint(line) {
+  const text = line.trim();
+  if (/^\s/.test(line)) {
+    if (/^-(\s|$)/.test(text)) {
+      return "Indent every item of a list the same amount, directly under its key, such as themes: then   - loyalty";
+    }
+    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
+      return "Nested fields are not supported. Write a list of key: value items, such as relationships: then   - character: sera-voss";
+    }
+    return "Write a value that runs over several lines as a block scalar, such as summary: | then the text on indented lines";
+  }
+  if (/^-(\s|$)/.test(text)) {
+    return "Put list items under a key, such as characters: then - sera-voss";
+  }
+  return "Write each field as key: value, with a key of letters, digits, - and _, such as title: The Bell";
+}
+function splitComment(text) {
+  const value = trimSpaces(text);
+  let close = -1;
+  if (value[0] === '"' || value[0] === "'") {
+    close = quoteEnd(value, 0);
+  } else if (value[0] === "[") {
+    close = flowListEnd(value);
+  }
+  const rest = value.slice(close + 1);
+  if (close >= 0 && (rest === "" || /^[ \t]+#/.test(rest))) {
+    return { value: value.slice(0, close + 1), comment: rest };
+  }
+  const hash = /[ \t]#/.exec(text);
+  if (!hash) {
+    return { value, comment: "" };
+  }
+  let start = hash.index;
+  while (start > 0 && isSpace(text[start - 1])) {
+    start -= 1;
+  }
+  return { value: trimSpaces(text.slice(0, start)), comment: text.slice(start) };
+}
+function isSpace(char) {
+  return char === " " || char === "\t";
+}
+function trimSpaces(text) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isSpace(text[start])) {
+    start += 1;
+  }
+  while (end > start && isSpace(text[end - 1])) {
+    end -= 1;
+  }
+  return text.slice(start, end);
+}
+function quoteEnd(text, start) {
+  const quote = text[start];
+  for (let at = start + 1;at < text.length; at += 1) {
+    if (quote === '"' && text[at] === "\\") {
+      at += 1;
+    } else if (text[at] === quote) {
+      if (quote === "'" && text[at + 1] === "'") {
+        at += 1;
+      } else {
+        return at;
+      }
+    }
+  }
+  return -1;
+}
+function flowListEnd(text) {
+  let entryStart = true;
+  for (let at = 1;at < text.length; at += 1) {
+    const char = text[at];
+    if (char === "]") {
+      return at;
+    }
+    if (char === "#" && isSpace(text[at - 1])) {
+      return -1;
+    }
+    if (char === ",") {
+      entryStart = true;
+      continue;
+    }
+    if (isSpace(char)) {
+      continue;
+    }
+    if (entryStart && (char === '"' || char === "'")) {
+      at = quoteEnd(text, at);
+      if (at < 0) {
+        return -1;
+      }
+    }
+    entryStart = false;
+  }
+  return -1;
+}
+function foldLines(lines) {
+  let out = "";
+  let previous = null;
+  let blanks = 0;
+  for (const line of lines) {
+    if (line === "") {
+      blanks += 1;
+      continue;
+    }
+    const indented = isSpace(line[0]);
+    if (previous === null) {
+      out += `
+`.repeat(blanks);
+    } else if (previous === "text" && !indented) {
+      out += blanks === 0 ? " " : `
+`.repeat(blanks);
+    } else {
+      out += `
+`.repeat(blanks + 1);
+    }
+    out += line;
+    previous = indented ? "indented" : "text";
+    blanks = 0;
+  }
+  return out;
+}
+function toPlainObject(value) {
+  if (Array.isArray(value)) {
+    return value.map(toPlainObject);
+  }
+  if (value !== null && typeof value === "object") {
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === "__proto__") {
+        Object.defineProperty(out, key, {
+          value: toPlainObject(entry),
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      } else {
+        out[key] = toPlainObject(entry);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+function parseScalar(value) {
+  const trimmed = trimSpaces(value);
+  if (/^(?:~|null|Null|NULL)$/.test(trimmed)) {
+    return "";
+  }
+  if (/^(?:true|True|TRUE)$/.test(trimmed)) {
+    return true;
+  }
+  if (/^(?:false|False|FALSE)$/.test(trimmed)) {
+    return false;
+  }
+  if (/^-?\d+$/.test(trimmed)) {
+    return Number.parseInt(trimmed, 10);
+  }
+  if (/^-?\d+\.\d+$/.test(trimmed)) {
+    return Number.parseFloat(trimmed);
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1);
+    }
+  }
+  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+function formatScalar(value) {
+  if (Array.isArray(value)) {
+    return flowList(value, formatFlowEntry);
+  }
+  if (typeof value === "number") {
+    return formatNumber(value);
+  }
+  if (typeof value === "boolean") {
+    return String(value);
+  }
+  if (value === null || value === undefined) {
+    return "";
+  }
+  const text = String(value);
+  if (needsQuotes(text)) {
+    return quote(text);
+  }
+  return text;
+}
+function formatNumber(value) {
+  const match = /^(-?)(\d)(?:\.(\d+))?e([-+]\d+)$/.exec(String(value));
+  if (!match) {
+    return String(value);
+  }
+  const [, sign, lead, rest = "", exponent] = match;
+  const digits = `${lead}${rest}`;
+  const shift = Number(exponent);
+  return shift > 0 ? `${sign}${digits}${"0".repeat(shift + 1 - digits.length)}` : `${sign}0.${"0".repeat(-shift - 1)}${digits}`;
+}
+function quote(text) {
+  return JSON.stringify(text).replace(UNESCAPED_PATTERN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+function formatFlowEntry(value) {
+  if (Array.isArray(value) || isPlainObject(value)) {
+    throw new Error("Cannot stringify a list or mapping inside a nested list");
+  }
+  const text = formatScalar(value);
+  return text === "" || typeof value === "string" && /[,[\]{}]/.test(text) && !text.startsWith('"') ? quote(String(value ?? "")) : text;
+}
+function needsQuotes(text) {
+  return text === "" || /^\s|\s$/.test(text) || /[:#"'\u0000-\u001f]/.test(text) || text.search(UNESCAPED_PATTERN) >= 0 || /^[-?,[\]{}&*!|>%@`]/.test(text) || /^(true|false|null|yes|no|on|off|~)$/i.test(text) || /^[-+]?(\d[\d_]*(\.[\d_]*)?|\.\d[\d_]*)([eE][-+]?\d+)?$/.test(text) || /^[-+]?0[xob][0-9a-f_]+$/i.test(text) || /^[-+]?\.(inf|nan)$/i.test(text);
+}
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function withoutLeadingFrontmatter(text) {
+  const match = FRONTMATTER_BLOCK_PATTERN.exec(text);
+  if (!match) {
+    return text;
+  }
+  const lines = match[1].split(/\r?\n/);
+  const hasKey = lines.some((line) => {
+    const key = line.replace(/^ +/, "");
+    return /^[^\s#-]/.test(key) && YAML_LINE_PATTERN.test(key);
+  });
+  if (lines[0].trim() === "" || !hasKey || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
+    return text;
+  }
+  return text.slice(match[0].length);
+}
+var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, UNQUOTED_VALUES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
+var init_frontmatter = __esm(() => {
+  init_exit_codes();
+  FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
+  FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
+  FIELD_LINES = Symbol("fieldLines");
+  UNQUOTED_VALUES = Symbol("unquotedValues");
+  SCALAR_TEXT = Symbol("scalarText");
+  FRONTMATTER_PARTS_PATTERN = /^((?:\uFEFF)?---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))?(---[ \t]*(?:\r?\n|$))/;
+  KEY_PATTERN = /^([A-Za-z0-9_-]+):([^\r]*)$/;
+  ITEM_KEY_PATTERN = /^([A-Za-z0-9_-]+):([ \t][^\r]*)?$/;
+  LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
+  BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
+  UNESCAPED_PATTERN = /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g;
+  FRONTMATTER_BLOCK_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+  YAML_LINE_PATTERN = /^(?:\s*$|\s*#|\s*-\s|\s*-$|\s+\S|(?:[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*|"[^"\n]*"|'[^'\n]*')[ \t]*:(?:\s|$))/u;
 });
 
 // src/entities.js
@@ -8939,2417 +10542,6 @@ var init_languages = __esm(() => {
   I_SOUND = /^h?(?:í|i(?![aeiouáéóú]))/iu;
 });
 
-// src/unicode.js
-function nfc(value) {
-  return String(value).normalize("NFC");
-}
-function composedText(text) {
-  const source = String(text);
-  if (nfc(source) === source) {
-    return { text: source, original: SAME };
-  }
-  let composed = "";
-  const starts = [];
-  const sources = [];
-  const add = (from, value) => {
-    starts.push(composed.length);
-    sources.push(from);
-    composed += value;
-  };
-  const addRun = (from, run) => {
-    const value = nfc(run);
-    if (value === run || value.length === run.length && Array.from(run).every((character) => nfc(character).length === character.length)) {
-      add(from, value);
-      return;
-    }
-    let offset = from;
-    for (const character of run) {
-      add(offset, nfc(character));
-      offset += character.length;
-    }
-  };
-  let last = 0;
-  for (const match of source.matchAll(CLUSTER)) {
-    if (match.index > last) {
-      addRun(last, source.slice(last, match.index));
-    }
-    add(match.index, nfc(match[0]));
-    last = match.index + match[0].length;
-  }
-  if (last < source.length) {
-    addRun(last, source.slice(last));
-  }
-  starts.push(composed.length);
-  sources.push(source.length);
-  const piece = (offset) => {
-    let low = 0;
-    let high = starts.length - 1;
-    while (low < high) {
-      const middle = low + high + 1 >> 1;
-      if (starts[middle] <= offset) {
-        low = middle;
-      } else {
-        high = middle - 1;
-      }
-    }
-    return low;
-  };
-  const at = (offset, end) => {
-    const index = piece(offset);
-    const inside = offset - starts[index];
-    if (inside === 0) {
-      return sources[index];
-    }
-    if (starts[index + 1] - starts[index] === sources[index + 1] - sources[index]) {
-      return sources[index] + inside;
-    }
-    return sources[end ? index + 1 : index];
-  };
-  return { text: composed, original: (start, end) => [at(start, false), at(end, true)] };
-}
-function oneLine(text) {
-  return String(text).replace(/[\s\u0085]+/g, (space) => LINE_BREAK.test(space) ? " " : space).trim();
-}
-function graphemeSegments(text) {
-  graphemes ??= new Intl.Segmenter("en", { granularity: "grapheme" });
-  return graphemes.segment(text);
-}
-function graphemeCount(text) {
-  let count = 0;
-  for (const _ of graphemeSegments(nfc(text))) {
-    count += 1;
-  }
-  return count;
-}
-function displayWidth(text) {
-  let width = 0;
-  for (const { segment } of graphemeSegments(String(text))) {
-    width += WIDE.test(segment) ? 2 : ZERO_WIDTH.test(segment) ? 0 : 1;
-  }
-  return width;
-}
-var SAME = (start, end) => [start, end], CLUSTER, LINE_BREAK, graphemes, WIDE, ZERO_WIDTH;
-var init_unicode = __esm(() => {
-  CLUSTER = /\P{M}?\p{M}+|[\u1100-\u11FF\uA960-\uA97F\uAC00-\uD7A3\uD7B0-\uD7FF]+/gu;
-  LINE_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/;
-  WIDE = /^(?:[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{16fe4}\u{17000}-\u{18cff}\u{1b000}-\u{1b2ff}\u{20000}-\u{2fffd}\u{30000}-\u{3fffd}]|\p{Emoji_Presentation})|\ufe0f/u;
-  ZERO_WIDTH = /^[\p{M}\p{Cc}\p{Cf}\u1160-\u11ff\ud7b0-\ud7ff]/u;
-});
-
-// src/languages/locale.js
-function compareText(pack = languagePack()) {
-  if (!COMPARERS.has(pack.locale)) {
-    const collator = new Intl.Collator([pack.locale, "en"]);
-    COMPARERS.set(pack.locale, (left, right) => collator.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0));
-  }
-  return COMPARERS.get(pack.locale);
-}
-function lowerCase(text, pack = languagePack()) {
-  return String(text).toLocaleLowerCase(pack.locale);
-}
-function upperCase(text, pack = languagePack()) {
-  return String(text).toLocaleUpperCase(pack.locale);
-}
-function casesDotlessI(pack) {
-  return DOTLESS_I.has(pack.locale.split("-")[0].toLowerCase());
-}
-function matchingCase(phrase, pack = languagePack()) {
-  const composed = nfc(phrase);
-  return casesDotlessI(pack) ? lowerCase(composed, pack) : composed;
-}
-function matchingText(text, pack = languagePack()) {
-  const composed = composedText(text);
-  return casesDotlessI(pack) ? { ...composed, text: lowerCase(composed.text, pack) } : composed;
-}
-function formatNumber(value, pack = languagePack()) {
-  if (!NUMBER_FORMATS.has(pack.locale)) {
-    NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat([pack.locale, "en"], { numberingSystem: "latn", maximumFractionDigits: 0 }));
-  }
-  return NUMBER_FORMATS.get(pack.locale).format(value);
-}
-function pluralLabelKey(labels, key, count, pack = languagePack()) {
-  const form = `${key}-${new Intl.PluralRules([pack.locale, "en"]).select(count)}`;
-  return labels?.[form] !== undefined ? form : key;
-}
-function dropCountForms(labels, key) {
-  for (const name of Object.keys(labels)) {
-    if (name.startsWith(`${key}-`) && PLURAL_CATEGORIES.has(name.slice(key.length + 1))) {
-      delete labels[name];
-    }
-  }
-}
-var COMPARERS, DOTLESS_I, NUMBER_FORMATS, COUNT_LABELS, PLURAL_CATEGORIES;
-var init_locale = __esm(() => {
-  init_unicode();
-  init_languages();
-  COMPARERS = new Map;
-  DOTLESS_I = new Set(["tr", "az"]);
-  NUMBER_FORMATS = new Map;
-  COUNT_LABELS = Object.freeze(["approximate-words", "approximate-characters"]);
-  PLURAL_CATEGORIES = new Set(["zero", "one", "two", "few", "many", "other"]);
-});
-
-// src/calendar.js
-function isName(value) {
-  return typeof value === "string" && CALENDAR_NAME.test(value);
-}
-function isCount(value) {
-  return Number.isSafeInteger(value) && value >= 1;
-}
-function isDayLength(value) {
-  return isCount(value) && value <= MAX_HOURS_PER_DAY;
-}
-function dayHours(calendar) {
-  return calendar?.hoursPerDay ?? DEFAULT_HOURS_PER_DAY;
-}
-function dayLengthKnown(calendar) {
-  return calendar?.hoursPerDay !== null;
-}
-function hasDayLength(entry) {
-  return entry !== null && typeof entry === "object" && entry["hours-per-day"] !== undefined;
-}
-function invalidDayLength(entries, hoursPerDay) {
-  const given = entries.filter(hasDayLength).length;
-  if (given === 0) {
-    return DEFAULT_HOURS_PER_DAY;
-  }
-  return given === 1 ? hoursPerDay : null;
-}
-function ordinalSuffix(day) {
-  const tens = day % 100;
-  if (tens >= 11 && tens <= 13) {
-    return "th";
-  }
-  return ["th", "st", "nd", "rd"][day % 10] ?? "th";
-}
-function fold(value) {
-  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
-}
-function plainName(value) {
-  return String(value).trim().replace(/\s+/g, " ");
-}
-function parseCalendar(value) {
-  if (value === undefined) {
-    return { calendar: null, problems: [] };
-  }
-  const problems = [];
-  if (!Array.isArray(value)) {
-    return { calendar: { invalid: true, hoursPerDay: invalidDayLength([value], null) }, problems: ["must be a list of month, era, weekdays, and hours-per-day entries"] };
-  }
-  const months = [];
-  const eras = [];
-  let weekdays = null;
-  let firstWeekday = 0;
-  let hoursPerDay = null;
-  value.forEach((entry, index) => {
-    const at = `entry ${index + 1}`;
-    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-      problems.push(`${at} must be a month, era, weekdays, or hours-per-day entry, such as - month: Thaw then days: 30`);
-      return;
-    }
-    const before = problems.length;
-    for (const key of ["month", "era", "abbrev"]) {
-      if (entry[key] !== undefined && !isName(entry[key])) {
-        problems.push(`${at} ${key} must be a name that does not start with a digit and has no comma, got ${entry[key]}`);
-      }
-    }
-    for (const key of ["days", "years"]) {
-      if (entry[key] !== undefined && !isCount(entry[key])) {
-        problems.push(`${at} ${key} must be a whole number 1 or more, got ${entry[key]}`);
-      }
-    }
-    if (entry["hours-per-day"] !== undefined && !isDayLength(entry["hours-per-day"])) {
-      problems.push(`${at} hours-per-day must be a whole number from 1 to ${MAX_HOURS_PER_DAY}, got ${entry["hours-per-day"]}`);
-    }
-    if (entry.direction !== undefined && !ERA_DIRECTIONS.includes(entry.direction)) {
-      problems.push(`${at} direction must be forward or backward, got ${entry.direction}`);
-    }
-    if (entry.weekdays !== undefined && (!Array.isArray(entry.weekdays) || !entry.weekdays.every(isName))) {
-      problems.push(`${at} weekdays must be a list of names that do not start with a digit and have no comma, such as [Hearthday, Stoneday]`);
-    }
-    if (entry["first-weekday"] !== undefined && typeof entry["first-weekday"] !== "string") {
-      problems.push(`${at} first-weekday must be text, got ${entry["first-weekday"]}`);
-    }
-    if (entry.month !== undefined && entry.days === undefined) {
-      problems.push(`${at} month ${entry.month} needs days, such as days: 30`);
-    }
-    const kinds = KINDS.filter((kind) => entry[kind] !== undefined);
-    if (kinds.length !== 1) {
-      problems.push(`${at} must name exactly one of month, era, weekdays, or hours-per-day${kinds.length > 1 ? `, not ${kinds.join(" and ")}` : ""}`);
-      return;
-    }
-    if (problems.length > before) {
-      return;
-    }
-    if (kinds[0] === "month") {
-      months.push({ name: plainName(entry.month), days: entry.days });
-    } else if (kinds[0] === "era") {
-      eras.push({
-        name: plainName(entry.era),
-        abbrev: entry.abbrev === undefined ? "" : plainName(entry.abbrev),
-        backward: entry.direction === "backward",
-        years: entry.years ?? null
-      });
-    } else if (kinds[0] === "hours-per-day") {
-      if (hoursPerDay !== null) {
-        problems.push(`${at} repeats hours-per-day; give it once`);
-      } else {
-        hoursPerDay = entry["hours-per-day"];
-      }
-    } else if (weekdays !== null) {
-      problems.push(`${at} repeats weekdays; list them all in one entry`);
-    } else if (entry.weekdays.length === 0) {
-      problems.push(`${at} weekdays needs at least one name`);
-    } else {
-      weekdays = entry.weekdays.map(plainName);
-      if (entry["first-weekday"] !== undefined) {
-        firstWeekday = weekdays.findIndex((name) => fold(name) === fold(entry["first-weekday"]));
-        if (firstWeekday < 0) {
-          problems.push(`${at} first-weekday must be one of the weekdays (${weekdays.join(", ")}), got ${entry["first-weekday"]}`);
-        }
-      }
-    }
-  });
-  if (!value.some((entry) => entry !== null && typeof entry === "object" && entry.month !== undefined)) {
-    problems.push("needs at least one month entry, such as - month: Thaw then days: 30");
-  }
-  repeated(months.map((month) => month.name), "month", problems);
-  repeated(weekdays ?? [], "weekday", problems);
-  repeated(eras.flatMap((era) => [era.name, era.abbrev].filter(Boolean)), "era name or abbrev", problems);
-  eras.forEach((era, index) => {
-    if (era.backward && index > 0) {
-      problems.push(`era ${era.name} counts backward, but only the first era may`);
-    }
-    if (!era.backward && era.years === null && index < eras.length - 1) {
-      problems.push(`era ${era.name} needs years, the number of years it lasts, since another era follows it`);
-    }
-  });
-  if (problems.length > 0) {
-    return { calendar: { invalid: true, hoursPerDay: invalidDayLength(value, hoursPerDay) }, problems };
-  }
-  let start = 1;
-  for (const era of eras) {
-    if (!era.backward) {
-      era.start = start;
-      start += era.years ?? 0;
-    }
-  }
-  let offset = 0;
-  for (const month of months) {
-    month.offset = offset;
-    offset += month.days;
-  }
-  return {
-    calendar: { invalid: false, months, yearDays: offset, weekdays: weekdays ?? [], firstWeekday, eras, hoursPerDay: hoursPerDay ?? DEFAULT_HOURS_PER_DAY },
-    problems: []
-  };
-}
-function repeated(names, what, problems) {
-  const seen = new Set;
-  for (const name of names) {
-    if (seen.has(fold(name))) {
-      problems.push(`${what} ${name} appears more than once`);
-    }
-    seen.add(fold(name));
-  }
-}
-function leadingName(text, names) {
-  const lower = text.toLowerCase();
-  const offset = (length) => {
-    let index = 0;
-    let lowered = 0;
-    for (const letter of text) {
-      if (lowered >= length) {
-        break;
-      }
-      lowered += letter.toLowerCase().length;
-      index += letter.length;
-    }
-    return index;
-  };
-  const sorted = [...names].sort((left, right) => right.length - left.length);
-  for (const name of sorted) {
-    const key = name.toLowerCase();
-    if (lower.startsWith(key) && (lower.length === key.length || lower[key.length] === " " || lower[key.length] === ",")) {
-      return { name, rest: text.slice(offset(key.length)).replace(/^,?\s*/, "") };
-    }
-  }
-  return null;
-}
-function calendarShaped(value, calendar) {
-  const text = plainName(value);
-  return /^\d/.test(text) || calendar.weekdays.length > 0 && leadingName(text, calendar.weekdays) !== null;
-}
-function parseCalendarDate(value, calendar) {
-  const original = String(value).trim();
-  let text = plainName(value);
-  let stated = null;
-  if (calendar.weekdays.length > 0) {
-    const weekday = leadingName(text, calendar.weekdays);
-    if (weekday) {
-      stated = weekday.name;
-      text = weekday.rest;
-    }
-  }
-  let day;
-  let month;
-  let rest;
-  const numeric = /^(\d+)-(\d{1,2})-(\d{1,2})(?: (.+))?$/.exec(text);
-  if (numeric) {
-    const index = Number(numeric[2]);
-    if (index < 1 || index > calendar.months.length) {
-      return { problem: `month ${numeric[2]} is not one of the calendar's ${calendar.months.length} months` };
-    }
-    month = calendar.months[index - 1];
-    day = Number(numeric[3]);
-    rest = `${numeric[1]}${numeric[4] === undefined ? "" : ` ${numeric[4]}`}`;
-  } else {
-    const named = /^(\d+)(st|nd|rd|th)? (.+)$/i.exec(text);
-    if (!named) {
-      return { problem: "write it as day, month, and year, such as 3 Thaw 301 AE or 301-02-03 AE" };
-    }
-    day = Number(named[1]);
-    if (named[2] !== undefined && named[2].toLowerCase() !== ordinalSuffix(day)) {
-      return { problem: `write ${named[1]}${ordinalSuffix(day)}, not ${named[1]}${named[2]}` };
-    }
-    const names = calendar.months.map((entry) => entry.name);
-    const readings = [named[3], .../^of /i.test(named[3]) ? [named[3].slice(3)] : []].map((candidate) => leadingName(candidate, names)).filter(Boolean);
-    const found = readings.find((reading) => /^\d/.test(reading.rest)) ?? readings[0];
-    if (!found) {
-      return { problem: `it names no calendar month (${names.join(", ")})` };
-    }
-    month = calendar.months.find((entry) => entry.name === found.name);
-    rest = found.rest;
-  }
-  const yearMatch = /^(\d+)(?: (.+))?$/.exec(rest);
-  if (!yearMatch) {
-    return { problem: "the month must be followed by a year, such as 3 Thaw 301 AE" };
-  }
-  if (day < 1 || day > month.days) {
-    return { problem: `${month.name} has ${month.days} days, not ${day}` };
-  }
-  const year = Number(yearMatch[1]);
-  if (year < 1) {
-    return { problem: "years start at 1" };
-  }
-  const absolute = absoluteYear(year, yearMatch[2], calendar);
-  if (absolute.problem) {
-    return absolute;
-  }
-  const days = (absolute.year - 1) * calendar.yearDays + month.offset + day - 1;
-  if (!Number.isSafeInteger(days)) {
-    return { problem: "the year is too far from year 1 to count its days" };
-  }
-  if (stated !== null) {
-    const actual = calendar.weekdays[mod(days + calendar.firstWeekday, calendar.weekdays.length)];
-    if (actual !== stated) {
-      return { problem: `that day is a ${actual}, not a ${stated}` };
-    }
-  }
-  return { text: original, days };
-}
-function parseCalendarYear(value, calendar) {
-  const original = String(value).trim();
-  const match = /^(\d+)(?: (.+))?$/.exec(plainName(value));
-  if (!match) {
-    return { problem: "write a year alone as a number with an optional era, such as 301 AE" };
-  }
-  const year = Number(match[1]);
-  if (year < 1) {
-    return { problem: "years start at 1" };
-  }
-  const absolute = absoluteYear(year, match[2], calendar);
-  if (absolute.problem) {
-    return absolute;
-  }
-  const first = (absolute.year - 1) * calendar.yearDays;
-  const last = first + calendar.yearDays - 1;
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) {
-    return { problem: "the year is too far from year 1 to count its days" };
-  }
-  return { text: original, first, last };
-}
-function calendarYearDay(days, calendar) {
-  const index = Math.floor(days / calendar.yearDays);
-  return { year: index + 1, day: days - index * calendar.yearDays };
-}
-function absoluteYear(year, eraText, calendar) {
-  if (calendar.eras.length === 0) {
-    return eraText === undefined ? { year } : { problem: `the calendar has no eras, so ${eraText} is not one` };
-  }
-  const era = eraText === undefined ? calendar.eras[calendar.eras.length - 1] : calendar.eras.find((entry) => fold(entry.name) === fold(eraText) || entry.abbrev !== "" && fold(entry.abbrev) === fold(eraText));
-  if (!era) {
-    return { problem: `${eraText} is not one of the calendar's eras (${calendar.eras.map((entry) => entry.abbrev || entry.name).join(", ")})` };
-  }
-  if (era.years !== null && year > era.years) {
-    return { problem: `${era.name} lasts ${era.years} years, not ${year}` };
-  }
-  return { year: era.backward ? 1 - year : era.start + year - 1 };
-}
-function mod(value, divisor) {
-  return (value % divisor + divisor) % divisor;
-}
-var CALENDAR_NAME, KINDS, ERA_DIRECTIONS, DEFAULT_HOURS_PER_DAY = 24, MAX_HOURS_PER_DAY = 100;
-var init_calendar = __esm(() => {
-  CALENDAR_NAME = /^\s*[^\s\d,][^,]*$/u;
-  KINDS = ["month", "era", "weekdays", "hours-per-day"];
-  ERA_DIRECTIONS = ["forward", "backward"];
-});
-
-// src/ages.js
-function gregorianDays(year, month, day) {
-  const date = new Date(Date.UTC(2000, month - 1, day));
-  date.setUTCFullYear(year, month - 1, day);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
-    return;
-  }
-  return date.getTime() / DAY_MS;
-}
-function bornText(value) {
-  if (value === undefined || value === null) {
-    return "";
-  }
-  return typeof value === "string" || typeof value === "number" ? String(value).trim() : null;
-}
-function parseBorn(value, calendar = null) {
-  const text = bornText(value);
-  if (text === "") {
-    return null;
-  }
-  if (text === null) {
-    return { problem: "must be a date or a year, such as 1990-05-12 or 1990" };
-  }
-  if (calendar?.invalid) {
-    return null;
-  }
-  if (calendar) {
-    const day = parseCalendarDate(text, calendar);
-    if (!day.problem) {
-      return { text, first: day.days, last: day.days };
-    }
-    const year = parseCalendarYear(text, calendar);
-    if (!year.problem) {
-      return year;
-    }
-    return { problem: `is not a day or a year of the story calendar: ${day.problem}` };
-  }
-  const full = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
-  if (full) {
-    const days = gregorianDays(Number(full[1]), Number(full[2]), Number(full[3]));
-    return days === undefined ? { problem: `must be a real YYYY-MM-DD calendar day or a year, got ${text}` } : { text, first: days, last: days };
-  }
-  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1000) {
-    return { problem: `must be a YYYY-MM-DD day or a YYYY year, got ${text}; quote a year before 1000, such as "${text.padStart(4, "0")}"` };
-  }
-  if (/^\d{4}$/.test(text)) {
-    const year = Number(text);
-    return { text, first: gregorianDays(year, 1, 1), last: gregorianDays(year, 12, 31) };
-  }
-  return { problem: `must be a YYYY-MM-DD day or a YYYY year, got ${text}` };
-}
-function bornProblem(value, calendar = null) {
-  return parseBorn(value, calendar)?.problem ?? "";
-}
-function readBorn(value, calendar = null) {
-  const born = parseBorn(value, calendar);
-  return born && !born.problem ? born : null;
-}
-function yearsBetween(born, at, calendar) {
-  if (calendar) {
-    const from = calendarYearDay(born, calendar);
-    const to = calendarYearDay(at, calendar);
-    return to.year - from.year - (to.day < from.day ? 1 : 0);
-  }
-  const from = new Date(born * DAY_MS);
-  const to = new Date(at * DAY_MS);
-  const before = to.getUTCMonth() < from.getUTCMonth() || to.getUTCMonth() === from.getUTCMonth() && to.getUTCDate() < from.getUTCDate();
-  return to.getUTCFullYear() - from.getUTCFullYear() - (before ? 1 : 0);
-}
-function ageOn(born, at, calendar = null) {
-  if (!born || at === undefined || at === null || !Number.isFinite(at)) {
-    return null;
-  }
-  if (at < born.first) {
-    return { min: null, max: null, unborn: true, maybeUnborn: false };
-  }
-  const max = yearsBetween(born.first, at, calendar);
-  const min = at < born.last ? 0 : yearsBetween(born.last, at, calendar);
-  return { min, max, unborn: false, maybeUnborn: at < born.last };
-}
-function formatAge(age) {
-  if (!age) {
-    return "";
-  }
-  if (age.unborn) {
-    return "not born yet";
-  }
-  const years = age.min === age.max ? String(age.max) : `${age.min} or ${age.max}`;
-  return age.maybeUnborn ? `${years}, or not born yet` : years;
-}
-function characterAgeOn(character, at, calendar = null) {
-  return ageOn(readBorn(character.born, calendar), at, calendar);
-}
-var DAY_MS = 86400000;
-var init_ages = __esm(() => {
-  init_calendar();
-});
-
-// src/deaths.js
-function statusProgressions(character) {
-  if (!STATUS_PROGRESSIONS.has(character)) {
-    const list = Array.isArray(character.frontmatter.progressions) ? character.frontmatter.progressions : [];
-    STATUS_PROGRESSIONS.set(character, list.map((item, index) => ({ index, entry: progressionEntry(item) })).filter(({ entry }) => entry !== null && entry.field === "status").map(({ index, entry }) => ({ index, from: entry.from, value: idText(entry.value) })));
-  }
-  return STATUS_PROGRESSIONS.get(character);
-}
-function progressionStatusAt(character, chapterId, chronology) {
-  let status = idText(character.status);
-  let from = "";
-  let deadFrom = "";
-  if (chronology.numbers.has(chapterId) && statusProgressions(character).length > 0) {
-    for (const change of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
-      if (change.field !== "status") {
-        continue;
-      }
-      const value = idText(change.value);
-      if (value === "deceased" && status !== "deceased") {
-        deadFrom = change.from;
-      }
-      status = value;
-      from = change.from;
-    }
-  }
-  return { status, from, deadFrom };
-}
-function progressionDeathAt(character, chapterId, chronology) {
-  const from = progressionDeathFrom(character, chapterId, chronology);
-  if (from === null || from !== "" && !happensAfter(chronology, chapterId, from)) {
-    return null;
-  }
-  return { from };
-}
-function branchDeathFrom(character, chapterId, chronology) {
-  const statuses = new Map;
-  for (const { field, from, value } of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
-    if (field === "status" && (!character.diedIn || happensAfter(chronology, from, character.revivedIn))) {
-      statuses.set(from, idText(value));
-    }
-  }
-  const deaths = !character.diedIn && character.status === "deceased" ? [""] : [];
-  const recoveries = [];
-  for (const [from, status] of statuses) {
-    if (status === "deceased")
-      deaths.push(from);
-    else
-      recoveries.push(from);
-  }
-  return deaths.find((from) => stillOnPath(chronology, from, chapterId, recoveries)) ?? null;
-}
-function progressionDeathFrom(character, chapterId, chronology) {
-  const revived = character.revivedIn;
-  if (character.diedIn && (revived === "" || !chronology.numbers.has(chapterId) || statusProgressions(character).length === 0 || !happensAfter(chronology, revived, character.diedIn))) {
-    return null;
-  }
-  if (chronology.branching && chronology.placed(chapterId) && statusProgressions(character).length > 0) {
-    return branchDeathFrom(character, chapterId, chronology);
-  }
-  if (!character.diedIn) {
-    const { status, deadFrom } = progressionStatusAt(character, chapterId, chronology);
-    return status === "deceased" ? deadFrom : null;
-  }
-  let status = "alive";
-  let deadFrom = "";
-  for (const change of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
-    if (change.field !== "status" || !happensAfter(chronology, change.from, revived)) {
-      continue;
-    }
-    const value = idText(change.value);
-    if (value === "deceased" && status !== "deceased") {
-      deadFrom = change.from;
-    }
-    status = value;
-  }
-  return status === "deceased" ? deadFrom : null;
-}
-function characterLifeline(character, bookChronology) {
-  const chronology = orderedChronology(bookChronology);
-  const status = idText(character.status);
-  const chapters = chronology.order;
-  if (chapters.length === 0 || character.diedIn && !chronology.numbers.has(character.diedIn)) {
-    const dead = status === "deceased";
-    return { deadAtStart: dead, deadAtEnd: dead, events: [] };
-  }
-  const leadIn = status === "deceased" && Boolean(character.diedIn) && statusProgressions(character).some(({ from, value }) => value !== "deceased" && happensAfter(chronology, character.diedIn, from));
-  const deadAtStart = status === "deceased" && (!character.diedIn || leadIn);
-  if (!character.diedIn && statusProgressions(character).length === 0) {
-    return { deadAtStart, deadAtEnd: deadAtStart, events: [] };
-  }
-  const window = deathWindow(character, chronology, { planned: true });
-  const events = [];
-  let dead = deadAtStart;
-  for (const chapter of chapters) {
-    const byDiedIn = window !== null && (chapter === window.died || window.deadIn(chapter));
-    const beforeDeath = leadIn && happensAfter(chronology, window.died, chapter) && progressionStatusAt(character, chapter, chronology).status === "deceased";
-    const now = byDiedIn || beforeDeath || progressionDeathFrom(character, chapter, chronology) !== null;
-    if (!now && dead && chapter !== window?.revived) {
-      const current = progressionStatusAt(character, chapter, chronology);
-      if (current.from === "" || current.status === "deceased") {
-        continue;
-      }
-    }
-    if (now !== dead) {
-      events.push(now ? { type: "death", chapter, source: chapter === window?.died ? "died-in" : "progression" } : { type: "revival", chapter, source: chapter === window?.revived ? "revived-in" : "progression" });
-      dead = now;
-    }
-  }
-  return { deadAtStart, deadAtEnd: dead, events };
-}
-function diesAgainIn(lifeline, chapterId, bookChronology) {
-  const chronology = orderedChronology(bookChronology);
-  const first = lifeline.events.findIndex((event) => event.type === "death");
-  return first !== -1 && lifeline.events.some((event, index) => index > first && event.type === "revival" && happensAfter(chronology, chapterId, event.chapter));
-}
-function revivedBy(lifeline, chapterId, bookChronology) {
-  const chronology = orderedChronology(bookChronology);
-  return chronology.numbers.has(chapterId) && lifeline.events.some((event) => event.type === "revival" && !happensAfter(chronology, event.chapter, chapterId));
-}
-var STATUS_PROGRESSIONS;
-var init_deaths = __esm(() => {
-  init_branch_state();
-  init_chronology();
-  init_continuity();
-  init_progressions();
-  STATUS_PROGRESSIONS = new WeakMap;
-});
-
-// src/frontmatter.js
-function parseFrontmatter(markdown, filePath = "markdown") {
-  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
-  if (!match) {
-    if (FRONTMATTER_OPENING_PATTERN.test(markdown)) {
-      throw projectError(`${filePath} has unclosed YAML frontmatter: add a line holding only --- after the last field`);
-    }
-    throw projectError(`${filePath} is missing YAML frontmatter`);
-  }
-  const [whole, , raw = "", separator] = match;
-  return {
-    data: parseYamlBlocks(yamlSource(raw, separator)).data,
-    body: markdown.slice(whole.length),
-    raw
-  };
-}
-function scalarText(data, key) {
-  return data?.[SCALAR_TEXT]?.[key];
-}
-function fieldLine(data, key, itemIndex = -1) {
-  const source = data?.[FIELD_LINES]?.[key];
-  return source?.items?.[itemIndex] ?? source?.line;
-}
-function unquotedValues(data) {
-  return data?.[UNQUOTED_VALUES] ?? [];
-}
-function stringifyFrontmatter(data) {
-  const lines = ["---"];
-  for (const [key, value] of Object.entries(data)) {
-    if (Array.isArray(value)) {
-      if (value.length === 0) {
-        lines.push(`${key}: []`);
-        continue;
-      }
-      lines.push(`${key}:`);
-      for (const item of value) {
-        lines.push(...stringifyItem(key, item));
-      }
-    } else {
-      lines.push(`${key}: ${formatScalar(value)}`);
-    }
-  }
-  lines.push("---", "", "");
-  return lines.join(`
-`);
-}
-function replaceFrontmatter(markdown, data, bodyOverride) {
-  const match = FRONTMATTER_PARTS_PATTERN.exec(markdown);
-  if (!match) {
-    throw new Error("Cannot replace missing YAML frontmatter");
-  }
-  const [whole, opening, raw = "", separator, closingLine] = match;
-  const eol = opening.endsWith(`\r
-`) ? `\r
-` : `
-`;
-  const closing = `${separator ?? eol}${closingLine}`;
-  const crlfClose = closing.startsWith("\r");
-  const { data: original, blocks } = parseYamlBlocks(yamlSource(raw, separator));
-  const generatedEnd = eol === `\r
-` ? "\r" : "";
-  const lines = [];
-  const written = new Set;
-  for (const block of blocks) {
-    if (block.key === undefined) {
-      lines.push(block.line);
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(data, block.key)) {
-      continue;
-    }
-    written.add(block.key);
-    const value = data[block.key];
-    if (isDeepEqual(original[block.key], value)) {
-      lines.push(...block.lines);
-    } else {
-      lines.push(...stringifyEntry(block.key, value, block, generatedEnd));
-    }
-  }
-  for (const [key, value] of Object.entries(data)) {
-    if (!written.has(key)) {
-      lines.push(...stringifyEntry(key, value, undefined, generatedEnd));
-    }
-  }
-  const rest = bodyOverride === undefined ? markdown.slice(whole.length) : String(bodyOverride);
-  if (lines.length === 0) {
-    return `${opening}${separator ?? ""}${closingLine}${rest}`;
-  }
-  let body = lines.join(`
-`);
-  if (crlfClose && body.endsWith("\r")) {
-    body = body.slice(0, -1);
-  }
-  return `${opening}${body}${closing}${rest}`;
-}
-function yamlSource(raw, separator) {
-  return raw !== "" && separator === `\r
-` ? `${raw}\r` : raw;
-}
-function stringifyEntry(key, value, original = {}, lineEnd = "") {
-  if (!Array.isArray(value) || value.length === 0 || original.flow && !value.some(isNested)) {
-    return [`${key}: ${inlineText(value, original)}${lineEnd}`];
-  }
-  const originalItems = original.items ?? [];
-  const indent = original.indent ?? "  ";
-  const lines = [`${key}:${original.comment ?? ""}${lineEnd}`, ...original.leading ?? []];
-  const take = unusedByValue(originalItems);
-  const reused = new Set;
-  const matches = value.map((item) => {
-    const reuse = take(item);
-    if (reuse) {
-      reused.add(reuse);
-    }
-    return reuse;
-  });
-  value.forEach((item, index) => {
-    if (matches[index]) {
-      lines.push(...matches[index].before, ...matches[index].lines);
-      return;
-    }
-    const positional = originalItems[index];
-    let replaced;
-    if (isPlainObject(item)) {
-      const namedPass = key === "revision-passes" && typeof item.pass === "string";
-      replaced = originalItems.find((candidate) => !reused.has(candidate) && candidate.keyLines && (namedPass ? candidate.value.pass === item.pass : sameKeys(candidate.value, item)));
-    }
-    if (!replaced && !reused.has(positional))
-      replaced = positional;
-    if (replaced) {
-      reused.add(replaced);
-      lines.push(...replaced.before);
-    }
-    lines.push(...stringifyItem(key, item, indent, replaced, lineEnd));
-  });
-  return lines;
-}
-function inlineText(value, source = {}) {
-  const text = source.flow && Array.isArray(value) ? flowText(value, source.flow) : formatScalar(value);
-  return `${text}${source.comment ?? ""}`;
-}
-function flowText(value, entries) {
-  const take = unusedByValue(entries);
-  return flowList(value, (item) => take(item)?.text ?? formatFlowEntry(item));
-}
-function flowList(value, textOf) {
-  const texts = value.map(textOf);
-  if (/^TODO\b/i.test(texts[0] ?? "")) {
-    texts[0] = quote(String(value[0]));
-  }
-  return `[${texts.join(", ")}]`;
-}
-function unusedByValue(entries) {
-  const queues = new Map;
-  for (const entry of entries) {
-    const entryKey = valueKey(entry.value);
-    if (!queues.has(entryKey)) {
-      queues.set(entryKey, { entries: [], next: 0 });
-    }
-    queues.get(entryKey).entries.push(entry);
-  }
-  return (value) => {
-    const queue = queues.get(valueKey(value));
-    const entry = queue?.entries[queue.next];
-    if (entry && isDeepEqual(entry.value, value)) {
-      queue.next += 1;
-      return entry;
-    }
-    return;
-  };
-}
-function isNested(value) {
-  return Array.isArray(value) || isPlainObject(value);
-}
-function sameKeys(left, right) {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  return leftKeys.length === rightKeys.length && leftKeys.every((childKey, index) => childKey === rightKeys[index]);
-}
-function stringifyItem(key, item, indent = "  ", original = {}, lineEnd = "") {
-  if (!isPlainObject(item)) {
-    return [`${indent}- ${inlineText(item, original.keyLines ? undefined : original)}${lineEnd}`];
-  }
-  const keyed = new Map((original.keyLines ?? []).map((source) => [source.key, source]));
-  let keys = Object.keys(item);
-  if (keys.length === 0) {
-    throw new Error("Cannot stringify empty mapping in " + key);
-  }
-  if (original.keyLines && (keys.length !== keyed.size || sameKeys(original.value, item))) {
-    keys = [...keyed.keys()].filter((key) => Object.hasOwn(item, key)).concat(keys.filter((key) => !keyed.has(key)));
-  }
-  let trailing = [];
-  for (const [key, source] of keyed) {
-    if (!Object.hasOwn(item, key)) {
-      trailing.push(...source.before);
-    } else if (trailing.length) {
-      keyed.set(key, { ...source, before: trailing.concat(source.before) });
-      trailing = [];
-    }
-  }
-  const width = original.keyLines ? original.childIndent : indent.length + 2;
-  const first = indent + "-" + " ".repeat(width - indent.length - 1);
-  const rest = " ".repeat(width);
-  const lines = [];
-  keys.forEach((childKey, index) => {
-    const childValue = item[childKey];
-    const source = keyed.get(childKey);
-    const prefix = index === 0 ? first : rest;
-    const gap = source?.before ?? [];
-    const moveGap = index === 0 && gap.length > 0;
-    if (!moveGap)
-      lines.push(...gap);
-    const next = keys[index + 1];
-    const safeBlock = !source?.block || !moveGap && (source.nextKey === next || next !== undefined && !keyed.has(next) && !source.block.includes("+"));
-    if (source && safeBlock && isDeepEqual(original.value[childKey], childValue)) {
-      lines.push(prefix + source.lines[0].slice(width), ...source.lines.slice(1));
-    } else {
-      lines.push(`${prefix}${childKey}: ${inlineText(childValue, source)}${lineEnd}`);
-    }
-    if (moveGap)
-      lines.push(...gap);
-  });
-  lines.push(...trailing);
-  return lines;
-}
-function valueKey(value) {
-  return JSON.stringify(value) ?? String(value);
-}
-function isDeepEqual(left, right) {
-  if (left === right) {
-    return true;
-  }
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((entry, index) => isDeepEqual(entry, right[index]));
-  }
-  if (isPlainObject(left) && isPlainObject(right)) {
-    const leftKeys = Object.keys(left);
-    const rightKeys = Object.keys(right);
-    return leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index] && isDeepEqual(left[key], right[key]));
-  }
-  return false;
-}
-function frontmatterValues(lines) {
-  const entries = [];
-  const record = (key, index, parsed, item, listKey) => {
-    if (parsed.header) {
-      const column = parsed.value ? lines[index + 1].indexOf(parsed.value) : -1;
-      if (column >= 0) {
-        entries.push({ key, listKey, value: parsed.value, line: index + 2, start: column, end: column + parsed.value.length });
-      }
-      return;
-    }
-    const line = lines[index];
-    let from = line.indexOf(item ? "-" : ":") + 1;
-    for (const { value, text } of parsed.flow ?? [parsed]) {
-      if (text === undefined) {
-        continue;
-      }
-      const column = line.indexOf(text, from);
-      from = column + text.length;
-      const quote = text.length >= 2 && (text[0] === '"' || text[0] === "'") && text.at(-1) === text[0] ? 1 : 0;
-      entries.push({ key, listKey, value, line: index + 1, start: column + quote, end: from - quote });
-    }
-  };
-  try {
-    parseYamlBlocks(lines.join(`
-`), record);
-  } catch {
-    return [];
-  }
-  return entries;
-}
-function parseYamlBlocks(source, record) {
-  const rawLines = source === "" ? [] : source.split(`
-`);
-  const lines = rawLines.map((line) => line.replace(/\r$/, ""));
-  const data = Object.create(null);
-  const texts = Object.create(null);
-  const positions = Object.create(null);
-  const unquoted = [];
-  const blocks = [];
-  const fail = (index, hint, problem = `Unsupported frontmatter line: ${lines[index].trim()}`) => {
-    const number = index + 2;
-    const error = projectError(`${problem} (line ${number}). ${hint}`);
-    error.frontmatterLine = { number, hint };
-    throw error;
-  };
-  const strayReturn = lines.findIndex((line) => line.includes("\r"));
-  if (strayReturn >= 0) {
-    fail(strayReturn, 'Remove it, or write it as \\r inside a double-quoted value, such as note: "a\\rb"', "Unsupported line break: a carriage return with no line feed after it");
-  }
-  const nextContent = (index) => {
-    let next = index;
-    while (next < lines.length && isBlankOrComment(lines[next])) {
-      next += 1;
-    }
-    return next;
-  };
-  const inlineValue = (text, index) => {
-    const { value, comment } = splitComment(text);
-    if (value === "") {
-      return { empty: true, comment };
-    }
-    const first = value[0];
-    if (first === "|" || first === ">") {
-      const header = BLOCK_HEADER_PATTERN.exec(value);
-      if (!header) {
-        fail(index, `Quote a value that starts with ${first}, such as epigraph: "${first} text", or put ${first} alone after the colon and the text on indented lines below`);
-      }
-      return { header, comment };
-    }
-    if (first === "[" && !/^\[TODO\b/i.test(value)) {
-      const entries = parseFlowList(value, index);
-      return { value: entries.map((entry) => entry.value), flow: entries.length > 0 ? entries : undefined, comment };
-    }
-    if (first === "{") {
-      fail(index, 'Flow mappings are not supported. Quote the value, such as type: "{family}", or write a list of key: value items, such as relationships: then   - character: sera-voss on the next line');
-    }
-    if (first === "&" || first === "*" || first === "!") {
-      fail(index, `Anchors, aliases, and tags are not supported. Quote the value, such as note: ${JSON.stringify(value)}`);
-    }
-    if (first === "'") {
-      const close = quoteEnd(value, 0);
-      if (close !== value.length - 1) {
-        const hint = close < 0 ? "Add a closing ' at the end of the value. For several lines, use a block scalar, such as summary: | then the text on indented lines" : "Double an apostrophe inside the value, such as title: 'Ember''s End', or move the closing quote to the end";
-        fail(index, `${hint}. For a leading apostrophe, use double quotes, such as title: "'Tis the Season"`, close < 0 ? "Unclosed quoted value" : "Text after closing quote");
-      }
-    }
-    if (first === '"' && quoteEnd(trimSpaces(text), 0) < 0) {
-      fail(index, 'Add a closing " at the end of the value, such as title: "The Last Ember", or write a value over several lines as a block scalar, such as summary: | then the text on indented lines', "Unclosed quoted value");
-    }
-    if (first !== '"' && first !== "'" && first !== "[") {
-      if (/:(?:[ \t]|$)|^[-?](?:[ \t]|$)|^[,\]}%@`]/.test(value)) {
-        unquoted.push({ line: index + 2, value });
-      }
-    }
-    return { value: parseScalar(value), text: value, comment };
-  };
-  const parseFlowList = (value, index) => {
-    if (!value.endsWith("]")) {
-      fail(index, 'Close the list with ], such as characters: [sera-voss, kael-voss], or quote a value that starts with [, such as note: "[sic] text"');
-    }
-    const end = value.length - 1;
-    const items = [];
-    let at = 1;
-    for (;; ) {
-      while (at < end && isSpace(value[at])) {
-        at += 1;
-      }
-      if (at >= end) {
-        break;
-      }
-      let item;
-      if (value[at] === '"' || value[at] === "'") {
-        const close = quoteEnd(value, at);
-        if (close < 0 || close >= end) {
-          fail(index, 'Close each quoted entry, such as characters: ["Sera Voss", kael-voss]');
-        }
-        item = value.slice(at, close + 1);
-        at = close + 1;
-        while (at < end && isSpace(value[at])) {
-          at += 1;
-        }
-        if (at < end && value[at] !== ",") {
-          fail(index, 'Separate list entries with commas, such as characters: ["Sera Voss", kael-voss]');
-        }
-      } else {
-        let stop = at;
-        while (stop < end && value[stop] !== ",") {
-          stop += 1;
-        }
-        item = trimSpaces(value.slice(at, stop));
-        at = stop;
-        if (item === "") {
-          fail(index, "Remove the empty entry between two commas, such as characters: [sera-voss, kael-voss]");
-        }
-        if (/[[\]{}]/.test(item)) {
-          fail(index, 'Lists inside lists are not supported. Quote an entry that holds brackets or braces, such as tags: ["[draft]", final]');
-        }
-        if (/:([ \t]|$)/.test(item)) {
-          fail(index, 'Flow mappings are not supported. Quote an entry that holds a colon, such as tags: ["note: draft"]');
-        }
-        if (/^[?%@`#|>]|^-[ \t]/.test(item) || item === "-" && isSpace(value[stop - 1])) {
-          unquoted.push({ line: index + 2, value: item });
-        }
-        if (/^[&*!]/.test(item)) {
-          fail(index, `Anchors, aliases, and tags are not supported. Quote the entry, such as tags: [${JSON.stringify(item)}]`);
-        }
-      }
-      items.push({ value: parseScalar(item), text: item });
-      if (value[at] === ",") {
-        at += 1;
-      }
-    }
-    return items;
-  };
-  const blockScalar = (header, index, parentIndent) => {
-    const [, style, chompBefore, digitAfter, digitBefore, chompAfter] = header;
-    const chomp = chompBefore ?? chompAfter ?? "";
-    const digit = digitAfter ?? digitBefore;
-    let blockIndent = digit ? parentIndent + Number(digit) : null;
-    const text = [];
-    let end = index + 1;
-    let scan = index + 1;
-    for (;scan < lines.length; scan += 1) {
-      const line = lines[scan];
-      if (line.trim() === "") {
-        text.push("");
-        continue;
-      }
-      const indent = /^ */.exec(line)[0].length;
-      if (indent <= parentIndent) {
-        break;
-      }
-      if (blockIndent === null) {
-        blockIndent = indent;
-      }
-      if (indent < blockIndent) {
-        fail(scan, "Indent every line of a block scalar at least as far as its first line");
-      }
-      text.push(line.slice(blockIndent));
-      end = scan + 1;
-    }
-    const body = text.slice(0, end - index - 1);
-    if (body.length === 0) {
-      return { value: chomp === "+" ? `
-`.repeat(text.length) : "", end };
-    }
-    const joined = style === "|" ? body.join(`
-`) : foldLines(body);
-    const trailing = chomp === "-" ? "" : chomp === "+" ? `
-`.repeat(1 + text.length - body.length) : `
-`;
-    return { value: joined + trailing, end };
-  };
-  const readValue = (target, key, text, index, indent, listKey, plainItem = false) => {
-    const parsed = inlineValue(text, index);
-    const source = { end: index + 1, comment: parsed.comment, flow: parsed.flow };
-    if (parsed.header) {
-      const block = blockScalar(parsed.header, index, indent);
-      target[key] = block.value;
-      record?.(key, index, { header: parsed.header, value: block.value }, plainItem, listKey);
-      source.block = parsed.header[0];
-      source.end = block.end;
-    } else {
-      target[key] = parsed.empty ? "" : parsed.value;
-      record?.(key, index, parsed, plainItem, listKey);
-    }
-    return source;
-  };
-  const nestedHint = (line) => {
-    const text = line.trim();
-    if (/^-(\s|$)/.test(text)) {
-      return "Lists inside lists are not supported. Give each entry its own item, such as   - sera-voss, or write a flow list, such as   - [sera-voss, kael-voss]";
-    }
-    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
-      return "Line up every key of a list item under its first key, such as   - character: sera-voss then     type: sibling. Deeper nesting is not supported";
-    }
-    return "Write a value that runs over several lines as a block scalar, such as   - | then the text on lines indented past the dash";
-  };
-  const parseList = (start, indent, listKey) => {
-    const items = [];
-    const sources = [];
-    let index = start;
-    let gap = start;
-    while (index < lines.length) {
-      if (isBlankOrComment(lines[index])) {
-        const next = nextContent(index);
-        const following = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
-        if (following && following[1].length === indent) {
-          index = next;
-          continue;
-        }
-        break;
-      }
-      const match = LIST_ITEM_PATTERN.exec(lines[index]);
-      if (!match || match[1].length !== indent) {
-        if (/^ */.exec(lines[index])[0].length > indent) {
-          fail(index, nestedHint(lines[index]));
-        }
-        break;
-      }
-      const itemStart = index;
-      if (listKey === "characters") {
-        positions[listKey].items.push(index + 2);
-      }
-      const before = rawLines.slice(gap, itemStart);
-      const rest = match[2] ?? "";
-      const itemText = trimSpaces(rest);
-      const childIndent = indent + 1 + /^[ \t]*/.exec(rest)[0].length;
-      const objectMatch = ITEM_KEY_PATTERN.exec(itemText);
-      if (!objectMatch) {
-        if (/^-([ \t]|$)/.test(itemText)) {
-          fail(index, nestedHint(itemText));
-        }
-        const holder = Object.create(null);
-        const { end, comment, flow } = readValue(holder, listKey, rest, index, indent, listKey, true);
-        index = end;
-        items.push(holder[listKey]);
-        sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, comment, flow });
-        gap = index;
-        continue;
-      }
-      const item = Object.create(null);
-      const { end, comment, flow, block } = readValue(item, objectMatch[1], objectMatch[2] ?? "", index, childIndent, listKey);
-      index = end;
-      const keyLines = [{ key: objectMatch[1], before: [], lines: rawLines.slice(itemStart, index), comment, flow, block }];
-      const childPattern = new RegExp(`^ {${childIndent}}([A-Za-z0-9_-]+):([^\\r]*)$`);
-      while (index < lines.length) {
-        const next = nextContent(index);
-        const child = next < lines.length ? childPattern.exec(lines[next]) : null;
-        if (!child) {
-          break;
-        }
-        if (Object.prototype.hasOwnProperty.call(item, child[1])) {
-          fail(next, "Remove or rename one of the two keys in this list item", `Duplicate frontmatter key: ${child[1]}`);
-        }
-        const keyGap = index;
-        const source = readValue(item, child[1], child[2], next, childIndent, listKey);
-        index = source.end;
-        keyLines.at(-1).nextKey = child[1];
-        keyLines.push({ key: child[1], before: rawLines.slice(keyGap, next), lines: rawLines.slice(next, index), comment: source.comment, flow: source.flow, block: source.block });
-      }
-      items.push(item);
-      sources.push({ before, lines: rawLines.slice(itemStart, index), childIndent, keyLines });
-      gap = index;
-    }
-    return { items, sources, nextIndex: index };
-  };
-  for (let index = 0;index < lines.length; ) {
-    const line = lines[index];
-    if (isBlankOrComment(line)) {
-      blocks.push({ line: rawLines[index] });
-      index += 1;
-      continue;
-    }
-    const pair = KEY_PATTERN.exec(line);
-    if (!pair) {
-      fail(index, topLevelHint(line));
-    }
-    const [, key, after] = pair;
-    if (Object.prototype.hasOwnProperty.call(data, key)) {
-      fail(index, "Remove or rename one of the two entries", `Duplicate frontmatter key: ${key}`);
-    }
-    if (key === "characters" || key === "pov" || key === "died-in" || key === "time") {
-      positions[key] = { line: index + 2, items: [] };
-    }
-    const parsed = inlineValue(after, index);
-    const { comment } = parsed;
-    if (parsed.header) {
-      const block = blockScalar(parsed.header, index, 0);
-      data[key] = block.value;
-      record?.(key, index, { header: parsed.header, value: block.value });
-      blocks.push({ key, lines: rawLines.slice(index, block.end), items: [], comment });
-      index = block.end;
-      continue;
-    }
-    if (!parsed.empty) {
-      data[key] = parsed.value;
-      record?.(key, index, parsed);
-      if (parsed.text !== undefined) {
-        texts[key] = parsed.text;
-      }
-      blocks.push({ key, lines: [rawLines[index]], items: [], comment, flow: parsed.flow });
-      index += 1;
-      continue;
-    }
-    const next = nextContent(index + 1);
-    const first = next < lines.length ? LIST_ITEM_PATTERN.exec(lines[next]) : null;
-    if (!first) {
-      data[key] = "";
-      blocks.push({ key, lines: [rawLines[index]], items: [], comment });
-      index += 1;
-      continue;
-    }
-    const list = parseList(index + 1, first[1].length, key);
-    data[key] = list.items;
-    const leading = list.sources[0].before;
-    list.sources[0].before = [];
-    blocks.push({
-      key,
-      lines: rawLines.slice(index, list.nextIndex),
-      indent: first[1],
-      leading,
-      comment,
-      items: list.items.map((item, itemIndex) => ({ value: toPlainObject(item), ...list.sources[itemIndex] }))
-    });
-    index = list.nextIndex;
-  }
-  const plain = toPlainObject(data);
-  if (unquoted.length)
-    Object.defineProperty(plain, UNQUOTED_VALUES, { value: unquoted });
-  Object.defineProperty(plain, FIELD_LINES, { value: positions });
-  Object.defineProperty(plain, SCALAR_TEXT, { value: texts });
-  return { data: plain, blocks };
-}
-function isBlankOrComment(line) {
-  const text = line.trimStart();
-  return text === "" || text.startsWith("#");
-}
-function topLevelHint(line) {
-  const text = line.trim();
-  if (/^\s/.test(line)) {
-    if (/^-(\s|$)/.test(text)) {
-      return "Indent every item of a list the same amount, directly under its key, such as themes: then   - loyalty";
-    }
-    if (/^[A-Za-z0-9_-]+:(\s|$)/.test(text)) {
-      return "Nested fields are not supported. Write a list of key: value items, such as relationships: then   - character: sera-voss";
-    }
-    return "Write a value that runs over several lines as a block scalar, such as summary: | then the text on indented lines";
-  }
-  if (/^-(\s|$)/.test(text)) {
-    return "Put list items under a key, such as characters: then - sera-voss";
-  }
-  return "Write each field as key: value, with a key of letters, digits, - and _, such as title: The Bell";
-}
-function splitComment(text) {
-  const value = trimSpaces(text);
-  let close = -1;
-  if (value[0] === '"' || value[0] === "'") {
-    close = quoteEnd(value, 0);
-  } else if (value[0] === "[") {
-    close = flowListEnd(value);
-  }
-  const rest = value.slice(close + 1);
-  if (close >= 0 && (rest === "" || /^[ \t]+#/.test(rest))) {
-    return { value: value.slice(0, close + 1), comment: rest };
-  }
-  const hash = /[ \t]#/.exec(text);
-  if (!hash) {
-    return { value, comment: "" };
-  }
-  let start = hash.index;
-  while (start > 0 && isSpace(text[start - 1])) {
-    start -= 1;
-  }
-  return { value: trimSpaces(text.slice(0, start)), comment: text.slice(start) };
-}
-function isSpace(char) {
-  return char === " " || char === "\t";
-}
-function trimSpaces(text) {
-  let start = 0;
-  let end = text.length;
-  while (start < end && isSpace(text[start])) {
-    start += 1;
-  }
-  while (end > start && isSpace(text[end - 1])) {
-    end -= 1;
-  }
-  return text.slice(start, end);
-}
-function quoteEnd(text, start) {
-  const quote = text[start];
-  for (let at = start + 1;at < text.length; at += 1) {
-    if (quote === '"' && text[at] === "\\") {
-      at += 1;
-    } else if (text[at] === quote) {
-      if (quote === "'" && text[at + 1] === "'") {
-        at += 1;
-      } else {
-        return at;
-      }
-    }
-  }
-  return -1;
-}
-function flowListEnd(text) {
-  let entryStart = true;
-  for (let at = 1;at < text.length; at += 1) {
-    const char = text[at];
-    if (char === "]") {
-      return at;
-    }
-    if (char === "#" && isSpace(text[at - 1])) {
-      return -1;
-    }
-    if (char === ",") {
-      entryStart = true;
-      continue;
-    }
-    if (isSpace(char)) {
-      continue;
-    }
-    if (entryStart && (char === '"' || char === "'")) {
-      at = quoteEnd(text, at);
-      if (at < 0) {
-        return -1;
-      }
-    }
-    entryStart = false;
-  }
-  return -1;
-}
-function foldLines(lines) {
-  let out = "";
-  let previous = null;
-  let blanks = 0;
-  for (const line of lines) {
-    if (line === "") {
-      blanks += 1;
-      continue;
-    }
-    const indented = isSpace(line[0]);
-    if (previous === null) {
-      out += `
-`.repeat(blanks);
-    } else if (previous === "text" && !indented) {
-      out += blanks === 0 ? " " : `
-`.repeat(blanks);
-    } else {
-      out += `
-`.repeat(blanks + 1);
-    }
-    out += line;
-    previous = indented ? "indented" : "text";
-    blanks = 0;
-  }
-  return out;
-}
-function toPlainObject(value) {
-  if (Array.isArray(value)) {
-    return value.map(toPlainObject);
-  }
-  if (value !== null && typeof value === "object") {
-    const out = {};
-    for (const [key, entry] of Object.entries(value)) {
-      if (key === "__proto__") {
-        Object.defineProperty(out, key, {
-          value: toPlainObject(entry),
-          enumerable: true,
-          configurable: true,
-          writable: true
-        });
-      } else {
-        out[key] = toPlainObject(entry);
-      }
-    }
-    return out;
-  }
-  return value;
-}
-function parseScalar(value) {
-  const trimmed = trimSpaces(value);
-  if (/^(?:~|null|Null|NULL)$/.test(trimmed)) {
-    return "";
-  }
-  if (/^(?:true|True|TRUE)$/.test(trimmed)) {
-    return true;
-  }
-  if (/^(?:false|False|FALSE)$/.test(trimmed)) {
-    return false;
-  }
-  if (/^-?\d+$/.test(trimmed)) {
-    return Number.parseInt(trimmed, 10);
-  }
-  if (/^-?\d+\.\d+$/.test(trimmed)) {
-    return Number.parseFloat(trimmed);
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return trimmed.slice(1, -1);
-    }
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replace(/''/g, "'");
-  }
-  return trimmed;
-}
-function formatScalar(value) {
-  if (Array.isArray(value)) {
-    return flowList(value, formatFlowEntry);
-  }
-  if (typeof value === "number") {
-    return formatNumber2(value);
-  }
-  if (typeof value === "boolean") {
-    return String(value);
-  }
-  if (value === null || value === undefined) {
-    return "";
-  }
-  const text = String(value);
-  if (needsQuotes(text)) {
-    return quote(text);
-  }
-  return text;
-}
-function formatNumber2(value) {
-  const match = /^(-?)(\d)(?:\.(\d+))?e([-+]\d+)$/.exec(String(value));
-  if (!match) {
-    return String(value);
-  }
-  const [, sign, lead, rest = "", exponent] = match;
-  const digits = `${lead}${rest}`;
-  const shift = Number(exponent);
-  return shift > 0 ? `${sign}${digits}${"0".repeat(shift + 1 - digits.length)}` : `${sign}0.${"0".repeat(-shift - 1)}${digits}`;
-}
-function quote(text) {
-  return JSON.stringify(text).replace(UNESCAPED_PATTERN, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-function formatFlowEntry(value) {
-  if (Array.isArray(value) || isPlainObject(value)) {
-    throw new Error("Cannot stringify a list or mapping inside a nested list");
-  }
-  const text = formatScalar(value);
-  return text === "" || typeof value === "string" && /[,[\]{}]/.test(text) && !text.startsWith('"') ? quote(String(value ?? "")) : text;
-}
-function needsQuotes(text) {
-  return text === "" || /^\s|\s$/.test(text) || /[:#"'\u0000-\u001f]/.test(text) || text.search(UNESCAPED_PATTERN) >= 0 || /^[-?,[\]{}&*!|>%@`]/.test(text) || /^(true|false|null|yes|no|on|off|~)$/i.test(text) || /^[-+]?(\d[\d_]*(\.[\d_]*)?|\.\d[\d_]*)([eE][-+]?\d+)?$/.test(text) || /^[-+]?0[xob][0-9a-f_]+$/i.test(text) || /^[-+]?\.(inf|nan)$/i.test(text);
-}
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-function withoutLeadingFrontmatter(text) {
-  const match = FRONTMATTER_BLOCK_PATTERN.exec(text);
-  if (!match) {
-    return text;
-  }
-  const lines = match[1].split(/\r?\n/);
-  const hasKey = lines.some((line) => {
-    const key = line.replace(/^ +/, "");
-    return /^[^\s#-]/.test(key) && YAML_LINE_PATTERN.test(key);
-  });
-  if (lines[0].trim() === "" || !hasKey || !lines.every((line) => YAML_LINE_PATTERN.test(line))) {
-    return text;
-  }
-  return text.slice(match[0].length);
-}
-var FRONTMATTER_PATTERN, FRONTMATTER_OPENING_PATTERN, FIELD_LINES, UNQUOTED_VALUES, SCALAR_TEXT, FRONTMATTER_PARTS_PATTERN, KEY_PATTERN, ITEM_KEY_PATTERN, LIST_ITEM_PATTERN, BLOCK_HEADER_PATTERN, UNESCAPED_PATTERN, FRONTMATTER_BLOCK_PATTERN, YAML_LINE_PATTERN;
-var init_frontmatter = __esm(() => {
-  init_exit_codes();
-  FRONTMATTER_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
-  FRONTMATTER_OPENING_PATTERN = /^(?:\uFEFF)?---[ \t]*(\r?\n)/;
-  FIELD_LINES = Symbol("fieldLines");
-  UNQUOTED_VALUES = Symbol("unquotedValues");
-  SCALAR_TEXT = Symbol("scalarText");
-  FRONTMATTER_PARTS_PATTERN = /^((?:\uFEFF)?---[ \t]*\r?\n)(?:([\s\S]*?)(\r?\n))?(---[ \t]*(?:\r?\n|$))/;
-  KEY_PATTERN = /^([A-Za-z0-9_-]+):([^\r]*)$/;
-  ITEM_KEY_PATTERN = /^([A-Za-z0-9_-]+):([ \t][^\r]*)?$/;
-  LIST_ITEM_PATTERN = /^( *)-([ \t][^\r]*)?$/;
-  BLOCK_HEADER_PATTERN = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?$/;
-  UNESCAPED_PATTERN = /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g;
-  FRONTMATTER_BLOCK_PATTERN = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
-  YAML_LINE_PATTERN = /^(?:\s*$|\s*#|\s*-\s|\s*-$|\s+\S|(?:[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*|"[^"\n]*"|'[^'\n]*')[ \t]*:(?:\s|$))/u;
-});
-
-// src/series.js
-import fs2 from "node:fs";
-import path2 from "node:path";
-function isBookNumber(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-function seriesDisplayName(data) {
-  const title = data?.["series-title"];
-  return typeof title === "string" && title.trim() !== "" ? title.trim() : seriesId(data);
-}
-function seriesLinkPath(fromRoot, toRoot) {
-  return projectPath(fromRoot, toRoot);
-}
-function seriesLinks(root, data, field) {
-  const raw = data[field];
-  const values = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
-  return values.filter((value) => typeof value === "string" && value.trim() !== "").map((value) => path2.resolve(root, value));
-}
-function seriesId(data) {
-  const value = data?.series;
-  if (value === undefined || value === null) {
-    return;
-  }
-  return String(value).trim() === "" ? undefined : value;
-}
-function areSiblingBooks(left, right) {
-  return path2.dirname(canonicalPath(left)) === path2.dirname(canonicalPath(right));
-}
-function linksInclude(links, root) {
-  const key = canonicalPath(root);
-  return links.some((link) => link === root || canonicalPath(link) === key);
-}
-function readBookFrontmatter(root) {
-  const storyPath = path2.join(root, "story.md");
-  if (!fs2.existsSync(storyPath)) {
-    return null;
-  }
-  return parseFrontmatter(readTextFile(storyPath), storyPath).data;
-}
-function validateSeriesLinks(projectRoot, data, errors) {
-  const root = canonicalPath(projectRoot);
-  for (const [field, inverse] of SERIES_LINK_INVERSES) {
-    const raw = Array.isArray(data[field]) ? data[field] : [data[field]];
-    const backslashed = raw.filter((value) => typeof value === "string" && value.includes("\\"));
-    for (const value of backslashed) {
-      errors.push(err("series-link-backslash", `story.md ${field} ${value} uses a backslash; write ${value.replace(/\\/g, "/")} so the link works on every system`, "story.md"));
-    }
-    for (const target of seriesLinks(root, { [field]: raw.filter((value) => !backslashed.includes(value)) }, field)) {
-      const label = `story.md ${field} ${seriesLinkPath(root, target)}`;
-      const targetRoot = canonicalPath(target);
-      if (targetRoot === root) {
-        errors.push(err("series-link-self", `${label} points at this book`, "story.md"));
-        continue;
-      }
-      let other;
-      try {
-        other = readBookFrontmatter(target);
-      } catch (error) {
-        errors.push(err("series-link-unreadable", `${label}: ${error.message}`, "story.md"));
-        continue;
-      }
-      if (!other) {
-        errors.push(err("series-link-not-project", `${label} is not a story project: missing story.md`, "story.md"));
-        continue;
-      }
-      if (!areSiblingBooks(root, target)) {
-        errors.push(err("series-link-not-sibling", `${label} is not in the same parent folder as this book; story series only follows links between sibling book folders`, "story.md"));
-      }
-      if (!linksInclude(seriesLinks(targetRoot, other, inverse), root)) {
-        errors.push(err("series-missing-backlink", `${label} is missing backlink: add ${seriesLinkPath(targetRoot, root)} to its ${inverse}`, "story.md"));
-      }
-      const ownSeries = seriesId(data);
-      const otherSeries = seriesId(other);
-      if (ownSeries !== undefined && otherSeries !== undefined && ownSeries !== otherSeries) {
-        errors.push(err("series-link-other-series", `${label} belongs to series ${otherSeries}, not ${ownSeries}`, "story.md"));
-      }
-    }
-  }
-}
-function withSeriesBacklink(targetRoot, field, linkedRoot, newSeriesId, markdown = readTextFile(path2.join(targetRoot, "story.md"))) {
-  const storyPath = path2.join(targetRoot, "story.md");
-  const { data } = parseFrontmatter(markdown, storyPath);
-  const current = data[field];
-  const existing = Array.isArray(current) ? current : typeof current === "string" && current.trim() !== "" ? [current] : [];
-  const linked = linksInclude(seriesLinks(targetRoot, { [field]: existing }, field), linkedRoot);
-  const addSeries = seriesId(data) === undefined && newSeriesId !== undefined;
-  if (linked && !addSeries) {
-    return null;
-  }
-  return replaceFrontmatter(markdown, {
-    ...data,
-    ...addSeries ? { series: newSeriesId } : {},
-    ...linked ? {} : { [field]: existing.concat(seriesLinkPath(targetRoot, linkedRoot)) }
-  });
-}
-function buildSeries(startRoot, scan) {
-  const errors = [];
-  const warnings = [];
-  const books = discoverBooks(startRoot, scan, errors).books;
-  if (books.length === 0) {
-    return {
-      root: startRoot,
-      series: null,
-      seriesTitle: null,
-      books: [],
-      ordered: false,
-      shared: [],
-      ok: false,
-      errors,
-      warnings
-    };
-  }
-  const seriesIds = [...new Set(books.map((book) => book.series).filter((series) => series !== undefined))].sort();
-  if (seriesIds.length > 1) {
-    errors.push(err("series-conflict", `Linked books belong to different series: ${seriesIds.join(", ")}`));
-  }
-  const unnamed = books.filter((book) => book.series === undefined);
-  if (seriesIds.length === 1 && unnamed.length > 0) {
-    warnings.push(warn("series-id-missing", `Linked books ${unnamed.map((book) => book.title).join(", ")} set no series id; add series: ${seriesIds[0]}`));
-  }
-  for (const book of books.filter((candidate) => candidate.invalidBookNumber)) {
-    errors.push(err("invalid-book-number", `${book.label}: story.md book-number ${JSON.stringify(book.project.story.data["book-number"])} is not a number 0 or more; the book is listed as unnumbered`, path2.posix.join(book.label, "story.md")));
-  }
-  const seriesTitles = [...new Set(books.map((book) => book.seriesTitle).filter((title) => title !== undefined))].sort();
-  if (seriesTitles.length > 1) {
-    warnings.push(warn("series-title-mismatch", `Linked books set different series-title values: ${seriesTitles.map((title) => `"${title}"`).join(", ")}; keep the series name identical everywhere`));
-  }
-  checkDuplicateBookNumbers(books, errors);
-  const chronology = chronologicalOrder(books, errors);
-  if (chronology) {
-    checkSharedCanon(chronology, errors, warnings);
-  }
-  return {
-    root: startRoot,
-    series: books[0]?.series ?? seriesIds[0] ?? null,
-    seriesTitle: books[0]?.seriesTitle ?? seriesTitles[0] ?? null,
-    books: (chronology ? chronology.order : books).map((book) => ({
-      title: book.title,
-      label: book.label,
-      bookNumber: book.bookNumber,
-      status: book.status
-    })),
-    ordered: Boolean(chronology),
-    shared: sharedCanon(books),
-    ok: errors.length === 0,
-    errors,
-    warnings
-  };
-}
-function formatSeriesReport(report) {
-  const lines = [
-    `# Series: ${report.seriesTitle ?? report.series ?? "Unnamed series"}`,
-    "",
-    report.ordered ? "Chronological order:" : "Books (unordered):"
-  ];
-  report.books.forEach((book, index) => {
-    const details = [book.bookNumber === null ? "unnumbered" : `book ${book.bookNumber}`, book.status || "no status"];
-    lines.push(`${index + 1}. ${book.title} (${details.join(", ")}) - ${book.label}`);
-  });
-  lines.push("", "Shared canon:");
-  if (report.shared.length === 0) {
-    lines.push("- None");
-  }
-  for (const entry of report.shared) {
-    lines.push(`- ${entry.label}: ${entry.ids.join(", ")}`);
-  }
-  return `${lines.join(`
-`)}
-
-`;
-}
-function canonicalPath(target) {
-  const resolved = path2.resolve(target);
-  const tail = [];
-  let current = resolved;
-  while (current !== path2.dirname(current)) {
-    try {
-      const real = fs2.realpathSync.native(current);
-      return tail.length === 0 ? real : path2.join(real, ...tail.reverse());
-    } catch {
-      tail.push(path2.basename(current));
-      current = path2.dirname(current);
-    }
-  }
-  try {
-    return path2.join(fs2.realpathSync.native(current), ...tail.reverse());
-  } catch {
-    return path2.join(current, ...tail.reverse());
-  }
-}
-function discoverBooks(startRoot, scan, errors) {
-  const startResolved = path2.resolve(startRoot);
-  const scopeRoot = path2.dirname(startResolved);
-  const scopeReal = canonicalPath(scopeRoot);
-  const visited = new Map;
-  const queue = [startResolved];
-  while (queue.length > 0) {
-    const root = queue.shift();
-    const resolved = path2.resolve(root);
-    const effective = canonicalPath(resolved);
-    if (visited.has(effective)) {
-      continue;
-    }
-    if (visited.size >= MAX_SERIES_BOOKS) {
-      errors.push(err("series-too-many-books", "Series links exceed the " + MAX_SERIES_BOOKS + " book limit; refusing to traverse further"));
-      break;
-    }
-    const label = seriesLinkPath(startRoot, root) || ".";
-    if (path2.dirname(resolved) !== scopeRoot || path2.dirname(effective) !== scopeReal) {
-      const outside = !isPathInside2(scopeRoot, resolved) || !isPathInside2(scopeReal, effective);
-      errors.push(outside ? err("series-link-outside", label + " points outside the series directory " + scopeRoot + "; refusing to follow") : err("series-link-not-sibling", label + " is not a sibling folder in the series directory " + scopeRoot + "; keep series books side by side, refusing to follow"));
-      visited.set(effective, null);
-      continue;
-    }
-    if (!fs2.existsSync(path2.join(root, "story.md"))) {
-      errors.push(err("series-link-not-project", `${label} is not a story project: missing story.md`));
-      visited.set(effective, null);
-      continue;
-    }
-    let project;
-    try {
-      project = scan(root);
-    } catch (error) {
-      errors.push(err("series-link-unreadable", `${label}: ${error.message}`));
-      visited.set(effective, null);
-      continue;
-    }
-    for (const scanError of project.fileErrors ?? []) {
-      errors.push({ ...scanError, message: `${label}: ${scanError.message}`, file: path2.posix.join(label, scanError.file) });
-    }
-    if (project.story?.unreadable) {
-      visited.set(effective, null);
-      continue;
-    }
-    const data = project.story.data;
-    const book = {
-      root,
-      key: effective,
-      label,
-      project,
-      title: String(data.title ?? path2.basename(root)),
-      series: seriesId(data),
-      status: data.status,
-      bookNumber: isBookNumber(data["book-number"]) ? data["book-number"] : null,
-      invalidBookNumber: data["book-number"] !== undefined && !isBookNumber(data["book-number"]),
-      seriesTitle: typeof data["series-title"] === "string" && data["series-title"].trim() !== "" ? data["series-title"].trim() : undefined,
-      follows: seriesLinks(root, data, "follows"),
-      precedes: seriesLinks(root, data, "precedes")
-    };
-    visited.set(effective, book);
-    for (const next of book.follows.concat(book.precedes)) {
-      queue.push(next);
-    }
-  }
-  const books = [...visited.values()].filter(Boolean);
-  return { books, complete: books.length === visited.size };
-}
-function discoverSeriesBooks(startRoot, scan) {
-  const errors = [];
-  const { books, complete } = discoverBooks(startRoot, scan, errors);
-  return { books, complete, errors };
-}
-function isPathInside2(root, target) {
-  const relativePath = path2.relative(root, target);
-  return !path2.isAbsolute(relativePath) && (relativePath === "" || !relativePath.split(path2.sep).includes(".."));
-}
-function chronologicalOrder(books, errors) {
-  const byKey = new Map(books.map((book) => [book.key, book]));
-  const later = new Map(books.map((book) => [book.key, new Set]));
-  for (const book of books) {
-    for (const earlier of book.follows.map(canonicalPath)) {
-      if (byKey.has(earlier) && earlier !== book.key) {
-        later.get(earlier).add(book.key);
-      }
-    }
-    for (const next of book.precedes.map(canonicalPath)) {
-      if (byKey.has(next) && next !== book.key) {
-        later.get(book.key).add(next);
-      }
-    }
-  }
-  const indegree = new Map(books.map((book) => [book.key, 0]));
-  for (const targets of later.values()) {
-    for (const target of targets) {
-      indegree.set(target, indegree.get(target) + 1);
-    }
-  }
-  const order = [];
-  const ready = books.filter((book) => indegree.get(book.key) === 0);
-  const compareTitles = compareText(seriesPack(books));
-  while (ready.length > 0) {
-    ready.sort((left, right) => compareBooks(left, right, compareTitles));
-    const book = ready.shift();
-    order.push(book);
-    for (const target of later.get(book.key)) {
-      indegree.set(target, indegree.get(target) - 1);
-      if (indegree.get(target) === 0) {
-        ready.push(byKey.get(target));
-      }
-    }
-  }
-  if (order.length < books.length) {
-    const cycle = books.filter((book) => !order.includes(book)).map((book) => book.title);
-    errors.push(err("series-cycle", `Series chronology has a cycle between ${cycle.join(", ")}; check follows and precedes`));
-    return null;
-  }
-  return { order, later };
-}
-function checkDuplicateBookNumbers(books, errors) {
-  const byNumber = new Map;
-  for (const book of books) {
-    if (book.bookNumber !== null) {
-      byNumber.set(book.bookNumber, (byNumber.get(book.bookNumber) ?? []).concat(book.label));
-    }
-  }
-  for (const [number, labels] of [...byNumber].sort((left, right) => left[0] - right[0])) {
-    if (labels.length > 1) {
-      errors.push(err("duplicate-book-number", `Books ${labels.join(", ")} share book-number ${number}; book-number is publication order and must be unique`));
-    }
-  }
-}
-function compareBooks(left, right, compareTitles) {
-  return (left.bookNumber ?? Infinity) - (right.bookNumber ?? Infinity) || compareTitles(left.title, right.title) || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
-}
-function seriesPack(books) {
-  const languages = new Set(books.map((book) => (book.project.pack ?? languagePack()).locale.split("-")[0]));
-  return languages.size === 1 ? languagePack([...languages][0]) : languagePack();
-}
-function checkSharedCanon({ order, later }, errors, warnings) {
-  const reachable = new Map(order.map((book) => [book.key, collectLater(book.key, later, new Set)]));
-  for (const book of order) {
-    const earlierBooks = order.filter((candidate) => reachable.get(candidate.key).has(book.key));
-    checkCanonNames(book, earlierBooks, warnings);
-    checkCanonBirths(book, earlierBooks, warnings, reachable);
-    checkCanonDeaths(book, earlierBooks, errors);
-    checkDestroyedArtifacts(book, earlierBooks, errors, warnings, reachable);
-    checkKnownFacts(book, earlierBooks, errors);
-  }
-}
-function collectLater(root, later, seen) {
-  for (const next of later.get(root)) {
-    if (!seen.has(next)) {
-      seen.add(next);
-      collectLater(next, later, seen);
-    }
-  }
-  return seen;
-}
-function checkCanonNames(book, earlierBooks, warnings) {
-  for (const [key, , field] of SHARED_CANON) {
-    const canon = new Map;
-    for (const earlier of earlierBooks) {
-      for (const entity of earlier.project[key]) {
-        canon.set(entity.id, { book: earlier, entity });
-      }
-    }
-    for (const entity of book.project[key]) {
-      const match = canon.get(entity.id);
-      if (match && canonText(entity[field]) !== canonText(match.entity[field])) {
-        warnings.push(warn("canon-name-mismatch", `${bookFile(book, entity.file)} ${field} "${entity[field]}" differs from "${match.entity[field]}" in ${bookFile(match.book, match.entity.file)}`, bookFile(book, entity.file)));
-      }
-      const said = pronunciationText(entity.pronunciation);
-      const saidBefore = pronunciationText(match?.entity.pronunciation);
-      if (said !== "" && saidBefore !== "" && said !== saidBefore) {
-        warnings.push(warn("canon-pronunciation-mismatch", `${bookFile(book, entity.file)} pronunciation "${said}" differs from "${saidBefore}" in ${bookFile(match.book, match.entity.file)}`, bookFile(book, entity.file)));
-      }
-    }
-  }
-}
-function checkCanonBirths(book, earlierBooks, warnings, reachable) {
-  const calendarKey = (project) => JSON.stringify(project.calendar ? { months: project.calendar.months, eras: project.calendar.eras } : null);
-  const canon = new Map;
-  for (const earlier of earlierBooks) {
-    for (const character of earlier.project.characters) {
-      const born = readBorn(character.born, earlier.project.calendar);
-      if (born) {
-        canon.set(character.id, [...canon.get(character.id) ?? [], { book: earlier, character, born }]);
-      }
-    }
-  }
-  for (const character of book.project.characters) {
-    const born = readBorn(character.born, book.project.calendar);
-    if (!born) {
-      continue;
-    }
-    const entries = (canon.get(character.id) ?? []).filter((entry) => calendarKey(entry.book.project) === calendarKey(book.project));
-    const latest = entries.filter((entry) => !entries.some((other) => other !== entry && reachable.get(entry.book.key).has(other.book.key)));
-    for (const match of latest) {
-      if (born.last < match.born.first || born.first > match.born.last) {
-        warnings.push(warn("canon-born-mismatch", `${bookFile(book, character.file)} born ${born.text} differs from ${match.born.text} in ${bookFile(match.book, match.character.file)}`, bookFile(book, character.file)));
-      }
-    }
-  }
-}
-function pronunciationText(value) {
-  return typeof value === "string" ? nfc(value.trim()) : "";
-}
-function canonText(value) {
-  return typeof value === "string" ? nfc(value) : value;
-}
-function checkCanonDeaths(book, earlierBooks, errors) {
-  const deaths = deathsBefore(earlierBooks);
-  const { chronology, lifelines } = bookLifelines(book);
-  const deadAt = (id, chapterId) => deaths.has(id) && !(lifelines.has(id) && revivedBy(lifelines.get(id), chapterId, chronology));
-  for (const character of book.project.characters) {
-    const death = deaths.get(character.id);
-    if (!death) {
-      continue;
-    }
-    if (character.status !== "deceased") {
-      errors.push(err("canon-death-status", `${bookFile(book, character.file)} has status ${idText(character.status) || "unset"}, but ${character.id} is deceased in earlier book ${death.title}; set status: deceased`, bookFile(book, character.file)));
-    }
-  }
-  for (const record of book.project.chapters.concat(book.project.scenes)) {
-    const chapterId = record.chapter ?? record.id;
-    for (const [id, death] of deaths) {
-      if ((record.characters.includes(id) || record.pov === id && !record.mentions.includes(id)) && deadAt(id, chapterId)) {
-        errors.push(err("canon-posthumous-appearance", `${bookFile(book, record.file)} lists ${id}, who died in earlier book ${death.title}; move appearances to mentions`, bookFile(book, record.file)));
-      }
-    }
-  }
-  for (const entry of knowledgeEntries(book)) {
-    const death = deaths.get(entry.character);
-    if (death && entry.learnedIn && deadAt(entry.character, entry.learnedIn)) {
-      errors.push(err("canon-posthumous-learning", `${bookFile(book, entry.file)} knowledge-state[${entry.index}] has ${entry.character} learn something in ${entry.learnedIn}, but ${entry.character} died in earlier book ${death.title}; drop learned-in or the entry`, bookFile(book, entry.file)));
-    }
-  }
-}
-function deathsBefore(earlierBooks) {
-  const deaths = new Map;
-  for (const earlier of earlierBooks) {
-    const { lifelines } = bookLifelines(earlier);
-    for (const character of earlier.project.characters) {
-      const lifeline = lifelines.get(character.id);
-      if (lifeline.deadAtEnd && (lifeline.events.length > 0 || !deaths.has(character.id))) {
-        deaths.set(character.id, earlier);
-      } else if (!lifeline.deadAtEnd && lifeline.events.some((event) => event.type === "revival")) {
-        deaths.delete(character.id);
-      }
-    }
-  }
-  return deaths;
-}
-function bookLifelines(book) {
-  if (!LIFELINES.has(book.project)) {
-    const chronology = chapterChronology(book.project);
-    const lifelines = new Map(book.project.characters.map((character) => [character.id, characterLifeline(character, chronology)]));
-    LIFELINES.set(book.project, { chronology, lifelines });
-  }
-  return LIFELINES.get(book.project);
-}
-function checkDestroyedArtifacts(book, earlierBooks, errors, warnings, reachable) {
-  const destroyed = new Map;
-  for (const earlier of earlierBooks) {
-    for (const { id, status } of earlier.project.artifacts) {
-      if (status === "destroyed") {
-        if (!destroyed.has(id)) {
-          destroyed.set(id, []);
-        }
-        destroyed.get(id).push(earlier);
-      } else if (status === "active" && destroyed.has(id)) {
-        const remaining = destroyed.get(id).filter((source) => !reachable.get(source.key).has(earlier.key));
-        if (remaining.length) {
-          destroyed.set(id, remaining);
-        } else {
-          destroyed.delete(id);
-        }
-      }
-    }
-  }
-  for (const artifact of book.project.artifacts) {
-    const earlier = destroyed.get(artifact.id)?.[0];
-    if (earlier && artifact.status !== "destroyed") {
-      warnings.push(warn("canon-destroyed-status", `${bookFile(book, artifact.file)} has status ${artifact.status || "unset"}, but ${artifact.id} was destroyed in earlier book ${earlier.title}`, bookFile(book, artifact.file)));
-    }
-    if (artifact.status === "active") {
-      destroyed.delete(artifact.id);
-    }
-  }
-  for (const scene of book.project.scenes) {
-    for (const [id, [earlier]] of destroyed) {
-      if (scene.stateChanges.some((change) => change && typeof change === "object" && String(change.target ?? "") === id)) {
-        errors.push(err("canon-destroyed-artifact-used", `${bookFile(book, scene.file)} uses ${id}, which was destroyed in earlier book ${earlier.title}; set status: active in its artifact file if it returns, or remove the state change`, bookFile(book, scene.file)));
-      }
-    }
-  }
-}
-function checkKnownFacts(book, earlierBooks, errors) {
-  const known = new Map;
-  for (const earlier of earlierBooks) {
-    for (const entry of knowledgeFacts(earlier)) {
-      if (!known.has(entry.key)) {
-        known.set(entry.key, { book: earlier, entry });
-      }
-    }
-  }
-  for (const entry of knowledgeFacts(book)) {
-    const prior = known.get(entry.key);
-    if (prior && entry.learnedIn) {
-      errors.push(err("canon-fact-relearned", `${bookFile(book, entry.file)} knowledge-state[${entry.index}] has ${entry.character} learn ${entry.fact} in ${entry.learnedIn}, but they already know it in earlier book ${prior.book.title} (${bookFile(prior.book, prior.entry.file)} knowledge-state[${prior.entry.index}])`, bookFile(book, entry.file)));
-    }
-  }
-}
-function knowledgeEntries(book) {
-  const continuity = book.project.continuity;
-  const entries = continuity && Array.isArray(continuity.data["knowledge-state"]) ? continuity.data["knowledge-state"] : [];
-  const file = path2.join(book.root, "continuity", "state.md");
-  return entries.flatMap((entry, index) => {
-    const character = idText(entry?.character);
-    return character ? [{
-      index,
-      file,
-      character,
-      fact: String(entry.fact ?? ""),
-      learnedIn: entry["learned-in"] ? String(entry["learned-in"]) : ""
-    }] : [];
-  });
-}
-function knowledgeFacts(book) {
-  return knowledgeEntries(book).filter((entry) => entry.fact !== "").map((entry) => ({
-    ...entry,
-    key: `${entry.character}\x00${entry.fact}`
-  }));
-}
-function sharedCanon(books) {
-  const shared = [];
-  for (const [key, label] of SHARED_CANON) {
-    const counts = new Map;
-    for (const book of books) {
-      for (const entity of book.project[key]) {
-        counts.set(entity.id, (counts.get(entity.id) ?? 0) + 1);
-      }
-    }
-    const ids = [...counts].filter(([, count]) => count > 1).map(([id]) => id).sort();
-    if (ids.length > 0) {
-      shared.push({ label, ids });
-    }
-  }
-  const factBooks = new Map;
-  for (const book of books) {
-    for (const entry of knowledgeFacts(book)) {
-      factBooks.set(entry.fact, (factBooks.get(entry.fact) ?? new Set).add(book.root));
-    }
-  }
-  const facts = [...factBooks].filter(([, roots]) => roots.size > 1).map(([fact]) => fact).sort();
-  if (facts.length > 0) {
-    shared.push({ label: "Facts", ids: facts });
-  }
-  return shared;
-}
-function bookFile(book, file) {
-  return path2.posix.join(portablePath(book.label), projectPath(book.root, file));
-}
-var SERIES_LINK_INVERSES, MAX_SERIES_BOOKS = 100, SHARED_CANON, LIFELINES;
-var init_series = __esm(() => {
-  init_chronology();
-  init_ages();
-  init_continuity();
-  init_deaths();
-  init_findings();
-  init_languages();
-  init_locale();
-  init_unicode();
-  init_frontmatter();
-  init_files();
-  SERIES_LINK_INVERSES = [["follows", "precedes"], ["precedes", "follows"]];
-  SHARED_CANON = [
-    ["characters", "Characters", "name"],
-    ["locations", "Locations", "name"],
-    ["systems", "Systems", "name"],
-    ["factions", "Factions", "name"],
-    ["artifacts", "Artifacts", "name"],
-    ["glossaryTerms", "Glossary terms", "term"]
-  ];
-  LIFELINES = new WeakMap;
-});
-
-// src/publishing.js
-function isPlaceholder(value) {
-  return typeof value === "string" && /^\[TODO\b/i.test(value.trim());
-}
-function contactLines(values) {
-  return values.flatMap((value) => {
-    if (typeof value !== "string")
-      return [value];
-    const lines = [];
-    const openings = [];
-    for (const line of value.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed)
-        continue;
-      lines.push(line);
-      const placeholder = isPlaceholder(trimmed);
-      if (!openings.length && !placeholder)
-        continue;
-      for (let i = 0;i < trimmed.length; i += 1) {
-        if (trimmed[i] === "[") {
-          openings.push(i === 0 && placeholder ? lines.length : 0);
-        } else if (trimmed[i] === "]") {
-          const end = openings.pop();
-          if (end)
-            lines.length = end;
-          if (!openings.length)
-            break;
-        }
-      }
-    }
-    return lines;
-  });
-}
-function textDirection(language) {
-  return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";
-}
-function nameList(value) {
-  const names = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
-  return names.filter((name) => typeof name === "string" && name.trim() !== "" && !isPlaceholder(name)).map((name) => name.trim());
-}
-function creditLines(meta) {
-  const authors = meta.authors ?? [];
-  const editors = meta.editors ?? [];
-  const lines = [];
-  if (authors.length > 0) {
-    lines.push(joinNames(authors, meta.labels));
-  }
-  if (editors.length > 0) {
-    lines.push(fillLabel(meta.labels, "edited-by", { names: joinNames(editors, meta.labels) }));
-  }
-  return lines;
-}
-function leadNames(meta) {
-  return joinNames(meta.authors.length > 0 ? meta.authors : meta.editors, meta.labels);
-}
-function chapterByline(names, labels) {
-  return names.length === 0 ? "" : fillLabel(labels, "byline", { names: joinNames(names, labels) });
-}
-function publishingMeta(data) {
-  const text = (field) => typeof data[field] === "string" && !isPlaceholder(data[field]) ? data[field].trim() : "";
-  const list = (field) => Array.isArray(data[field]) ? data[field].filter((item) => typeof item === "string" && item.trim() !== "" && !isPlaceholder(item)).map((item) => item.trim()) : [];
-  const authors = list("authors");
-  const author = text("author");
-  const pack = languagePack(projectLanguage(data));
-  return {
-    authors: authors.length > 0 ? authors : author === "" ? [] : [author],
-    editors: nameList(data.editor),
-    surname: text("surname"),
-    shortTitle: text("short-title"),
-    language: text("language") || "en",
-    writingMode: text("writing-mode") || "horizontal",
-    chapterNumerals: chapterNumerals(data),
-    isbn: normalizeIsbn(typeof data.isbn === "number" ? String(data.isbn) : text("isbn")),
-    publisher: text("publisher"),
-    publicationDate: text("publication-date"),
-    description: text("description"),
-    keywords: list("keywords"),
-    subjects: list("subjects"),
-    copyright: text("copyright"),
-    coverAlt: text("cover-alt"),
-    aiDisclosure: text("ai-disclosure"),
-    labels: buildLabels(data, pack),
-    narrationRate: pack.narrationRate,
-    countUnit: pack.countUnit
-  };
-}
-function buildLabels(data, pack = languagePack(projectLanguage(data))) {
-  const labels = { ...languagePack("en").labels, ...pack.labels };
-  const set = (key, value) => {
-    if (typeof value !== "string" || isPlaceholder(value) || isBlankLabel(key, value)) {
-      return false;
-    }
-    if (key === "and") {
-      delete labels[SPANISH_JOINER];
-    }
-    labels[key] = key !== "chapter" ? value : value.includes("{n}") ? value.trim() : `${value.trim()} {n}`;
-    return true;
-  };
-  set("chapter", data["chapter-label"]);
-  set("contents", typeof data["contents-label"] === "string" ? data["contents-label"].trim() : undefined);
-  for (const [key, value] of labelEntries(data.labels)) {
-    if (LABEL_KEYS.includes(key) && set(key, value) && COUNT_LABELS.includes(key)) {
-      dropCountForms(labels, key);
-    }
-  }
-  return labels;
-}
-function labelEntries(value) {
-  return Array.isArray(value) ? value.filter(isEntry).flatMap((entry) => Object.entries(entry)) : [];
-}
-function isBlankLabel(key, value) {
-  return key !== "by" && value.trim() === "";
-}
-function isEntry(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function validatePublishing(data, errors, warnings) {
-  for (const field of SCALAR_FIELDS) {
-    if (data[field] !== undefined && typeof data[field] !== "string" && !(field === "isbn" && typeof data[field] === "number")) {
-      errors.push(err("field-not-text", `story.md frontmatter field ${field} must be text`, "story.md"));
-    }
-  }
-  for (const field of ["keywords", "subjects", "authors"]) {
-    if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].some((item) => typeof item !== "string"))) {
-      errors.push(err("field-not-list", `story.md frontmatter field ${field} must be a list of text`, "story.md"));
-    }
-  }
-  validateNames(data, "editor", "story.md", errors);
-  if (data.labels !== undefined) {
-    if (!Array.isArray(data.labels) || !data.labels.every(isEntry)) {
-      errors.push(err("field-not-list", "story.md frontmatter field labels must be a list of label: text entries, such as - chapter: Teil {n}", "story.md"));
-    } else {
-      for (const [key, value] of labelEntries(data.labels)) {
-        if (!LABEL_KEYS.includes(key)) {
-          warnings.push(warn("unknown-label", `story.md labels entry ${key} is not a build label; builds ignore it (see docs/manuscripts.md#build-labels)`, "story.md"));
-        } else if (typeof value !== "string") {
-          errors.push(err("field-not-text", `story.md labels entry ${key} must be text`, "story.md"));
-        } else if (isPlaceholder(value)) {
-          warnings.push(warn("todo-placeholder", `story.md labels entry ${key} is still a [TODO] placeholder; builds use the language's own text`, "story.md"));
-        } else if (isBlankLabel(key, value)) {
-          warnings.push(warn("blank-label", `story.md labels entry ${key} is blank; builds use the language's own text`, "story.md"));
-        }
-      }
-    }
-  }
-  if (typeof data.language === "string" && !isPlaceholder(data.language) && !isLanguageTag(data.language)) {
-    errors.push(err("invalid-language", `story.md language ${data.language} must be a BCP 47 tag such as en, en-GB, or fr`, "story.md"));
-  }
-  const isbn = typeof data.isbn === "number" ? String(data.isbn) : data.isbn;
-  if (typeof isbn === "string" && isbn.trim() !== "" && !isPlaceholder(isbn) && normalizeIsbn(isbn) === "") {
-    const hint = typeof data.isbn === "number" ? "; quote it so leading zeros survive" : "";
-    errors.push(err("invalid-isbn", `story.md isbn ${isbn} is not a valid ISBN-13 or ISBN-10 (check the digits and checksum${hint})`, "story.md"));
-  }
-  if (typeof data["publication-date"] === "string" && !isPlaceholder(data["publication-date"])) {
-    const dateError = storyDateError(data["publication-date"]);
-    if (dateError !== "") {
-      errors.push(err("invalid-date", `story.md publication-date ${dateError}`, "story.md"));
-    }
-  }
-  if (Array.isArray(data.subjects)) {
-    for (const subject of data.subjects) {
-      if (typeof subject === "string" && !isPlaceholder(subject) && !BISAC_PATTERN.test(subject.trim())) {
-        errors.push(err("invalid-subject", `story.md subject ${subject} must be a BISAC code such as FIC022000`, "story.md"));
-      }
-    }
-  }
-  if (Array.isArray(data.keywords) && data.keywords.length > MAX_KEYWORDS) {
-    warnings.push(warn("too-many-keywords", `story.md lists ${data.keywords.length} keywords; most retailers accept ${MAX_KEYWORDS}`, "story.md"));
-  }
-  for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects", "contact"]) {
-    const values = Array.isArray(data[field]) ? data[field] : [data[field]];
-    if ((field === "contact" ? contactLines(values) : values).some(isPlaceholder)) {
-      warnings.push(warn("todo-placeholder", `story.md ${field} is still a [TODO] placeholder; builds leave it out`, "story.md"));
-    }
-  }
-  if (data.author !== undefined && data.authors !== undefined) {
-    warnings.push(warn("author-and-authors", "story.md sets both author and authors; builds use authors", "story.md"));
-  }
-}
-function validateNames(data, field, label, errors) {
-  const value = data[field];
-  if (value === undefined) {
-    return;
-  }
-  const names = Array.isArray(value) ? value : [value];
-  if (names.some((name) => typeof name !== "string" || name.trim() === "")) {
-    errors.push(err("field-not-text", `${label} frontmatter field ${field} must be a name or a list of names, such as ${field}: Ada Writer`, label));
-  }
-}
-function normalizeIsbn(value) {
-  const compact = String(value ?? "").replace(/[\s-]/g, "").toUpperCase();
-  if (/^97[89]\d{10}$/.test(compact)) {
-    const sum = [...compact.slice(0, 12)].reduce((total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3), 0);
-    return (10 - sum % 10) % 10 === Number(compact[12]) ? compact : "";
-  }
-  if (/^\d{9}[\dX]$/.test(compact)) {
-    const sum = [...compact].reduce((total, char, index) => total + (char === "X" ? 10 : Number(char)) * (10 - index), 0);
-    return sum % 11 === 0 ? compact : "";
-  }
-  return "";
-}
-function isCopyrightMatter(entry) {
-  return entry.id === "copyright" || /copyright/i.test(entry.title);
-}
-function copyrightPageTodos(meta) {
-  return COPYRIGHT_PAGE_FIELDS.map(([field, key]) => ({ field, markers: countTodoMarkers(meta[key]) })).filter((entry) => entry.markers > 0);
-}
-function copyrightPage(meta) {
-  const lines = [meta.copyright, "", fillLabel(meta.labels, "all-rights-reserved")];
-  if (meta.publisher !== "") {
-    lines.push("", fillLabel(meta.labels, "published-by", { publisher: meta.publisher }));
-  }
-  if (meta.isbn !== "") {
-    lines.push("", `ISBN ${meta.isbn}`);
-  }
-  if (meta.aiDisclosure !== "") {
-    lines.push("", meta.aiDisclosure);
-  }
-  return lines.join(`
-`);
-}
-function metadataSheet(input) {
-  const { title, data, meta, words, characters, pages } = input;
-  const descriptionLength = [...meta.description].length;
-  const seriesName = seriesDisplayName(data);
-  const series = typeof seriesName === "string" ? `${seriesName}${isBookNumber(data["book-number"]) ? `, book ${data["book-number"]}` : ""}` : "";
-  const rows = [
-    ["Title", title],
-    ["Series", series],
-    ["Author(s)", meta.authors.join("; ")],
-    ...meta.editors.length === 0 ? [] : [["Editor(s)", meta.editors.join("; ")]],
-    ["ISBN", meta.isbn],
-    ["Publisher", meta.publisher],
-    ["Publication date", meta.publicationDate],
-    ["Language", meta.language],
-    ["Genre", [data.genre, data["sub-genre"]].filter((value) => typeof value === "string" && value !== "").join(" / ")],
-    ["Form", typeof data.form === "string" ? data.form : ""],
-    characters === undefined ? ["Word count", String(words)] : ["Character count", String(characters)],
-    ["Estimated print pages", Object.entries(pages).map(([trim, count]) => `${count} at ${trim}`).join(", ")],
-    ["Description", meta.description === "" ? "" : `${descriptionLength} characters (limit ${DESCRIPTION_LIMIT})`],
-    ["Keywords", meta.keywords.length === 0 ? "" : `${meta.keywords.length} of ${MAX_KEYWORDS}: ${meta.keywords.join("; ")}`],
-    ["BISAC subjects", meta.subjects.join("; ")],
-    ["Copyright", meta.copyright],
-    ["Cover", typeof data.cover === "string" ? data.cover : ""],
-    ["Cover alt text", meta.coverAlt],
-    ["AI disclosure", meta.aiDisclosure]
-  ];
-  const checks = [
-    ["Author named (`author` or `authors`, or an anthology's `editor`)", meta.authors.length > 0 || meta.editors.length > 0],
-    ["ISBN for this edition (`isbn`), or a retailer-assigned identifier", meta.isbn !== ""],
-    ["Publisher or imprint (`publisher`)", meta.publisher !== ""],
-    ["Publication date (`publication-date`)", meta.publicationDate !== "" && !storyDateError(data["publication-date"])],
-    [`Description under ${DESCRIPTION_LIMIT} characters (\`description\`)`, meta.description !== "" && descriptionLength <= DESCRIPTION_LIMIT],
-    [`Keywords, up to ${MAX_KEYWORDS} (\`keywords\`)`, meta.keywords.length > 0 && meta.keywords.length <= MAX_KEYWORDS],
-    ["BISAC subjects (`subjects`)", meta.subjects.length > 0 && meta.subjects.length === data.subjects.length && meta.subjects.every((subject) => BISAC_PATTERN.test(subject))],
-    [`Copyright line (\`copyright\`) or copyright matter page${(input.pendingCopyright ?? []).length > 0 ? ` (pending permission: ${input.pendingCopyright.join(", ")})` : ""}`, meta.copyright !== "" || input.hasCopyrightPage],
-    ["Cover image (`cover`)", Boolean(input.coverReady)],
-    ["Cover alt text (`cover-alt`)", meta.coverAlt !== ""],
-    ["AI-use statement decided (`ai-disclosure`)", meta.aiDisclosure !== ""],
-    [`Permissions cleared for quoted matter (\`permission\`${(input.pendingPermissions ?? []).length > 0 ? `; pending: ${input.pendingPermissions.join(", ")}` : ""})`, (input.pendingPermissions ?? []).length === 0],
-    [`No \`[TODO\` markers in chapter prose${(input.todoChapters ?? []).length > 0 ? ` (found in: ${input.todoChapters.join(", ")})` : ""}`, (input.todoChapters ?? []).length === 0],
-    [`No \`[TODO\` markers on matter pages${(input.todoMatter ?? []).length > 0 ? ` (found in: ${input.todoMatter.join(", ")})` : ""}`, (input.todoMatter ?? []).length === 0],
-    ["Story status is complete", data.status === "complete"]
-  ];
-  return [
-    `# ${title}: Retailer Metadata`,
-    "",
-    "Generated from story.md. Retailer limits change; check each retailer's current requirements before upload.",
-    "",
-    "| Field | Value |",
-    "| --- | --- |",
-    ...rows.map(([field, value]) => `| ${field} | ${value === "" ? "(missing)" : tableCell(value)} |`),
-    "",
-    "## Description",
-    "",
-    meta.description === "" ? "(missing)" : meta.description,
-    "",
-    "## Readiness",
-    "",
-    ...checks.map(([label, ok]) => `- [${ok ? "x" : " "}] ${label}`),
-    ""
-  ].join(`
-`);
-}
-function tableCell(value) {
-  return String(value).replace(/(\\*)\|/g, "$1$1\\|").replace(/\n/g, " ");
-}
-var MAX_KEYWORDS = 7, BISAC_PATTERN, SCALAR_FIELDS, RTL_SCRIPTS, COPYRIGHT_PAGE_FIELDS, DESCRIPTION_LIMIT = 4000;
-var init_publishing = __esm(() => {
-  init_continuity();
-  init_findings();
-  init_languages();
-  init_locale();
-  init_markdown();
-  init_numerals();
-  init_series();
-  init_typesetting();
-  BISAC_PATTERN = /^[A-Z]{3}\d{6}$/;
-  SCALAR_FIELDS = ["author", "surname", "short-title", "language", "isbn", "publisher", "publication-date", "description", "copyright", "cover-alt", "ai-disclosure", "chapter-label", "contents-label"];
-  RTL_SCRIPTS = new Set(["Adlm", "Arab", "Armi", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"]);
-  COPYRIGHT_PAGE_FIELDS = [["copyright", "copyright"], ["publisher", "publisher"], ["ai-disclosure", "aiDisclosure"]];
-});
-
 // src/typesetting.js
 function writtenTag(language) {
   const { script, region, subtags } = parseTag(language);
@@ -11360,6 +10552,9 @@ function writtenTag(language) {
     }
     return index === at && region !== null ? subtag.toUpperCase() : subtag;
   }).join("-");
+}
+function textDirection(language) {
+  return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";
 }
 function languageScript(language, parsed = parseTag(language)) {
   const { primary, script, region, macrolanguage } = parsed;
@@ -11437,11 +10632,10 @@ function validateWritingMode(data, errors) {
     errors.push(err("unsupported-writing-mode", `story.md writing-mode vertical needs a language set in vertical columns, such as ja, zh, zh-Hant, or ko; ${language} is set horizontally, so builds ignore it`, "story.md"));
   }
 }
-var WRITING_MODES, CASED_SCRIPTS, VERTICAL_SCRIPTS, EAST_ASIAN_SCRIPTS, COMPLEX_SCRIPTS, LIKELY_SCRIPTS, LIKELY_REGION_SCRIPTS, PACK_LANGUAGES, SCRIPT_OF, LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`, FONT_STACKS, DOCX_EAST_ASIA, DOCX_COMPLEX, SETTINGS;
+var WRITING_MODES, CASED_SCRIPTS, VERTICAL_SCRIPTS, EAST_ASIAN_SCRIPTS, COMPLEX_SCRIPTS, LIKELY_SCRIPTS, LIKELY_REGION_SCRIPTS, PACK_LANGUAGES, SCRIPT_OF, LATIN_SERIF = `Georgia, "Iowan Old Style", "Palatino Linotype", serif`, FONT_STACKS, DOCX_EAST_ASIA, DOCX_COMPLEX, RTL_SCRIPTS, SETTINGS;
 var init_typesetting = __esm(() => {
   init_findings();
   init_languages();
-  init_publishing();
   WRITING_MODES = new Set(["horizontal", "vertical"]);
   CASED_SCRIPTS = new Set(["Latn", "Cyrl", "Grek", "Armn", "Copt", "Glag", "Adlm", "Osge", "Dsrt"]);
   VERTICAL_SCRIPTS = new Set(["Jpan", "Hani", "Hans", "Hant", "Hira", "Kana", "Bopo", "Kore", "Hang"]);
@@ -11493,6 +10687,7 @@ var init_typesetting = __esm(() => {
   FONT_STACKS.Grek = FONT_STACKS.Cyrl;
   DOCX_EAST_ASIA = { Jpan: "MS Mincho", Hans: "SimSun", Hant: "PMingLiU", Kore: "Batang" };
   DOCX_COMPLEX = { Deva: "Mangal", Thai: "Tahoma" };
+  RTL_SCRIPTS = new Set(["Adlm", "Arab", "Armi", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"]);
   SETTINGS = new Map;
 });
 
@@ -11632,6 +10827,103 @@ var init_numerals = __esm(() => {
   EXTENDED_ARABIC = new Set(["fa", "prs", "ur", "ps", "ks", "pa", "az", "uz"]);
   HAN_UNITS = ["", "十", "百", "千"];
   HAN_GROUPS = { jpan: ["", "万", "億", "兆"], hans: ["", "万", "亿", "万亿"], hant: ["", "萬", "億", "兆"] };
+});
+
+// src/unicode.js
+function nfc(value) {
+  return String(value).normalize("NFC");
+}
+function composedText(text) {
+  const source = String(text);
+  if (nfc(source) === source) {
+    return { text: source, original: SAME };
+  }
+  let composed = "";
+  const starts = [];
+  const sources = [];
+  const add = (from, value) => {
+    starts.push(composed.length);
+    sources.push(from);
+    composed += value;
+  };
+  const addRun = (from, run) => {
+    const value = nfc(run);
+    if (value === run || value.length === run.length && Array.from(run).every((character) => nfc(character).length === character.length)) {
+      add(from, value);
+      return;
+    }
+    let offset = from;
+    for (const character of run) {
+      add(offset, nfc(character));
+      offset += character.length;
+    }
+  };
+  let last = 0;
+  for (const match of source.matchAll(CLUSTER)) {
+    if (match.index > last) {
+      addRun(last, source.slice(last, match.index));
+    }
+    add(match.index, nfc(match[0]));
+    last = match.index + match[0].length;
+  }
+  if (last < source.length) {
+    addRun(last, source.slice(last));
+  }
+  starts.push(composed.length);
+  sources.push(source.length);
+  const piece = (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = low + high + 1 >> 1;
+      if (starts[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  };
+  const at = (offset, end) => {
+    const index = piece(offset);
+    const inside = offset - starts[index];
+    if (inside === 0) {
+      return sources[index];
+    }
+    if (starts[index + 1] - starts[index] === sources[index + 1] - sources[index]) {
+      return sources[index] + inside;
+    }
+    return sources[end ? index + 1 : index];
+  };
+  return { text: composed, original: (start, end) => [at(start, false), at(end, true)] };
+}
+function oneLine(text) {
+  return String(text).replace(/[\s\u0085]+/g, (space) => LINE_BREAK.test(space) ? " " : space).trim();
+}
+function graphemeSegments(text) {
+  graphemes ??= new Intl.Segmenter("en", { granularity: "grapheme" });
+  return graphemes.segment(text);
+}
+function graphemeCount(text) {
+  let count = 0;
+  for (const _ of graphemeSegments(nfc(text))) {
+    count += 1;
+  }
+  return count;
+}
+function displayWidth(text) {
+  let width = 0;
+  for (const { segment } of graphemeSegments(String(text))) {
+    width += WIDE.test(segment) ? 2 : ZERO_WIDTH.test(segment) ? 0 : 1;
+  }
+  return width;
+}
+var SAME = (start, end) => [start, end], CLUSTER, LINE_BREAK, graphemes, WIDE, ZERO_WIDTH;
+var init_unicode = __esm(() => {
+  CLUSTER = /\P{M}?\p{M}+|[\u1100-\u11FF\uA960-\uA97F\uAC00-\uD7A3\uD7B0-\uD7FF]+/gu;
+  LINE_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/;
+  WIDE = /^(?:[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\ua960-\ua97f\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{16fe4}\u{17000}-\u{18cff}\u{1b000}-\u{1b2ff}\u{20000}-\u{2fffd}\u{30000}-\u{3fffd}]|\p{Emoji_Presentation})|\ufe0f/u;
+  ZERO_WIDTH = /^[\p{M}\p{Cc}\p{Cf}\u1160-\u11ff\ud7b0-\ud7ff]/u;
 });
 
 // src/words.js
@@ -14192,176 +13484,198 @@ var init_markdown = __esm(() => {
   NEXT_SECTION = /^ {0,3}##(?:[ \t]|\r?$)/m;
 });
 
-// src/progressions.js
-function progressionEntry(item) {
-  if (!item || typeof item !== "object" || Array.isArray(item)) {
-    return null;
+// src/forms.js
+function isVerseChapter(storyData, chapterData) {
+  const own = chapterData?.verse;
+  if (typeof own === "boolean") {
+    return own;
   }
-  const from = idText(item.from);
-  const field = typeof item.field === "string" ? item.field : "";
-  if (from === "" || field === "" || item.value === undefined || item.value === null) {
-    return null;
-  }
-  return { from, field, value: item.value };
+  return storyData?.form === VERSE_FORM;
 }
-function setOwn(target, key, value) {
-  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+function countUnit(storyData, pack) {
+  const value = storyData?.["count-unit"];
+  return COUNT_UNITS.get(COUNT_UNITS.has(value) ? value : pack?.countUnit) ?? COUNT_UNITS.get("words");
 }
-function chapterPosition(chronology, id) {
-  return chronology.numbers.has(id) ? chronology.numbers.get(id) : plannedChapterNumber(id);
+function formRanges(unit, pack) {
+  if (unit.name === "words") {
+    return STORY_FORMS;
+  }
+  const ranges = pack?.characterForms;
+  return ranges ? new Map(Object.entries(ranges)) : null;
 }
-function happensAfter(chronology, later, earlier) {
-  if (chronology.numbers.has(later) && chronology.numbers.has(earlier)) {
-    return chronology.after(later, earlier);
-  }
-  const laterPosition = chapterPosition(chronology, later);
-  const earlierPosition = chapterPosition(chronology, earlier);
-  if (chronology.branching || Number.isNaN(laterPosition) || Number.isNaN(earlierPosition)) {
-    return laterPosition > earlierPosition;
-  }
-  return chronology.compare(later, earlier) > 0;
-}
-function happensAtOrBefore(chronology, earlier, later) {
-  if (chronology.numbers.has(later) && chronology.numbers.has(earlier) && chronology.atOrBefore) {
-    return chronology.atOrBefore(earlier, later);
-  }
-  return !happensAfter(chronology, earlier, later);
-}
-function sortProgressions(list, chronology) {
-  const known = [];
-  const unknown = [];
-  for (const item of list) {
-    const from = item && typeof item === "object" && !Array.isArray(item) ? idText(item.from) : "";
-    (Number.isNaN(chapterPosition(chronology, from)) ? unknown : known).push({ item, from });
-  }
-  known.sort((left, right) => chronology.compare(left.from, right.from));
-  return [...known, ...unknown].map((entry) => entry.item);
-}
-function entityStateAt(data, atChapterId, chronology) {
-  if (Number.isNaN(chapterPosition(chronology, atChapterId))) {
-    throw usageError(`Unknown chapter ${atChapterId}`);
-  }
-  const state = {};
-  for (const [key, value] of Object.entries(data ?? {})) {
-    if (key !== "progressions") {
-      setOwn(state, key, value);
-    }
-  }
-  const entries = (Array.isArray(data?.progressions) ? data.progressions : []).map(progressionEntry).filter((entry) => entry !== null && !Number.isNaN(chapterPosition(chronology, entry.from)) && happensAtOrBefore(chronology, entry.from, atChapterId));
-  entries.sort((left, right) => chronology.compare(left.from, right.from));
-  const changes = [];
-  for (const entry of entries) {
-    changes.push({ field: entry.field, value: entry.value, from: entry.from, previous: Object.hasOwn(state, entry.field) ? state[entry.field] : undefined });
-    setOwn(state, entry.field, entry.value);
-  }
-  return { state, changes };
-}
-function validateProgressions(data, label, rules, chronology, errors) {
-  if (data.progressions === undefined) {
-    return;
-  }
-  if (!Array.isArray(data.progressions)) {
-    errors.push(err("field-not-list", `${label} frontmatter field progressions must be a list`, label));
-    return;
-  }
-  const seen = new Map;
-  let latest = null;
-  for (const [index, item] of data.progressions.entries()) {
-    const entryLabel = `${label} progressions[${index}]`;
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      errors.push(err("entry-not-mapping", `${entryLabel} must be a mapping with from, field, and value`, label));
-      continue;
-    }
-    const from = idText(item.from);
-    if (from === "") {
-      errors.push(err("missing-field", `${entryLabel} is missing from (the chapter the change takes effect)`, label));
-    }
-    const field = item.field;
-    let fieldOk = false;
-    if (typeof field !== "string" || field.trim() === "") {
-      errors.push(err("missing-field", `${entryLabel} is missing field`, label));
-    } else if (field !== kebabCase(field)) {
-      errors.push(err("id-not-kebab", `${entryLabel} field ${field} must be kebab-case`, label));
-    } else if (RESERVED_FIELDS.has(field) || rules.fixed?.has(field)) {
-      errors.push(err("progression-fixed-field", `${entryLabel} cannot change ${field}${field === "died-in" || field === "revived-in" ? "; set it on the character and story continuity reads it by chapter" : field === "born" ? "; a birth date stays the same, and story context works out the age at each chapter" : ""}`, label));
-    } else if (rules.lists.has(field)) {
-      errors.push(err("progression-list-field", `${entryLabel} cannot change ${field}, which is a list; a progression holds a single value`, label));
-    } else {
-      fieldOk = true;
-    }
-    const value = item.value;
-    if (value === undefined || value === null) {
-      errors.push(err("missing-field", `${entryLabel} is missing value`, label));
-    } else if (typeof value === "object") {
-      errors.push(err("field-not-scalar", `${entryLabel} value must be a single value, not a list or mapping`, label));
-    } else if (fieldOk && rules.enums.has(field) && !rules.enums.get(field).has(value)) {
-      errors.push(err("unsupported-value", `${entryLabel} ${field} has unsupported value ${value}`, label));
-    }
-    if (from !== "" && fieldOk) {
-      const key = `${from}\x00${field}`;
-      if (seen.has(key)) {
-        errors.push(err("progression-duplicate", `${entryLabel} repeats ${field} from ${from} (progressions[${seen.get(key)}])`, label));
-      } else {
-        seen.set(key, index);
-      }
-    }
-    if (Number.isNaN(chapterPosition(chronology, from))) {
-      continue;
-    }
-    if (latest && happensAfter(chronology.linear ?? chronology, latest.from, from)) {
-      errors.push(err("progression-out-of-order", `${entryLabel} from ${from} comes before progressions[${latest.index}] from ${latest.from} in the story; list progressions in story order`, label));
-      continue;
-    }
-    latest = { from, index };
-  }
-}
-function formatStateChanges(changes, atChapterId) {
-  if (changes.length === 0) {
+function formRangeWarning(form, count, label, ranges = STORY_FORMS, unit = COUNT_UNITS.get("words")) {
+  const range = ranges?.get(form);
+  if (!range || range.min === null || !Number.isInteger(count) || count <= 0) {
     return "";
   }
-  const lines = [`State at ${atChapterId}:`];
-  for (const change of changes) {
-    const blank = typeof change.previous === "string" && change.previous.trim() === "";
-    const previous = change.previous === undefined || blank ? "" : `, was ${change.previous}`;
-    lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
+  if (range.max === null) {
+    return count < range.min ? `${label} ${count} is under the usual ${form} minimum of ${range.min} ${unit.name}` : "";
   }
-  return `${lines.join(`
-`)}
-`;
+  if (count < range.min || count > range.max) {
+    return `${label} ${count} is outside the usual ${form} range of ${range.min}-${range.max} ${unit.name}`;
+  }
+  return "";
 }
-var PROGRESSION_KINDS, RESERVED_FIELDS;
-var init_progressions = __esm(() => {
-  init_chronology();
-  init_continuity();
-  init_exit_codes();
-  init_findings();
-  init_markdown();
-  PROGRESSION_KINDS = ["character", "location", "faction"];
-  RESERVED_FIELDS = new Set(["progressions", "id", "died-in", "revived-in"]);
+var STORY_FORMS, VERSE_FORM = "poetry-collection", COUNT_UNITS;
+var init_forms = __esm(() => {
+  STORY_FORMS = new Map([
+    ["flash", { min: 1, max: 1500, target: 1000 }],
+    ["short-story", { min: 1000, max: 7500, target: 5000 }],
+    ["novelette", { min: 7500, max: 17500, target: 12000 }],
+    ["novella", { min: 17500, max: 40000, target: 30000 }],
+    ["novel", { min: 40000, max: 200000, target: 80000 }],
+    ["serial", { min: null, max: null, target: null }],
+    ["picture-book", { min: 1, max: 1000, target: 500 }],
+    ["chapter-book", { min: 4000, max: 15000, target: 1e4 }],
+    ["poetry-collection", { min: null, max: null, target: null }]
+  ]);
+  COUNT_UNITS = new Map([
+    ["words", { name: "words", noun: "word", title: "Words", countField: "word-count", targetField: "target-words", dailyTargetField: "daily-target-words" }],
+    ["characters", { name: "characters", noun: "character", title: "Characters", countField: "character-count", targetField: "target-characters", dailyTargetField: "daily-target-characters" }]
+  ]);
 });
 
-// src/branch-state.js
-function stillOnPath(chronology, since, chapter, recoveries) {
-  const blocked = new Set;
-  for (const id of recoveries) {
-    if (since && !happensAfter(chronology, id, since))
-      continue;
-    if (id === chapter)
-      return false;
-    if (!happensAfter(chronology, chapter, id))
-      continue;
-    if (!chronology.placed(id))
-      return false;
-    blocked.add(id);
+// src/progress-file.js
+var PROGRESS_FILE = "progress.md";
+
+// src/languages/locale.js
+function compareText(pack = languagePack()) {
+  if (!COMPARERS.has(pack.locale)) {
+    const collator = new Intl.Collator([pack.locale, "en"]);
+    COMPARERS.set(pack.locale, (left, right) => collator.compare(left, right) || (left < right ? -1 : left > right ? 1 : 0));
   }
-  if (!blocked.size)
-    return true;
-  if (since && !chronology.placed(since) || !chronology.placed(chapter))
-    return false;
-  return chronology.deadOnPath(chapter, since, blocked);
+  return COMPARERS.get(pack.locale);
 }
-var init_branch_state = __esm(() => {
-  init_progressions();
+function lowerCase(text, pack = languagePack()) {
+  return String(text).toLocaleLowerCase(pack.locale);
+}
+function upperCase(text, pack = languagePack()) {
+  return String(text).toLocaleUpperCase(pack.locale);
+}
+function casesDotlessI(pack) {
+  return DOTLESS_I.has(pack.locale.split("-")[0].toLowerCase());
+}
+function matchingCase(phrase, pack = languagePack()) {
+  const composed = nfc(phrase);
+  return casesDotlessI(pack) ? lowerCase(composed, pack) : composed;
+}
+function matchingText(text, pack = languagePack()) {
+  const composed = composedText(text);
+  return casesDotlessI(pack) ? { ...composed, text: lowerCase(composed.text, pack) } : composed;
+}
+function formatNumber2(value, pack = languagePack()) {
+  if (!NUMBER_FORMATS.has(pack.locale)) {
+    NUMBER_FORMATS.set(pack.locale, new Intl.NumberFormat([pack.locale, "en"], { numberingSystem: "latn", maximumFractionDigits: 0 }));
+  }
+  return NUMBER_FORMATS.get(pack.locale).format(value);
+}
+function pluralLabelKey(labels, key, count, pack = languagePack()) {
+  const form = `${key}-${new Intl.PluralRules([pack.locale, "en"]).select(count)}`;
+  return labels?.[form] !== undefined ? form : key;
+}
+function dropCountForms(labels, key) {
+  for (const name of Object.keys(labels)) {
+    if (name.startsWith(`${key}-`) && PLURAL_CATEGORIES.has(name.slice(key.length + 1))) {
+      delete labels[name];
+    }
+  }
+}
+var COMPARERS, DOTLESS_I, NUMBER_FORMATS, COUNT_LABELS, PLURAL_CATEGORIES;
+var init_locale = __esm(() => {
+  init_unicode();
+  init_languages();
+  COMPARERS = new Map;
+  DOTLESS_I = new Set(["tr", "az"]);
+  NUMBER_FORMATS = new Map;
+  COUNT_LABELS = Object.freeze(["approximate-words", "approximate-characters"]);
+  PLURAL_CATEGORIES = new Set(["zero", "one", "two", "few", "many", "other"]);
+});
+
+// src/languages/style.js
+function styleWords(value) {
+  if (Array.isArray(value)) {
+    return value.every((word) => typeof word === "string") ? value.map((word) => word.trim()).filter((word) => word !== "") : null;
+  }
+  if (typeof value !== "string") {
+    return null;
+  }
+  const flow = /^\[(.*)\]$/s.exec(value.trim());
+  return (flow === null ? value : flow[1]).split(",").map((word) => word.trim().replace(/^(["'])(.*)\1$/s, "$2").trim()).filter((word) => word !== "");
+}
+function withStyleLists(pack, styleData) {
+  const changes = STYLE_LIST_FIELDS.flatMap((field) => mappingEntries(styleData?.[field]).filter(([key, value]) => Object.prototype.hasOwnProperty.call(STYLE_LISTS, key) && styleWords(value) !== null).map(([key, value]) => ({ replace: field === "replace-words", key, words: styleWords(value) })));
+  if (changes.length === 0) {
+    return pack;
+  }
+  const checks = { ...pack.checks };
+  const cleared = new Set;
+  for (const { replace, key, words } of changes) {
+    const { list, part, cased = false, abbreviation = false } = STYLE_LISTS[key];
+    const written = words.map((word) => {
+      const apostrophe = nfc(word).replace(/’/g, "'");
+      const straight = abbreviation ? apostrophe.replace(/\.$/, "") : apostrophe;
+      return cased ? straight : lowerCase(straight, pack);
+    }).filter((word) => word !== "");
+    const fresh = replace && !cleared.has(key);
+    cleared.add(key);
+    if (part !== undefined) {
+      const current = fresh && part === "words" ? { joiners: checks.numberWords?.joiners ?? [] } : { ...checks.numberWords };
+      checks.numberWords = { ...current, [part]: unique([...fresh ? [] : current[part] ?? [], ...written]) };
+    } else if (list === "dialectPairs") {
+      const pairs = written.map((pair) => pair.split("/").map((word) => word.trim())).filter((pair) => pair.length === 2 && pair.every((word) => word !== ""));
+      checks.dialectPairs = [...fresh ? [] : checks.dialectPairs ?? [], ...pairs];
+    } else {
+      checks[list] = unique([...fresh ? [] : checks[list] ?? [], ...written]);
+    }
+  }
+  return deepFreeze({ ...pack, checks });
+}
+function unique(words) {
+  return [...new Set(words)];
+}
+var STYLE_LISTS, STYLE_LIST_FIELDS;
+var init_style = __esm(() => {
+  init_unicode();
+  init_languages();
+  init_locale();
+  STYLE_LISTS = {
+    "filter-words": { list: "filterWords" },
+    "said-bookisms": { list: "saidBookisms" },
+    "plain-tags": { list: "plainTags" },
+    "beat-pronouns": { list: "beatPronouns" },
+    "inversion-links": { list: "inversionLinks" },
+    "adverb-suffixes": { list: "adverbSuffixes" },
+    "adverb-exceptions": { list: "adverbExceptions" },
+    "adverb-blockers": { list: "adverbBlockers" },
+    "echo-stopwords": { list: "echoStopwords" },
+    "phrase-stopwords": { list: "phraseStopwords" },
+    "dialect-pairs": { list: "dialectPairs" },
+    "speech-verbs": { list: "speechVerbs" },
+    "speech-pronouns": { list: "speechPronouns" },
+    "contraction-suffixes": { list: "contractionSuffixes" },
+    "contracted-is": { list: "contractedIs" },
+    "dropped-g": { list: "droppedG" },
+    elisions: { list: "elisions" },
+    "voice-stopwords": { list: "voiceStopwords" },
+    "title-abbreviations": { list: "titleAbbreviations", cased: true, abbreviation: true },
+    "context-abbreviations": { list: "contextAbbreviations", cased: true, abbreviation: true },
+    "calendar-words": { list: "calendarWords", cased: true },
+    "chapter-words": { list: "chapterWords" },
+    "section-words": { list: "sectionWords" },
+    "part-words": { list: "partWords" },
+    "front-matter-words": { list: "frontMatterWords" },
+    "first-ordinals": { list: "firstOrdinals" },
+    "ordinal-suffixes": { list: "ordinalSuffixes" },
+    "ordinal-words": { list: "ordinalWords" },
+    "number-words": { list: "numberWords", part: "words" },
+    "number-joiners": { list: "numberWords", part: "joiners" },
+    "candidate-stopwords": { list: "candidateStopwords", cased: true },
+    determiners: { list: "determiners" },
+    "relative-words": { list: "relativeWords" },
+    "noun-suffixes": { list: "nounSuffixes" },
+    "title-words": { list: "titleWords" }
+  };
+  STYLE_LIST_FIELDS = ["replace-words", "add-words"];
 });
 
 // src/frontmatter-keys.js
@@ -14441,7 +13755,7 @@ var init_frontmatter_keys = __esm(() => {
 });
 
 // src/exemptions.js
-import path3 from "node:path";
+import path2 from "node:path";
 function portable(text) {
   return text.replace(/\\/g, "/");
 }
@@ -14450,7 +13764,7 @@ function exemptionFile(value) {
   if (text.startsWith("/") || /^[A-Za-z]:/.test(text) || text.split("/").includes("..") || text.includes("\x00")) {
     return null;
   }
-  const normalized = path3.posix.normalize(text).replace(/\/$/, "");
+  const normalized = path2.posix.normalize(text).replace(/\/$/, "");
   return normalized === "." ? null : normalized;
 }
 function exemptionProblems(entry, label = "exemption") {
@@ -14562,7 +13876,7 @@ function parseExemptions(entries) {
 }
 function readExemptionLog(root) {
   try {
-    return parseExemptions(parseFrontmatter(readTextFile(path3.join(root, EXEMPTIONS_FILE))).data.exemptions);
+    return parseExemptions(parseFrontmatter(readTextFile(path2.join(root, EXEMPTIONS_FILE))).data.exemptions);
   } catch {
     return [];
   }
@@ -14599,1000 +13913,6 @@ var init_exemptions = __esm(() => {
   init_options();
   MATCH_KEYS = ["pattern", "code", "file", "chapter"];
   ENTRY_KEYS = [...MATCH_KEYS, "reason"];
-});
-
-// src/list.js
-import path4 from "node:path";
-function listKind(name) {
-  if (typeof name !== "string" || name.trim() === "") {
-    throw usageError(`Usage: story list <kind> [--where <filter>]... or story list --query <name> [--where <filter>]... [--path <project>]; kinds: ${KIND_NAMES.join(", ")}`);
-  }
-  const text = name.trim().toLowerCase();
-  const entry = LIST_KINDS.find((candidate) => candidate.kind === text || candidate.singular === text);
-  if (!entry) {
-    throw usageError(`Unknown kind "${name}" for story list (kinds: ${KIND_NAMES.join(", ")})${suggestion(text, KIND_NAMES)}`);
-  }
-  return entry;
-}
-function parseWhere(text) {
-  const filter = readWhere(text);
-  if (filter.problem === "value") {
-    throw usageError(`--where ${filter.text} needs a value after ${filter.operator}; use --where ${filter.key} for a key that is set, or --where '!${filter.key}' for one that is not`, "where");
-  }
-  if (filter.problem === "shape") {
-    throw usageError(`Cannot read --where ${filter.text}: expected key=value, key!=value, key, or !key`, "where");
-  }
-  return filter;
-}
-function readWhere(text) {
-  const filter = String(text).trim();
-  const at = filter.search(/[=!]/);
-  if (at > 0 && (filter[at] === "=" || filter[at + 1] === "=")) {
-    const operator = filter[at] === "=" ? "=" : "!=";
-    const key = filter.slice(0, at).trimEnd();
-    const value = filter.slice(at + operator.length).trimStart();
-    if (value === "") {
-      return { problem: "value", text: filter, key, operator };
-    }
-    if (!LINE_BREAK3.test(value)) {
-      return { key, op: operator === "=" ? "eq" : "ne", value };
-    }
-  }
-  const absent = filter.startsWith("!");
-  const key = absent ? filter.slice(1) : filter;
-  if (key !== "" && !/[=!\s]/.test(key)) {
-    return { key, op: absent ? "absent" : "present", value: null };
-  }
-  return { problem: "shape", text: filter };
-}
-function buildList(project, kindName, whereValues = [], queryName = undefined) {
-  const query = queryName === undefined ? null : savedQuery(project, queryName);
-  const entry = query === null ? listKind(kindName) : queryKind(query.item, kindName);
-  const saved = (query?.item.where ?? []).map(parseWhere);
-  const given = [whereValues].flat().filter((value) => value !== undefined && value !== true).map(parseWhere);
-  const filters = [...saved, ...given];
-  const entities = project[entry.collection];
-  const queryField = query === null ? null : String(queryName).trim();
-  const warnings = query?.warnings ?? [];
-  if ((project.fileErrors ?? []).length > 0) {
-    return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items: [], warnings };
-  }
-  const known = knownKeys(project, entry);
-  for (const filter of given) {
-    if (!known.has(filter.key)) {
-      throw usageError(`Unknown key "${filter.key}" for ${entry.kind}: no ${entry.singular} file sets it and the schema does not define it${keyHint(filter.key, [...known])}`, "where");
-    }
-  }
-  const keys = [...new Set(filters.map((filter) => filter.key))];
-  const items = entities.filter((entity) => matchesAll(entity, filters)).map((entity) => ({
-    id: entity.id,
-    file: path4.relative(project.root, entity.file).split(path4.sep).join("/"),
-    title: String(entity[entry.title]),
-    fields: Object.fromEntries(keys.map((key) => [key, entityField(entity, key) ?? null]))
-  }));
-  return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items, warnings };
-}
-function knownKeys(project, entry) {
-  const known = new Set(FRONTMATTER_KEYS[entry.schema]);
-  for (const entity of project[entry.collection]) {
-    for (const key of Object.keys(entity.frontmatter ?? {})) {
-      known.add(key);
-    }
-  }
-  return known;
-}
-function keyHint(key, candidates) {
-  const near = nearMissKeys(key, candidates);
-  return near.length > 0 ? `; did you mean ${near.map((candidate) => `"${candidate}"`).join(" or ")}?` : "";
-}
-function quoted(value) {
-  return JSON.stringify(value).replace(UNSAFE_IN_MESSAGE, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
-}
-function shownName(name) {
-  return typeof name === "string" && KEBAB_NAME.test(name) ? name : quoted(name);
-}
-function nameText(name) {
-  return typeof name === "number" || typeof name === "boolean" ? String(name) : name;
-}
-function savedQuery(project, name) {
-  const wanted = String(name).trim();
-  if (wanted === "") {
-    throw usageError("--query needs the name of a story.md query");
-  }
-  if (project.story.unreadable) {
-    throw projectError(`story.md cannot be parsed; fix it before running story list --query ${quoted(wanted)}`);
-  }
-  const raw = project.story.data.queries;
-  if (raw !== undefined && !Array.isArray(raw)) {
-    throw projectError(`story.md frontmatter field queries must be a list; fix it before running story list --query ${quoted(wanted)}`);
-  }
-  const entries = (raw ?? []).map((item, index) => ({ item, index })).filter(({ item }) => isMapping(item));
-  const named = entries.filter(({ item }) => nameText(item.name) === wanted);
-  if (named.length === 0) {
-    const names = [...new Set(entries.map(({ item }) => nameText(item.name)).filter((candidate) => typeof candidate === "string" && candidate !== ""))];
-    throw usageError(names.length === 0 ? `Unknown query ${quoted(wanted)}: story.md has no queries` : `Unknown query ${quoted(wanted)} (story.md queries: ${names.map(shownName).join(", ")})${suggestion(wanted, names)}`);
-  }
-  if (named.length > 1) {
-    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: story.md lists query ${shownName(wanted)} more than once`);
-  }
-  const { item, index } = named[0];
-  const problems = queryProblems(project, item, index, (entry) => knownKeys(project, entry));
-  if (problems.errors.length > 0) {
-    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: ${problems.errors.map((finding) => finding.message).join("; ")}`);
-  }
-  return { item, warnings: problems.warnings };
-}
-function queryKind(query, kindName) {
-  const entry = listKind(query.kind);
-  if (kindName !== undefined && listKind(kindName) !== entry) {
-    throw usageError(`Query ${query.name} lists ${entry.kind}, not ${listKind(kindName).kind}: drop the kind, or give ${entry.kind}`);
-  }
-  return entry;
-}
-function queryFindings(project) {
-  const errors = [];
-  const warnings = [];
-  const raw = project.story.data.queries;
-  if (raw === undefined) {
-    return { errors, warnings };
-  }
-  if (!Array.isArray(raw)) {
-    errors.push(err("field-not-list", "story.md frontmatter field queries must be a list", "story.md"));
-    return { errors, warnings };
-  }
-  const knownFor = knownKeysOnce(project);
-  const seen = new Set;
-  raw.forEach((item, index) => {
-    if (!isMapping(item)) {
-      errors.push(err("field-invalid-items", "story.md frontmatter field queries must contain mappings, such as - name: mara-drafts", "story.md"));
-      return;
-    }
-    const problems = queryProblems(project, item, index, knownFor);
-    errors.push(...problems.errors);
-    warnings.push(...problems.warnings);
-    if (typeof item.name === "string" && seen.has(item.name)) {
-      errors.push(err("duplicate-query", `story.md lists query ${shownName(item.name)} more than once`, "story.md"));
-    }
-    seen.add(item.name);
-  });
-  return { errors, warnings };
-}
-function queryProblems(project, item, index, knownFor) {
-  const errors = [];
-  const warnings = [];
-  const label = typeof item.name === "string" && KEBAB_NAME.test(item.name) ? `story.md query ${item.name}` : `story.md queries[${index}]`;
-  const extra = Object.keys(item).filter((key) => !QUERY_KEYS.includes(key));
-  if (extra.length > 0) {
-    errors.push(err("invalid-query", `${label} has ${extra.join(", ")}: a query takes only name, kind, and where`, "story.md"));
-  }
-  if (item.name === undefined) {
-    errors.push(err("missing-field", `${label} is missing name`, "story.md"));
-  } else if (typeof item.name === "number" || typeof item.name === "boolean") {
-    errors.push(err("field-not-text", `${label} name ${String(item.name)} is not text: quote it, such as name: "${String(item.name)}"`, "story.md"));
-  } else if (typeof item.name !== "string" || !KEBAB_NAME.test(item.name)) {
-    errors.push(err("id-not-kebab", `${label} name ${quoted(item.name)} must be kebab-case, such as mara-drafts`, "story.md"));
-  }
-  const spec = readFilterSpec(project, item, label, knownFor);
-  for (const problem of spec.problems) {
-    if (problem.type === "unknown-key") {
-      warnings.push(warn("query-unknown-key", problem.message, "story.md"));
-    } else {
-      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-query", problem.message, "story.md"));
-    }
-  }
-  return { errors, warnings };
-}
-function readFilterSpec(project, item, label, knownFor) {
-  const problems = [];
-  const filters = [];
-  let entry = null;
-  if (item.kind === undefined) {
-    problems.push({ type: "missing", message: `${label} is missing kind` });
-  } else if (QUERY_KINDS.has(item.kind)) {
-    entry = listKind(item.kind);
-  } else {
-    const near = typeof item.kind === "string" ? suggestion(item.kind, KIND_NAMES) : "";
-    problems.push({ type: "invalid", message: `${label} kind ${quoted(item.kind)} is not a kind story list takes (${KIND_NAMES.join(", ")}, or the singular)${near}` });
-  }
-  if (item.where === undefined) {
-    problems.push({ type: "missing", message: `${label} is missing where` });
-    return { entry, filters, problems };
-  }
-  if (Array.isArray(item.where) && item.where.length === 0) {
-    problems.push({ type: "invalid", message: `${label} where needs at least one filter, such as where: [status=draft]` });
-    return { entry, filters, problems };
-  }
-  if (!Array.isArray(item.where) || !item.where.every((filter) => typeof filter === "string")) {
-    problems.push({ type: "invalid", message: `${label} where must be a list of filters, such as where: [status=draft, pov=mara-quill]` });
-    return { entry, filters, problems };
-  }
-  for (const text of item.where) {
-    const filter = readWhere(text);
-    if (filter.problem === "value") {
-      problems.push({ type: "invalid", message: `${label} where filter ${quoted(filter.text)} needs a value after ${filter.operator}; write ${quoted(filter.key)} for a key that is set, or ${quoted(`!${filter.key}`)} for one that is not` });
-    } else if (filter.problem === "shape") {
-      problems.push({ type: "invalid", message: `${label} cannot read where filter ${quoted(filter.text)}: expected key=value, key!=value, key, or "!key"` });
-    } else {
-      filters.push(filter);
-    }
-  }
-  if (entry !== null && (project.fileErrors ?? []).length === 0) {
-    const known = knownFor(entry);
-    for (const filter of filters.filter((candidate) => !known.has(candidate.key))) {
-      problems.push({ type: "unknown-key", message: `${label} filters on ${quoted(filter.key)}, which no ${entry.singular} file sets and the schema does not define, so it matches as unset${keyHint(filter.key, FRONTMATTER_KEYS[entry.schema])}` });
-    }
-  }
-  return { entry, filters, problems };
-}
-function knownKeysOnce(project) {
-  const keysByKind = new Map;
-  return (entry) => {
-    if (!keysByKind.has(entry)) {
-      keysByKind.set(entry, knownKeys(project, entry));
-    }
-    return keysByKind.get(entry);
-  };
-}
-function queryFiltersNaming(queries, { kind, id, isReferenceKey }) {
-  if (!Array.isArray(queries)) {
-    return [];
-  }
-  const found = [];
-  queries.forEach((item, index) => {
-    if (!isMapping(item) || !Array.isArray(item.where)) {
-      return;
-    }
-    const sameKind = QUERY_KINDS.has(item.kind) && listKind(item.kind).singular === kind;
-    const positions = [];
-    item.where.forEach((text, position) => {
-      const filter = typeof text === "string" ? readWhere(text) : {};
-      if (filter.value === id && (filter.key === "id" ? sameKind : isReferenceKey(filter.key))) {
-        positions.push(position);
-      }
-    });
-    if (positions.length > 0) {
-      found.push({ index, item, positions });
-    }
-  });
-  return found;
-}
-function retargetFilter(text, newId) {
-  const end = text.trimEnd().length;
-  return `${text.slice(0, end - readWhere(text).value.length)}${newId}${text.slice(end)}`;
-}
-function shownFilter(text) {
-  const filter = readWhere(text);
-  return `${filter.key}${filter.op === "eq" ? "=" : "!="}${filter.value}`;
-}
-function shownQuery({ item, index }) {
-  return typeof item.name === "string" && KEBAB_NAME.test(item.name) ? item.name : `queries[${index}]`;
-}
-function shownCheck({ item, index }) {
-  return typeof item.id === "string" && KEBAB_NAME.test(item.id) ? item.id : `checks[${index}]`;
-}
-function isMapping(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function entityField({ id, frontmatter }, key) {
-  if (key === "id") {
-    return id;
-  }
-  return Object.hasOwn(frontmatter ?? {}, key) ? frontmatter[key] : undefined;
-}
-function matchesAll(entity, filters) {
-  return filters.every((filter) => matches(entity, filter));
-}
-function matches(entity, filter) {
-  const value = entityField(entity, filter.key);
-  switch (filter.op) {
-    case "present":
-      return isSet(value);
-    case "absent":
-      return !isSet(value);
-    case "eq":
-      return contains(value, filter.value);
-    default:
-      return !contains(value, filter.value);
-  }
-}
-function isSet(value) {
-  return value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
-}
-function contains(value, wanted) {
-  return (Array.isArray(value) ? value : [value]).some((item) => isScalar(item) && oneLine(item) === wanted);
-}
-function isScalar(value) {
-  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
-}
-function formatList(report) {
-  if (report.items.length === 0) {
-    return "";
-  }
-  const rows = report.items.map((item) => ({ ...item, title: oneLine(item.title) }));
-  const idWidth = Math.max(...rows.map((item) => item.id.length));
-  const titleWidth = Math.max(...rows.map((item) => item.title.length));
-  return rows.map((item) => {
-    const fields = Object.entries(item.fields).filter(([, value]) => isSet(value)).map(([key, value]) => `${key}=${formatValue(value)}`);
-    return [item.id.padEnd(idWidth), item.title.padEnd(titleWidth), item.file, ...fields].join("  ").trimEnd();
-  }).join(`
-`) + `
-`;
-}
-function formatValue(value) {
-  const text = (item) => isScalar(item) ? String(item) : JSON.stringify(item);
-  return oneLine(Array.isArray(value) ? value.map(text).join(",") : text(value));
-}
-var LIST_KINDS, KIND_NAMES, QUERY_KINDS, QUERY_KEYS, KEBAB_NAME, LINE_BREAK3, UNSAFE_IN_MESSAGE;
-var init_list = __esm(() => {
-  init_exit_codes();
-  init_findings();
-  init_frontmatter_keys();
-  init_options();
-  init_unicode();
-  LIST_KINDS = [
-    { kind: "chapters", singular: "chapter", collection: "chapters", schema: "chapter", title: "title" },
-    { kind: "scenes", singular: "scene", collection: "scenes", schema: "scene", title: "title" },
-    { kind: "characters", singular: "character", collection: "characters", schema: "character", title: "name" },
-    { kind: "locations", singular: "location", collection: "locations", schema: "location", title: "name" },
-    { kind: "systems", singular: "system", collection: "systems", schema: "system", title: "name" },
-    { kind: "factions", singular: "faction", collection: "factions", schema: "faction", title: "name" },
-    { kind: "artifacts", singular: "artifact", collection: "artifacts", schema: "artifact", title: "name" },
-    { kind: "arcs", singular: "arc", collection: "arcs", schema: "arc", title: "name" },
-    { kind: "questions", singular: "question", collection: "questions", schema: "question", title: "title" },
-    { kind: "promises", singular: "promise", collection: "promises", schema: "promise", title: "title" },
-    { kind: "clues", singular: "clue", collection: "clues", schema: "clue", title: "title" },
-    { kind: "terms", singular: "term", collection: "glossaryTerms", schema: "term", title: "term" },
-    { kind: "research", singular: "research", collection: "research", schema: "research", title: "title" },
-    { kind: "matter", singular: "matter", collection: "matter", schema: "matter", title: "title" }
-  ];
-  KIND_NAMES = LIST_KINDS.map((entry) => entry.kind);
-  QUERY_KINDS = new Set(LIST_KINDS.flatMap((entry) => [entry.kind, entry.singular]));
-  QUERY_KEYS = ["name", "kind", "where"];
-  KEBAB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-  LINE_BREAK3 = /[\n\r\u2028\u2029]/;
-  UNSAFE_IN_MESSAGE = /[\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
-});
-
-// src/custom-checks.js
-import path5 from "node:path";
-function checkLabel(item, index) {
-  return typeof item.id === "string" && KEBAB_NAME.test(item.id) && item.id.length <= MAX_CHECK_ID ? `story.md check ${item.id}` : `story.md checks[${index}]`;
-}
-function checkDefinitionFindings(project) {
-  const errors = [];
-  const warnings = [];
-  const raw = project.story.data.checks;
-  if (raw === undefined) {
-    return { errors, warnings };
-  }
-  if (!Array.isArray(raw)) {
-    errors.push(err("field-not-list", "story.md frontmatter field checks must be a list", "story.md"));
-    return { errors, warnings };
-  }
-  const knownFor = knownKeysOnce(project);
-  const seen = new Set;
-  raw.forEach((item, index) => {
-    if (!isMapping(item)) {
-      errors.push(err("field-invalid-items", "story.md frontmatter field checks must contain mappings, such as - id: chapter-needs-hook", "story.md"));
-      return;
-    }
-    const problems = checkProblems(project, item, index, knownFor);
-    errors.push(...problems.errors);
-    warnings.push(...problems.warnings);
-    if (typeof item.id === "string" && seen.has(item.id)) {
-      errors.push(err("duplicate-check", `story.md lists check ${KEBAB_NAME.test(item.id) ? item.id : quoted(item.id)} more than once`, "story.md"));
-    }
-    seen.add(item.id);
-  });
-  return { errors, warnings };
-}
-function checkProblems(project, item, index, knownFor) {
-  const errors = [];
-  const warnings = [];
-  const label = checkLabel(item, index);
-  const extra = Object.keys(item).filter((key) => !CHECK_KEYS.includes(key));
-  if (extra.length > 0) {
-    errors.push(err("invalid-check", `${label} has ${extra.join(", ")}: a check takes only id, kind, where, level, and message`, "story.md"));
-  }
-  if (item.id === undefined) {
-    errors.push(err("missing-field", `${label} is missing id`, "story.md"));
-  } else if (typeof item.id === "number" || typeof item.id === "boolean") {
-    errors.push(err("field-not-text", `${label} id ${String(item.id)} is not text: quote it, such as id: "${String(item.id)}"`, "story.md"));
-  } else if (typeof item.id !== "string" || !KEBAB_NAME.test(item.id)) {
-    errors.push(err("id-not-kebab", `${label} id ${quoted(item.id)} must be kebab-case, such as chapter-needs-hook`, "story.md"));
-  } else if (item.id.length > MAX_CHECK_ID) {
-    errors.push(err("invalid-check", `${label} id is longer than ${MAX_CHECK_ID} characters: keep it to a short name, such as chapter-needs-hook`, "story.md"));
-  }
-  const spec = readFilterSpec(project, item, label, knownFor);
-  for (const problem of spec.problems) {
-    if (problem.type === "unknown-key") {
-      warnings.push(warn("check-unknown-key", problem.message, "story.md"));
-    } else {
-      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-check", problem.message, "story.md"));
-    }
-  }
-  if (item.level === undefined) {
-    errors.push(err("missing-field", `${label} is missing level`, "story.md"));
-  } else if (!CHECK_LEVELS.includes(item.level)) {
-    errors.push(err("invalid-check", `${label} level ${quoted(item.level)} must be error or warning`, "story.md"));
-  }
-  if (item.message === undefined) {
-    errors.push(err("missing-field", `${label} is missing message`, "story.md"));
-  } else if (typeof item.message !== "string" || item.message.trim() === "") {
-    errors.push(err("invalid-check", `${label} message must be text, such as message: has no hook`, "story.md"));
-  } else if (item.message.trim().length > MAX_CHECK_MESSAGE) {
-    errors.push(err("invalid-check", `${label} message is longer than ${MAX_CHECK_MESSAGE} characters: keep it to a short phrase, such as has no hook`, "story.md"));
-  }
-  return { errors, warnings, spec };
-}
-function usableChecks(project) {
-  const raw = project.story.data?.checks;
-  if (!Array.isArray(raw)) {
-    return [];
-  }
-  const knownFor = knownKeysOnce(project);
-  const checks = [];
-  const seen = new Set;
-  raw.forEach((item, index) => {
-    if (!isMapping(item)) {
-      return;
-    }
-    if (seen.has(item.id)) {
-      return;
-    }
-    seen.add(item.id);
-    const problems = checkProblems(project, item, index, knownFor);
-    if (problems.errors.length > 0) {
-      return;
-    }
-    checks.push({ id: item.id, entry: problems.spec.entry, filters: problems.spec.filters, level: item.level, message: oneLine(item.message.trim()) });
-  });
-  return checks;
-}
-function customCheckFindings(project) {
-  const errors = [];
-  const warnings = [];
-  for (const check of usableChecks(project)) {
-    for (const entity of project[check.entry.collection] ?? []) {
-      if (!matchesAll(entity, check.filters)) {
-        continue;
-      }
-      const file = path5.relative(project.root, entity.file).split(path5.sep).join("/");
-      const finding = customFinding(check.id, `${file} ${check.message}`, file);
-      (check.level === "error" ? errors : warnings).push(finding);
-    }
-  }
-  return { errors, warnings };
-}
-function definedCheckLevels(data) {
-  const levels = new Map;
-  if (!Array.isArray(data?.checks)) {
-    return levels;
-  }
-  for (const item of data.checks) {
-    if (isMapping(item) && typeof item.id === "string" && KEBAB_NAME.test(item.id) && !levels.has(item.id)) {
-      levels.set(item.id, item.level);
-    }
-  }
-  return levels;
-}
-function customCodeId(code) {
-  return code.slice(CUSTOM_CODE_PREFIX.length);
-}
-var CHECK_KEYS, CHECK_LEVELS, MAX_CHECK_MESSAGE = 200, MAX_CHECK_ID = 64;
-var init_custom_checks = __esm(() => {
-  init_findings();
-  init_list();
-  init_unicode();
-  CHECK_KEYS = ["id", "kind", "where", "level", "message"];
-  CHECK_LEVELS = ["error", "warning"];
-});
-
-// src/names.js
-import path6 from "node:path";
-function nameWords(name) {
-  const text = nfc(name);
-  if (!UNSPACED_LETTER2.test(text)) {
-    return splitWords(text);
-  }
-  return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER2.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
-}
-function isTitleWord(word, pack) {
-  const titles = checkSet(pack, "titleWords");
-  if (!titles) {
-    return false;
-  }
-  const key = lowerCase(word, pack).replace(/’/g, "'");
-  return titles.has(key) || titles.has(key.replace(/[.']/g, "")) || pack.code === "fr" && key.startsWith("l'") && titles.has(key.slice(2).replace(/\./g, ""));
-}
-function givenName(name, pack = languagePack()) {
-  const words = nameWords(name);
-  const index = words.findIndex((word) => !isTitleWord(word, pack));
-  return index === -1 ? "" : words[index];
-}
-function isInitial(word) {
-  return /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(word);
-}
-function existingNames(project, { cut = false } = {}) {
-  const pack = project.pack ?? languagePack();
-  const names = [];
-  const add = (kind, entity, name, role = "", given = false, full = name) => {
-    if (typeof name === "string" && name.trim() !== "") {
-      const file = path6.relative(project.root, entity.file).split(path6.sep).join("/");
-      names.push({ kind, id: entity.id, name: name.trim(), full: String(full).trim(), role, given, file });
-    }
-  };
-  for (const character of project.characters) {
-    if (character.status === "cut" && !cut) {
-      continue;
-    }
-    const first = givenName(character.name, pack);
-    const single = first !== "" && first === nfc(String(character.name).trim());
-    add("character", character, String(character.name), character.role, single);
-    if (first !== "" && !single) {
-      add("character", character, first, character.role, true, character.name);
-    }
-    for (const alias of character.aliases ?? []) {
-      add("character", character, alias, character.role);
-    }
-  }
-  for (const [kind, list] of [["location", project.locations], ["faction", project.factions], ["artifact", project.artifacts], ["system", project.systems]]) {
-    for (const entity of list) {
-      add(kind, entity, String(entity.name));
-    }
-  }
-  for (const term of project.glossaryTerms) {
-    add("term", term, String(term.term));
-    for (const alias of term.aliases ?? []) {
-      add("term", term, alias);
-    }
-  }
-  return names;
-}
-function checkNames(candidates, names, pack = languagePack()) {
-  const errors = [];
-  const warnings = [];
-  const results = [];
-  for (const raw of candidates) {
-    const candidate = String(raw).trim();
-    if (candidate === "") {
-      continue;
-    }
-    const key = normalize(candidate);
-    const first = normalize(givenName(candidate, pack));
-    const clashes = [];
-    const lookalikes = [];
-    const initials = [];
-    const seen = new Set;
-    for (const entry of names) {
-      const tag = `${entry.kind} ${entry.id}`;
-      const existing = normalize(entry.name);
-      const initial = entry.given && isInitial(entry.name);
-      const wholeMatch = existing === key && (!initial || entry.name === entry.full);
-      if (wholeMatch || entry.given && !initial && existing === first) {
-        if (!seen.has(`clash ${tag}`)) {
-          clashes.push(entry);
-          seen.add(`clash ${tag}`);
-        }
-        continue;
-      }
-      const alike = entry.given ? looksAlike(first, existing) : !existing.includes(" ") && !key.includes(" ") && looksAlike(key, existing);
-      if (alike && !seen.has(`like ${tag}`)) {
-        lookalikes.push(entry);
-        seen.add(`like ${tag}`);
-      } else if (entry.given && MAJOR_ROLES.has(entry.role) && first !== "" && first[0] === existing[0] && !seen.has(`initial ${entry.id}`)) {
-        initials.push(entry);
-        seen.add(`initial ${entry.id}`);
-      }
-    }
-    const reportedLookalikes = lookalikes.filter((entry) => !clashes.some((clash) => clash.kind === entry.kind && clash.id === entry.id));
-    const reportedInitials = initials.filter((entry) => !clashes.concat(lookalikes).some((other) => other.kind === "character" && other.id === entry.id));
-    for (const entry of clashes) {
-      errors.push(err("name-clash", `"${candidate}" clashes with ${entry.kind} ${entry.id} (${entry.name})`));
-    }
-    for (const entry of reportedLookalikes) {
-      warnings.push(warn("name-look-alike", `"${candidate}" looks like ${entry.kind} ${entry.id} (${entry.full})`));
-    }
-    for (const entry of reportedInitials) {
-      warnings.push(warn("name-shared-initial", `"${candidate}" shares an initial with ${entry.role} ${entry.id} (${entry.full})`));
-    }
-    const status = clashes.length > 0 ? "taken" : reportedLookalikes.length + reportedInitials.length > 0 ? "check" : "clear";
-    results.push({ name: candidate, status, clashes: clashes.map(match), lookalikes: reportedLookalikes.map(match), initials: reportedInitials.map(match) });
-  }
-  return { results, errors, warnings };
-}
-function match(entry) {
-  return { kind: entry.kind, id: entry.id, name: entry.name, full: entry.full, file: entry.file };
-}
-function looksAlike(left, right) {
-  if (left.length < 3 || right.length < 3) {
-    return false;
-  }
-  if (left.slice(0, 4) === right.slice(0, 4) && Math.min(left.length, right.length) >= 4) {
-    return true;
-  }
-  const limit = Math.min(left.length, right.length) >= 5 ? 2 : 1;
-  return left[0] === right[0] && editDistance(left, right) <= limit;
-}
-function normalize(value) {
-  return nfc(foldLatin(value).toLowerCase()).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-}
-function formatNames(report) {
-  const lines = [];
-  for (const result of report.results) {
-    lines.push(`${result.name}: ${result.status}`);
-  }
-  return `${lines.join(`
-`)}
-`;
-}
-var MAJOR_ROLES, UNSPACED_LETTER2, NAME_DOT, EDGE_PUNCTUATION;
-var init_names = __esm(() => {
-  init_findings();
-  init_languages();
-  init_locale();
-  init_markdown();
-  init_unicode();
-  init_words();
-  MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
-  UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
-  NAME_DOT = /[・·()（）[\]［］【】「」『』]/u;
-  EDGE_PUNCTUATION = /^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu;
-});
-
-// src/punctuation.js
-function punctuation(pack = languagePack()) {
-  if (!CACHE.has(pack)) {
-    CACHE.set(pack, buildPunctuation(pack));
-  }
-  return CACHE.get(pack);
-}
-function buildPunctuation(pack) {
-  const pairs = (pack.quotes ?? []).map(([open, close]) => ({
-    open,
-    close,
-    kind: APOSTROPHES.has(close) ? "single" : open === close ? "straight" : "explicit"
-  }));
-  const byOpener = new Map;
-  for (const pair of pairs) {
-    byOpener.set(pair.open, [...byOpener.get(pair.open) ?? [], pair]);
-  }
-  const ends = pack.sentenceEnd ?? [];
-  return {
-    pairs,
-    byOpener,
-    openers: unique(pairs.map((pair) => pair.open)),
-    closers: unique(pairs.map((pair) => pair.close)),
-    spacedEnds: unique(ends.filter((mark) => !FULL_WIDTH.test(mark))),
-    fullWidthEnds: unique(ends.filter((mark) => FULL_WIDTH.test(mark))),
-    dashes: pack.dialogueDash ? unique([...[].concat(pack.dialogueDash), QUOTATION_DASH]) : ""
-  };
-}
-function unique(marks) {
-  return [...new Set(marks.join(""))].join("");
-}
-function charClass(marks) {
-  return marks.replace(/[\\\]\[^-]/g, "\\$&");
-}
-function anyOf(marks) {
-  return marks === "" ? "(?!)" : `[${charClass(marks)}]`;
-}
-var SENTENCE_OPENERS = "¿¡", QUESTION_MARKS = "?？؟", EXCLAMATION_MARKS = "!！", QUOTATION_DASH = "―", FULL_WIDTH, APOSTROPHES, CACHE;
-var init_punctuation = __esm(() => {
-  init_languages();
-  FULL_WIDTH = /^[　-〿＀-￯]$/u;
-  APOSTROPHES = new Set(["'", "’"]);
-  CACHE = new WeakMap;
-});
-
-// src/geography.js
-function isPositive(value) {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-function shown(value) {
-  if (value === undefined) {
-    return "nothing";
-  }
-  if (Array.isArray(value)) {
-    return "a list";
-  }
-  return value !== null && typeof value === "object" ? "a mapping" : String(value);
-}
-function isEntry2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function referenceText(value) {
-  if (typeof value === "string") {
-    return value;
-  }
-  return typeof value === "number" || typeof value === "boolean" ? String(value) : "";
-}
-function foldMode(value) {
-  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
-}
-function parseGeography(data = {}) {
-  const problems = [];
-  const unitValue = data["distance-unit"];
-  let unit = DEFAULT_DISTANCE_UNIT;
-  if (unitValue !== undefined) {
-    if (typeof unitValue !== "string" || unitValue.trim() === "") {
-      problems.push(`distance-unit must be text, such as miles or leagues, got ${shown(unitValue)}`);
-    } else {
-      unit = unitValue.trim();
-    }
-  }
-  const scaleValue = data["map-scale"];
-  let scale = 1;
-  if (scaleValue !== undefined) {
-    if (isPositive(scaleValue)) {
-      scale = scaleValue;
-    } else {
-      scale = null;
-      problems.push(`map-scale must be a number greater than 0, the distance one coordinate unit spans, got ${shown(scaleValue)}`);
-    }
-  }
-  const modes = [];
-  const value = data["travel-modes"];
-  if (value !== undefined && !Array.isArray(value)) {
-    problems.push("travel-modes must be a list of entries, such as - mode: horse then speed: 8");
-  }
-  const seen = new Set;
-  (Array.isArray(value) ? value : []).forEach((entry, index) => {
-    const at = `travel-modes entry ${index + 1}`;
-    if (!isEntry2(entry)) {
-      problems.push(`${at} must be a mode with a speed, such as - mode: horse then speed: 8`);
-      return;
-    }
-    const before = problems.length;
-    if (typeof entry.mode !== "string" || entry.mode.trim() === "") {
-      problems.push(`${at} mode must be text, such as horse or "on foot", got ${shown(entry.mode)}`);
-    } else if (seen.has(foldMode(entry.mode))) {
-      problems.push(`${at} mode ${entry.mode.trim()} appears more than once`);
-    } else {
-      seen.add(foldMode(entry.mode));
-    }
-    if (!isPositive(entry.speed)) {
-      problems.push(`${at} speed must be a number greater than 0, in ${unit} an hour, got ${shown(entry.speed)}`);
-    }
-    if (entry["per-day"] !== undefined && !isPositive(entry["per-day"])) {
-      problems.push(`${at} per-day must be a number greater than 0, in ${unit}, got ${shown(entry["per-day"])}`);
-    }
-    if (problems.length === before) {
-      modes.push({ mode: entry.mode.trim(), key: foldMode(entry.mode), speed: entry.speed, perDay: entry["per-day"] });
-    }
-  });
-  return { geography: { unit, scale, modes }, problems };
-}
-function locationCoordinates(value) {
-  if (!Array.isArray(value) || value.length !== 2 || !value.every((item) => typeof item === "number" && Number.isFinite(item))) {
-    return;
-  }
-  return value;
-}
-function usableDistances(locations) {
-  const known = new Set(locations.map((location) => location.id));
-  const shortest = new Map;
-  for (const location of locations) {
-    for (const entry of location.distances ?? []) {
-      if (!isEntry2(entry)) {
-        continue;
-      }
-      const to = referenceText(entry.to);
-      if (!known.has(to) || to === location.id || !isPositive(entry.distance)) {
-        continue;
-      }
-      const key = `${location.id}>${to}`;
-      if (!shortest.has(key) || shortest.get(key).distance > entry.distance) {
-        shortest.set(key, { from: location.id, to, distance: entry.distance });
-      }
-    }
-  }
-  return [...shortest.values()];
-}
-function hoursNeeded(distance, mode, hoursPerDay) {
-  const moving = distance / mode.speed;
-  if (!isPositive(mode.perDay) || distance <= mode.perDay) {
-    return moving;
-  }
-  const fullDays = Math.ceil(distance / mode.perDay - 0.000000001) - 1;
-  return Math.max(moving, fullDays * hoursPerDay + (distance - fullDays * mode.perDay) / mode.speed);
-}
-function distanceResolver(locations, geography, shortestFrom) {
-  const direct = new Map;
-  const graph = new Map;
-  const addEdge = (from, to, distance) => {
-    if (!graph.has(from)) {
-      graph.set(from, new Map);
-    }
-    const edges = graph.get(from);
-    if (!edges.has(to) || edges.get(to) > distance) {
-      edges.set(to, distance);
-    }
-  };
-  const entries = usableDistances(locations);
-  const declared = new Set(entries.map((entry) => `${entry.from}>${entry.to}`));
-  for (const { from, to, distance } of entries) {
-    direct.set(`${from}>${to}`, distance);
-    addEdge(from, to, distance);
-    if (!declared.has(`${to}>${from}`)) {
-      direct.set(`${to}>${from}`, distance);
-      addEdge(to, from, distance);
-    }
-  }
-  const coordinates = new Map;
-  for (const location of locations) {
-    const point = locationCoordinates(location.coordinates);
-    if (point) {
-      coordinates.set(location.id, point);
-    }
-  }
-  const chains = new Map;
-  return (from, to) => {
-    if (direct.has(`${from}>${to}`)) {
-      return { distance: direct.get(`${from}>${to}`), basis: "listed" };
-    }
-    if (geography.scale !== null && coordinates.has(from) && coordinates.has(to)) {
-      const [x1, y1] = coordinates.get(from);
-      const [x2, y2] = coordinates.get(to);
-      return { distance: Math.hypot(x2 - x1, y2 - y1) * geography.scale, basis: "map" };
-    }
-    if (!graph.has(from) || !graph.has(to)) {
-      return;
-    }
-    if (!chains.has(from)) {
-      chains.set(from, shortestFrom(graph, from));
-    }
-    const distance = chains.get(from).get(to);
-    return distance === undefined ? undefined : { distance, basis: "chain" };
-  };
-}
-var DEFAULT_DISTANCE_UNIT = "units";
-
-// src/forms.js
-function isVerseChapter(storyData, chapterData) {
-  const own = chapterData?.verse;
-  if (typeof own === "boolean") {
-    return own;
-  }
-  return storyData?.form === VERSE_FORM;
-}
-function countUnit(storyData, pack) {
-  const value = storyData?.["count-unit"];
-  return COUNT_UNITS.get(COUNT_UNITS.has(value) ? value : pack?.countUnit) ?? COUNT_UNITS.get("words");
-}
-function formRanges(unit, pack) {
-  if (unit.name === "words") {
-    return STORY_FORMS;
-  }
-  const ranges = pack?.characterForms;
-  return ranges ? new Map(Object.entries(ranges)) : null;
-}
-function formRangeWarning(form, count, label, ranges = STORY_FORMS, unit = COUNT_UNITS.get("words")) {
-  const range = ranges?.get(form);
-  if (!range || range.min === null || !Number.isInteger(count) || count <= 0) {
-    return "";
-  }
-  if (range.max === null) {
-    return count < range.min ? `${label} ${count} is under the usual ${form} minimum of ${range.min} ${unit.name}` : "";
-  }
-  if (count < range.min || count > range.max) {
-    return `${label} ${count} is outside the usual ${form} range of ${range.min}-${range.max} ${unit.name}`;
-  }
-  return "";
-}
-var STORY_FORMS, VERSE_FORM = "poetry-collection", COUNT_UNITS;
-var init_forms = __esm(() => {
-  STORY_FORMS = new Map([
-    ["flash", { min: 1, max: 1500, target: 1000 }],
-    ["short-story", { min: 1000, max: 7500, target: 5000 }],
-    ["novelette", { min: 7500, max: 17500, target: 12000 }],
-    ["novella", { min: 17500, max: 40000, target: 30000 }],
-    ["novel", { min: 40000, max: 200000, target: 80000 }],
-    ["serial", { min: null, max: null, target: null }],
-    ["picture-book", { min: 1, max: 1000, target: 500 }],
-    ["chapter-book", { min: 4000, max: 15000, target: 1e4 }],
-    ["poetry-collection", { min: null, max: null, target: null }]
-  ]);
-  COUNT_UNITS = new Map([
-    ["words", { name: "words", noun: "word", title: "Words", countField: "word-count", targetField: "target-words", dailyTargetField: "daily-target-words" }],
-    ["characters", { name: "characters", noun: "character", title: "Characters", countField: "character-count", targetField: "target-characters", dailyTargetField: "daily-target-characters" }]
-  ]);
-});
-
-// src/progress-file.js
-var PROGRESS_FILE = "progress.md";
-
-// src/languages/style.js
-function styleListEntries(value) {
-  return Array.isArray(value) ? value.filter(isEntry3).flatMap((entry) => Object.entries(entry)) : [];
-}
-function isEntry3(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function styleWords(value) {
-  if (Array.isArray(value)) {
-    return value.every((word) => typeof word === "string") ? value.map((word) => word.trim()).filter((word) => word !== "") : null;
-  }
-  if (typeof value !== "string") {
-    return null;
-  }
-  const flow = /^\[(.*)\]$/s.exec(value.trim());
-  return (flow === null ? value : flow[1]).split(",").map((word) => word.trim().replace(/^(["'])(.*)\1$/s, "$2").trim()).filter((word) => word !== "");
-}
-function withStyleLists(pack, styleData) {
-  const changes = STYLE_LIST_FIELDS.flatMap((field) => styleListEntries(styleData?.[field]).filter(([key, value]) => Object.prototype.hasOwnProperty.call(STYLE_LISTS, key) && styleWords(value) !== null).map(([key, value]) => ({ replace: field === "replace-words", key, words: styleWords(value) })));
-  if (changes.length === 0) {
-    return pack;
-  }
-  const checks = { ...pack.checks };
-  const cleared = new Set;
-  for (const { replace, key, words } of changes) {
-    const { list, part, cased = false, abbreviation = false } = STYLE_LISTS[key];
-    const written = words.map((word) => {
-      const apostrophe = nfc(word).replace(/’/g, "'");
-      const straight = abbreviation ? apostrophe.replace(/\.$/, "") : apostrophe;
-      return cased ? straight : lowerCase(straight, pack);
-    }).filter((word) => word !== "");
-    const fresh = replace && !cleared.has(key);
-    cleared.add(key);
-    if (part !== undefined) {
-      const current = fresh && part === "words" ? { joiners: checks.numberWords?.joiners ?? [] } : { ...checks.numberWords };
-      checks.numberWords = { ...current, [part]: unique2([...fresh ? [] : current[part] ?? [], ...written]) };
-    } else if (list === "dialectPairs") {
-      const pairs = written.map((pair) => pair.split("/").map((word) => word.trim())).filter((pair) => pair.length === 2 && pair.every((word) => word !== ""));
-      checks.dialectPairs = [...fresh ? [] : checks.dialectPairs ?? [], ...pairs];
-    } else {
-      checks[list] = unique2([...fresh ? [] : checks[list] ?? [], ...written]);
-    }
-  }
-  return deepFreeze({ ...pack, checks });
-}
-function unique2(words) {
-  return [...new Set(words)];
-}
-var STYLE_LISTS, STYLE_LIST_FIELDS;
-var init_style = __esm(() => {
-  init_unicode();
-  init_languages();
-  init_locale();
-  STYLE_LISTS = {
-    "filter-words": { list: "filterWords" },
-    "said-bookisms": { list: "saidBookisms" },
-    "plain-tags": { list: "plainTags" },
-    "beat-pronouns": { list: "beatPronouns" },
-    "inversion-links": { list: "inversionLinks" },
-    "adverb-suffixes": { list: "adverbSuffixes" },
-    "adverb-exceptions": { list: "adverbExceptions" },
-    "adverb-blockers": { list: "adverbBlockers" },
-    "echo-stopwords": { list: "echoStopwords" },
-    "phrase-stopwords": { list: "phraseStopwords" },
-    "dialect-pairs": { list: "dialectPairs" },
-    "speech-verbs": { list: "speechVerbs" },
-    "speech-pronouns": { list: "speechPronouns" },
-    "contraction-suffixes": { list: "contractionSuffixes" },
-    "contracted-is": { list: "contractedIs" },
-    "dropped-g": { list: "droppedG" },
-    elisions: { list: "elisions" },
-    "voice-stopwords": { list: "voiceStopwords" },
-    "title-abbreviations": { list: "titleAbbreviations", cased: true, abbreviation: true },
-    "context-abbreviations": { list: "contextAbbreviations", cased: true, abbreviation: true },
-    "calendar-words": { list: "calendarWords", cased: true },
-    "chapter-words": { list: "chapterWords" },
-    "section-words": { list: "sectionWords" },
-    "part-words": { list: "partWords" },
-    "front-matter-words": { list: "frontMatterWords" },
-    "first-ordinals": { list: "firstOrdinals" },
-    "ordinal-suffixes": { list: "ordinalSuffixes" },
-    "ordinal-words": { list: "ordinalWords" },
-    "number-words": { list: "numberWords", part: "words" },
-    "number-joiners": { list: "numberWords", part: "joiners" },
-    "candidate-stopwords": { list: "candidateStopwords", cased: true },
-    determiners: { list: "determiners" },
-    "relative-words": { list: "relativeWords" },
-    "noun-suffixes": { list: "nounSuffixes" },
-    "title-words": { list: "titleWords" }
-  };
-  STYLE_LIST_FIELDS = ["replace-words", "add-words"];
 });
 
 // src/scan-schema.js
@@ -15809,16 +14129,16 @@ var init_scan_schema = __esm(() => {
 
 // src/scan-ids.js
 import crypto2 from "node:crypto";
-import path7 from "node:path";
+import path3 from "node:path";
 function deriveStoryId(title, root) {
   return asciiStoryId(title, root) || substituteStoryId(title, root).id;
 }
 function asciiStoryId(title, root) {
-  return kebabCase(String(title ?? ""), { transliterate: false }) || kebabCase(path7.basename(root), { transliterate: false });
+  return kebabCase(String(title ?? ""), { transliterate: false }) || kebabCase(path3.basename(root), { transliterate: false });
 }
 function substituteStoryId(title, root) {
   const text = String(title ?? "").trim();
-  const hash = crypto2.createHash("sha256").update((text || path7.basename(root)).normalize("NFC")).digest("hex").slice(0, 8);
+  const hash = crypto2.createHash("sha256").update((text || path3.basename(root)).normalize("NFC")).digest("hex").slice(0, 8);
   return { id: `story-${hash}`, from: text === "" ? "the folder name" : "the title" };
 }
 function substituteStoryIdWarnings(project) {
@@ -15888,6 +14208,9 @@ function parseDecimalInteger(value) {
   const number = Number(text);
   return Number.isSafeInteger(number) ? number : null;
 }
+function isBookNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
 function requireBookNumber(value) {
   const text = typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
   const number = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
@@ -15917,7 +14240,6 @@ function fileStem(storyId) {
 var PATH_CONTROL_CHARACTERS, WINDOWS_RESERVED_ID;
 var init_scan_ids = __esm(() => {
   init_markdown();
-  init_series();
   init_findings();
   init_exit_codes();
   PATH_CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -15925,16 +14247,16 @@ var init_scan_ids = __esm(() => {
 });
 
 // src/scan-files.js
-import fs3 from "node:fs";
-import path8 from "node:path";
+import fs2 from "node:fs";
+import path4 from "node:path";
 function markdownFiles(root, { maxFiles = MAX_SCAN_FILES, only } = {}, depth = 0, collected = null) {
   const files = collected ?? [];
-  for (const entry of fs3.readdirSync(root, { withFileTypes: true })) {
+  for (const entry of fs2.readdirSync(root, { withFileTypes: true })) {
     if (only && (entry.name !== only[depth] || entry.isDirectory() !== depth < only.length - 1))
       continue;
-    const fullPath = path8.join(root, entry.name);
+    const fullPath = path4.join(root, entry.name);
     if (entry.isDirectory() && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".")) {
-      if (depth < MAX_SCAN_DEPTH && !fs3.existsSync(path8.join(fullPath, "story.md"))) {
+      if (depth < MAX_SCAN_DEPTH && !fs2.existsSync(path4.join(fullPath, "story.md"))) {
         markdownFiles(fullPath, { maxFiles, only }, depth + 1, files);
       }
     } else if (entry.isFile() && entry.name.endsWith(".md") && !entry.name.startsWith(".")) {
@@ -15949,25 +14271,32 @@ function markdownFiles(root, { maxFiles = MAX_SCAN_FILES, only } = {}, depth = 0
   }
   return files;
 }
+function readBookFrontmatter(root) {
+  const storyPath = path4.join(root, "story.md");
+  if (!fs2.existsSync(storyPath)) {
+    return null;
+  }
+  return parseFrontmatter(readTextFile(storyPath), storyPath).data;
+}
 function parentProjectHint(projectRoot) {
-  let current = path8.dirname(projectRoot);
-  while (!fs3.existsSync(path8.join(current, "story.md"))) {
-    if (path8.dirname(current) === current) {
+  let current = path4.dirname(projectRoot);
+  while (!fs2.existsSync(path4.join(current, "story.md"))) {
+    if (path4.dirname(current) === current) {
       return "";
     }
-    current = path8.dirname(current);
+    current = path4.dirname(current);
   }
-  const relative = path8.relative(process.cwd(), current) || ".";
+  const relative = path4.relative(process.cwd(), current) || ".";
   const shown = relative.length < current.length ? relative : current;
   return ` (the project root looks like ${shown}; pass that path instead)`;
 }
 function requireStoryFile(projectRoot) {
-  const storyPath = path8.join(projectRoot, "story.md");
-  if (!fs3.existsSync(storyPath)) {
-    if (fs3.statSync(projectRoot, { throwIfNoEntry: false })?.isFile()) {
+  const storyPath = path4.join(projectRoot, "story.md");
+  if (!fs2.existsSync(storyPath)) {
+    if (fs2.statSync(projectRoot, { throwIfNoEntry: false })?.isFile()) {
       throw projectError(`${projectRoot} is a file; pass the folder that contains it`);
     }
-    const hint = path8.basename(projectRoot).startsWith("-") ? `; ${path8.basename(projectRoot)} is not an option (run story help)` : parentProjectHint(projectRoot);
+    const hint = path4.basename(projectRoot).startsWith("-") ? `; ${path4.basename(projectRoot)} is not an option (run story help)` : parentProjectHint(projectRoot);
     throw projectError(`${projectRoot} is not a story project: missing story.md${hint}`);
   }
   return storyPath;
@@ -15997,7 +14326,7 @@ function relativePathError(error, filePath, root) {
   if (reason) {
     return projectError(`${relativePath}: Cannot read: ${reason}`);
   }
-  return projectError(error.message.split(filePath).join(relativePath).split(path8.resolve(root, filePath)).join(relativePath));
+  return projectError(error.message.split(filePath).join(relativePath).split(path4.resolve(root, filePath)).join(relativePath));
 }
 function fileErrorFinding(rawLabel, error) {
   const label = portablePath(rawLabel);
@@ -16018,7 +14347,7 @@ function fileErrorFinding(rawLabel, error) {
   return finding;
 }
 function safeRead(filePath, root) {
-  if (!fs3.existsSync(filePath)) {
+  if (!fs2.existsSync(filePath)) {
     return "";
   }
   if (root) {
@@ -16040,2049 +14369,7 @@ var init_scan_files = __esm(() => {
   MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
 });
 
-// src/deflate.js
-import { Buffer as Buffer3 } from "node:buffer";
-function codeTable(bases, size) {
-  const table = new Uint8Array(size);
-  let code = 0;
-  for (let value = bases[0];value < size; value += 1) {
-    if (code + 1 < bases.length && bases[code + 1] <= value) {
-      code += 1;
-    }
-    table[value] = code;
-  }
-  return table;
-}
-function deflateRaw(data, { blockSymbols = BLOCK_SYMBOLS, codeBits = MAX_CODE_BITS, codeLengthBits = MAX_CODE_LENGTH_BITS, stats = {} } = {}) {
-  const length = data.length;
-  const writer = bitWriter(length);
-  const limits = { codeBits, codeLengthBits };
-  stats.blocks = [];
-  const head = new Uint32Array(HASH_MASK + 1);
-  const prev = new Uint32Array(Math.min(length, WINDOW_SIZE));
-  const block = {
-    values: new Uint16Array(Math.min(length, blockSymbols)),
-    distances: new Uint16Array(Math.min(length, blockSymbols)),
-    count: 0,
-    literals: new Array(286).fill(0),
-    distanceCodes: new Array(30).fill(0)
-  };
-  let foundDistance = 0;
-  let tries = 0;
-  const hashAt = (position) => (data[position] << 10 ^ data[position + 1] << 5 ^ data[position + 2]) & HASH_MASK;
-  const insert = (position) => {
-    if (position + MIN_MATCH <= length) {
-      const hash = hashAt(position);
-      prev[position & WINDOW_MASK] = head[hash];
-      head[hash] = position + 1;
-    }
-  };
-  const longestMatch = (position, chain) => {
-    if (position + MIN_MATCH > length) {
-      return 0;
-    }
-    const limit = Math.min(MAX_MATCH, length - position);
-    const enough = Math.min(NICE_MATCH, limit);
-    let best = 0;
-    let candidate = head[hashAt(position)] - 1;
-    for (let left = Math.min(chain, TRIES_PER_BYTE * position + MAX_CHAIN - tries);left > 0 && candidate >= 0 && position - candidate <= WINDOW_SIZE; left -= 1) {
-      tries += 1;
-      if (data[candidate + best] === data[position + best]) {
-        let run = 0;
-        while (run < limit && data[candidate + run] === data[position + run]) {
-          run += 1;
-        }
-        if (run > best) {
-          best = run;
-          foundDistance = position - candidate;
-          if (best >= enough) {
-            break;
-          }
-        }
-      }
-      candidate = prev[candidate & WINDOW_MASK] - 1;
-    }
-    return best < MIN_MATCH || best === MIN_MATCH && foundDistance > FAR_MATCH ? 0 : best;
-  };
-  const emit = (value, distance, symbol) => {
-    if (block.count === blockSymbols) {
-      stats.blocks.push(writeBlock(writer, block, false, limits));
-    }
-    block.values[block.count] = value;
-    block.distances[block.count] = distance;
-    block.count += 1;
-    block.literals[symbol] += 1;
-    if (distance > 0) {
-      block.distanceCodes[DISTANCE_CODE[distance]] += 1;
-    }
-  };
-  const emitLiteral = (byte) => emit(byte, 0, byte);
-  const emitMatch = (matchLength, distance) => emit(matchLength, distance, 257 + LENGTH_CODE[matchLength]);
-  let position = 0;
-  let matchLength = longestMatch(0, MAX_CHAIN);
-  let matchDistance = foundDistance;
-  while (position < length) {
-    insert(position);
-    if (matchLength > 0 && matchLength < NICE_MATCH) {
-      const nextLength = longestMatch(position + 1, matchLength >= GOOD_MATCH ? MAX_CHAIN >> 2 : MAX_CHAIN);
-      if (nextLength > matchLength) {
-        emitLiteral(data[position]);
-        position += 1;
-        matchLength = nextLength;
-        matchDistance = foundDistance;
-        continue;
-      }
-    }
-    if (matchLength > 0) {
-      emitMatch(matchLength, matchDistance);
-      for (let step = 1;step < matchLength; step += 1) {
-        insert(position + step);
-      }
-      position += matchLength;
-    } else {
-      emitLiteral(data[position]);
-      position += 1;
-    }
-    matchLength = longestMatch(position, MAX_CHAIN);
-    matchDistance = foundDistance;
-  }
-  stats.blocks.push(writeBlock(writer, block, true, limits));
-  stats.tries = tries;
-  return writer.finish();
-}
-function bitWriter(size) {
-  let bytes = new Uint8Array(Math.max(64, size >> 1));
-  let used = 0;
-  let pending = 0;
-  let pendingBits = 0;
-  const push = (byte) => {
-    if (used === bytes.length) {
-      const grown = new Uint8Array(bytes.length * 2);
-      grown.set(bytes);
-      bytes = grown;
-    }
-    bytes[used] = byte;
-    used += 1;
-  };
-  return {
-    write(value, bits) {
-      pending |= value << pendingBits;
-      pendingBits += bits;
-      while (pendingBits >= 8) {
-        push(pending & 255);
-        pending >>>= 8;
-        pendingBits -= 8;
-      }
-    },
-    finish() {
-      if (pendingBits > 0) {
-        push(pending);
-      }
-      return Buffer3.from(bytes.buffer, 0, used);
-    }
-  };
-}
-function writeBlock(writer, block, final, limits) {
-  block.literals[END_OF_BLOCK] = 1;
-  const literalLengths = huffmanLengths(block.literals, limits.codeBits);
-  const distanceLengths = huffmanLengths(block.distanceCodes, limits.codeBits);
-  const header = dynamicHeader(literalLengths, distanceLengths, limits.codeLengthBits);
-  const dynamicBits = header.bits + codedBits(block.literals, literalLengths) + codedBits(block.distanceCodes, distanceLengths);
-  const fixedBits = codedBits(block.literals, FIXED_LITERAL_LENGTHS) + codedBits(block.distanceCodes, FIXED_DISTANCE_LENGTHS);
-  const type = fixedBits <= dynamicBits ? "fixed" : "dynamic";
-  writer.write(final ? 1 : 0, 1);
-  if (type === "fixed") {
-    writer.write(1, 2);
-    writeSymbols(writer, block, FIXED_LITERAL_CODES, FIXED_LITERAL_LENGTHS, FIXED_DISTANCE_CODES, FIXED_DISTANCE_LENGTHS);
-  } else {
-    writer.write(2, 2);
-    header.write(writer);
-    writeSymbols(writer, block, canonicalCodes(literalLengths), literalLengths, canonicalCodes(distanceLengths), distanceLengths);
-  }
-  block.count = 0;
-  block.literals.fill(0);
-  block.distanceCodes.fill(0);
-  return type;
-}
-function writeSymbols(writer, block, literalCodes, literalLengths, distanceCodes, distanceLengths) {
-  for (let index = 0;index < block.count; index += 1) {
-    const value = block.values[index];
-    const distance = block.distances[index];
-    if (distance === 0) {
-      writer.write(literalCodes[value], literalLengths[value]);
-      continue;
-    }
-    const lengthCode = LENGTH_CODE[value];
-    writer.write(literalCodes[257 + lengthCode], literalLengths[257 + lengthCode]);
-    writer.write(value - LENGTH_BASE[lengthCode], LENGTH_EXTRA[lengthCode]);
-    const distanceCode = DISTANCE_CODE[distance];
-    writer.write(distanceCodes[distanceCode], distanceLengths[distanceCode]);
-    writer.write(distance - DISTANCE_BASE[distanceCode], DISTANCE_EXTRA[distanceCode]);
-  }
-  writer.write(literalCodes[END_OF_BLOCK], literalLengths[END_OF_BLOCK]);
-}
-function codedBits(frequencies, lengths) {
-  let bits = 0;
-  for (let symbol = 0;symbol < frequencies.length; symbol += 1) {
-    bits += frequencies[symbol] * lengths[symbol];
-  }
-  return bits;
-}
-function dynamicHeader(literalLengths, distanceLengths, codeLengthBits) {
-  const literalCount = lastUsed(literalLengths) + 1;
-  const distanceCount = lastUsed(distanceLengths) + 1;
-  const items = runLengths([...literalLengths.slice(0, literalCount), ...distanceLengths.slice(0, distanceCount)]);
-  const frequencies = new Array(19).fill(0);
-  for (const [symbol] of items) {
-    frequencies[symbol] += 1;
-  }
-  const lengths = huffmanLengths(frequencies, codeLengthBits);
-  const codes = canonicalCodes(lengths);
-  let orderCount = CODE_LENGTH_ORDER.length;
-  while (orderCount > 4 && lengths[CODE_LENGTH_ORDER[orderCount - 1]] === 0) {
-    orderCount -= 1;
-  }
-  let bits = 5 + 5 + 4 + 3 * orderCount;
-  for (const [symbol] of items) {
-    bits += lengths[symbol] + CODE_LENGTH_EXTRA[symbol];
-  }
-  return {
-    bits,
-    write(writer) {
-      writer.write(literalCount - 257, 5);
-      writer.write(distanceCount - 1, 5);
-      writer.write(orderCount - 4, 4);
-      for (let index = 0;index < orderCount; index += 1) {
-        writer.write(lengths[CODE_LENGTH_ORDER[index]], 3);
-      }
-      for (const [symbol, extra] of items) {
-        writer.write(codes[symbol], lengths[symbol]);
-        writer.write(extra, CODE_LENGTH_EXTRA[symbol]);
-      }
-    }
-  };
-}
-function lastUsed(lengths) {
-  let index = lengths.length - 1;
-  while (lengths[index] === 0) {
-    index -= 1;
-  }
-  return index;
-}
-function runLengths(lengths) {
-  const items = [];
-  for (let index = 0;index < lengths.length; ) {
-    const value = lengths[index];
-    let run = 1;
-    while (index + run < lengths.length && lengths[index + run] === value) {
-      run += 1;
-    }
-    index += run;
-    if (value === 0) {
-      for (;run >= 11; run -= Math.min(run, 138)) {
-        items.push([18, Math.min(run, 138) - 11]);
-      }
-      if (run >= 3) {
-        items.push([17, run - 3]);
-        run = 0;
-      }
-    } else {
-      items.push([value, 0]);
-      run -= 1;
-      for (;run >= 3; run -= Math.min(run, 6)) {
-        items.push([16, Math.min(run, 6) - 3]);
-      }
-    }
-    for (;run > 0; run -= 1) {
-      items.push([value, 0]);
-    }
-  }
-  return items;
-}
-function huffmanLengths(frequencies, limit) {
-  let weights = Array.from(frequencies);
-  let used = weights.filter((weight) => weight > 0).length;
-  for (let symbol = 0;used < 2; symbol += 1) {
-    if (weights[symbol] === 0) {
-      weights[symbol] = 1;
-      used += 1;
-    }
-  }
-  let lengths = treeDepths(weights);
-  while (Math.max(...lengths) > limit) {
-    weights = weights.map((weight) => weight + 1 >> 1);
-    lengths = treeDepths(weights);
-  }
-  return lengths;
-}
-function treeDepths(weights) {
-  const leaves = [];
-  for (let symbol = 0;symbol < weights.length; symbol += 1) {
-    if (weights[symbol] > 0) {
-      leaves.push(symbol);
-    }
-  }
-  leaves.sort((a, b) => weights[a] - weights[b] || a - b);
-  const nodeWeights = leaves.map((symbol) => weights[symbol]);
-  const parents = [];
-  let leaf = 0;
-  let inner = leaves.length;
-  const lightest = () => leaf < leaves.length && (inner === nodeWeights.length || nodeWeights[leaf] <= nodeWeights[inner]) ? leaf++ : inner++;
-  while (nodeWeights.length < 2 * leaves.length - 1) {
-    const first = lightest();
-    const second = lightest();
-    parents[first] = nodeWeights.length;
-    parents[second] = nodeWeights.length;
-    nodeWeights.push(nodeWeights[first] + nodeWeights[second]);
-  }
-  const depths = new Array(nodeWeights.length).fill(0);
-  for (let node = nodeWeights.length - 2;node >= 0; node -= 1) {
-    depths[node] = depths[parents[node]] + 1;
-  }
-  const lengths = new Array(weights.length).fill(0);
-  leaves.forEach((symbol, index) => {
-    lengths[symbol] = depths[index];
-  });
-  return lengths;
-}
-function canonicalCodes(lengths) {
-  const counts = new Array(MAX_CODE_BITS + 1).fill(0);
-  for (const length of lengths) {
-    counts[length] += 1;
-  }
-  counts[0] = 0;
-  const next = [0];
-  for (let bits = 1;bits <= MAX_CODE_BITS; bits += 1) {
-    next[bits] = next[bits - 1] + counts[bits - 1] << 1;
-  }
-  return lengths.map((length) => {
-    if (length === 0) {
-      return 0;
-    }
-    let code = next[length];
-    next[length] += 1;
-    let reversed = 0;
-    for (let bit = 0;bit < length; bit += 1) {
-      reversed = reversed << 1 | code & 1;
-      code >>= 1;
-    }
-    return reversed;
-  });
-}
-var WINDOW_SIZE = 32768, WINDOW_MASK, MIN_MATCH = 3, MAX_MATCH = 258, MAX_CHAIN = 256, NICE_MATCH = 128, GOOD_MATCH = 32, TRIES_PER_BYTE = 16, FAR_MATCH = 4096, HASH_BITS = 15, HASH_MASK, BLOCK_SYMBOLS = 16384, END_OF_BLOCK = 256, MAX_CODE_BITS = 15, MAX_CODE_LENGTH_BITS = 7, LENGTH_BASE, LENGTH_EXTRA, DISTANCE_BASE, DISTANCE_EXTRA, CODE_LENGTH_ORDER, CODE_LENGTH_EXTRA, LENGTH_CODE, DISTANCE_CODE, FIXED_LITERAL_LENGTHS, FIXED_DISTANCE_LENGTHS, FIXED_LITERAL_CODES, FIXED_DISTANCE_CODES;
-var init_deflate = __esm(() => {
-  WINDOW_MASK = WINDOW_SIZE - 1;
-  HASH_MASK = (1 << HASH_BITS) - 1;
-  LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
-  LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
-  DISTANCE_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
-  DISTANCE_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
-  CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
-  CODE_LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7];
-  LENGTH_CODE = codeTable(LENGTH_BASE, MAX_MATCH + 1);
-  DISTANCE_CODE = codeTable(DISTANCE_BASE, WINDOW_SIZE + 1);
-  FIXED_LITERAL_LENGTHS = Array.from({ length: 288 }, (_, symbol) => symbol < 144 ? 8 : symbol < 256 ? 9 : symbol < 280 ? 7 : 8);
-  FIXED_DISTANCE_LENGTHS = new Array(30).fill(5);
-  FIXED_LITERAL_CODES = canonicalCodes(FIXED_LITERAL_LENGTHS);
-  FIXED_DISTANCE_CODES = canonicalCodes(FIXED_DISTANCE_LENGTHS);
-});
-
-// src/scan-cover.js
-import fs4 from "node:fs";
-import path9 from "node:path";
-import { Buffer as Buffer4 } from "node:buffer";
-function assertFileSizeWithinLimit(filePath, limit = MAX_SCAN_FILE_BYTES) {
-  const size = fs4.statSync(filePath).size;
-  if (size > limit) {
-    throw projectError("Refusing to read oversized file " + filePath + ": " + size + " bytes exceeds the " + limit + " byte limit");
-  }
-}
-function coverIsReady(project) {
-  if (project.story.data.cover === undefined) {
-    return false;
-  }
-  try {
-    coverImage(project);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function coverImage(project) {
-  const cover = String(project.story.data.cover).trim();
-  if (PATH_CONTROL_CHARACTERS.test(cover)) {
-    throw controlCharacterError("cover", cover);
-  }
-  return checkedImage(project, cover, path9.resolve(project.root, cover), `story.md cover ${cover}`);
-}
-function proseImage(project, file, destination) {
-  const written = String(destination);
-  const shown = `${file} image ${JSON.stringify(written).slice(1, -1)}`;
-  let target = written.replace(/[?#][\s\S]*$/, "");
-  try {
-    target = decodeURIComponent(target);
-  } catch {}
-  if (PATH_CONTROL_CHARACTERS.test(target)) {
-    throw projectError(`${shown} must not contain control characters`);
-  }
-  if (target.trim() === "") {
-    throw projectError(`${shown} names no file`);
-  }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
-    throw projectError(`${shown} must be a file inside the project, not a URL`);
-  }
-  const filePath = target.startsWith("/") || target.startsWith("\\") ? path9.resolve(project.root, `.${target}`) : path9.resolve(project.root, path9.dirname(file), target);
-  return checkedImage(project, target, filePath, shown);
-}
-function remoteImage(destination) {
-  return /^(?:https?:)?\/\//i.test(String(destination).trim());
-}
-function placesImage(project, file, destination) {
-  try {
-    return !remoteImage(destination) && proseImage(project, file, destination) !== null;
-  } catch {
-    return false;
-  }
-}
-function checkedImage(project, written, filePath, shown) {
-  const mediaType = COVER_MEDIA_TYPES[path9.extname(written).toLowerCase()];
-  if (mediaType === undefined) {
-    throw projectError(`${shown} must be a ${Object.keys(COVER_MEDIA_TYPES).join(", ")} image`);
-  }
-  if (!isPathInside(project.root, filePath)) {
-    throw projectError(`${shown} must be inside the project`);
-  }
-  const named = (check) => {
-    try {
-      return check();
-    } catch (error) {
-      if (shown.startsWith("story.md cover ")) {
-        throw error;
-      }
-      const reason = FILE_ERROR_REASONS[error.code];
-      const message = reason ? `Cannot read: ${reason}` : String(error.message).split(filePath).join(written).split(project.root).join(".").replace(`${written}: `, "");
-      throw projectError(`${shown}: ${message}`);
-    }
-  };
-  const stats = named(() => lstatIfExists(filePath));
-  if (!stats) {
-    throw projectError(`${shown} does not exist`);
-  }
-  named(() => assertSafeProjectPath(filePath, project.root));
-  if (!stats.isFile()) {
-    throw projectError(`${shown} is not a file`);
-  }
-  named(() => assertFileSizeWithinLimit(filePath, MAX_COVER_BYTES));
-  let held;
-  try {
-    held = coverFormat(filePath);
-  } catch (error) {
-    const reason = FILE_ERROR_REASONS[error.code];
-    throw projectError(`${shown}: ${reason ? `Cannot read: ${reason}` : String(error.message).replace(`${filePath}: `, "")}`);
-  }
-  if (held !== mediaType) {
-    throw projectError(held === null ? `${shown} does not hold a ${IMAGE_FORMAT_NAMES[mediaType]} image: its first bytes are not the ${IMAGE_FORMAT_NAMES[mediaType]} signature` : `${shown} holds a ${IMAGE_FORMAT_NAMES[held]} image, not a ${IMAGE_FORMAT_NAMES[mediaType]} one: rename it to end in ${Object.keys(COVER_MEDIA_TYPES).filter((extension) => COVER_MEDIA_TYPES[extension] === held).join(" or ")}`);
-  }
-  return { filePath, mediaType, extension: mediaType === "image/jpeg" ? "jpg" : path9.extname(written).slice(1).toLowerCase(), maxBytes: MAX_COVER_BYTES, size: stats.size, root: project.root, shown };
-}
-function proseImageBytes(image) {
-  let bytes;
-  try {
-    assertSafeProjectPath(image.filePath, image.root);
-    bytes = readFileBytes(image.filePath, image.maxBytes);
-  } catch (error) {
-    const reason = FILE_ERROR_REASONS[error.code];
-    throw projectError(`${image.shown} changed while the build read it: ${reason ? `Cannot read: ${reason}` : String(error.message).split(image.filePath).join("the image").split(image.root).join(".")}`);
-  }
-  if (formatOfBytes(bytes) !== image.mediaType) {
-    throw projectError(`${image.shown} changed while the build read it: build again`);
-  }
-  return bytes;
-}
-function coverFormat(filePath) {
-  return formatOfBytes(readFilePrefix(filePath, IMAGE_SIGNATURE_BYTES));
-}
-function formatOfBytes(bytes) {
-  const head = Buffer4.from(bytes).subarray(0, IMAGE_SIGNATURE_BYTES);
-  const ascii = (start, end) => head.subarray(start, end).toString("latin1");
-  if (head.subarray(0, 8).equals(Buffer4.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
-    return "image/png";
-  }
-  if (head.subarray(0, 3).equals(Buffer4.from([255, 216, 255]))) {
-    return "image/jpeg";
-  }
-  if (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a") {
-    return "image/gif";
-  }
-  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") {
-    return "image/webp";
-  }
-  return null;
-}
-function imageSize(bytes, mediaType) {
-  const data = Buffer4.from(bytes);
-  const size = (width, height) => width > 0 && height > 0 ? { width, height } : null;
-  if (mediaType === "image/png") {
-    return data.length >= 24 && data.toString("latin1", 12, 16) === "IHDR" ? size(data.readUInt32BE(16), data.readUInt32BE(20)) : null;
-  }
-  if (mediaType === "image/gif") {
-    return data.length >= 10 ? size(data.readUInt16LE(6), data.readUInt16LE(8)) : null;
-  }
-  if (mediaType === "image/webp") {
-    return webpSize(data, size);
-  }
-  if (mediaType === "image/jpeg") {
-    return jpegSize(data, size);
-  }
-  return null;
-}
-function webpSize(data, size) {
-  if (data.length < 30) {
-    return null;
-  }
-  const chunk = data.toString("latin1", 12, 16);
-  if (chunk === "VP8 ") {
-    return size(data.readUInt16LE(26) & 16383, data.readUInt16LE(28) & 16383);
-  }
-  if (chunk === "VP8L") {
-    const bits = data.readUInt32LE(21);
-    return size((bits & 16383) + 1, (bits >>> 14 & 16383) + 1);
-  }
-  if (chunk === "VP8X") {
-    return size(data.readUIntLE(24, 3) + 1, data.readUIntLE(27, 3) + 1);
-  }
-  return null;
-}
-function jpegSize(data, size) {
-  let index = 2;
-  while (index + 4 <= data.length) {
-    if (data[index] !== 255) {
-      return null;
-    }
-    const marker = data[index + 1];
-    if (marker === 255) {
-      index += 1;
-      continue;
-    }
-    if (marker === 216 || marker === 1 || marker >= 208 && marker <= 215) {
-      index += 2;
-      continue;
-    }
-    if (marker === 217 || marker === 218) {
-      return null;
-    }
-    const length = data.readUInt16BE(index + 2);
-    if (JPEG_FRAMES.has(marker)) {
-      return index + 9 <= data.length ? size(data.readUInt16BE(index + 7), data.readUInt16BE(index + 5)) : null;
-    }
-    index += 2 + length;
-  }
-  return null;
-}
-var COVER_MEDIA_TYPES, MAX_COVER_BYTES, IMAGE_FORMAT_NAMES, IMAGE_SIGNATURE_BYTES = 12, JPEG_FRAMES;
-var init_scan_cover = __esm(() => {
-  init_files();
-  init_exit_codes();
-  init_scan_ids();
-  init_scan_files();
-  COVER_MEDIA_TYPES = {
-    ".gif": "image/gif",
-    ".jpeg": "image/jpeg",
-    ".jpg": "image/jpeg",
-    ".png": "image/png",
-    ".webp": "image/webp"
-  };
-  MAX_COVER_BYTES = 50 * 1024 * 1024;
-  IMAGE_FORMAT_NAMES = { "image/gif": "GIF", "image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP" };
-  JPEG_FRAMES = new Set([192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207]);
-});
-
-// src/build-style.js
-import path10 from "node:path";
-function styleFields(data) {
-  const value = data["build-style"];
-  return Array.isArray(value) ? Object.assign({}, ...value.filter(isEntry4)) : {};
-}
-function fontList(value) {
-  return String(value).split(",").map((item) => {
-    const name = item.trim().replace(/^(["'])(.*)\1$/u, "$2").trim();
-    return GENERIC_FAMILIES.has(name.toLowerCase()) ? name.toLowerCase() : `"${name}"`;
-  }).join(", ");
-}
-function buildStyle(data) {
-  const fields = styleFields(data);
-  const preset = PRESETS[fields.preset] ?? PRESETS.classic;
-  const pick = (key, presetKey) => fields[key] !== undefined ? fields[key] : preset[presetKey] ?? null;
-  const style = {
-    preset: typeof fields.preset === "string" ? fields.preset : "classic",
-    bodyFont: fields["body-font"] === undefined ? null : fontList(fields["body-font"]),
-    presetBodyFont: preset.bodyFont ?? null,
-    headingFont: fields["heading-font"] === undefined ? null : fontList(fields["heading-font"]),
-    presetHeadingFont: preset.headingFont ?? null,
-    headingStyle: pick("heading-style", "headingStyle"),
-    sceneBreak: fields["scene-break"] === undefined ? preset.sceneBreak ?? null : String(fields["scene-break"]).trim(),
-    dropCaps: pick("drop-caps", "dropCaps"),
-    paragraphs: pick("paragraphs", "paragraphs"),
-    css: typeof fields.css === "string" ? fields.css.trim() : null
-  };
-  style.styled = ["bodyFont", "presetBodyFont", "headingFont", "presetHeadingFont", "headingStyle", "sceneBreak", "dropCaps", "paragraphs"].some((key) => style[key] !== null);
-  return style;
-}
-function styleFonts(style, type) {
-  const latin = type.fonts.latin;
-  const own = (list) => list === null ? null : latin ? list : `${list}, ${type.fonts.body}`;
-  const body = own(style.bodyFont) ?? (latin ? style.presetBodyFont : null) ?? type.fonts.body;
-  const heading = own(style.headingFont) ?? (latin ? style.presetHeadingFont : null);
-  return { body, heading, heads: heading ?? (body === type.fonts.body ? type.fonts.heads : body) };
-}
-function styleSheetFile(root, value) {
-  const css = String(value).trim();
-  if (PATH_CONTROL_CHARACTERS.test(css)) {
-    throw controlCharacterError("build-style css", css);
-  }
-  if (!/\.css$/i.test(css) || /[\\/]\.css$/i.test(css) || css.toLowerCase() === ".css") {
-    throw projectError(`story.md build-style css ${css} must be a .css file`);
-  }
-  const filePath = path10.resolve(root, css);
-  if (!isPathInside(root, filePath)) {
-    throw projectError(`story.md build-style css ${css} must be inside the project`);
-  }
-  if (!lstatIfExists(filePath)) {
-    throw projectError(`story.md build-style css ${css} does not exist`);
-  }
-  let text;
-  try {
-    assertSafeProjectPath(filePath, root);
-    text = readTextFile(filePath);
-  } catch (error) {
-    throw projectError(`story.md build-style css ${css}: ${String(error.message).replace(`${filePath}: `, "")}`);
-  }
-  if (/<\/style/i.test(text)) {
-    throw projectError(`story.md build-style css ${css} must not contain </style`);
-  }
-  text = text.replace(/^﻿/, "").replace(/\r\n?/g, `
-`);
-  return { filePath, text: text === "" || text.endsWith(`
-`) ? text : `${text}
-` };
-}
-function validateBuildStyle(data, errors, root = null) {
-  const value = data["build-style"];
-  if (value === undefined) {
-    return;
-  }
-  const fail = (message) => errors.push(err("invalid-build-style", `story.md build-style ${message}`, "story.md"));
-  if (!Array.isArray(value) || !value.every(isEntry4)) {
-    fail("must be a list of key: value entries, such as - preset: modern (see docs/manuscripts.md#build-styles)");
-    return;
-  }
-  const seen = new Set;
-  for (const entry of value) {
-    for (const [key, setting] of Object.entries(entry)) {
-      if (!BUILD_STYLE_KEYS.includes(key)) {
-        fail(`key ${key} is not a style setting; use ${BUILD_STYLE_KEYS.join(", ")}`);
-        continue;
-      }
-      if (seen.has(key)) {
-        fail(`sets ${key} more than once`);
-        continue;
-      }
-      seen.add(key);
-      const problem = settingProblem(key, setting);
-      if (problem !== "") {
-        fail(problem);
-      } else if (key === "css" && root !== null) {
-        try {
-          styleSheetFile(root, setting);
-        } catch (error) {
-          errors.push(err("invalid-build-style", error.message, "story.md"));
-        }
-      }
-    }
-  }
-}
-function settingProblem(key, value) {
-  const choice = (choices) => typeof value === "string" && choices.includes(value) ? "" : `${key} must be one of ${choices.join(", ")}`;
-  switch (key) {
-    case "preset":
-      return choice(BUILD_STYLE_PRESETS);
-    case "heading-style":
-      return choice(HEADING_STYLES);
-    case "paragraphs":
-      return choice(PARAGRAPH_STYLES);
-    case "body-font":
-    case "heading-font":
-      return typeof value === "string" && FONT_PATTERN.test(value) ? "" : `${key} must be a comma-separated list of font names, such as Iowan Old Style, Georgia, serif`;
-    case "scene-break":
-      return typeof value === "string" && SCENE_BREAK_PATTERN.test(value) ? "" : `${key} must be one line of text, such as "* * *" or "~"`;
-    case "drop-caps":
-      return typeof value === "boolean" ? "" : `${key} must be true or false`;
-    default:
-      return typeof value === "string" && value.trim() !== "" ? "" : `${key} must be the path to a .css file in the project`;
-  }
-}
-var BUILD_STYLE_PRESETS, HEADING_STYLES, PARAGRAPH_STYLES, BUILD_STYLE_KEYS, NAME = `[^,"'\\\\/<>;{}()\\u0000-\\u001f\\u007f]`, SOLID = `[^\\s,"'\\\\/<>;{}()\\u0000-\\u001f\\u007f]`, FAMILY, ITEM, FONT_PATTERN, SCENE_BREAK_PATTERN, GENERIC_FAMILIES, SANS_STACK = `"Avenir Next", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif`, OLD_STYLE_STACK = `Palatino, "Palatino Linotype", "Book Antiqua", "Iowan Old Style", Georgia, serif`, PRESETS, isEntry4 = (value) => value !== null && typeof value === "object" && !Array.isArray(value), CLASSIC_STYLE;
-var init_build_style = __esm(() => {
-  init_findings();
-  init_files();
-  init_exit_codes();
-  init_scan();
-  BUILD_STYLE_PRESETS = ["classic", "modern", "elegant"];
-  HEADING_STYLES = ["centered", "small-caps", "left"];
-  PARAGRAPH_STYLES = ["indented", "block"];
-  BUILD_STYLE_KEYS = ["preset", "body-font", "heading-font", "heading-style", "scene-break", "drop-caps", "paragraphs", "css"];
-  FAMILY = `${NAME}*${SOLID}${NAME}*`;
-  ITEM = `\\s*(?:"${FAMILY}"|'${FAMILY}'|${FAMILY})\\s*`;
-  FONT_PATTERN = new RegExp(`^${ITEM}(?:,${ITEM})*$`, "u");
-  SCENE_BREAK_PATTERN = /^[^\u0000-\u001f\u007f]*[^\s\u0000-\u001f\u007f][^\u0000-\u001f\u007f]*$/u;
-  GENERIC_FAMILIES = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong"]);
-  PRESETS = {
-    classic: {},
-    modern: { headingFont: SANS_STACK, headingStyle: "left", sceneBreak: "• • •", dropCaps: false, paragraphs: "block" },
-    elegant: { bodyFont: OLD_STYLE_STACK, headingStyle: "small-caps", sceneBreak: "❦", dropCaps: true, paragraphs: "indented" }
-  };
-  CLASSIC_STYLE = Object.freeze(buildStyle({}));
-});
-
-// src/html.js
-function labelledParagraphs(part) {
-  let count = 0;
-  return part.paragraphs.map((paragraph) => {
-    if (paragraph === null) {
-      return null;
-    }
-    if (paragraph.figure) {
-      return { figure: true, label: null, paragraph };
-    }
-    count += 1;
-    return { label: `${part.key}-p${count}`, paragraph };
-  });
-}
-function paragraphLabels(book) {
-  return book.parts.flatMap((part) => labelledParagraphs(part).filter((entry) => entry !== null && !entry.figure).map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text, ...entry.paragraph.numbered === undefined ? {} : { numbered: entry.paragraph.numbered } })));
-}
-function openingWords(text, count = 6) {
-  const source = String(text);
-  const words = wordSpans(source, /(?<!\S)\S*[\p{L}\p{N}]\S*/gu);
-  const opening = words.length > count ? source.slice(0, words[count].start) : source;
-  const collapsed = opening.split(/\s+/).filter((word) => word !== "").join(" ");
-  return words.length > count ? `${collapsed}…` : collapsed;
-}
-function noteFields(gitlab, label, stamp, quote) {
-  const title = `[${label}] `;
-  if (gitlab) {
-    const where = [label, stamp].filter(Boolean).map(codeSpan).join(" · ");
-    return [["issue[title]", title], ["issue[description]", `${where}
-
-> ${codeSpan(quote)}
-
-`]];
-  }
-  const fields = [["title", title], ["anchor", label]];
-  if (stamp !== "") {
-    fields.push(["build", stamp]);
-  }
-  fields.push(["quote", quote]);
-  return fields;
-}
-function noteLinks(noteUrl, stamp) {
-  const hash = noteUrl.indexOf("#");
-  const base = hash === -1 ? noteUrl : noteUrl.slice(0, hash);
-  const fragment = hash === -1 ? "" : noteUrl.slice(hash);
-  const gitlab = /\/-\/(?:issues|work_items)\/new\/?$/.test(base.split("?", 1)[0]);
-  const prefix = base + (base.includes("?") ? "&" : "?");
-  return (label, text) => {
-    const fields = noteFields(gitlab, label, stamp, openingWords(text));
-    const query = fields.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&");
-    return `${prefix}${query}${fragment}`;
-  };
-}
-function indentsFirstLines(format, style = CLASSIC_STYLE) {
-  return format === "print" ? style.paragraphs !== "block" : style.paragraphs === "indented";
-}
-function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STYLE } = {}) {
-  const labels = book.labels;
-  const label = (key, values) => fillLabel(labels, key, values);
-  const contents = label("contents");
-  const noteHref = noteUrl === "" ? null : noteLinks(noteUrl, stamp);
-  const type = typesetting(book.language, book.writingMode);
-  const rtl = type.rtl;
-  const fonts = styleFonts(style, type);
-  const toc = [];
-  const sections = [];
-  for (const part of book.parts) {
-    const sectionId = part.kind === "chapter" ? part.key : `matter-${part.key}`;
-    toc.push(`<li><a href="#${sectionId}">${escapeHtml(part.title)}</a></li>`);
-    const body = [];
-    const opening = style.styled && part.kind === "chapter" ? part.paragraphs.find((paragraph) => !paragraph?.figure) : null;
-    for (const entry of labelledParagraphs(part)) {
-      if (entry === null) {
-        body.push({ quote: false, markup: `<hr class="scene-break" aria-label="${escapeHtml(label("scene-break"))}">` });
-        continue;
-      }
-      if (entry.figure) {
-        body.push({ quote: entry.paragraph.quote, markup: `<figure>${entry.paragraph.html}</figure>` });
-        continue;
-      }
-      const { label: anchor, paragraph } = entry;
-      const note = noteHref === null ? "" : `<a class="note-link" href="${escapeHtml(noteHref(anchor, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener noreferrer">${escapeHtml(label("note"))}</a>`;
-      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"${paragraph === opening ? ' class="first"' : ""}><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
-    }
-    const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
-    const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>
-`;
-    sections.push(`<section id="${sectionId}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}
-${partByline}${withBlockquotes(body).join(`
-`)}${footnotesHtml(part, labels, "h3")}
-</section>`);
-  }
-  const byline = bookCredits(book).map((line) => `<p class="byline">${escapeHtml(line)}</p>`).join(`
-`);
-  const sentence = (key, values) => fillLabel(labels, key, values, escapeHtml);
-  const code = (text) => `<code>${escapeHtml(text)}</code>`;
-  const intro = joinSentences([
-    stamp === "" ? sentence("review-intro") : sentence("review-intro-build", { build: code(stamp) }),
-    sentence("review-labels", { label: code("ch03-p12") }),
-    sentence(stamp === "" ? "review-quote" : "review-quote-build"),
-    noteUrl === "" ? "" : sentence("review-note-link")
-  ]);
-  return `<!DOCTYPE html>
-${htmlRoot(book.language)}
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(label("review-title", { title: book.title }))}</title>
-<style>
-:root { --bg: #fdfcf8; --fg: #1d1b16; --muted: #6b665c; --rule: #ddd6c8; --accent: #7c3aed; }
-@media (prefers-color-scheme: dark) { :root { --bg: #16150f; --fg: #ece8dd; --muted: #a39e92; --rule: #3a372f; --accent: #b794f4; } }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 1.1rem/1.65 ${fonts.body}; }
-main { max-width: 38rem; margin: 0 auto; padding: 2rem 1rem 6rem; }
-header h1 { font-size: 2rem; line-height: 1.2; margin: 2rem 0 0.25rem; }
-.byline, .note { color: var(--muted); margin: 0 0 1rem; }
-.note { font: 0.9rem/1.5 system-ui, sans-serif; border-left: 3px solid var(--accent); padding-left: 0.75rem; }
-nav ol { padding-left: 1.25rem; }
-nav a, .anchor { color: var(--accent); }
-section { border-top: 1px solid var(--rule); margin-top: 3rem; padding-top: 1rem; }
-h2 { font-size: 1.4rem; margin: 1rem 0 1.5rem; }
-p { position: relative; margin: 0 0 1rem; }
-.anchor { position: absolute; left: -5.5rem; width: 5rem; text-align: right; font: 0.7rem/2.2 system-ui, sans-serif; text-decoration: none; opacity: 0.35; }
-p:hover .anchor, p:target .anchor, .anchor:focus { opacity: 1; }
-p:target { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-blockquote { margin: 0 0 1rem; margin-inline-start: 1.5rem; }
-.scene-break { border: 0; text-align: center; margin: 2rem 0; }
-.scene-break::after { content: "${cssString(style.sceneBreak ?? "* * *")}"; color: var(--muted); }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-${book.images ? imageRules(type, "1rem") : ""}${book.notes ? REVIEW_NOTE_RULES : ""}@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }
-${noteUrl === "" ? "" : `.note-link { position: absolute; left: -5.5rem; top: 1.5rem; width: 5rem; text-align: right; font: 0.7rem/1.4 system-ui, sans-serif; color: var(--accent); text-decoration: none; opacity: 0.35; }
-p:hover .note-link, p:target .note-link, .note-link:focus { opacity: 1; }
-@media (max-width: 52rem) { .note-link { position: static; display: block; width: fit-content; margin-top: -1.4em; margin-inline-start: auto; opacity: 0.6; } }
-`}${rtl ? `[dir="rtl"] .note { border-left: 0; padding-left: 0; border-right: 3px solid var(--accent); padding-right: 0.75rem; }
-[dir="rtl"] nav ol { padding-left: 0; padding-right: 1.25rem; }
-[dir="rtl"] .anchor { left: auto; right: -5.5rem; text-align: left; }
-@media (max-width: 52rem) { [dir="rtl"] .anchor { text-align: right; } }
-${noteUrl === "" ? "" : `[dir="rtl"] .note-link { left: auto; right: -5.5rem; text-align: left; }
-`}` : ""}${type.vertical ? REVIEW_VERTICAL : ""}${reviewStyleRules(style, type, fonts, hasBylines(book))}</style>
-${extraStyle(style)}</head>
-<body>
-<main>
-<header>
-<h1>${escapeHtml(book.title)}</h1>
-${byline}
-<p class="note">${intro}</p>
-</header>
-<nav aria-label="${escapeHtml(contents)}"><h2>${escapeHtml(contents)}</h2><ol>
-${toc.join(`
-`)}
-</ol></nav>
-${sections.join(`
-`)}
-</main>
-</body>
-</html>
-`;
-}
-function imageRules(type, gap, trim = null, inside = null) {
-  const margin = type.vertical ? `0 ${gap}` : `${gap} 0`;
-  const size = type.vertical ? `max-height: 100%; max-width: calc(100vw - 2 * ${gap});` : "max-width: 100%; height: auto;";
-  const paper = type.vertical && trim ? `@media print { img { max-width: calc(${trim.width} - ${inside} - 0.5in - 2 * ${gap}); } }
-` : "";
-  return `figure { margin: ${margin}; text-align: center;${trim ? " break-inside: avoid;" : ""} }
-img { ${size} }
-${paper}`;
-}
-function footnotesHtml(part, labels, tag) {
-  if (part.notes === undefined) {
-    return "";
-  }
-  const notes = part.notes.map((note) => {
-    const paragraphs = (note.html.length === 0 ? [""] : note.html).map((html, index) => `<p>${index === 0 ? `<a href="#${note.backlink}" role="doc-backlink">${note.number}.</a> ` : ""}${html}</p>`);
-    return `<div class="footnote" id="${note.id}" role="doc-footnote">${paragraphs.join("")}</div>`;
-  });
-  return `
-<aside class="footnotes"><${tag}>${escapeHtml(fillLabel(labels, "footnotes"))}</${tag}>
-${notes.join(`
-`)}
-</aside>`;
-}
-function reviewStyleRules(style, type, fonts, bylines = false) {
-  const rules = [];
-  if (fonts.heading !== null) {
-    rules.push(`header h1, section > h2 { font-family: ${fonts.heading}; }`);
-  }
-  if (bylines && style.paragraphs === "indented") {
-    rules.push("section > p.byline { text-indent: 0; margin-block-end: 1rem; }");
-  }
-  const heading = headingRule(style.headingStyle, type);
-  if (heading !== "") {
-    rules.push(`section > h2 { ${heading} }`);
-  }
-  if (style.paragraphs === "indented") {
-    rules.push("section p { margin-block-end: 0; text-indent: 1.5em; }", "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }", "section.front p, section.back p { margin-block-end: 1rem; }", "section.verse > p:not(.byline), blockquote p { margin-block-end: 1rem; text-indent: 0; }");
-  }
-  if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${DROP_CAP_RULE} } }`);
-  }
-  return rules.length === 0 ? "" : `${rules.join(`
-`)}
-`;
-}
-function headingRule(headingStyle, type) {
-  if (headingStyle === "centered") {
-    return "text-align: center; font-weight: normal;";
-  }
-  if (headingStyle === "small-caps") {
-    return `text-align: center; font-weight: normal;${type.cased ? " font-variant: small-caps; letter-spacing: 0.08em;" : ""}`;
-  }
-  if (headingStyle === "left") {
-    return `text-align: ${type.rtl ? "right" : "left"}; font-weight: bold;`;
-  }
-  return "";
-}
-function printDropCap(html) {
-  const prefix = /^(?:&quot;|(?!&)[\p{Pi}\p{Pf}\p{Ps}\p{Pe}\p{Po}\u00a0\u202f])*/u;
-  const leading = html.match(/^\s*(?:<sup class="noteref"><a [^>]+>\d+<\/a><\/sup>\s*)*/u)[0];
-  const quote = html.slice(leading.length).match(prefix)[0];
-  const rest = html.slice(leading.length + quote.length);
-  const tags = rest.match(/^(?:<strong>)?(?:<em>)?/)[0];
-  const text = rest.slice(tags.length);
-  const punctuation = text.match(prefix)[0];
-  const letter = text.slice(punctuation.length).match(/^[\p{L}\p{N}]\p{M}*/u);
-  if (!letter)
-    return html;
-  const initial = punctuation + letter[0];
-  const tail = text.slice(initial.length);
-  if (!quote || !tags) {
-    return `${leading}${tags}<span class="drop-cap">${quote}${initial}</span>${tail}`;
-  }
-  const close = (tags.includes("<em>") ? "</em>" : "") + (tags.includes("<strong>") ? "</strong>" : "");
-  const remainder = tail.startsWith(close) ? tail.slice(close.length) : tags + tail;
-  return `${leading}<span class="drop-cap">${quote}${tags}${initial}${close}</span>${remainder}`;
-}
-function extraStyle(style) {
-  return style.cssText ? `<style>
-${style.cssText}</style>
-` : "";
-}
-function printStyleRules(style, type, fonts) {
-  const rules = [];
-  if (fonts.heading !== null) {
-    rules.push(`h1 { font-family: ${fonts.heading}; }`);
-  }
-  const heading = headingRule(style.headingStyle, type);
-  if (heading !== "") {
-    rules.push(`section.chapter > h1, section.front > h1, section.back > h1 { ${heading} }`);
-  }
-  if (style.paragraphs === "block") {
-    rules.push(`p { text-indent: 0; ${type.vertical ? "margin-left" : "margin-bottom"}: 0.7em; }`);
-  }
-  if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`span.drop-cap { ${DROP_CAP_RULE} }`);
-  }
-  return rules.length === 0 ? "" : `${rules.join(`
-`)}
-`;
-}
-function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) {
-  const trim = TRIM_SIZES.get(trimName);
-  if (!trim) {
-    throw usageError(`Unsupported trim size: ${trimName}. Supported sizes: ${[...TRIM_SIZES.keys()].join(", ")}`, "trim");
-  }
-  const pages = estimateBookPages(book, trimName);
-  const inside = insideMargin(pages);
-  const author = leadNames(bookMeta(book));
-  const credits = bookCredits(book);
-  const bylines = hasBylines(book);
-  const type = typesetting(book.language, book.writingMode);
-  const fonts = styleFonts(style, type);
-  const rtl = type.rtl;
-  const recto = rtl || type.vertical ? "left" : "right";
-  const verso = rtl || type.vertical ? "right" : "left";
-  const heads = `${type.cased ? "italic " : ""}9pt ${fonts.heads}`;
-  const sceneBreak = style.sceneBreak === null ? "*&#8195;*&#8195;*" : escapeHtml(style.sceneBreak);
-  const toc = [];
-  const sections = [];
-  for (const part of book.parts) {
-    const paragraphs = [];
-    let paragraphClass = "first";
-    for (const paragraph of part.paragraphs) {
-      if (paragraph === null) {
-        paragraphs.push({ quote: false, markup: `<p class="scene-break" aria-label="${escapeHtml(fillLabel(book.labels, "scene-break"))}">${sceneBreak}</p>` });
-        paragraphClass = "first after-break";
-        continue;
-      }
-      if (paragraph.figure) {
-        paragraphs.push({ quote: paragraph.quote, markup: `<figure>${paragraph.html}</figure>` });
-        continue;
-      }
-      const dropCap = paragraphClass === "first" && part.kind === "chapter" && !paragraph.quote && style.dropCaps === true && type.cased && !type.vertical;
-      const html = dropCap ? printDropCap(paragraph.html) : paragraph.html;
-      paragraphs.push({ quote: paragraph.quote, markup: paragraphClass ? `<p class="${paragraphClass}">${html}</p>` : `<p>${html}</p>` });
-      paragraphClass = "";
-    }
-    if (part.kind === "chapter") {
-      toc.push(`<li><a href="#${part.key}">${escapeHtml(part.title)}</a></li>`);
-    }
-    const heading = part.heading ? `<h1>${escapeHtml(part.title)}</h1>${(part.byline ?? "") === "" ? "" : `
-<p class="byline">${escapeHtml(part.byline)}</p>`}` : part.placement === "back" ? `<div class="running-head" aria-hidden="true"></div>` : "";
-    sections.push(`<section id="${part.key}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}
-${withBlockquotes(paragraphs).join(`
-`)}${footnotesHtml(part, book.labels, "h2")}
-</section>`);
-  }
-  const copyrightIndex = book.parts.findIndex((part) => part.copyright && part.placement === "front");
-  const beforeToc = copyrightIndex === -1 ? [] : [sections[copyrightIndex]];
-  const afterToc = sections.filter((_, index) => index !== copyrightIndex);
-  const tocPageNumbers = rtl ? `.toc li { position: relative; padding-left: 2.5em; }
-.toc a::after { content: target-counter(attr(href), page); position: absolute; left: 0; bottom: 0; }` : `.toc a::after { content: " " target-counter(attr(href), page); float: ${type.vertical ? "none" : "right"}; }`;
-  return `<!DOCTYPE html>
-${htmlRoot(book.language)}
-<head>
-<meta charset="utf-8">
-<title>${escapeHtml(book.title)}</title>
-<!-- Print interior for ${trimName} trim (${trim.width} x ${trim.height}), about ${pages} pages.
-     Render to PDF with a CSS paged-media engine, for example:
-       npx pagedjs-cli book.print.html -o book.pdf
-       weasyprint book.print.html book.pdf
-       prince book.print.html -o book.pdf
-${type.vertical ? `     Vertical text needs an engine that sets it, such as Vivliostyle or Prince.
-` : ""}     Check the printer's current specs for margins, bleed, and fonts before upload. -->
-<style>
-@page { size: ${trim.width} ${trim.height}; margin: 0.75in 0.5in 0.75in ${inside}; }
-@page :left { margin-left: 0.5in; margin-right: ${inside}; }
-@page :${verso} {
-  @top-center { content: "${cssString(author || book.title)}"; font: ${heads}; } }
-@page :${recto} {
-  @top-center { content: string(chapter-title, first-except); font: ${heads}; } }
-@page chapter { @bottom-center { content: counter(page); font: 9pt ${fonts.heads}; } }
-@page :blank { @top-center { content: none; } @bottom-center { content: none; } }
-@page front { @top-center { content: none; } @bottom-center { content: none; } }
-html { font: 11pt/1.4 ${fonts.body}; }
-body { margin: 0; hyphens: auto; }
-.title-page, .toc, section.front { page: front; break-before: ${recto}; }
-section.front.copyright-page { break-before: page; font-size: 9pt; }
-.title-page { text-align: center; padding-top: 30%; }
-.title-page h1 { font-size: 26pt; font-weight: normal; margin: 0 0 1em; }
-.title-page .author { text-align: center; text-indent: 0; font-size: 14pt${type.cased ? "; font-variant: small-caps; letter-spacing: 0.05em" : ""}; }
-.toc h1 { font-size: 14pt; font-weight: normal; text-align: center${type.cased ? "; font-variant: small-caps" : ""}; }
-.toc ol { list-style: none; padding: 0; }
-.toc a { color: inherit; text-decoration: none; }
-${tocPageNumbers}
-section.chapter, section.back { page: chapter; break-before: ${recto}; }
-section.chapter > h1, section.back > h1, section.back > .running-head { string-set: chapter-title content(text); }
-.running-head { height: 0; margin: 0; }
-h1 { font-size: 16pt; font-weight: normal; text-align: center; margin: 1.5in 0 0.5in; break-after: avoid; }
-p { margin: 0; text-indent: 1.5em; text-align: justify; widows: 2; orphans: 2; }
-p.first { text-indent: 0; }
-${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4in;${type.cased ? " font-style: italic;" : ""} break-after: avoid; }
-` : ""}${type.cased && style.dropCaps === null ? `/* A raised initial: floated drop caps render inconsistently across engines. */
-section.chapter > p.first:where(:not(.after-break))::first-letter { font-size: 2.4em; line-height: 1; }
-` : ""}${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
-blockquote p { text-indent: 0; text-align: start; }
-section.verse > p:not(.byline):not(.scene-break) { text-indent: 0; text-align: start; margin-${type.vertical ? "left" : "bottom"}: 0.8em; }
-blockquote p + p { margin-${type.vertical ? "right" : "top"}: 0.8em; }
-section.front p, section.back p { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
-section.front:not(.copyright-page) p { text-align: center; }
-section.front p.scene-break, section.back p.scene-break, p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }
-@media screen { body { max-width: ${trim.width}; margin: 2rem auto; padding: 0 1rem; } section { margin-top: 3rem; } }
-${type.vertical ? `${PRINT_VERTICAL}@media screen { body { max-width: none; max-height: ${trim.height}; margin: auto 2rem; padding: 1rem 0; } section { margin-top: 0; margin-right: 3rem; } }
-` : ""}${printStyleRules(style, type, fonts)}</style>
-${extraStyle(style)}</head>
-<body>
-<section class="title-page"><h1>${escapeHtml(book.title)}</h1>${credits.map((line) => `<p class="author">${escapeHtml(line)}</p>`).join("")}</section>
-${beforeToc.join(`
-`)}
-<nav class="toc"><h1>${escapeHtml(fillLabel(book.labels, "contents"))}</h1><ol>
-${toc.join(`
-`)}
-</ol></nav>
-${afterToc.join(`
-`)}
-</body>
-</html>
-`;
-}
-function bookMeta(book) {
-  return { authors: book.authors ?? [], editors: book.editors ?? [], labels: book.labels };
-}
-function bookCredits(book) {
-  return creditLines(bookMeta(book));
-}
-function hasBylines(book) {
-  return book.parts.some((part) => (part.byline ?? "") !== "");
-}
-function joinSentences(sentences) {
-  return sentences.filter((sentence) => sentence !== "").reduce((text, sentence) => text === "" || /[。！？]$/u.test(text) ? `${text}${sentence}` : `${text} ${sentence}`, "");
-}
-function htmlRoot(language) {
-  const dir = typesetting(language).rtl ? ` dir="rtl"` : "";
-  return `<html lang="${escapeHtml(language)}"${dir}>`;
-}
-function estimateBookPages(book, trimName = DEFAULT_TRIM) {
-  const trim = TRIM_SIZES.get(trimName) ?? TRIM_SIZES.get(DEFAULT_TRIM);
-  const [perPage, length] = book.unit === "characters" ? [trim.charactersPerPage, (part) => part.characters] : [trim.wordsPerPage, (part) => part.words];
-  const chapters = book.parts.filter((part) => part.kind === "chapter").length;
-  let pages = 2 + Math.max(1, Math.ceil(chapters / CONTENTS_ENTRIES_PER_PAGE)) + 0.5;
-  for (const part of book.parts.filter((entry) => !(entry.copyright && entry.placement === "front"))) {
-    const sink = part.heading ? OPENING_SINK_PAGES : 0;
-    pages += Math.max(1, Math.ceil((length(part) ?? 0) / perPage + sink)) + 0.5;
-  }
-  return Math.ceil(pages);
-}
-function insideMargin(pages) {
-  if (pages <= 150) {
-    return "0.625in";
-  }
-  if (pages <= 300) {
-    return "0.75in";
-  }
-  if (pages <= 500) {
-    return "0.875in";
-  }
-  return "1in";
-}
-function withBlockquotes(items) {
-  const out = [];
-  let open = false;
-  for (const item of items) {
-    if (item.quote && !open) {
-      out.push("<blockquote>");
-    } else if (!item.quote && open) {
-      out.push("</blockquote>");
-    }
-    open = item.quote;
-    out.push(item.markup);
-  }
-  if (open) {
-    out.push("</blockquote>");
-  }
-  return out;
-}
-function escapeHtml(value) {
-  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-function cssString(value) {
-  return String(value).replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/</g, "\\3C ").replace(/>/g, "\\3E ").replace(/&/g, "\\26 ").replace(/[\r\n\f]+/g, " ").replace(/[\u0000-\u001f\u007f]/g, (char) => `\\${char.charCodeAt(0).toString(16).toUpperCase()} `);
-}
-var TRIM_SIZES, DEFAULT_TRIM = "5.5x8.5", REVIEW_NOTE_RULES = `.footnotes { margin-top: 2rem; padding-top: 0.5rem; border-top: 1px solid var(--rule); font-size: 0.9rem; }
-.footnotes h3 { font-size: 1rem; margin: 0 0 0.75rem; }
-.noteref a, .footnote a { color: var(--accent); text-decoration: none; }
-`, PRINT_NOTE_RULES = `.footnotes { margin-top: 1.5em; font-size: 9pt; }
-.footnotes h2 { font-size: 9pt; font-weight: normal; text-align: center; margin: 0 0 0.5em; }
-.footnotes p { text-indent: 0; text-align: start; margin: 0 0 0.3em; }
-.noteref a, .footnote a { color: inherit; text-decoration: none; }
-`, REVIEW_VERTICAL = `html { writing-mode: vertical-rl; }
-main { max-width: none; max-height: 38rem; margin: auto 0; padding: 1rem 2rem 1rem 6rem; }
-header h1 { margin: 0; margin-block: 2rem 0.25rem; }
-.byline, .note, p { margin: 0; margin-block-end: 1rem; }
-.note { border-left: 0; padding-left: 0; border-top: 3px solid var(--accent); padding-top: 0.75rem; }
-nav ol { padding-left: 0; padding-top: 1.25rem; }
-section { border-top: 0; margin-top: 0; padding-top: 0; border-right: 1px solid var(--rule); margin-right: 3rem; padding-right: 1rem; }
-h2 { margin: 0; margin-block: 1rem 1.5rem; }
-.anchor, .note-link { position: static; display: block; width: auto; margin: 0; text-align: start; opacity: 0.6; }
-blockquote { margin: 0; margin-inline-start: 1.5rem; margin-block-end: 1rem; }
-.scene-break { margin: 0 2rem; }
-`, PRINT_VERTICAL = `html { writing-mode: vertical-rl; }
-h1 { margin: 1in 0 0 0.5in; }
-blockquote { margin: 1.5em 0.8em; }
-p.byline { margin: 0 -0.3in 0 0.4in; }
-.footnotes { margin: 0 1.5em 0 0; }
-.footnotes h2 { margin: 0 0 0 0.5em; }
-.footnotes p { margin: 0 0 0 0.3em; }
-`, DROP_CAP_RULE = "float: left; font-size: 3.2em; line-height: 0.8; margin: 0.08em 0.08em 0 0;", OPENING_SINK_PAGES = 0.3, CONTENTS_ENTRIES_PER_PAGE = 25;
-var init_html = __esm(() => {
-  init_typesetting();
-  init_build_style();
-  init_exit_codes();
-  init_languages();
-  init_publishing();
-  init_words();
-  init_markdown();
-  TRIM_SIZES = new Map([
-    ["5x8", { width: "5in", height: "8in", wordsPerPage: 230, charactersPerPage: 480 }],
-    ["5.25x8", { width: "5.25in", height: "8in", wordsPerPage: 250, charactersPerPage: 520 }],
-    ["5.5x8.5", { width: "5.5in", height: "8.5in", wordsPerPage: 275, charactersPerPage: 580 }],
-    ["6x9", { width: "6in", height: "9in", wordsPerPage: 300, charactersPerPage: 640 }],
-    ["a5", { width: "148mm", height: "210mm", wordsPerPage: 270, charactersPerPage: 560 }]
-  ]);
-});
-
-// src/packaging.js
-import { Buffer as Buffer5 } from "node:buffer";
-function buildTimestamp() {
-  const raw = process.env.SOURCE_DATE_EPOCH;
-  if (raw !== undefined && raw !== "") {
-    const date = /^\d+$/.test(raw.trim()) ? new Date(Number(raw.trim()) * 1000) : null;
-    if (date !== null && !Number.isNaN(date.getTime()) && date.getUTCFullYear() <= 9999) {
-      return date.toISOString().replace(/\.\d{3}Z$/, "Z");
-    }
-  }
-  return "2000-01-01T00:00:00Z";
-}
-function writeEpub(outFile, storyId, manuscript, writeOptions = {}) {
-  const meta = manuscript.meta ?? publishingMeta({});
-  const lang = xmlEscape(meta.language);
-  const type = typesetting(meta.language, meta.writingMode);
-  const rtl = type.rtl;
-  const root = `xml:lang="${lang}" lang="${lang}"${rtl ? ` dir="rtl"` : ""}`;
-  const style = manuscript.style ?? CLASSIC_STYLE;
-  const bylines = manuscript.chapters.some((chapter) => (chapter.byline ?? "") !== "");
-  const placesImages = [...manuscript.front, ...manuscript.chapters, ...manuscript.back].some((entry) => [...entry.images?.values() ?? []].some((image) => image !== null));
-  const stylesheet = `${epubStylesheet(type, style, bylines)}${placesImages ? imageRules(type, "1em") : ""}`;
-  const extra = style.cssText ?? "";
-  const head = [
-    stylesheet === "" ? "" : `<link rel="stylesheet" type="text/css" href="style.css"/>`,
-    extra === "" ? "" : `<link rel="stylesheet" type="text/css" href="extra.css"/>`
-  ].join("");
-  const figures = new Map;
-  let described = true;
-  const figure = (image) => {
-    if (!figures.has(image.filePath)) {
-      const number = figures.size + 1;
-      figures.set(image.filePath, { id: `figure-${number}`, href: `images/figure-${number}.${image.extension}`, image });
-    }
-    return figures.get(image.filePath).href;
-  };
-  const markup = {
-    styled: style.styled,
-    sceneBreak: style.sceneBreak ?? "* * *",
-    ownIndent: style.paragraphs === "indented",
-    image: (image) => {
-      described &&= image.alt !== "";
-      return `<img src="${figure(image)}" alt="${xmlEscape(image.alt)}"/>`;
-    }
-  };
-  const documents = [];
-  const pushMatter = (placement) => (entry) => documents.push({
-    id: `${placement}-${entry.id}`,
-    label: entry.title,
-    content: matterXhtml(entry, placement, root, head, markup)
-  });
-  manuscript.front.forEach(pushMatter("front"));
-  for (const chapter of manuscript.chapters) {
-    documents.push({
-      id: `chapter-${String(chapter.number).padStart(2, "0")}`,
-      label: chapter.heading,
-      content: chapterXhtml(chapter, root, head, markup),
-      bodymatter: true
-    });
-  }
-  manuscript.back.forEach(pushMatter("back"));
-  const coverEntries = [];
-  const coverItems = [];
-  const coverMeta = [];
-  const coverSpine = [];
-  if (manuscript.cover) {
-    const href = `images/cover.${manuscript.cover.extension}`;
-    const alt = meta.coverAlt === "" ? fillLabel(meta.labels, "cover-alt", { title: manuscript.title }) : meta.coverAlt;
-    coverEntries.push({ name: `OEBPS/${href}`, content: readFileBytes(manuscript.cover.filePath, manuscript.cover.maxBytes), stored: true }, { name: "OEBPS/cover.xhtml", content: `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${root}><head><title>${xmlEscape(manuscript.title)}</title>${head}</head><body epub:type="cover"><img src="${href}" alt="${xmlEscape(alt)}"/></body></html>` });
-    coverItems.push(`<item id="cover-image" href="${href}" media-type="${manuscript.cover.mediaType}" properties="cover-image"/>`, `<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>`);
-    coverMeta.push(`<meta name="cover" content="cover-image"/>`);
-    coverSpine.push(`<itemref idref="cover"/>`);
-  }
-  const creator = epubCreators(meta, manuscript.chapters);
-  const identifier = meta.isbn === "" ? xmlEscape(storyId) : `urn:isbn:${meta.isbn}`;
-  const optional = [
-    meta.publisher === "" ? "" : `<dc:publisher>${xmlEscape(meta.publisher)}</dc:publisher>`,
-    meta.publicationDate === "" ? "" : `<dc:date>${xmlEscape(meta.publicationDate)}</dc:date>`,
-    meta.description === "" ? "" : `<dc:description>${xmlEscape(meta.description)}</dc:description>`,
-    ...meta.subjects.map((subject) => `<dc:subject>${xmlEscape(subject)}</dc:subject>`),
-    meta.copyright === "" ? "" : `<dc:rights>${xmlEscape(meta.copyright)}</dc:rights>`
-  ].join("");
-  const figureEntries = [...figures.values()].map((entry) => ({ name: `OEBPS/${entry.href}`, content: proseImageBytes(entry.image), stored: true }));
-  const figureItems = [...figures.values()].map((entry) => `<item id="${entry.id}" href="${entry.href}" media-type="${entry.image.mediaType}"/>`);
-  const accessibility = epubAccessibilityMeta(Boolean(manuscript.cover), meta.labels, figures.size > 0, described);
-  const items = [...figureItems, ...documents.map((doc) => `<item id="${doc.id}" href="${doc.id}.xhtml" media-type="application/xhtml+xml"/>`)];
-  const spine = documents.map((doc) => `<itemref idref="${doc.id}"/>`);
-  const modified = buildTimestamp();
-  writeZip(outFile, [
-    { name: "mimetype", content: "application/epub+zip", stored: true },
-    { name: "META-INF/container.xml", content: `<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>` },
-    { name: "OEBPS/content.opf", content: `<?xml version="1.0" encoding="UTF-8"?><package version="3.0" unique-identifier="book-id" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">${identifier}</dc:identifier><dc:title>${xmlEscape(manuscript.title)}</dc:title>${creator}<dc:language>${lang}</dc:language>${optional}<meta property="dcterms:modified">${modified}</meta>${accessibility}${coverMeta.join("")}${type.vertical ? `<meta name="primary-writing-mode" content="vertical-rl"/>` : ""}</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${stylesheet === "" ? "" : `<item id="style" href="style.css" media-type="text/css"/>`}${extra === "" ? "" : `<item id="extra-style" href="extra.css" media-type="text/css"/>`}${coverItems.join("")}${items.join("")}</manifest><spine${rtl || type.vertical ? ` page-progression-direction="rtl"` : ""}>${coverSpine.join("")}${spine.join("")}</spine></package>` },
-    { name: "OEBPS/nav.xhtml", content: navXhtml(manuscript.title, documents, root, meta.labels, head) },
-    ...stylesheet === "" ? [] : [{ name: "OEBPS/style.css", content: stylesheet }],
-    ...extra === "" ? [] : [{ name: "OEBPS/extra.css", content: extra }],
-    ...coverEntries,
-    ...figureEntries,
-    ...documents.map((doc) => ({ name: `OEBPS/${doc.id}.xhtml`, content: doc.content }))
-  ], writeOptions);
-}
-function epubCreators(meta, chapters) {
-  const storyAuthors = new Set(chapters.flatMap((chapter) => chapter.authors ?? []));
-  const credited = new Set([...meta.authors, ...meta.editors]);
-  const contributors = [...storyAuthors].filter((name) => !credited.has(name));
-  if (meta.editors.length === 0 && contributors.length === 0) {
-    return meta.authors.map((name) => `<dc:creator>${xmlEscape(name)}</dc:creator>`).join("");
-  }
-  const entry = (element, id, name, roles) => `<dc:${element} id="${id}">${xmlEscape(name)}</dc:${element}>${roles.map((role) => `<meta refines="#${id}" property="role" scheme="marc:relators">${role}</meta>`).join("")}`;
-  const authors = new Set(meta.authors);
-  return [
-    ...meta.authors.map((name, index) => entry("creator", `author-${index + 1}`, name, ["aut"])),
-    ...meta.editors.map((name, index) => entry("creator", `editor-${index + 1}`, name, storyAuthors.has(name) && !authors.has(name) ? ["edt", "aut"] : ["edt"])),
-    ...contributors.map((name, index) => entry("contributor", `contributor-${index + 1}`, name, ["aut"]))
-  ].join("");
-}
-function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
-  const rules = [];
-  if (type.vertical) {
-    rules.push("html { -epub-writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; writing-mode: vertical-rl; }");
-  }
-  const fonts = styleFonts(style, type);
-  if (!type.fonts.latin || fonts.body !== type.fonts.body) {
-    rules.push(`body { font-family: ${fonts.body}; }`);
-  }
-  if (!style.styled) {
-    return rules.length === 0 ? "" : `${rules.join(`
-`)}
-`;
-  }
-  if (fonts.heading !== null) {
-    rules.push(`h1 { font-family: ${fonts.heading}; }`);
-  }
-  const heading = headingRule(style.headingStyle, type);
-  if (heading !== "") {
-    rules.push(`h1 { ${heading} }`);
-  }
-  const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
-  if (style.paragraphs === "indented") {
-    rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
-    rules.push(`body.verse > p:not(.scene-break), blockquote p { margin: ${after}; text-indent: 0; }`);
-  } else if (style.paragraphs === "block") {
-    rules.push(`p { margin: ${after}; text-indent: 0; }`);
-  }
-  rules.push("p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }");
-  if (bylines) {
-    rules.push(`p.byline { text-align: center; text-indent: 0; margin: ${after}; }`);
-  }
-  if (style.dropCaps === true && type.cased && !type.vertical) {
-    rules.push(`body > p.first::first-letter { ${DROP_CAP_RULE} }`);
-  }
-  return `${rules.join(`
-`)}
-`;
-}
-function navXhtml(title, documents, root, labels, head = "") {
-  const links = documents.map((doc) => `<li><a href="${doc.id}.xhtml">${xmlEscape(doc.label)}</a></li>`);
-  const start = documents.find((doc) => doc.bodymatter);
-  const landmarks = start ? `<nav epub:type="landmarks" hidden="hidden"><ol><li><a epub:type="bodymatter" href="${start.id}.xhtml">${xmlEscape(fillLabel(labels, "start-of-content"))}</a></li></ol></nav>` : "";
-  return `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${root}><head><title>${xmlEscape(title)}</title>${head}</head><body><nav epub:type="toc" id="toc"><h1>${xmlEscape(fillLabel(labels, "contents"))}</h1><ol>${links.join("")}</ol></nav>${landmarks}</body></html>`;
-}
-function epubAccessibilityMeta(hasCover, labels, hasImages = false, described = true) {
-  const visual = hasCover || hasImages;
-  const alternative = hasCover && !hasImages || hasImages && described;
-  const features = ["tableOfContents", "readingOrder", "structuralNavigation", ...alternative ? ["alternativeText"] : []];
-  const summaryKey = hasImages ? described ? "accessibility-summary-images" : "accessibility-summary-unlabeled-images" : hasCover ? "accessibility-summary-cover" : "accessibility-summary";
-  const summary = xmlEscape(fillLabel(labels, summaryKey));
-  return [
-    `<meta property="schema:accessMode">textual</meta>`,
-    ...visual ? [`<meta property="schema:accessMode">visual</meta>`] : [],
-    `<meta property="schema:accessModeSufficient">textual</meta>`,
-    ...features.map((feature) => `<meta property="schema:accessibilityFeature">${feature}</meta>`),
-    `<meta property="schema:accessibilityHazard">none</meta>`,
-    `<meta property="schema:accessibilitySummary">${summary}</meta>`
-  ].join("");
-}
-function xhtmlParagraphs(body, markup, images = null, verse = false) {
-  const sceneBreak = markup.styled ? `<p class="scene-break">${xmlEscape(markup.sceneBreak)}</p>` : "<p>* * *</p>";
-  const { paragraphs, notes } = bookBody(body, { ownIndent: markup.ownIndent, images, verse });
-  const media = {
-    image: markup.image,
-    note: (note) => `<a epub:type="noteref" role="doc-noteref" id="${xhtmlNoteRef(note.number, note.reference)}" href="#note-${note.number}"><sup>${note.number}</sup></a>`
-  };
-  const first = markup.chapter && markup.styled ? paragraphs.find((paragraph) => !paragraph.figure) : null;
-  const content = withBlockquotes(paragraphs.filter(shownParagraph).map((paragraph) => {
-    const inline = paragraph.sceneBreak ? "" : paragraph.runs.map((run) => runMarkup(run, xmlEscape, "<br/>", media)).join("");
-    return {
-      quote: Boolean(paragraph.quote),
-      markup: paragraph.sceneBreak ? sceneBreak : paragraph.figure ? `<figure>${inline}</figure>` : `<p${paragraph === first ? ' class="first"' : ""}>${inline}</p>`
-    };
-  })).join("");
-  const asides = notes.map((note) => {
-    const texts = note.paragraphs.length === 0 ? [[]] : note.paragraphs;
-    const noteParagraphs = texts.map((runs, index) => `<p>${index === 0 ? `<a role="doc-backlink" href="#${xhtmlNoteRef(note.number, 1)}">${note.number}.</a> ` : ""}${runs.map((run) => runMarkup(run, xmlEscape, "<br/>")).join("")}</p>`);
-    return `<aside epub:type="footnote" role="doc-footnote" id="note-${note.number}">${noteParagraphs.join("")}</aside>`;
-  });
-  return content + asides.join("");
-}
-function xhtmlNoteRef(number, reference) {
-  return reference === 1 ? `noteref-${number}` : `noteref-${number}-${reference}`;
-}
-function shownParagraph(paragraph) {
-  return !paragraph.figure || paragraph.runs.length > 0;
-}
-function xhtmlDocument(title, root, head, bodyType, content, bodyClass = "") {
-  const classes = bodyClass === "" ? "" : ` class="${bodyClass}"`;
-  return `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${root}><head><title>${xmlEscape(title)}</title>${head}</head><body epub:type="${bodyType}"${classes}>${content}</body></html>`;
-}
-function chapterXhtml(chapter, root, head, markup) {
-  const heading = chapter.heading;
-  const title = String(chapter.title ?? "").trim() || heading;
-  const byline = (chapter.byline ?? "") === "" ? "" : `<p class="byline"><em>${xmlEscape(chapter.byline)}</em></p>`;
-  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? chapter.verse ? "chapter verse" : "chapter" : "");
-}
-function matterXhtml(entry, placement, root, head, markup) {
-  const heading = entry.heading ? `<h1>${xmlEscape(entry.title)}</h1>` : "";
-  const bodyType = entry.copyright ? `${placement}matter copyright-page` : `${placement}matter`;
-  return xhtmlDocument(entry.title, root, head, bodyType, `${heading}${xhtmlParagraphs(entry.body, markup, entry.images)}`, markup.styled ? "matter" : "");
-}
-function htmlBook(manuscript, ownIndent = false) {
-  const characters = (body) => manuscript.unit === "characters" ? { characters: characterCount(body) } : {};
-  const sources = new Map;
-  const image = (entry) => {
-    if (!sources.has(entry.filePath)) {
-      sources.set(entry.filePath, `data:${entry.mediaType};base64,${Buffer5.from(proseImageBytes(entry)).toString("base64")}`);
-    }
-    return `<img src="${sources.get(entry.filePath)}" alt="${escapeHtml(entry.alt)}">`;
-  };
-  const content = (key, body, images, verse = false) => {
-    const parsed = bookBody(body, { ownIndent, images: images ?? null, verse });
-    const ref = (number, reference) => `${key}-fnref${number}${reference === 1 ? "" : `-${reference}`}`;
-    const media = {
-      image,
-      note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
-    };
-    const plain = (texts) => texts.join("").split(LINE_BREAK2).join(" ").replace(/\s+/g, " ").trim();
-    const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
-      if (paragraph.sceneBreak) {
-        return null;
-      }
-      const { runs } = paragraph;
-      return {
-        html: runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join(""),
-        text: plain(runs.map((run) => run.text)),
-        ...runs.some((run) => run.note) ? { numbered: plain(runs.map((run) => run.note ? shunnComparisonText(String(run.note.number), true) : shunnComparisonText(run.text))) } : {},
-        quote: paragraph.quote,
-        ...paragraph.figure ? { figure: true } : {}
-      };
-    });
-    const notes = parsed.notes.map((note) => ({
-      number: note.number,
-      id: `${key}-fn${note.number}`,
-      backlink: ref(note.number, 1),
-      html: note.paragraphs.map((runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>")).join(""))
-    }));
-    return { paragraphs, ...notes.length > 0 ? { notes } : {} };
-  };
-  const matter = (placement) => (entry) => ({
-    key: `${placement}-${entry.id}`,
-    kind: entry.copyright ? `${placement} copyright-page` : placement,
-    copyright: Boolean(entry.copyright),
-    placement,
-    title: entry.title,
-    heading: entry.heading,
-    words: wordCount(entry.body),
-    ...characters(entry.body),
-    ...content(`${placement}-${entry.id}`, entry.body, entry.images)
-  });
-  const parts = [
-    ...manuscript.front.map(matter("front")),
-    ...manuscript.chapters.map((chapter) => ({
-      key: chapter.key,
-      kind: "chapter",
-      placement: "body",
-      title: chapter.heading,
-      heading: true,
-      byline: chapter.byline ?? "",
-      words: wordCount(chapter.body),
-      ...chapter.verse ? { verse: true } : {},
-      ...characters(chapter.body),
-      ...content(chapter.key, chapter.body, chapter.images, chapter.verse)
-    })),
-    ...manuscript.back.map(matter("back"))
-  ];
-  return {
-    title: manuscript.title,
-    ...manuscript.unit === "characters" ? { unit: "characters" } : {},
-    authors: manuscript.meta.authors,
-    editors: manuscript.meta.editors ?? [],
-    language: manuscript.meta.language,
-    writingMode: manuscript.meta.writingMode,
-    labels: manuscript.meta.labels,
-    words: manuscript.chapters.reduce((sum, chapter) => sum + wordCount(chapter.body), 0),
-    ...sources.size > 0 ? { images: true } : {},
-    ...parts.some((part) => part.notes !== undefined) ? { notes: true } : {},
-    parts
-  };
-}
-function postBody(body, { key, verse = false } = {}) {
-  const ref = (number, reference) => `${key}-fnref${number}${reference === 1 ? "" : `-${reference}`}`;
-  const media = { note: (note) => `<sup><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}">${note.number}</a></sup>` };
-  const lines = (runs) => runs.map((run) => run.note === undefined ? run.text : `[${run.note.number}]`).join("").split(LINE_BREAK2).join(`
-`);
-  const html = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
-  const parsed = bookBody(body, { verse });
-  const paragraphs = parsed.paragraphs.filter((paragraph) => !paragraph.figure || paragraph.runs.length > 0).map((paragraph) => paragraph.sceneBreak ? null : { html: html(paragraph.runs), lines: lines(paragraph.runs), quote: paragraph.quote });
-  const notes = parsed.notes.map((note) => ({
-    number: note.number,
-    id: `${key}-fn${note.number}`,
-    backlink: ref(note.number, 1),
-    html: note.paragraphs.map(html),
-    lines: note.paragraphs.map(lines)
-  }));
-  return { paragraphs, notes };
-}
-function writeDocx(outFile, manuscript, writeOptions = {}) {
-  writeZip(outFile, docxEntries(manuscript), writeOptions);
-}
-function docxEntries(manuscript, trace = null) {
-  const meta = manuscript.meta ?? publishingMeta({});
-  const script = docxScript(meta);
-  const note = (entry) => trace?.push(entry);
-  const credits = creditLines(meta);
-  const bodyParts = [paragraphXml(script, manuscript.title, "Title"), ...credits.map((line) => paragraphXml(script, line, "Credit"))];
-  note(traceEntry("title", null));
-  credits.forEach(() => note(traceEntry("credit", null)));
-  const pushSection = (heading, body, byline, part, images, verse = false) => {
-    if (heading !== null) {
-      bodyParts.push(paragraphXml(script, heading, "Heading1"));
-      note(traceEntry("heading", part));
-    }
-    if (byline !== "") {
-      bodyParts.push(paragraphXml(script, byline, "Byline"));
-      note(traceEntry("byline", part));
-    }
-    let index = 0;
-    const { paragraphs, notes } = bookBody(body, { ownIndent: true, images, verse });
-    const sectionMedia = { drawing: media.drawing, footnote: (reference) => media.footnote(notes[reference.number - 1]) };
-    paragraphs.filter(shownParagraph).forEach((paragraph) => {
-      if (paragraph.figure) {
-        bodyParts.push(paragraphXml(script, "", "Figure", paragraph.runs, sectionMedia));
-        note(traceEntry("figure", part, index - 1));
-        return;
-      }
-      bodyParts.push(paragraph.sceneBreak ? paragraphXml(script, "* * *", "SceneBreak") : paragraphXml(script, "", paragraph.quote ? "Quote" : verse ? "Stanza" : "", paragraph.runs, sectionMedia));
-      note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
-      index += 1;
-    });
-  };
-  const media = docxMedia(script);
-  const pushMatter = (placement) => (entry) => pushSection(entry.heading ? entry.title : null, entry.body, "", { placement, id: entry.id }, entry.images ?? null);
-  manuscript.front.forEach(pushMatter("front"));
-  manuscript.chapters.forEach((chapter, chapterIndex) => {
-    pushSection(chapter.heading, chapter.body, chapter.byline ?? "", { placement: "body", chapter: chapterIndex }, chapter.images ?? null, chapter.verse);
-  });
-  manuscript.back.forEach(pushMatter("back"));
-  if (manuscript.sample) {
-    bodyParts.push(paragraphXml(script, SAMPLE_END, "Credit"));
-    note(traceEntry("sample-end", null));
-  }
-  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample, manuscript.chapters.some((chapter) => chapter.verse));
-}
-function docxMedia(script) {
-  const images = new Map;
-  const footnotes = [];
-  let drawings = 0;
-  return {
-    images: () => [...images.values()],
-    footnotes: () => footnotes,
-    footnote(note) {
-      const id = footnotes.length + 1;
-      const mark = `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/>${script.rtl}</w:rPr><w:footnoteRef/></w:r><w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}<w:t xml:space="preserve"> </w:t></w:r>`;
-      const paragraphs = (note.paragraphs.length === 0 ? [[]] : note.paragraphs).map((runs, index) => paragraphXml(script, "", "FootnoteText", runs, null, index === 0 ? mark : ""));
-      footnotes.push(`<w:footnote w:id="${id}">${paragraphs.join("")}</w:footnote>`);
-      return id;
-    },
-    drawing(image) {
-      if (!images.has(image.filePath)) {
-        const number = images.size + 1;
-        const content = proseImageBytes(image);
-        images.set(image.filePath, {
-          relationship: `rIdImage${number}`,
-          name: `image${number}.${image.extension}`,
-          extension: image.extension,
-          mediaType: image.mediaType,
-          content,
-          size: imageSize(content, image.mediaType)
-        });
-      }
-      drawings += 1;
-      return docxDrawingXml(images.get(image.filePath), image.alt, drawings);
-    }
-  };
-}
-function docxDrawingXml(entry, alt, id) {
-  const natural = entry.size === null ? { width: 4 * 914400, height: 3 * 914400 } : { width: entry.size.width * EMU_PER_PIXEL, height: entry.size.height * EMU_PER_PIXEL };
-  const scale = Math.min(1, MAX_IMAGE_EMU.width / natural.width, MAX_IMAGE_EMU.height / natural.height);
-  const cx = Math.max(1, Math.round(natural.width * scale));
-  const cy = Math.max(1, Math.round(natural.height * scale));
-  const description = xmlEscape(alt);
-  return `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${description}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="${entry.name}" descr="${description}"/><pic:cNvPicPr><a:picLocks noChangeAspect="1"/></pic:cNvPicPr></pic:nvPicPr><pic:blipFill><a:blip r:embed="${entry.relationship}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
-}
-function traceEntry(kind, part, index = null) {
-  return { kind, part, index };
-}
-function docxScript(meta) {
-  const language = meta?.language ?? "en";
-  const type = typesetting(language, meta?.writingMode);
-  const { eastAsia, cs, eastAsian } = type.docx;
-  const complex = type.docx.complex || type.rtl;
-  const written = writtenTag(language);
-  const tag = xmlEscape(written);
-  const font = (name) => `"${name ?? "Times New Roman"}"`;
-  return {
-    lang: written === "en" || written === "und" ? "" : `<w:lang w:val="${tag}"${eastAsian ? ` w:eastAsia="${tag}"` : ""}${complex ? ` w:bidi="${tag}"` : ""}/>`,
-    bidi: type.rtl ? "<w:bidi/>" : "",
-    rtl: type.rtl ? "<w:rtl/>" : "",
-    bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
-    italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
-    sizeCs: complex,
-    shunnFont: `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"${type.script === "Arab" || type.script === "Hebr" ? ' w:cs="Courier New"' : ""}/>`,
-    fonts: `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia=${font(eastAsia)} w:cs=${font(cs)}${eastAsian ? ` w:hint="eastAsia"` : ""}/>`,
-    direction: type.vertical ? `<w:textDirection w:val="tbRl"/>` : type.rtl ? "<w:bidi/>" : ""
-  };
-}
-function docxSection(script, page = "", headers = []) {
-  const references = headers.map((header, index) => `<w:headerReference w:type="${header.type}" r:id="${docxHeaderId(index)}"/>`).join("");
-  const titlePage = headers.some((header) => header.type === "first") ? "<w:titlePg/>" : "";
-  const content = `${references}${page}${titlePage}${script.direction}`;
-  return content === "" ? "<w:sectPr/>" : `<w:sectPr>${content}</w:sectPr>`;
-}
-function docxHeaderId(index) {
-  return `rId${index + 2}`;
-}
-function shunnPaper(name) {
-  const paper = SHUNN_PAPERS.get(name ?? DEFAULT_PAPER);
-  if (paper === undefined) {
-    throw new Error(`Unsupported paper: ${name}`);
-  }
-  return paper;
-}
-function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false, verse = false) {
-  const sampleType = sample ? '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>' : "";
-  const sampleRelationship = sample ? '<Relationship Id="rIdSample" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>' : "";
-  const properties = sample ? [{
-    name: "docProps/custom.xml",
-    content: `<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="StorySkillsSample"><vt:bool>true</vt:bool></property></Properties>`
-  }] : [];
-  const headerName = (index) => `header${index + 1}.xml`;
-  const headerTypes = headers.map((header, index) => `<Override PartName="/word/${headerName(index)}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>`).join("");
-  const headerRelationships = headers.map((header, index) => `<Relationship Id="${docxHeaderId(index)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${headerName(index)}"/>`).join("");
-  const images = media?.images() ?? [];
-  const footnotes = media?.footnotes() ?? [];
-  const footnoteEntries = footnotes.length === 0 ? [] : [{
-    name: "word/footnotes.xml",
-    content: `<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>${footnotes.join("")}</w:footnotes>`
-  }];
-  const footnoteType = footnotes.length === 0 ? "" : `<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>`;
-  const footnoteRelationship = footnotes.length === 0 ? "" : `<Relationship Id="rIdFootnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>`;
-  const imageTypes = [...new Map(images.map((image) => [image.extension, image.mediaType]))].map(([extension, type]) => `<Default Extension="${extension}" ContentType="${type}"/>`).join("");
-  const imageRelationships = images.map((image) => `<Relationship Id="${image.relationship}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${image.name}"/>`).join("");
-  const relationshipsNamespace = headers.length === 0 && images.length === 0 ? "" : ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`;
-  const drawingNamespace = images.length === 0 ? "" : ` xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"`;
-  return [
-    { name: "[Content_Types].xml", content: `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${imageTypes}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${headerTypes}${footnoteType}${sampleType}</Types>` },
-    { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>${sampleRelationship}</Relationships>` },
-    ...properties,
-    { name: "word/_rels/document.xml.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${headerRelationships}${imageRelationships}${footnoteRelationship}</Relationships>` },
-    { name: "word/styles.xml", content: docxStyles(script, { verse, figure: images.length > 0, footnotes: footnotes.length > 0 }) },
-    ...headers.map((header, index) => ({ name: `word/${headerName(index)}`, content: `<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${header.content}</w:hdr>` })),
-    ...images.map((image) => ({ name: `word/media/${image.name}`, content: image.content, stored: true })),
-    ...footnoteEntries,
-    { name: "word/document.xml", content: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${relationshipsNamespace}${drawingNamespace}><w:body>${body}${docxSection(script, page, headers)}</w:body></w:document>` }
-  ];
-}
-function docxStyles(script, { verse = false, figure = false, footnotes = false } = {}) {
-  return `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` + `<w:docDefaults><w:rPrDefault><w:rPr>${script.fonts}<w:sz w:val="24"/><w:szCs w:val="24"/>${script.lang}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="56"/>${script.sizeCs ? `<w:szCs w:val="56"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/>${script.sizeCs ? `<w:szCs w:val="28"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="32"/>${script.sizeCs ? `<w:szCs w:val="32"/>` : ""}</w:rPr></w:style>` + (verse ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Stanza"><w:name w:val="Stanza"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/></w:pPr></w:style>` : "") + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120" w:after="120"/><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.italic}</w:rPr></w:style>` + (figure ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Figure"><w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` : "") + (footnotes ? `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="20"/>${script.sizeCs ? `<w:szCs w:val="20"/>` : ""}</w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` : "") + `</w:styles>`;
-}
-function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
-  return `<w:rPr>${script.shunnFont}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
-}
-function shunnComparisonText(text, raised = false) {
-  const escaped = text.replaceAll("^", "^^");
-  return raised ? escaped.replace(/\d/g, "^$&") : escaped;
-}
-function shunnRunsXml(script, runs) {
-  return runs.map((run) => run.note === undefined ? shunnRunXml(script, run.text, run) : shunnRunXml(script, String(run.note.number), { ...run, superscript: true })).join("");
-}
-function shunnNotes(notes, labels) {
-  return {
-    heading: fillLabel(labels, "footnotes"),
-    notes: notes.map((note) => (note.paragraphs.length === 0 ? [[]] : note.paragraphs).map((runs, index) => index === 0 ? [{ text: `${note.number}. `, strong: false, em: false }, ...runs] : runs))
-  };
-}
-function shunnRunXml(script, text, decoration) {
-  return `<w:r>${shunnRunProperties(script, decoration)}${docxTextXml(text)}</w:r>`;
-}
-function shunnHeadParts(meta) {
-  const name = meta.surname ? oneLine2(meta.surname) : headFit(headSurname(meta.lead ?? meta.author ?? "", meta.pack?.familyNameFirst), HEAD_NAME_COLUMNS, meta.labels);
-  const title = meta.shortTitle ? oneLine2(meta.shortTitle) : headFit(headTitle(meta.title), HEAD_TITLE_COLUMNS, meta.labels);
-  return [name, title].filter((part) => part !== "");
-}
-function oneLine2(text) {
-  return String(text).replace(/[ \u0000-\u001f\u007f-\u009f\u2028\u2029\ue001]+/g, " ").replace(/^ | $/g, "");
-}
-function headSurname(name, familyFirst = false) {
-  const words = (oneLine2(name).split(",").find((part) => part.trim() !== "") ?? "").split(" ").filter((word) => word !== "");
-  if (familyFirst) {
-    return words[0] ?? "";
-  }
-  while (words.length > 1 && NAME_SUFFIX.test(words[words.length - 1])) {
-    words.pop();
-  }
-  return words[words.length - 1] ?? "";
-}
-function headTitle(title) {
-  const text = oneLine2(title);
-  const main = text.split(/:\s|\uff1a|\u2014/u)[0].replace(/\s+$/u, "");
-  return main === "" ? text : main;
-}
-function headColumns(char) {
-  return /\p{M}/u.test(char) ? 0 : WIDE_CHARACTER.test(char) ? 2 : 1;
-}
-function headFit(text, limit, labels) {
-  let kept = "";
-  let width = 0;
-  for (const char of text) {
-    width += headColumns(char);
-    if (width > limit) {
-      const cut = /[ -]/.test(char) ? kept.length : Math.max(kept.lastIndexOf(" "), kept.lastIndexOf("-"));
-      return withoutDangling(cut > 0 ? kept.slice(0, cut) : kept, labels);
-    }
-    kept += char;
-  }
-  return text;
-}
-function withoutDangling(text, labels) {
-  const joiners = new Set(["and", String(labels?.and ?? "").replace(/\{[ab]\}/g, "").trim().toLowerCase()]);
-  if (spanishJoiner(labels))
-    joiners.add("e");
-  const dangling = /[\s,;:/&\u2013\u2014\u3001\uff0c-]+$/u;
-  let rest = text.replace(dangling, "");
-  let space = rest.lastIndexOf(" ");
-  while (space > 0 && joiners.has(rest.slice(space + 1).toLowerCase())) {
-    rest = rest.slice(0, space).replace(dangling, "");
-    space = rest.lastIndexOf(" ");
-  }
-  return rest;
-}
-function shunnHeaders(script, meta) {
-  const paragraph = (runs) => `<w:p><w:pPr>${script.bidi}<w:spacing w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr>${runs}</w:p>`;
-  const text = shunnHeadParts(meta).map((part) => `${part} / `).join("");
-  const field = [`<w:fldChar w:fldCharType="begin"/>`, `<w:instrText xml:space="preserve"> PAGE </w:instrText>`, `<w:fldChar w:fldCharType="separate"/>`, `<w:fldChar w:fldCharType="end"/>`].map((content) => `<w:r>${shunnRunProperties(script)}${content}</w:r>`).join("");
-  return [
-    { type: "default", content: paragraph(`${shunnRunXml(script, text)}${field}`) },
-    { type: "first", content: paragraph("") }
-  ];
-}
-function shunnParagraphXml(script, runXml, centered, quote = false, verse = false) {
-  const layout = centered ? `<w:ind w:firstLine="0"/><w:jc w:val="center"/>` : quote ? `<w:ind w:left="720" w:right="720" w:firstLine="0"/>` : `<w:ind w:firstLine="${verse ? 0 : 720}"/>`;
-  const spacing = quote || verse ? `<w:spacing w:after="240" w:line="480" w:lineRule="auto"/>` : SHUNN_PARAGRAPH_SPACING;
-  return `<w:p><w:pPr>${script.bidi}${spacing}${layout}</w:pPr>${runXml}</w:p>`;
-}
-function shunnChapterHeadingXml(script, text) {
-  return `<w:p><w:pPr>${script.bidi}${SHUNN_PARAGRAPH_SPACING}<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}<w:br w:type="page"/></w:r>${shunnRunXml(script, text, { strong: true })}</w:p>`;
-}
-function shunnRounded(count) {
-  const step = count < 1000 ? 1 : count < 40000 ? 100 : 1000;
-  return Math.round(count / step) * step;
-}
-function shunnLength(meta) {
-  const pack = meta.pack ?? languagePack();
-  const characters = meta.characters !== undefined;
-  const count = shunnRounded(characters ? meta.characters : meta.words);
-  const key = pluralLabelKey(meta.labels, characters ? "approximate-characters" : "approximate-words", count, pack);
-  return fillLabel(meta.labels, key, { [characters ? "characters" : "words"]: formatNumber(count, pack) });
-}
-function shunnByline(meta) {
-  const lines = [];
-  if (meta.author) {
-    const by = fillLabel(meta.labels, "by");
-    lines.push(...by === "" ? [meta.author] : [by, meta.author]);
-  }
-  if (meta.editors) {
-    lines.push(meta.editors);
-  }
-  return lines;
-}
-function shunnChapterByline(chapter, meta) {
-  return meta.shortForm || meta.anonymous ? "" : chapter.byline ?? "";
-}
-function shunnTitlePageXml(script, meta) {
-  const line = (text, decoration) => shunnParagraphXml(script, shunnRunXml(script, text, decoration), true);
-  const lines = [line(meta.title, { strong: true })];
-  lines.push(...shunnByline(meta).map((text) => line(text)));
-  lines.push(line(shunnLength(meta)));
-  for (const contactLine of meta.contact) {
-    lines.push(line(String(contactLine)));
-  }
-  return lines;
-}
-function writeShunnDocx(outFile, manuscript, meta, writeOptions = {}, paperName = DEFAULT_PAPER) {
-  writeZip(outFile, shunnDocxEntries(manuscript, meta, paperName), writeOptions);
-}
-function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, trace = null) {
-  const script = docxScript(manuscript.meta);
-  const note = (entry) => trace?.push(entry);
-  const paragraphs = [...shunnTitlePageXml(script, meta)];
-  paragraphs.forEach(() => note(traceEntry("title-page", null)));
-  const sceneBreak = meta.shortForm ? "#" : "* * *";
-  const hash = shunnParagraphXml(script, shunnRunXml(script, "#"), true);
-  if (meta.shortForm) {
-    paragraphs.push(shunnParagraphXml(script, "", true));
-    note(traceEntry("blank", null));
-  }
-  let sections = 0;
-  manuscript.chapters.forEach((chapter, chapterIndex) => {
-    const part = { placement: "body", chapter: chapterIndex };
-    const { paragraphs: body, notes } = bookBody(chapter.body, { ownIndent: true, verse: chapter.verse });
-    if (!meta.shortForm) {
-      paragraphs.push(shunnChapterHeadingXml(script, chapter.heading));
-      note(traceEntry("heading", part));
-      const byline = shunnChapterByline(chapter, meta);
-      if (byline !== "") {
-        paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, byline), true));
-        note(traceEntry("byline", part));
-      }
-    } else if (body.length === 0) {
-      return;
-    } else if (sections++ > 0) {
-      paragraphs.push(hash);
-      note(traceEntry("separator", null));
-    }
-    body.forEach((paragraph, index) => {
-      paragraphs.push(paragraph.sceneBreak ? shunnParagraphXml(script, shunnRunXml(script, sceneBreak), true) : shunnParagraphXml(script, shunnRunsXml(script, paragraph.runs), false, paragraph.quote, chapter.verse));
-      note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
-    });
-    if (notes.length > 0) {
-      const set = shunnNotes(notes, manuscript.meta?.labels);
-      paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, set.heading), true));
-      note(traceEntry("notes", part, body.length - 1));
-      for (const noteParagraph of set.notes.flat()) {
-        paragraphs.push(shunnParagraphXml(script, shunnRunsXml(script, noteParagraph), false));
-        note(traceEntry("note", part, body.length - 1));
-      }
-    }
-  });
-  if (manuscript.sample) {
-    paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, SAMPLE_END), true));
-    note(traceEntry("sample-end", null));
-  }
-  const paper = shunnPaper(paperName);
-  const page = `<w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`;
-  return docxPackageEntries(script, paragraphs.join(""), page, shunnHeaders(script, meta), null, manuscript.sample);
-}
-function writeShunnMarkdown(outFile, manuscript, meta, writeOptions = {}) {
-  const lines = [meta.title];
-  lines.push(...shunnByline(meta), "", shunnLength(meta), "");
-  for (const contactLine of meta.contact) {
-    lines.push(String(contactLine));
-  }
-  const sceneBreak = meta.shortForm ? "#" : "* * *";
-  if (meta.shortForm) {
-    lines.push("");
-  }
-  let sections = 0;
-  for (const chapter of manuscript.chapters) {
-    const { text, notes: definitions } = splitFootnotes(chapter.body);
-    const body = markdownParagraphs(text, true, chapter.verse);
-    const numbers = new Map;
-    const numbered = (paragraph) => {
-      if (paragraph.code || definitions.size === 0) {
-        return paragraph.text;
-      }
-      let result = "";
-      let position = 0;
-      for (const marker of footnoteMarkers(paragraph.text)) {
-        const label = footnoteLabel(marker.label);
-        if (definitions.has(label)) {
-          if (!numbers.has(label)) {
-            numbers.set(label, numbers.size + 1);
-          }
-          result += `${paragraph.text.slice(position, marker.start)}[${numbers.get(label)}]`;
-          position = marker.end;
-        }
-      }
-      return result + paragraph.text.slice(position);
-    };
-    if (!meta.shortForm) {
-      lines.push("\f", `# ${chapter.heading}`, "");
-      const byline = shunnChapterByline(chapter, meta);
-      if (byline !== "") {
-        lines.push(byline, "");
-      }
-    } else if (body.length === 0) {
-      continue;
-    } else if (sections++ > 0) {
-      lines.push("#", "");
-    }
-    for (const paragraph of body) {
-      if (paragraph.sceneBreak) {
-        lines.push(sceneBreak, "");
-        continue;
-      }
-      const prefix = paragraph.quote ? "> " : "";
-      const texts = numbered(paragraph).split(LINE_BREAK2);
-      lines.push((paragraph.code ? texts.map((text) => text.replace(/^(?=#{1,6}(?:[ \t]|$)|>)/, "\\")) : texts).map((text) => `${prefix}${text}`).join("\\\n"), "");
-    }
-    if (numbers.size > 0) {
-      lines.push(fillLabel(manuscript.meta?.labels, "footnotes"), "");
-      for (const [label, number] of numbers) {
-        const noteBody = markdownParagraphs(definitions.get(label).text).filter((paragraph) => !paragraph.sceneBreak);
-        const texts = noteBody.length === 0 ? [""] : noteBody.map((paragraph) => paragraph.text.split(LINE_BREAK2).join("\\\n   "));
-        lines.push(texts.map((noteText, index) => `${index === 0 ? `${number}. ` : "   "}${noteText}`).join(`
-
-`), "");
-      }
-    }
-  }
-  writeFile(outFile, `${lines.join(`
-`).trimEnd()}
-`, writeOptions);
-}
-function shunnHtml(manuscript, meta, paperName = DEFAULT_PAPER) {
-  const paper = shunnPaper(paperName);
-  const language = manuscript.meta?.language ?? "en";
-  const type = typesetting(language, "horizontal");
-  const fonts = `"Courier New", Courier, ${type.fonts.latin ? "monospace" : type.fonts.body}`;
-  const head = shunnHeadParts(meta).map((part) => `"${cssString(part)} / "`).join(" ");
-  const headBox = type.rtl ? "@top-left" : "@top-right";
-  const sceneBreak = meta.shortForm ? "#" : "* * *";
-  const media = { note: (note) => `<sup>${note.number}</sup>` };
-  const inline = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
-  const paragraphMarkup = (paragraph, verse) => ({
-    quote: Boolean(paragraph.quote),
-    markup: paragraph.sceneBreak ? `<p class="break">${escapeHtml(sceneBreak)}</p>` : `<p${verse && !paragraph.quote ? ' class="stanza"' : ""}>${inline(paragraph.runs)}</p>`
-  });
-  const notesMarkup = (notes) => {
-    if (notes.length === 0) {
-      return "";
-    }
-    const set = shunnNotes(notes, manuscript.meta?.labels);
-    return `
-<p class="break">${escapeHtml(set.heading)}</p>
-${set.notes.flat().map((runs) => `<p>${inline(runs)}</p>`).join(`
-`)}`;
-  };
-  const body = [];
-  let sections = 0;
-  for (const chapter of manuscript.chapters) {
-    const { paragraphs, notes } = bookBody(chapter.body, { ownIndent: true, verse: chapter.verse });
-    if (!meta.shortForm) {
-      const byline = shunnChapterByline(chapter, meta);
-      body.push(`<section class="chapter"><h2>${escapeHtml(chapter.heading)}</h2>
-${byline === "" ? "" : `<p class="byline">${escapeHtml(byline)}</p>
-`}${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join(`
-`)}${notesMarkup(notes)}
-</section>`);
-      continue;
-    }
-    if (paragraphs.length === 0) {
-      continue;
-    }
-    if (sections++ > 0) {
-      body.push(`<p class="break">#</p>`);
-    }
-    body.push(`${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join(`
-`)}${notesMarkup(notes)}`);
-  }
-  const dir = type.rtl ? ` dir="rtl"` : "";
-  return `<!DOCTYPE html>
-<html lang="${escapeHtml(language)}"${dir}>
-<head>
-<meta charset="utf-8">
-<title>${escapeHtml(meta.title)}</title>
-<style>
-@page { size: ${paper.css}; margin: 1in;
-  ${headBox} { content: ${head === "" ? "" : `${head} `}counter(page); font: 12pt ${fonts}; } }
-@page :first { ${headBox} { content: none; } }
-html { font: 12pt/2 ${fonts}; }
-body { margin: 0; }
-p { margin: 0; text-indent: 0.5in; text-align: start; widows: 2; orphans: 2; }
-.title-page { line-height: 1.2; }
-.title-page p { text-indent: 0; }
-.title-page .length { float: ${type.rtl ? "left" : "right"}; }
-.title-block { clear: both; text-align: center; margin-top: ${meta.shortForm ? "2.5in" : "3in"}; }
-.title-block h1, .chapter h2 { font: inherit; font-weight: bold; margin: 0; }
-.title-block p { text-indent: 0; text-align: center; }
-.short-form { margin-top: 2em; }
-.chapter { break-before: page; }
-.chapter h2 { text-align: center; margin: 2.25in 0 1em; break-after: avoid; }
-p.break, p.byline { text-align: center; text-indent: 0; }
-blockquote { margin: 0 0.5in; }
-blockquote p, p.stanza { text-indent: 0; margin-bottom: 1em; }
-</style>
-</head>
-<body>
-<header class="title-page">
-<p class="length">${escapeHtml(shunnLength(meta))}</p>
-${meta.contact.map((line) => `<p>${escapeHtml(String(line))}</p>`).join(`
-`)}
-</header>
-<div class="title-block"><h1>${escapeHtml(meta.title)}</h1>
-${shunnByline(meta).map((line) => `<p>${escapeHtml(line)}</p>`).join(`
-`)}
-</div>
-${meta.shortForm ? `<div class="short-form">
-${body.join(`
-`)}
-</div>` : body.join(`
-`)}
-</body>
-</html>
-`;
-}
-function docxTextXml(text) {
-  return String(text).split(LINE_BREAK2).map((part) => `<w:t xml:space="preserve">${xmlEscape(part)}</w:t>`).join("<w:br/>");
-}
-function paragraphXml(script, text, style = "", runs = [{ text }], media = null, lead = "") {
-  const properties = `${style ? `<w:pStyle w:val="${style}"/>` : ""}${script.bidi}`;
-  const styleXml = properties === "" ? "" : `<w:pPr>${properties}</w:pPr>`;
-  const runXml = runs.map((run) => {
-    if (run.image !== undefined) {
-      return media === null ? "" : `<w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}${media.drawing(run.image)}</w:r>`;
-    }
-    if (run.note !== undefined) {
-      return media === null ? "" : `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/>${script.rtl}</w:rPr><w:footnoteReference w:id="${media.footnote(run.note)}"/></w:r>`;
-    }
-    const decoration = `${run.strong ? script.bold : ""}${run.em ? script.italic : ""}${script.rtl}`;
-    const runStyle = decoration === "" ? "" : `<w:rPr>${decoration}</w:rPr>`;
-    return `<w:r>${runStyle}${docxTextXml(run.text)}</w:r>`;
-  });
-  return `<w:p>${styleXml}${lead}${runXml.join("")}</w:p>`;
-}
-function cleanHeadingText(text) {
-  const heading = scanComments(text).text.replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t])#+[ \t]*$/, "").replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").trim();
-  return inlineRuns(heading.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("").trim();
-}
-function inlineHtml(text) {
-  return inlineRuns(String(text)).map((run) => runMarkup(run, escapeHtml, "<br>")).join("");
-}
-function runMarkup(run, escape, lineBreak, media = {}) {
-  if (run.image !== undefined) {
-    return media.image === undefined ? "" : media.image(run.image);
-  }
-  if (run.note !== undefined) {
-    return media.note === undefined ? "" : media.note(run.note);
-  }
-  let markup = escape(run.text).split(LINE_BREAK2).join(lineBreak);
-  if (run.em) {
-    markup = `<em>${markup}</em>`;
-  }
-  if (run.strong) {
-    markup = `<strong>${markup}</strong>`;
-  }
-  return markup;
-}
+// src/paragraphs.js
 function markdownParagraphs(markdown, ownIndent = false, verse = false, media = null) {
   const paragraphs = [];
   let lines = [];
@@ -18149,179 +14436,12 @@ function verseLineCount(prose) {
   return markdownParagraphs(splitFootnotes(String(prose).replace(/\r\n?/g, `
 `)).text, false, true).filter((paragraph) => !paragraph.sceneBreak).reduce((sum, paragraph) => sum + paragraph.text.split(LINE_BREAK2).filter((line) => line.trim() !== "").length, 0);
 }
-function wordParagraphs(body, verse = false, defined = null, images = null) {
-  return bookBody(body, { ownIndent: true, defined, verse, images }).paragraphs.map((paragraph) => {
-    if (paragraph.sceneBreak)
-      return { sceneBreak: true };
-    if (paragraph.figure)
-      return { figure: true };
-    return { quote: paragraph.quote, code: paragraph.code, runs: textRuns(paragraph.runs.filter((run) => run.image === undefined)) };
-  });
-}
-function textRuns(runs) {
-  const joined = [];
-  for (const run of runs.filter((entry) => entry.note === undefined)) {
-    const previous = joined.at(-1);
-    if (previous !== undefined && previous.strong === run.strong && previous.em === run.em) {
-      joined[joined.length - 1] = { ...previous, text: previous.text + run.text };
-    } else {
-      joined.push(run);
-    }
-  }
-  return joined;
-}
-function bookBody(body, { ownIndent = false, images: imageOf = null, defined = null, verse = false } = {}) {
-  const images = [];
-  const media = imageOf === null ? null : { images, keep: (image) => (imageOf.get(image.destination) ?? null) !== null };
-  const { text, notes: definitions } = splitFootnotes(body);
-  const known = defined === null ? definitions : {
-    size: definitions.size + defined.size,
-    has: (label) => definitions.has(label) || defined.has(label),
-    get: (label) => definitions.get(label) ?? defined.get(label)
-  };
-  const notes = [];
-  const numbers = new Map;
-  const paragraphs = markdownParagraphs(text, ownIndent, verse, media).map((paragraph) => {
-    if (paragraph.sceneBreak) {
-      return { sceneBreak: true };
-    }
-    const runs = inlineRuns(paragraph.text, paragraph.code, images, known).map((run) => {
-      if (run.image !== undefined) {
-        return { ...run, image: { ...imageOf.get(run.image.destination), alt: imageAlt(run.image.alt) } };
-      }
-      if (run.note === undefined) {
-        return run;
-      }
-      if (!numbers.has(run.note)) {
-        const definition = known.get(run.note);
-        numbers.set(run.note, notes.length);
-        notes.push({ number: notes.length + 1, label: definition.label, references: 0, paragraphs: noteParagraphs(definition.text) });
-      }
-      const note = notes[numbers.get(run.note)];
-      note.references += 1;
-      return { ...run, note: { number: note.number, reference: note.references } };
-    }).filter((run) => !paragraph.figure || run.image !== undefined);
-    return { quote: Boolean(paragraph.quote), code: Boolean(paragraph.code), figure: Boolean(paragraph.figure), runs };
-  });
-  return { paragraphs, notes: notes.map(({ number, label, paragraphs: noteText }) => ({ number, label, paragraphs: noteText })) };
-}
-function noteParagraphs(text) {
-  return markdownParagraphs(text).filter((paragraph) => !paragraph.sceneBreak).map((paragraph) => inlineRuns(paragraph.text, paragraph.code));
-}
-function imageAlt(alt) {
-  return inlineRuns(plainLinks(alt)).map((run) => run.text).join("").split(LINE_BREAK2).join(" ").replace(/\s+/g, " ").trim();
-}
-function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX_BYTES, compress = deflateRaw) {
-  const localParts = [];
-  const centralParts = [];
-  let offset = 0;
-  for (const entry of entries) {
-    const name = Buffer5.from(entry.name, "utf8");
-    const content = Buffer5.isBuffer(entry.content) ? entry.content : Buffer5.from(entry.content, "utf8");
-    if (offset + content.length > maxBytes) {
-      throw projectError(`Cannot write the build: its archive would pass 4 GiB, more than a ZIP without ZIP64 can hold; use fewer or smaller images`);
-    }
-    const crc = crc32(content);
-    const deflated = entry.stored ? null : compress(content);
-    const compressed = deflated !== null && deflated.length < content.length;
-    const body = compressed ? deflated : content;
-    const method = compressed ? ZIP_DEFLATED : ZIP_STORED;
-    const localHeader = Buffer5.alloc(30);
-    localHeader.writeUInt32LE(67324752, 0);
-    localHeader.writeUInt16LE(20, 4);
-    localHeader.writeUInt16LE(ZIP_UTF8_NAME_FLAG, 6);
-    localHeader.writeUInt16LE(method, 8);
-    localHeader.writeUInt16LE(0, 10);
-    localHeader.writeUInt16LE(ZIP_DOS_DATE, 12);
-    localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(body.length, 18);
-    localHeader.writeUInt32LE(content.length, 22);
-    localHeader.writeUInt16LE(name.length, 26);
-    localHeader.writeUInt16LE(0, 28);
-    localParts.push(localHeader, name, body);
-    const centralHeader = Buffer5.alloc(46);
-    centralHeader.writeUInt32LE(33639248, 0);
-    centralHeader.writeUInt16LE(20, 4);
-    centralHeader.writeUInt16LE(20, 6);
-    centralHeader.writeUInt16LE(ZIP_UTF8_NAME_FLAG, 8);
-    centralHeader.writeUInt16LE(method, 10);
-    centralHeader.writeUInt16LE(0, 12);
-    centralHeader.writeUInt16LE(ZIP_DOS_DATE, 14);
-    centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(body.length, 20);
-    centralHeader.writeUInt32LE(content.length, 24);
-    centralHeader.writeUInt16LE(name.length, 28);
-    centralHeader.writeUInt16LE(0, 30);
-    centralHeader.writeUInt16LE(0, 32);
-    centralHeader.writeUInt16LE(0, 34);
-    centralHeader.writeUInt16LE(0, 36);
-    centralHeader.writeUInt32LE(0, 38);
-    centralHeader.writeUInt32LE(offset, 42);
-    centralParts.push(centralHeader, name);
-    offset += localHeader.length + name.length + body.length;
-  }
-  let centralSize = 0;
-  for (const part of centralParts) {
-    centralSize += part.length;
-  }
-  const end = Buffer5.alloc(22);
-  end.writeUInt32LE(101010256, 0);
-  end.writeUInt16LE(0, 4);
-  end.writeUInt16LE(0, 6);
-  end.writeUInt16LE(entries.length, 8);
-  end.writeUInt16LE(entries.length, 10);
-  end.writeUInt32LE(centralSize, 12);
-  end.writeUInt32LE(offset, 16);
-  end.writeUInt16LE(0, 20);
-  const archive = Buffer5.concat(localParts.concat(centralParts, end));
-  writeFile(outFile, archive, writeOptions);
-  return archive;
-}
-function crc32(buffer) {
-  let crc = 4294967295;
-  for (const byte of buffer) {
-    crc = CRC_TABLE[(crc ^ byte) & 255] ^ crc >>> 8;
-  }
-  return (crc ^ 4294967295) >>> 0;
-}
-function xmlEscape(value) {
-  return String(value).replace(XML_INVALID_CHARACTERS, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-var SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
-var init_packaging = __esm(() => {
-  init_deflate();
-  init_files();
-  init_exit_codes();
-  init_scan_cover();
-  init_html();
-  init_build_style();
-  init_languages();
-  init_locale();
+var init_paragraphs = __esm(() => {
   init_markdown();
-  init_publishing();
-  init_typesetting();
-  MAX_IMAGE_EMU = { width: 6 * 914400, height: 8 * 914400 };
-  SHUNN_PAPERS = new Map([
-    ["letter", { css: "letter", width: 12240, height: 15840 }],
-    ["a4", { css: "A4", width: 11906, height: 16838 }]
-  ]);
-  BUILD_FORMAT_ALIASES = { md: "markdown" };
-  NAME_SUFFIX = /^(?:jr|jnr|sr|snr|ii|iii|iv|phd|ph\.d|md|m\.d|esq)\.?$/i;
-  WIDE_CHARACTER = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
-  ZIP_DOS_DATE = 0 << 9 | 1 << 5 | 1;
-  CRC_TABLE = [];
-  for (let index = 0;index < 256; index += 1) {
-    let value = index;
-    for (let bit = 0;bit < 8; bit += 1) {
-      value = value & 1 ? 3988292384 ^ value >>> 1 : value >>> 1;
-    }
-    CRC_TABLE.push(value >>> 0);
-  }
-  XML_INVALID_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 });
 
 // src/scan-fields.js
-import path11 from "node:path";
+import path5 from "node:path";
 function chapterLength(unit, data, markdown, verse = false) {
   const prose = chapterProse(markdown.body);
   const words = wordCount(prose);
@@ -18372,27 +14492,125 @@ function chapterNumber(value, file) {
   return value !== undefined && isPositiveIntegerValue(value) ? Number(value) : chapterNumberFromFile(file);
 }
 function chapterNumberFromFile(file) {
-  const match = CHAPTER_FILENAME_PATTERN.exec(path11.basename(file));
+  const match = CHAPTER_FILENAME_PATTERN.exec(path5.basename(file));
   return match ? Number.parseInt(match[1], 10) : 0;
 }
 function sceneNumberFromFile(file) {
-  const match = SCENE_FILENAME_PATTERN.exec(path11.basename(file));
+  const match = SCENE_FILENAME_PATTERN.exec(path5.basename(file));
   return match ? Number.parseInt(match[2], 10) : 0;
 }
 function sceneChapterFromFile(file) {
-  const match = SCENE_FILENAME_PATTERN.exec(path11.basename(file));
+  const match = SCENE_FILENAME_PATTERN.exec(path5.basename(file));
   return match ? match[1] : "";
 }
 var CHAPTER_FILENAME_PATTERN, SCENE_FILENAME_PATTERN;
 var init_scan_fields = __esm(() => {
   init_markdown();
-  init_packaging();
+  init_paragraphs();
   CHAPTER_FILENAME_PATTERN = /^chapter-(\d+)\.md$/;
   SCENE_FILENAME_PATTERN = /^(.+)-scene-(\d+)\.md$/;
 });
 
+// src/ages.js
+function gregorianDays(year, month, day) {
+  const date = new Date(Date.UTC(2000, month - 1, day));
+  date.setUTCFullYear(year, month - 1, day);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+    return;
+  }
+  return date.getTime() / DAY_MS;
+}
+function bornText(value) {
+  if (value === undefined || value === null) {
+    return "";
+  }
+  return typeof value === "string" || typeof value === "number" ? String(value).trim() : null;
+}
+function parseBorn(value, calendar = null) {
+  const text = bornText(value);
+  if (text === "") {
+    return null;
+  }
+  if (text === null) {
+    return { problem: "must be a date or a year, such as 1990-05-12 or 1990" };
+  }
+  if (calendar?.invalid) {
+    return null;
+  }
+  if (calendar) {
+    const day = parseCalendarDate(text, calendar);
+    if (!day.problem) {
+      return { text, first: day.days, last: day.days };
+    }
+    const year = parseCalendarYear(text, calendar);
+    if (!year.problem) {
+      return year;
+    }
+    return { problem: `is not a day or a year of the story calendar: ${day.problem}` };
+  }
+  const full = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (full) {
+    const days = gregorianDays(Number(full[1]), Number(full[2]), Number(full[3]));
+    return days === undefined ? { problem: `must be a real YYYY-MM-DD calendar day or a year, got ${text}` } : { text, first: days, last: days };
+  }
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value < 1000) {
+    return { problem: `must be a YYYY-MM-DD day or a YYYY year, got ${text}; quote a year before 1000, such as "${text.padStart(4, "0")}"` };
+  }
+  if (/^\d{4}$/.test(text)) {
+    const year = Number(text);
+    return { text, first: gregorianDays(year, 1, 1), last: gregorianDays(year, 12, 31) };
+  }
+  return { problem: `must be a YYYY-MM-DD day or a YYYY year, got ${text}` };
+}
+function bornProblem(value, calendar = null) {
+  return parseBorn(value, calendar)?.problem ?? "";
+}
+function readBorn(value, calendar = null) {
+  const born = parseBorn(value, calendar);
+  return born && !born.problem ? born : null;
+}
+function yearsBetween(born, at, calendar) {
+  if (calendar) {
+    const from = calendarYearDay(born, calendar);
+    const to = calendarYearDay(at, calendar);
+    return to.year - from.year - (to.day < from.day ? 1 : 0);
+  }
+  const from = new Date(born * DAY_MS);
+  const to = new Date(at * DAY_MS);
+  const before = to.getUTCMonth() < from.getUTCMonth() || to.getUTCMonth() === from.getUTCMonth() && to.getUTCDate() < from.getUTCDate();
+  return to.getUTCFullYear() - from.getUTCFullYear() - (before ? 1 : 0);
+}
+function ageOn(born, at, calendar = null) {
+  if (!born || at === undefined || at === null || !Number.isFinite(at)) {
+    return null;
+  }
+  if (at < born.first) {
+    return { min: null, max: null, unborn: true, maybeUnborn: false };
+  }
+  const max = yearsBetween(born.first, at, calendar);
+  const min = at < born.last ? 0 : yearsBetween(born.last, at, calendar);
+  return { min, max, unborn: false, maybeUnborn: at < born.last };
+}
+function formatAge(age) {
+  if (!age) {
+    return "";
+  }
+  if (age.unborn) {
+    return "not born yet";
+  }
+  const years = age.min === age.max ? String(age.max) : `${age.min} or ${age.max}`;
+  return age.maybeUnborn ? `${years}, or not born yet` : years;
+}
+function characterAgeOn(character, at, calendar = null) {
+  return ageOn(readBorn(character.born, calendar), at, calendar);
+}
+var DAY_MS = 86400000;
+var init_ages = __esm(() => {
+  init_calendar();
+});
+
 // src/scan-entity-files.js
-import path12 from "node:path";
+import path6 from "node:path";
 function buildEntity(project, kind, name, options) {
   const requestedId = requestedEntityId(kind, options.id);
   if (kind === "chapter") {
@@ -18450,7 +14668,7 @@ function buildEntity(project, kind, name, options) {
 }
 function entityResult(project, kind, id, markdown) {
   const config = entityConfig(kind);
-  return { id, markdown, file: path12.join(project.root, config.dir, `${id}.md`) };
+  return { id, markdown, file: path6.join(project.root, config.dir, `${id}.md`) };
 }
 function withBacklinks(explicit, sources) {
   return [...new Set([...explicit, ...sources.map((item) => item.id).filter(isKebabId)])];
@@ -18944,7 +15162,7 @@ function listOption(options, ...names) {
 }
 var BEAT_MAX_LENGTH = 60;
 var init_scan_entity_files = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_ages();
   init_frontmatter();
   init_options();
@@ -18954,6 +15172,216 @@ var init_scan_entity_files = __esm(() => {
   init_scan_schema();
   init_scan_ids();
   init_scan_fields();
+});
+
+// src/scan-cover.js
+import fs3 from "node:fs";
+import path7 from "node:path";
+import { Buffer as Buffer3 } from "node:buffer";
+function assertFileSizeWithinLimit(filePath, limit = MAX_SCAN_FILE_BYTES) {
+  const size = fs3.statSync(filePath).size;
+  if (size > limit) {
+    throw projectError("Refusing to read oversized file " + filePath + ": " + size + " bytes exceeds the " + limit + " byte limit");
+  }
+}
+function coverIsReady(project) {
+  if (project.story.data.cover === undefined) {
+    return false;
+  }
+  try {
+    coverImage(project);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function coverImage(project) {
+  const cover = String(project.story.data.cover).trim();
+  if (PATH_CONTROL_CHARACTERS.test(cover)) {
+    throw controlCharacterError("cover", cover);
+  }
+  return checkedImage(project, cover, path7.resolve(project.root, cover), `story.md cover ${cover}`);
+}
+function proseImage(project, file, destination) {
+  const written = String(destination);
+  const shown = `${file} image ${JSON.stringify(written).slice(1, -1)}`;
+  let target = written.replace(/[?#][\s\S]*$/, "");
+  try {
+    target = decodeURIComponent(target);
+  } catch {}
+  if (PATH_CONTROL_CHARACTERS.test(target)) {
+    throw projectError(`${shown} must not contain control characters`);
+  }
+  if (target.trim() === "") {
+    throw projectError(`${shown} names no file`);
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) {
+    throw projectError(`${shown} must be a file inside the project, not a URL`);
+  }
+  const filePath = target.startsWith("/") || target.startsWith("\\") ? path7.resolve(project.root, `.${target}`) : path7.resolve(project.root, path7.dirname(file), target);
+  return checkedImage(project, target, filePath, shown);
+}
+function remoteImage(destination) {
+  return /^(?:https?:)?\/\//i.test(String(destination).trim());
+}
+function placesImage(project, file, destination) {
+  try {
+    return !remoteImage(destination) && proseImage(project, file, destination) !== null;
+  } catch {
+    return false;
+  }
+}
+function checkedImage(project, written, filePath, shown) {
+  const mediaType = COVER_MEDIA_TYPES[path7.extname(written).toLowerCase()];
+  if (mediaType === undefined) {
+    throw projectError(`${shown} must be a ${Object.keys(COVER_MEDIA_TYPES).join(", ")} image`);
+  }
+  if (!isPathInside(project.root, filePath)) {
+    throw projectError(`${shown} must be inside the project`);
+  }
+  const named = (check) => {
+    try {
+      return check();
+    } catch (error) {
+      if (shown.startsWith("story.md cover ")) {
+        throw error;
+      }
+      const reason = FILE_ERROR_REASONS[error.code];
+      const message = reason ? `Cannot read: ${reason}` : String(error.message).split(filePath).join(written).split(project.root).join(".").replace(`${written}: `, "");
+      throw projectError(`${shown}: ${message}`);
+    }
+  };
+  const stats = named(() => lstatIfExists(filePath));
+  if (!stats) {
+    throw projectError(`${shown} does not exist`);
+  }
+  named(() => assertSafeProjectPath(filePath, project.root));
+  if (!stats.isFile()) {
+    throw projectError(`${shown} is not a file`);
+  }
+  named(() => assertFileSizeWithinLimit(filePath, MAX_COVER_BYTES));
+  let held;
+  try {
+    held = coverFormat(filePath);
+  } catch (error) {
+    const reason = FILE_ERROR_REASONS[error.code];
+    throw projectError(`${shown}: ${reason ? `Cannot read: ${reason}` : String(error.message).replace(`${filePath}: `, "")}`);
+  }
+  if (held !== mediaType) {
+    throw projectError(held === null ? `${shown} does not hold a ${IMAGE_FORMAT_NAMES[mediaType]} image: its first bytes are not the ${IMAGE_FORMAT_NAMES[mediaType]} signature` : `${shown} holds a ${IMAGE_FORMAT_NAMES[held]} image, not a ${IMAGE_FORMAT_NAMES[mediaType]} one: rename it to end in ${Object.keys(COVER_MEDIA_TYPES).filter((extension) => COVER_MEDIA_TYPES[extension] === held).join(" or ")}`);
+  }
+  return { filePath, mediaType, extension: mediaType === "image/jpeg" ? "jpg" : path7.extname(written).slice(1).toLowerCase(), maxBytes: MAX_COVER_BYTES, size: stats.size, root: project.root, shown };
+}
+function proseImageBytes(image) {
+  let bytes;
+  try {
+    assertSafeProjectPath(image.filePath, image.root);
+    bytes = readFileBytes(image.filePath, image.maxBytes);
+  } catch (error) {
+    const reason = FILE_ERROR_REASONS[error.code];
+    throw projectError(`${image.shown} changed while the build read it: ${reason ? `Cannot read: ${reason}` : String(error.message).split(image.filePath).join("the image").split(image.root).join(".")}`);
+  }
+  if (formatOfBytes(bytes) !== image.mediaType) {
+    throw projectError(`${image.shown} changed while the build read it: build again`);
+  }
+  return bytes;
+}
+function coverFormat(filePath) {
+  return formatOfBytes(readFilePrefix(filePath, IMAGE_SIGNATURE_BYTES));
+}
+function formatOfBytes(bytes) {
+  const head = Buffer3.from(bytes).subarray(0, IMAGE_SIGNATURE_BYTES);
+  const ascii = (start, end) => head.subarray(start, end).toString("latin1");
+  if (head.subarray(0, 8).equals(Buffer3.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    return "image/png";
+  }
+  if (head.subarray(0, 3).equals(Buffer3.from([255, 216, 255]))) {
+    return "image/jpeg";
+  }
+  if (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a") {
+    return "image/gif";
+  }
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  return null;
+}
+function imageSize(bytes, mediaType) {
+  const data = Buffer3.from(bytes);
+  const size = (width, height) => width > 0 && height > 0 ? { width, height } : null;
+  if (mediaType === "image/png") {
+    return data.length >= 24 && data.toString("latin1", 12, 16) === "IHDR" ? size(data.readUInt32BE(16), data.readUInt32BE(20)) : null;
+  }
+  if (mediaType === "image/gif") {
+    return data.length >= 10 ? size(data.readUInt16LE(6), data.readUInt16LE(8)) : null;
+  }
+  if (mediaType === "image/webp") {
+    return webpSize(data, size);
+  }
+  if (mediaType === "image/jpeg") {
+    return jpegSize(data, size);
+  }
+  return null;
+}
+function webpSize(data, size) {
+  if (data.length < 30) {
+    return null;
+  }
+  const chunk = data.toString("latin1", 12, 16);
+  if (chunk === "VP8 ") {
+    return size(data.readUInt16LE(26) & 16383, data.readUInt16LE(28) & 16383);
+  }
+  if (chunk === "VP8L") {
+    const bits = data.readUInt32LE(21);
+    return size((bits & 16383) + 1, (bits >>> 14 & 16383) + 1);
+  }
+  if (chunk === "VP8X") {
+    return size(data.readUIntLE(24, 3) + 1, data.readUIntLE(27, 3) + 1);
+  }
+  return null;
+}
+function jpegSize(data, size) {
+  let index = 2;
+  while (index + 4 <= data.length) {
+    if (data[index] !== 255) {
+      return null;
+    }
+    const marker = data[index + 1];
+    if (marker === 255) {
+      index += 1;
+      continue;
+    }
+    if (marker === 216 || marker === 1 || marker >= 208 && marker <= 215) {
+      index += 2;
+      continue;
+    }
+    if (marker === 217 || marker === 218) {
+      return null;
+    }
+    const length = data.readUInt16BE(index + 2);
+    if (JPEG_FRAMES.has(marker)) {
+      return index + 9 <= data.length ? size(data.readUInt16BE(index + 7), data.readUInt16BE(index + 5)) : null;
+    }
+    index += 2 + length;
+  }
+  return null;
+}
+var COVER_MEDIA_TYPES, MAX_COVER_BYTES, IMAGE_FORMAT_NAMES, IMAGE_SIGNATURE_BYTES = 12, JPEG_FRAMES;
+var init_scan_cover = __esm(() => {
+  init_files();
+  init_exit_codes();
+  init_scan_ids();
+  init_scan_files();
+  COVER_MEDIA_TYPES = {
+    ".gif": "image/gif",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp"
+  };
+  MAX_COVER_BYTES = 50 * 1024 * 1024;
+  IMAGE_FORMAT_NAMES = { "image/gif": "GIF", "image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP" };
+  JPEG_FRAMES = new Set([192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207]);
 });
 
 // src/twee.js
@@ -19085,7 +15513,7 @@ var init_scan_branches = __esm(() => {
 });
 
 // src/scan-registries.js
-import path13 from "node:path";
+import path8 from "node:path";
 function storyBible(options) {
   const data = {
     title: options.title,
@@ -19226,7 +15654,7 @@ ${themeTracking || `| Theme | Arcs | Chapters |
 `;
 }
 function chapterIndex(storyId, chapters, unit = COUNT_UNITS.get("words")) {
-  const rows = chapters.length === 0 ? ["| *No chapters yet* | | | | | |"] : chapters.map((chapter) => `| ${cell2(chapter.number)} | ${cell2(chapter.title)} | ${cell2(chapter.pov)} | ${cell2(chapter.status)} | ${cell2(chapter.count)} | [${chapter.id}](${path13.basename(chapter.file)}) |`);
+  const rows = chapters.length === 0 ? ["| *No chapters yet* | | | | | |"] : chapters.map((chapter) => `| ${cell2(chapter.number)} | ${cell2(chapter.title)} | ${cell2(chapter.pov)} | ${cell2(chapter.status)} | ${cell2(chapter.count)} | [${chapter.id}](${path8.basename(chapter.file)}) |`);
   const total = chapters.reduce((sum, chapter) => sum + chapter.count, 0);
   const heading = `${unit.noun[0].toUpperCase()}${unit.noun.slice(1)} Count`;
   return `${stringifyFrontmatter({ type: "chapter-registry", story: storyId })}# Chapters
@@ -19418,8 +15846,8 @@ var init_scan_registries = __esm(() => {
 });
 
 // src/scan.js
-import fs5 from "node:fs";
-import path14 from "node:path";
+import fs4 from "node:fs";
+import path9 from "node:path";
 function existingStoryLanguage(root) {
   const data = existingStoryData(root);
   return data === null ? null : projectLanguage(data);
@@ -19432,7 +15860,7 @@ function existingStyleData(root) {
   }
 }
 function existingStoryData(root) {
-  if (!lstatIfExists(path14.join(root, "story.md"))) {
+  if (!lstatIfExists(path9.join(root, "story.md"))) {
     return null;
   }
   try {
@@ -19450,7 +15878,7 @@ function fileFootnotes(markdown) {
   return { definitions: definitions.map(withLine), markers: markers.map(withLine) };
 }
 function scanProject(root, { chapterHash, unsavedFiles = new Set } = {}) {
-  const projectRoot = path14.resolve(root);
+  const projectRoot = path9.resolve(root);
   const scanErrors = [];
   const entities = (dir, map) => readEntityFiles(projectRoot, dir, map, scanErrors, unsavedFiles);
   const storyPath = requireStoryFile(projectRoot);
@@ -19459,13 +15887,13 @@ function scanProject(root, { chapterHash, unsavedFiles = new Set } = {}) {
     story = readMarkdown(storyPath, projectRoot);
   } catch (error) {
     scanErrors.push(fileErrorFinding("story.md", error));
-    story = { data: { title: path14.basename(projectRoot) }, body: "", rawMarkdown: "", unreadable: true };
+    story = { data: { title: path9.basename(projectRoot) }, body: "", rawMarkdown: "", unreadable: true };
   }
   const storyId = deriveStoryId(story.data.title, projectRoot);
   const titleText = typeof story.data.title === "string" || typeof story.data.title === "number" ? String(story.data.title).trim() : "";
   let plotStructure;
-  const plotPath = path14.join(projectRoot, "plot", "_index.md");
-  if (fs5.existsSync(plotPath)) {
+  const plotPath = path9.join(projectRoot, "plot", "_index.md");
+  if (fs4.existsSync(plotPath)) {
     try {
       plotStructure = readMarkdown(plotPath, projectRoot).data.structure;
     } catch (error) {
@@ -19473,8 +15901,8 @@ function scanProject(root, { chapterHash, unsavedFiles = new Set } = {}) {
     }
   }
   let continuity = null;
-  const continuityPath = path14.join(projectRoot, "continuity", "state.md");
-  if (fs5.existsSync(continuityPath)) {
+  const continuityPath = path9.join(projectRoot, "continuity", "state.md");
+  if (fs4.existsSync(continuityPath)) {
     try {
       continuity = readMarkdown(continuityPath, projectRoot);
     } catch (error) {
@@ -19489,7 +15917,7 @@ function scanProject(root, { chapterHash, unsavedFiles = new Set } = {}) {
     root: projectRoot,
     story,
     storyId,
-    title: titleText || path14.basename(projectRoot),
+    title: titleText || path9.basename(projectRoot),
     language,
     pack,
     unit,
@@ -19725,19 +16153,19 @@ ${errors.map((error) => `- ${error.message}`).join(`
   }
 }
 function readEntityFiles(root, relativeDir, mapEntity, scanErrors, unsavedFiles) {
-  const directory = path14.join(root, relativeDir);
+  const directory = path9.join(root, relativeDir);
   const names = [];
-  if (fs5.existsSync(directory)) {
+  if (fs4.existsSync(directory)) {
     assertSafeProjectDirectory(directory, root);
-    for (const entry of fs5.readdirSync(directory, { withFileTypes: true })) {
+    for (const entry of fs4.readdirSync(directory, { withFileTypes: true })) {
       if (entry.isFile()) {
         names.push(entry.name);
       }
     }
   }
   for (const file of unsavedFiles) {
-    if (path14.dirname(file) === directory && !lstatIfExists(file)) {
-      names.push(path14.basename(file));
+    if (path9.dirname(file) === directory && !lstatIfExists(file)) {
+      names.push(path9.basename(file));
     }
   }
   const entities = [];
@@ -19746,8 +16174,8 @@ function readEntityFiles(root, relativeDir, mapEntity, scanErrors, unsavedFiles)
     throw projectError("Too many files in " + relativeDir + ": " + files.length + " exceeds the " + MAX_SCAN_FILES + " file limit");
   }
   for (const file of files) {
-    const fullPath = path14.join(directory, file);
-    const label = path14.posix.join(relativeDir, file);
+    const fullPath = path9.join(directory, file);
+    const label = path9.posix.join(relativeDir, file);
     try {
       let markdown;
       if (unsavedFiles.has(fullPath)) {
@@ -19756,7 +16184,7 @@ function readEntityFiles(root, relativeDir, mapEntity, scanErrors, unsavedFiles)
       } else {
         markdown = readMarkdown(fullPath, root);
       }
-      const entity = mapEntity(path14.basename(file, ".md"), fullPath, markdown.data, markdown);
+      const entity = mapEntity(path9.basename(file, ".md"), fullPath, markdown.data, markdown);
       Object.defineProperty(entity, "frontmatter", { value: markdown.data, enumerable: false });
       entities.push(entity);
     } catch (error) {
@@ -19766,7 +16194,7 @@ function readEntityFiles(root, relativeDir, mapEntity, scanErrors, unsavedFiles)
   return entities;
 }
 function readExemptions(root, scanErrors) {
-  const exemptionsPath = path14.join(root, "continuity", "exemptions.md");
+  const exemptionsPath = path9.join(root, "continuity", "exemptions.md");
   if (!lstatIfExists(exemptionsPath)) {
     return [];
   }
@@ -19786,7 +16214,7 @@ function readExemptions(root, scanErrors) {
   return parseExemptions(data.exemptions);
 }
 function readOptionalRootFile(root, name, scanErrors) {
-  const filePath = path14.join(root, name);
+  const filePath = path9.join(root, name);
   if (!lstatIfExists(filePath)) {
     return null;
   }
@@ -19799,7 +16227,7 @@ function readOptionalRootFile(root, name, scanErrors) {
   }
 }
 function readStyleSheet(root, scanErrors) {
-  const filePath = path14.join(root, STYLE_SHEET_FILE);
+  const filePath = path9.join(root, STYLE_SHEET_FILE);
   if (!lstatIfExists(filePath)) {
     return null;
   }
@@ -19813,13 +16241,13 @@ function readStyleSheet(root, scanErrors) {
 }
 var init_scan = __esm(() => {
   init_calendar();
+  init_geography();
   init_frontmatter();
   init_files();
   init_markdown();
   init_forms();
   init_languages();
   init_style();
-  init_series();
   init_exemptions();
   init_exit_codes();
   init_scan_schema();
@@ -19836,6 +16264,1502 @@ var init_scan = __esm(() => {
   init_scan_branches();
   init_scan_registries();
   init_scan_entity_files();
+});
+
+// src/chronology.js
+function linearChapterChronology(project) {
+  const numbers = new Map(project.chapters.map((chapter) => [chapter.id, chapter.number]));
+  const days = new Map;
+  for (const chapter of project.chapters) {
+    const parsed = parseStoryDate(String(chapter.date ?? ""), project.calendar);
+    if (parsed) {
+      days.set(chapter.id, parsed.days);
+    }
+  }
+  const sceneDays = new Map;
+  for (const scene of project.scenes) {
+    const parsed = parseStoryDate(String(scene.date ?? ""), project.calendar);
+    if (parsed && !scene.flashbackTo && numbers.has(scene.chapter) && !days.has(scene.chapter)) {
+      sceneDays.set(scene.chapter, Math.min(sceneDays.get(scene.chapter) ?? Infinity, parsed.days));
+    }
+  }
+  for (const [id, value] of sceneDays) {
+    days.set(id, value);
+  }
+  const outline = new Set(project.chapters.filter((chapter) => chapter.status === "outline").map((chapter) => chapter.id));
+  return { ...chronologyFrom(numbers, days), outline };
+}
+function chapterChronology(project) {
+  const linear = linearChapterChronology(project);
+  const graph = project.chapters.length > 0 ? branchGraph(project) : null;
+  if (!graph || !graph.branching) {
+    return linear;
+  }
+  return { ...pathChronology(linear, graph.passages), outline: linear.outline, linear };
+}
+function pathChronology(linear, passages) {
+  const { numbers, days } = linear;
+  const links = new Map(passages.map((passage) => [passage.chapter.id, passage.links.map((link) => link.to)]));
+  const downstream = new Map;
+  const reach = (from, avoid = "") => {
+    const blocked = avoid instanceof Set ? avoid : new Set([avoid]);
+    const seen = new Set;
+    const queue = [...links.get(from) ?? []];
+    while (queue.length > 0) {
+      const id = queue.shift();
+      if (seen.has(id) || blocked.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      queue.push(...links.get(id) ?? []);
+    }
+    return seen;
+  };
+  const reaches = (from, to) => {
+    if (!downstream.has(from)) {
+      downstream.set(from, reach(from));
+    }
+    return downstream.get(from).has(to);
+  };
+  const start = passages[0].chapter.id;
+  const onPath = new Set([start, ...reach(start)]);
+  const placed = (id) => onPath.has(id);
+  const pathOrder = (later, earlier) => {
+    const forward = reaches(earlier, later);
+    const back = reaches(later, earlier);
+    if (forward && back) {
+      return null;
+    }
+    return forward ? 1 : back ? -1 : 0;
+  };
+  const after = (later, earlier) => {
+    if (later === earlier) {
+      return false;
+    }
+    if (!placed(later) || !placed(earlier)) {
+      return linear.after(later, earlier);
+    }
+    const order = pathOrder(later, earlier);
+    if (order === 0) {
+      return false;
+    }
+    const readLater = order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
+    if (readLater) {
+      return !days.has(later) || days.get(later) >= earliest.get(earlier);
+    }
+    return days.has(earlier) && storyDays.get(later) > days.get(earlier);
+  };
+  const readAfter = (later, earlier) => {
+    if (!placed(later) || !placed(earlier)) {
+      return numbers.get(later) > numbers.get(earlier);
+    }
+    const order = pathOrder(later, earlier);
+    return order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
+  };
+  const { storyDays, earliest, changeDays, groups, parents } = pathDates(start, links, numbers, days);
+  const rank = new Map;
+  const ids = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
+  const groupOf = (id) => groups.get(id)?.[0] ?? id;
+  const roots = ids.filter((id) => groupOf(id) === id);
+  const incoming = new Map(roots.map((id) => [id, 0]));
+  const outgoing = new Map(roots.map((id) => [id, new Set]));
+  for (const id of ids) {
+    const from = groupOf(id);
+    for (const target of links.get(id)) {
+      if (!placed(id) && placed(target)) {
+        continue;
+      }
+      const to = groupOf(target);
+      if (to !== from && !outgoing.get(from).has(to)) {
+        outgoing.get(from).add(to);
+        incoming.set(to, incoming.get(to) + 1);
+      }
+    }
+  }
+  while (rank.size < ids.length) {
+    const next = rank.size === 0 ? groupOf(start) : roots.find((id) => !rank.has(id) && incoming.get(id) === 0) ?? roots.find((id) => !rank.has(id));
+    for (const id of groups.get(next) ?? [next]) {
+      rank.set(id, rank.size);
+    }
+    for (const to of outgoing.get(next)) {
+      incoming.set(to, incoming.get(to) - 1);
+    }
+  }
+  const { compare, order } = storyOrder([...rank.keys()], numbers, storyDays);
+  const objectEntryAfter = (left, right) => {
+    if (!placed(left) || !placed(right) || left === right || pathOrder(left, right) === 0) {
+      return after(left, right);
+    }
+    const leftDay = changeDays.get(left);
+    const rightDay = changeDays.get(right);
+    return leftDay === rightDay ? after(left, right) : leftDay > rightDay;
+  };
+  let previousBlocked;
+  let viable;
+  const canFinishWithout = (last, blocked) => {
+    if (previousBlocked?.size === blocked.size && [...blocked].every((id) => previousBlocked.has(id))) {
+      return viable.has(last);
+    }
+    previousBlocked = new Set(blocked);
+    const blockedGroups = new Set([...blocked].map(groupOf));
+    viable = new Set(roots.filter((id) => placed(id) && !outgoing.get(id).size && !blockedGroups.has(id)));
+    for (const id of viable) {
+      for (const parent of parents.get(id) ?? []) {
+        if (!blocked.has(parent)) {
+          viable.add(parent);
+        }
+      }
+    }
+    return viable.has(last);
+  };
+  const deadOnPath = (chapter, died, recoveries) => {
+    const deathFirst = died !== "" && readAfter(chapter, died);
+    const first = deathFirst ? died : chapter;
+    const last = deathFirst ? chapter : died || chapter;
+    const future = new Set([...recoveries].filter((id) => readAfter(id, last)));
+    const unavoidable = future.size > 0 && !canFinishWithout(last, future);
+    if ((!died || !after(died, chapter)) && ![...recoveries].some((id) => after(id, chapter))) {
+      if (future.size === recoveries.size) {
+        return !unavoidable;
+      }
+      return !unavoidable && !recoveries.has(start) && (first === start || reach(start, recoveries).has(first)) && (first === last || reach(first, recoveries).has(last));
+    }
+    const date = days.get(chapter);
+    if (unavoidable && date !== undefined) {
+      return false;
+    }
+    let cutoff = Infinity;
+    if (date === undefined) {
+      if (unavoidable) {
+        const sorted = [...future].sort((a, b) => days.get(a) - days.get(b));
+        let low = 0;
+        let high = sorted.length - 1;
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          if (canFinishWithout(last, new Set(sorted.slice(0, mid + 1)))) {
+            low = mid + 1;
+          } else {
+            high = mid;
+          }
+        }
+        cutoff = days.get(sorted[low]);
+      }
+      for (const id of recoveries) {
+        if (!future.has(id) && readAfter(id, chapter) && !reach(chapter, id).has(died)) {
+          cutoff = Math.min(cutoff, days.get(id) ?? Infinity);
+        }
+      }
+    }
+    const seen = Array.from({ length: 8 }, () => new Set);
+    const pending = [[start, false, false, false]];
+    while (pending.length) {
+      const [id, visited, pastDeath, pastRevival] = pending.pop();
+      const required = visited ? last : first;
+      if (rank.get(id) > rank.get(required) && groups.get(id) !== groups.get(required)) {
+        continue;
+      }
+      const day = days.get(id);
+      const beyondDeath = pastDeath || day > (date ?? days.get(died));
+      const beyondRevival = pastRevival || day > (date ?? cutoff);
+      const passed = visited || id === first;
+      const key = Number(passed) + 2 * Number(beyondDeath) + 4 * Number(beyondRevival);
+      if (seen[key].has(id)) {
+        continue;
+      }
+      seen[key].add(id);
+      if (date !== undefined) {
+        const before = (readFirst, beyond) => day === undefined ? readFirst && !beyond : day < date || day === date && readFirst;
+        if (id === died && !before(deathFirst, beyondDeath) || recoveries.has(id) && before(readAfter(chapter, id), beyondRevival)) {
+          continue;
+        }
+      } else {
+        if (recoveries.has(id) && readAfter(chapter, id)) {
+          continue;
+        }
+        if (id === chapter) {
+          if (died && !deathFirst && !beyondDeath) {
+            continue;
+          }
+          if (beyondRevival) {
+            continue;
+          }
+        }
+      }
+      if (id === last && passed) {
+        return true;
+      }
+      for (const to of links.get(id)) {
+        pending.push([to, passed, beyondDeath, beyondRevival]);
+      }
+    }
+    return false;
+  };
+  const latestOnPath = (chapter, to, others) => {
+    if (!placed(chapter) || !placed(to)) {
+      return !others.some((id) => linear.after(id, chapter));
+    }
+    const day = changeDays.get(chapter);
+    const blocked = new Set(others.filter((id) => !days.has(id) || days.get(id) >= day));
+    if (chapter !== to && blocked.size && !reach(chapter, blocked).has(to)) {
+      return false;
+    }
+    if (!days.has(chapter) || !blocked.size) {
+      return true;
+    }
+    const seen = new Set;
+    const seenLater = new Set;
+    const pending = [[start, false]];
+    while (pending.length) {
+      const [id, later] = pending.pop();
+      if (id === chapter) {
+        return true;
+      }
+      const visited = later ? seenLater : seen;
+      if (visited.has(id)) {
+        continue;
+      }
+      visited.add(id);
+      const laterDay = days.get(id) > day;
+      if (blocked.has(id) && (laterDay || !days.has(id) && later)) {
+        continue;
+      }
+      for (const next of links.get(id) ?? []) {
+        pending.push([next, later || laterDay]);
+      }
+    }
+    return false;
+  };
+  return {
+    numbers,
+    days,
+    branching: true,
+    readingRank: rank,
+    after,
+    compare,
+    order,
+    atOrBefore: (earlier, later) => earlier === later || after(later, earlier),
+    readBy: (earlier, later) => numbers.has(earlier) && numbers.has(later) && (earlier === later || readAfter(later, earlier)),
+    readAfter: (later, earlier) => numbers.has(later) && numbers.has(earlier) && readAfter(later, earlier),
+    placed,
+    deadOnPath,
+    latestOnPath,
+    objectEntryAfter
+  };
+}
+function pathDates(start, links, numbers, days) {
+  const parents = new Map;
+  const finished = [];
+  const pending = [{ id: start }];
+  const seen = new Set;
+  while (pending.length) {
+    const { id, done } = pending.pop();
+    if (done) {
+      finished.push(id);
+    } else if (!seen.has(id)) {
+      seen.add(id);
+      pending.push({ id, done: true });
+      for (const to of links.get(id)) {
+        if (!parents.has(to)) {
+          parents.set(to, []);
+        }
+        parents.get(to).push(id);
+        pending.push({ id: to });
+      }
+    }
+  }
+  const storyDays = new Map(days);
+  const changeDays = new Map(days);
+  const latest = new Map;
+  const earliest = new Map;
+  const groups = new Map;
+  for (const root of finished.reverse()) {
+    if (!seen.has(root)) {
+      continue;
+    }
+    const group = [];
+    let day = -Infinity;
+    let first = Infinity;
+    const stack = [root];
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.delete(id)) {
+        group.push(id);
+        groups.set(id, group);
+        first = Math.min(first, earliest.get(id) ?? Infinity);
+        day = Math.max(day, latest.get(id) ?? -Infinity);
+        for (const parent of parents.get(id) ?? []) {
+          stack.push(parent);
+        }
+      }
+    }
+    let exitDays;
+    if (group.length > 1) {
+      exitDays = new Map;
+      const byDay = new Map;
+      for (const id of group) {
+        const date = days.get(id) ?? -Infinity;
+        if (!byDay.has(date)) {
+          byDay.set(date, []);
+        }
+        if (id === start || earliest.has(id)) {
+          const arrival = Math.max(date, earliest.get(id) ?? -Infinity);
+          if (!byDay.has(arrival)) {
+            byDay.set(arrival, []);
+          }
+          byDay.get(arrival).push(id);
+        }
+      }
+      for (const date of [...byDay.keys()].sort((a, b) => a - b)) {
+        for (const id of byDay.get(date)) {
+          if (exitDays.has(id)) {
+            continue;
+          }
+          exitDays.set(id, date);
+          for (const to of links.get(id)) {
+            if (groups.get(to) === group) {
+              byDay.get(Math.max(date, days.get(to) ?? -Infinity)).push(to);
+            }
+          }
+        }
+      }
+    }
+    group.sort((a, b) => numbers.get(a) - numbers.get(b));
+    if (first === Infinity) {
+      first = -Infinity;
+    }
+    for (const id of group) {
+      earliest.set(id, days.get(id) ?? first);
+      first = Math.max(first, earliest.get(id));
+      storyDays.set(id, days.get(id) ?? day);
+      day = Math.max(day, storyDays.get(id));
+    }
+    for (const id of group) {
+      changeDays.set(id, days.get(id) ?? day);
+      for (const to of links.get(id)) {
+        if (groups.get(to) === group) {
+          continue;
+        }
+        earliest.set(to, Math.min(earliest.get(to) ?? Infinity, exitDays?.get(id) ?? first));
+        latest.set(to, Math.max(latest.get(to) ?? -Infinity, day));
+      }
+    }
+  }
+  return { storyDays, earliest, changeDays, groups, parents };
+}
+function chronologyFrom(numbers, days) {
+  const reading = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
+  const { compare, order } = storyOrder(reading, numbers, days);
+  const after = (later, earlier) => compare(later, earlier) > 0;
+  return {
+    numbers,
+    days,
+    branching: false,
+    after,
+    compare,
+    order,
+    atOrBefore: (earlier, later) => !after(earlier, later),
+    readBy: (earlier, later) => numbers.has(earlier) && numbers.has(later) && numbers.get(earlier) <= numbers.get(later)
+  };
+}
+function plannedChapterNumber(id) {
+  const match = /^chapter-(\d+)$/.exec(id);
+  const number = match ? Number(match[1]) : Number.NaN;
+  return Number.isFinite(number) && number > 0 ? number : Number.NaN;
+}
+function chapterPosition(chronology, id) {
+  return chronology.numbers.has(id) ? chronology.numbers.get(id) : plannedChapterNumber(id);
+}
+function happensAfter(chronology, later, earlier) {
+  if (chronology.numbers.has(later) && chronology.numbers.has(earlier)) {
+    return chronology.after(later, earlier);
+  }
+  const laterPosition = chapterPosition(chronology, later);
+  const earlierPosition = chapterPosition(chronology, earlier);
+  if (chronology.branching || Number.isNaN(laterPosition) || Number.isNaN(earlierPosition)) {
+    return laterPosition > earlierPosition;
+  }
+  return chronology.compare(later, earlier) > 0;
+}
+function storyOrder(reading, numbers, days) {
+  const keys = new Map;
+  const latest = [];
+  let reached = -Infinity;
+  reading.forEach((id, index) => {
+    const day = days.get(id) ?? reached;
+    keys.set(id, [day, index, 0, id]);
+    reached = Math.max(reached, day);
+    latest.push(reached);
+  });
+  const byNumber = [...reading].sort((left, right) => numbers.get(left) - numbers.get(right));
+  const lastRead = [];
+  for (const id of byNumber) {
+    lastRead.push(Math.max(lastRead.at(-1) ?? -1, keys.get(id)[1]));
+  }
+  const plannedKey = (id) => {
+    const number = plannedChapterNumber(id);
+    let below = 0;
+    let above = byNumber.length;
+    while (below < above) {
+      const middle = below + above >> 1;
+      if (numbers.get(byNumber[middle]) < number) {
+        below = middle + 1;
+      } else {
+        above = middle;
+      }
+    }
+    const place = below === 0 ? -1 : lastRead[below - 1];
+    return [place === -1 ? -Infinity : latest[place], place + 0.5, number, id];
+  };
+  const key = (id) => {
+    if (!keys.has(id)) {
+      keys.set(id, plannedKey(id));
+    }
+    return keys.get(id);
+  };
+  const compare = (left, right) => {
+    const leftKey = key(left);
+    const rightKey = key(right);
+    const at = leftKey.findIndex((value, index) => value !== rightKey[index]);
+    return at === -1 ? 0 : leftKey[at] < rightKey[at] ? -1 : 1;
+  };
+  return { compare, order: [...reading].sort(compare) };
+}
+function orderedChronology(chronology) {
+  if (!chronology.branching) {
+    return chronology;
+  }
+  if (!ORDERED.has(chronology)) {
+    const { numbers, days, outline, compare, order } = chronology;
+    const after = (later, earlier) => compare(later, earlier) > 0;
+    ORDERED.set(chronology, { numbers, days, outline, branching: false, compare, order, after, atOrBefore: (earlier, later) => !after(earlier, later) });
+  }
+  return ORDERED.get(chronology);
+}
+function knowledgeAudience(chronology, learnedIn, atChapterId) {
+  if (learnedIn === "") {
+    return "reader";
+  }
+  if (!chronology.numbers.has(learnedIn) || !chronology.atOrBefore(learnedIn, atChapterId)) {
+    return null;
+  }
+  return chronology.readBy(learnedIn, atChapterId) ? "reader" : "character";
+}
+function formatKnowledgeMark(learnedIn, audience, { atChapterId = "", scene = "" } = {}) {
+  if (audience === "character") {
+    return `character-knowledge, learned in ${learnedIn}; not yet shown to the reader, do not reveal`;
+  }
+  if (learnedIn === "") {
+    return "reader-knowledge, pre-existing";
+  }
+  if (atChapterId !== "" && learnedIn === atChapterId) {
+    return scene === "" ? "reader-knowledge, learned in this chapter" : `reader-knowledge, learned in this chapter, scene ${scene}`;
+  }
+  return `reader-knowledge, learned in ${learnedIn}`;
+}
+function renumberedChronology(chronology, oldId, newId, number) {
+  const numbers = new Map(chronology.numbers);
+  const days = new Map(chronology.days);
+  numbers.delete(oldId);
+  numbers.set(newId, number);
+  if (days.has(oldId)) {
+    days.set(newId, days.get(oldId));
+    days.delete(oldId);
+  }
+  return chronologyFrom(numbers, days);
+}
+function deathWindow(character, chronology, options = {}) {
+  const died = character.diedIn;
+  if (!died || !chronology.numbers.has(died)) {
+    return null;
+  }
+  if (options.planned !== true && chronology.outline.has(died)) {
+    return null;
+  }
+  const revived = character.revivedIn && chronology.numbers.has(character.revivedIn) ? character.revivedIn : "";
+  return {
+    died,
+    revived,
+    deadIn(chapterId) {
+      if (!chronology.numbers.has(chapterId) || !chronology.after(chapterId, died)) {
+        return false;
+      }
+      if (!chronology.branching || revived === "" || ![chapterId, died, revived].every(chronology.placed)) {
+        return revived === "" || chronology.after(revived, chapterId);
+      }
+      return chapterId !== revived && (!chronology.after(chapterId, revived) || chronology.deadOnPath(chapterId, died, new Set([revived])));
+    }
+  };
+}
+var ORDERED;
+var init_chronology = __esm(() => {
+  init_story_dates();
+  init_scan();
+  ORDERED = new WeakMap;
+});
+
+// src/branch-state.js
+function stillOnPath(chronology, since, chapter, recoveries) {
+  const blocked = new Set;
+  for (const id of recoveries) {
+    if (since && !happensAfter(chronology, id, since))
+      continue;
+    if (id === chapter)
+      return false;
+    if (!happensAfter(chronology, chapter, id))
+      continue;
+    if (!chronology.placed(id))
+      return false;
+    blocked.add(id);
+  }
+  if (!blocked.size)
+    return true;
+  if (since && !chronology.placed(since) || !chronology.placed(chapter))
+    return false;
+  return chronology.deadOnPath(chapter, since, blocked);
+}
+var init_branch_state = __esm(() => {
+  init_chronology();
+});
+
+// src/list.js
+import path10 from "node:path";
+function listKind(name) {
+  if (typeof name !== "string" || name.trim() === "") {
+    throw usageError(`Usage: story list <kind> [--where <filter>]... or story list --query <name> [--where <filter>]... [--path <project>]; kinds: ${KIND_NAMES.join(", ")}`);
+  }
+  const text = name.trim().toLowerCase();
+  const entry = LIST_KINDS.find((candidate) => candidate.kind === text || candidate.singular === text);
+  if (!entry) {
+    throw usageError(`Unknown kind "${name}" for story list (kinds: ${KIND_NAMES.join(", ")})${suggestion(text, KIND_NAMES)}`);
+  }
+  return entry;
+}
+function parseWhere(text) {
+  const filter = readWhere(text);
+  if (filter.problem === "value") {
+    throw usageError(`--where ${filter.text} needs a value after ${filter.operator}; use --where ${filter.key} for a key that is set, or --where '!${filter.key}' for one that is not`, "where");
+  }
+  if (filter.problem === "shape") {
+    throw usageError(`Cannot read --where ${filter.text}: expected key=value, key!=value, key, or !key`, "where");
+  }
+  return filter;
+}
+function readWhere(text) {
+  const filter = String(text).trim();
+  const at = filter.search(/[=!]/);
+  if (at > 0 && (filter[at] === "=" || filter[at + 1] === "=")) {
+    const operator = filter[at] === "=" ? "=" : "!=";
+    const key = filter.slice(0, at).trimEnd();
+    const value = filter.slice(at + operator.length).trimStart();
+    if (value === "") {
+      return { problem: "value", text: filter, key, operator };
+    }
+    if (!LINE_BREAK3.test(value)) {
+      return { key, op: operator === "=" ? "eq" : "ne", value };
+    }
+  }
+  const absent = filter.startsWith("!");
+  const key = absent ? filter.slice(1) : filter;
+  if (key !== "" && !/[=!\s]/.test(key)) {
+    return { key, op: absent ? "absent" : "present", value: null };
+  }
+  return { problem: "shape", text: filter };
+}
+function buildList(project, kindName, whereValues = [], queryName = undefined) {
+  const query = queryName === undefined ? null : savedQuery(project, queryName);
+  const entry = query === null ? listKind(kindName) : queryKind(query.item, kindName);
+  const saved = (query?.item.where ?? []).map(parseWhere);
+  const given = [whereValues].flat().filter((value) => value !== undefined && value !== true).map(parseWhere);
+  const filters = [...saved, ...given];
+  const entities = project[entry.collection];
+  const queryField = query === null ? null : String(queryName).trim();
+  const warnings = query?.warnings ?? [];
+  if ((project.fileErrors ?? []).length > 0) {
+    return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items: [], warnings };
+  }
+  const known = knownKeys(project, entry);
+  for (const filter of given) {
+    if (!known.has(filter.key)) {
+      throw usageError(`Unknown key "${filter.key}" for ${entry.kind}: no ${entry.singular} file sets it and the schema does not define it${keyHint(filter.key, [...known])}`, "where");
+    }
+  }
+  const keys = [...new Set(filters.map((filter) => filter.key))];
+  const items = entities.filter((entity) => matchesAll(entity, filters)).map((entity) => ({
+    id: entity.id,
+    file: path10.relative(project.root, entity.file).split(path10.sep).join("/"),
+    title: String(entity[entry.title]),
+    fields: Object.fromEntries(keys.map((key) => [key, entityField(entity, key) ?? null]))
+  }));
+  return { kind: entry.kind, query: queryField, where: filters, total: entities.length, items, warnings };
+}
+function knownKeys(project, entry) {
+  const known = new Set(FRONTMATTER_KEYS[entry.schema]);
+  for (const entity of project[entry.collection]) {
+    for (const key of Object.keys(entity.frontmatter ?? {})) {
+      known.add(key);
+    }
+  }
+  return known;
+}
+function keyHint(key, candidates) {
+  const near = nearMissKeys(key, candidates);
+  return near.length > 0 ? `; did you mean ${near.map((candidate) => `"${candidate}"`).join(" or ")}?` : "";
+}
+function quoted(value) {
+  return JSON.stringify(value).replace(UNSAFE_IN_MESSAGE, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+function shownName(name) {
+  return typeof name === "string" && KEBAB_NAME.test(name) ? name : quoted(name);
+}
+function nameText(name) {
+  return typeof name === "number" || typeof name === "boolean" ? String(name) : name;
+}
+function savedQuery(project, name) {
+  const wanted = String(name).trim();
+  if (wanted === "") {
+    throw usageError("--query needs the name of a story.md query");
+  }
+  if (project.story.unreadable) {
+    throw projectError(`story.md cannot be parsed; fix it before running story list --query ${quoted(wanted)}`);
+  }
+  const raw = project.story.data.queries;
+  if (raw !== undefined && !Array.isArray(raw)) {
+    throw projectError(`story.md frontmatter field queries must be a list; fix it before running story list --query ${quoted(wanted)}`);
+  }
+  const entries = (raw ?? []).map((item, index) => ({ item, index })).filter(({ item }) => isMapping(item));
+  const named = entries.filter(({ item }) => nameText(item.name) === wanted);
+  if (named.length === 0) {
+    const names = [...new Set(entries.map(({ item }) => nameText(item.name)).filter((candidate) => typeof candidate === "string" && candidate !== ""))];
+    throw usageError(names.length === 0 ? `Unknown query ${quoted(wanted)}: story.md has no queries` : `Unknown query ${quoted(wanted)} (story.md queries: ${names.map(shownName).join(", ")})${suggestion(wanted, names)}`);
+  }
+  if (named.length > 1) {
+    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: story.md lists query ${shownName(wanted)} more than once`);
+  }
+  const { item, index } = named[0];
+  const problems = queryProblems(project, item, index, (entry) => knownKeys(project, entry));
+  if (problems.errors.length > 0) {
+    throw projectError(`Fix story.md query ${shownName(wanted)} before running it: ${problems.errors.map((finding) => finding.message).join("; ")}`);
+  }
+  return { item, warnings: problems.warnings };
+}
+function queryKind(query, kindName) {
+  const entry = listKind(query.kind);
+  if (kindName !== undefined && listKind(kindName) !== entry) {
+    throw usageError(`Query ${query.name} lists ${entry.kind}, not ${listKind(kindName).kind}: drop the kind, or give ${entry.kind}`);
+  }
+  return entry;
+}
+function queryFindings(project) {
+  const errors = [];
+  const warnings = [];
+  const raw = project.story.data.queries;
+  if (raw === undefined) {
+    return { errors, warnings };
+  }
+  if (!Array.isArray(raw)) {
+    errors.push(err("field-not-list", "story.md frontmatter field queries must be a list", "story.md"));
+    return { errors, warnings };
+  }
+  const knownFor = knownKeysOnce(project);
+  const seen = new Set;
+  raw.forEach((item, index) => {
+    if (!isMapping(item)) {
+      errors.push(err("field-invalid-items", "story.md frontmatter field queries must contain mappings, such as - name: mara-drafts", "story.md"));
+      return;
+    }
+    const problems = queryProblems(project, item, index, knownFor);
+    errors.push(...problems.errors);
+    warnings.push(...problems.warnings);
+    if (typeof item.name === "string" && seen.has(item.name)) {
+      errors.push(err("duplicate-query", `story.md lists query ${shownName(item.name)} more than once`, "story.md"));
+    }
+    seen.add(item.name);
+  });
+  return { errors, warnings };
+}
+function queryProblems(project, item, index, knownFor) {
+  const errors = [];
+  const warnings = [];
+  const label = typeof item.name === "string" && KEBAB_NAME.test(item.name) ? `story.md query ${item.name}` : `story.md queries[${index}]`;
+  const extra = Object.keys(item).filter((key) => !QUERY_KEYS.includes(key));
+  if (extra.length > 0) {
+    errors.push(err("invalid-query", `${label} has ${extra.join(", ")}: a query takes only name, kind, and where`, "story.md"));
+  }
+  if (item.name === undefined) {
+    errors.push(err("missing-field", `${label} is missing name`, "story.md"));
+  } else if (typeof item.name === "number" || typeof item.name === "boolean") {
+    errors.push(err("field-not-text", `${label} name ${String(item.name)} is not text: quote it, such as name: "${String(item.name)}"`, "story.md"));
+  } else if (typeof item.name !== "string" || !KEBAB_NAME.test(item.name)) {
+    errors.push(err("id-not-kebab", `${label} name ${quoted(item.name)} must be kebab-case, such as mara-drafts`, "story.md"));
+  }
+  const spec = readFilterSpec(project, item, label, knownFor);
+  for (const problem of spec.problems) {
+    if (problem.type === "unknown-key") {
+      warnings.push(warn("query-unknown-key", problem.message, "story.md"));
+    } else {
+      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-query", problem.message, "story.md"));
+    }
+  }
+  return { errors, warnings };
+}
+function readFilterSpec(project, item, label, knownFor) {
+  const problems = [];
+  const filters = [];
+  let entry = null;
+  if (item.kind === undefined) {
+    problems.push({ type: "missing", message: `${label} is missing kind` });
+  } else if (QUERY_KINDS.has(item.kind)) {
+    entry = listKind(item.kind);
+  } else {
+    const near = typeof item.kind === "string" ? suggestion(item.kind, KIND_NAMES) : "";
+    problems.push({ type: "invalid", message: `${label} kind ${quoted(item.kind)} is not a kind story list takes (${KIND_NAMES.join(", ")}, or the singular)${near}` });
+  }
+  if (item.where === undefined) {
+    problems.push({ type: "missing", message: `${label} is missing where` });
+    return { entry, filters, problems };
+  }
+  if (Array.isArray(item.where) && item.where.length === 0) {
+    problems.push({ type: "invalid", message: `${label} where needs at least one filter, such as where: [status=draft]` });
+    return { entry, filters, problems };
+  }
+  if (!Array.isArray(item.where) || !item.where.every((filter) => typeof filter === "string")) {
+    problems.push({ type: "invalid", message: `${label} where must be a list of filters, such as where: [status=draft, pov=mara-quill]` });
+    return { entry, filters, problems };
+  }
+  for (const text of item.where) {
+    const filter = readWhere(text);
+    if (filter.problem === "value") {
+      problems.push({ type: "invalid", message: `${label} where filter ${quoted(filter.text)} needs a value after ${filter.operator}; write ${quoted(filter.key)} for a key that is set, or ${quoted(`!${filter.key}`)} for one that is not` });
+    } else if (filter.problem === "shape") {
+      problems.push({ type: "invalid", message: `${label} cannot read where filter ${quoted(filter.text)}: expected key=value, key!=value, key, or "!key"` });
+    } else {
+      filters.push(filter);
+    }
+  }
+  if (entry !== null && (project.fileErrors ?? []).length === 0) {
+    const known = knownFor(entry);
+    for (const filter of filters.filter((candidate) => !known.has(candidate.key))) {
+      problems.push({ type: "unknown-key", message: `${label} filters on ${quoted(filter.key)}, which no ${entry.singular} file sets and the schema does not define, so it matches as unset${keyHint(filter.key, FRONTMATTER_KEYS[entry.schema])}` });
+    }
+  }
+  return { entry, filters, problems };
+}
+function knownKeysOnce(project) {
+  const keysByKind = new Map;
+  return (entry) => {
+    if (!keysByKind.has(entry)) {
+      keysByKind.set(entry, knownKeys(project, entry));
+    }
+    return keysByKind.get(entry);
+  };
+}
+function queryFiltersNaming(queries, { kind, id, isReferenceKey }) {
+  if (!Array.isArray(queries)) {
+    return [];
+  }
+  const found = [];
+  queries.forEach((item, index) => {
+    if (!isMapping(item) || !Array.isArray(item.where)) {
+      return;
+    }
+    const sameKind = QUERY_KINDS.has(item.kind) && listKind(item.kind).singular === kind;
+    const positions = [];
+    item.where.forEach((text, position) => {
+      const filter = typeof text === "string" ? readWhere(text) : {};
+      if (filter.value === id && (filter.key === "id" ? sameKind : isReferenceKey(filter.key))) {
+        positions.push(position);
+      }
+    });
+    if (positions.length > 0) {
+      found.push({ index, item, positions });
+    }
+  });
+  return found;
+}
+function retargetFilter(text, newId) {
+  const end = text.trimEnd().length;
+  return `${text.slice(0, end - readWhere(text).value.length)}${newId}${text.slice(end)}`;
+}
+function shownFilter(text) {
+  const filter = readWhere(text);
+  return `${filter.key}${filter.op === "eq" ? "=" : "!="}${filter.value}`;
+}
+function shownQuery({ item, index }) {
+  return typeof item.name === "string" && KEBAB_NAME.test(item.name) ? item.name : `queries[${index}]`;
+}
+function shownCheck({ item, index }) {
+  return typeof item.id === "string" && KEBAB_NAME.test(item.id) ? item.id : `checks[${index}]`;
+}
+function entityField({ id, frontmatter }, key) {
+  if (key === "id") {
+    return id;
+  }
+  return Object.hasOwn(frontmatter ?? {}, key) ? frontmatter[key] : undefined;
+}
+function matchesAll(entity, filters) {
+  return filters.every((filter) => matches(entity, filter));
+}
+function matches(entity, filter) {
+  const value = entityField(entity, filter.key);
+  switch (filter.op) {
+    case "present":
+      return isSet(value);
+    case "absent":
+      return !isSet(value);
+    case "eq":
+      return contains(value, filter.value);
+    default:
+      return !contains(value, filter.value);
+  }
+}
+function isSet(value) {
+  return value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
+}
+function contains(value, wanted) {
+  return (Array.isArray(value) ? value : [value]).some((item) => isScalar(item) && oneLine(item) === wanted);
+}
+function isScalar(value) {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+}
+function formatList(report) {
+  if (report.items.length === 0) {
+    return "";
+  }
+  const rows = report.items.map((item) => ({ ...item, title: oneLine(item.title) }));
+  const idWidth = Math.max(...rows.map((item) => item.id.length));
+  const titleWidth = Math.max(...rows.map((item) => item.title.length));
+  return rows.map((item) => {
+    const fields = Object.entries(item.fields).filter(([, value]) => isSet(value)).map(([key, value]) => `${key}=${formatValue(value)}`);
+    return [item.id.padEnd(idWidth), item.title.padEnd(titleWidth), item.file, ...fields].join("  ").trimEnd();
+  }).join(`
+`) + `
+`;
+}
+function formatValue(value) {
+  const text = (item) => isScalar(item) ? String(item) : JSON.stringify(item);
+  return oneLine(Array.isArray(value) ? value.map(text).join(",") : text(value));
+}
+var LIST_KINDS, KIND_NAMES, QUERY_KINDS, QUERY_KEYS, KEBAB_NAME, LINE_BREAK3, UNSAFE_IN_MESSAGE;
+var init_list = __esm(() => {
+  init_exit_codes();
+  init_findings();
+  init_frontmatter_keys();
+  init_options();
+  init_unicode();
+  LIST_KINDS = [
+    { kind: "chapters", singular: "chapter", collection: "chapters", schema: "chapter", title: "title" },
+    { kind: "scenes", singular: "scene", collection: "scenes", schema: "scene", title: "title" },
+    { kind: "characters", singular: "character", collection: "characters", schema: "character", title: "name" },
+    { kind: "locations", singular: "location", collection: "locations", schema: "location", title: "name" },
+    { kind: "systems", singular: "system", collection: "systems", schema: "system", title: "name" },
+    { kind: "factions", singular: "faction", collection: "factions", schema: "faction", title: "name" },
+    { kind: "artifacts", singular: "artifact", collection: "artifacts", schema: "artifact", title: "name" },
+    { kind: "arcs", singular: "arc", collection: "arcs", schema: "arc", title: "name" },
+    { kind: "questions", singular: "question", collection: "questions", schema: "question", title: "title" },
+    { kind: "promises", singular: "promise", collection: "promises", schema: "promise", title: "title" },
+    { kind: "clues", singular: "clue", collection: "clues", schema: "clue", title: "title" },
+    { kind: "terms", singular: "term", collection: "glossaryTerms", schema: "term", title: "term" },
+    { kind: "research", singular: "research", collection: "research", schema: "research", title: "title" },
+    { kind: "matter", singular: "matter", collection: "matter", schema: "matter", title: "title" }
+  ];
+  KIND_NAMES = LIST_KINDS.map((entry) => entry.kind);
+  QUERY_KINDS = new Set(LIST_KINDS.flatMap((entry) => [entry.kind, entry.singular]));
+  QUERY_KEYS = ["name", "kind", "where"];
+  KEBAB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  LINE_BREAK3 = /[\n\r\u2028\u2029]/;
+  UNSAFE_IN_MESSAGE = /[\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
+});
+
+// src/custom-checks.js
+import path11 from "node:path";
+function checkLabel(item, index) {
+  return typeof item.id === "string" && KEBAB_NAME.test(item.id) && item.id.length <= MAX_CHECK_ID ? `story.md check ${item.id}` : `story.md checks[${index}]`;
+}
+function checkDefinitionFindings(project) {
+  const errors = [];
+  const warnings = [];
+  const raw = project.story.data.checks;
+  if (raw === undefined) {
+    return { errors, warnings };
+  }
+  if (!Array.isArray(raw)) {
+    errors.push(err("field-not-list", "story.md frontmatter field checks must be a list", "story.md"));
+    return { errors, warnings };
+  }
+  const knownFor = knownKeysOnce(project);
+  const seen = new Set;
+  raw.forEach((item, index) => {
+    if (!isMapping(item)) {
+      errors.push(err("field-invalid-items", "story.md frontmatter field checks must contain mappings, such as - id: chapter-needs-hook", "story.md"));
+      return;
+    }
+    const problems = checkProblems(project, item, index, knownFor);
+    errors.push(...problems.errors);
+    warnings.push(...problems.warnings);
+    if (typeof item.id === "string" && seen.has(item.id)) {
+      errors.push(err("duplicate-check", `story.md lists check ${KEBAB_NAME.test(item.id) ? item.id : quoted(item.id)} more than once`, "story.md"));
+    }
+    seen.add(item.id);
+  });
+  return { errors, warnings };
+}
+function checkProblems(project, item, index, knownFor) {
+  const errors = [];
+  const warnings = [];
+  const label = checkLabel(item, index);
+  const extra = Object.keys(item).filter((key) => !CHECK_KEYS.includes(key));
+  if (extra.length > 0) {
+    errors.push(err("invalid-check", `${label} has ${extra.join(", ")}: a check takes only id, kind, where, level, and message`, "story.md"));
+  }
+  if (item.id === undefined) {
+    errors.push(err("missing-field", `${label} is missing id`, "story.md"));
+  } else if (typeof item.id === "number" || typeof item.id === "boolean") {
+    errors.push(err("field-not-text", `${label} id ${String(item.id)} is not text: quote it, such as id: "${String(item.id)}"`, "story.md"));
+  } else if (typeof item.id !== "string" || !KEBAB_NAME.test(item.id)) {
+    errors.push(err("id-not-kebab", `${label} id ${quoted(item.id)} must be kebab-case, such as chapter-needs-hook`, "story.md"));
+  } else if (item.id.length > MAX_CHECK_ID) {
+    errors.push(err("invalid-check", `${label} id is longer than ${MAX_CHECK_ID} characters: keep it to a short name, such as chapter-needs-hook`, "story.md"));
+  }
+  const spec = readFilterSpec(project, item, label, knownFor);
+  for (const problem of spec.problems) {
+    if (problem.type === "unknown-key") {
+      warnings.push(warn("check-unknown-key", problem.message, "story.md"));
+    } else {
+      errors.push(problem.type === "missing" ? err("missing-field", problem.message, "story.md") : err("invalid-check", problem.message, "story.md"));
+    }
+  }
+  if (item.level === undefined) {
+    errors.push(err("missing-field", `${label} is missing level`, "story.md"));
+  } else if (!CHECK_LEVELS.includes(item.level)) {
+    errors.push(err("invalid-check", `${label} level ${quoted(item.level)} must be error or warning`, "story.md"));
+  }
+  if (item.message === undefined) {
+    errors.push(err("missing-field", `${label} is missing message`, "story.md"));
+  } else if (typeof item.message !== "string" || item.message.trim() === "") {
+    errors.push(err("invalid-check", `${label} message must be text, such as message: has no hook`, "story.md"));
+  } else if (item.message.trim().length > MAX_CHECK_MESSAGE) {
+    errors.push(err("invalid-check", `${label} message is longer than ${MAX_CHECK_MESSAGE} characters: keep it to a short phrase, such as has no hook`, "story.md"));
+  }
+  return { errors, warnings, spec };
+}
+function usableChecks(project) {
+  const raw = project.story.data?.checks;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const knownFor = knownKeysOnce(project);
+  const checks = [];
+  const seen = new Set;
+  raw.forEach((item, index) => {
+    if (!isMapping(item)) {
+      return;
+    }
+    if (seen.has(item.id)) {
+      return;
+    }
+    seen.add(item.id);
+    const problems = checkProblems(project, item, index, knownFor);
+    if (problems.errors.length > 0) {
+      return;
+    }
+    checks.push({ id: item.id, entry: problems.spec.entry, filters: problems.spec.filters, level: item.level, message: oneLine(item.message.trim()) });
+  });
+  return checks;
+}
+function customCheckFindings(project) {
+  const errors = [];
+  const warnings = [];
+  for (const check of usableChecks(project)) {
+    for (const entity of project[check.entry.collection] ?? []) {
+      if (!matchesAll(entity, check.filters)) {
+        continue;
+      }
+      const file = path11.relative(project.root, entity.file).split(path11.sep).join("/");
+      const finding = customFinding(check.id, `${file} ${check.message}`, file);
+      (check.level === "error" ? errors : warnings).push(finding);
+    }
+  }
+  return { errors, warnings };
+}
+function definedCheckLevels(data) {
+  const levels = new Map;
+  if (!Array.isArray(data?.checks)) {
+    return levels;
+  }
+  for (const item of data.checks) {
+    if (isMapping(item) && typeof item.id === "string" && KEBAB_NAME.test(item.id) && !levels.has(item.id)) {
+      levels.set(item.id, item.level);
+    }
+  }
+  return levels;
+}
+function customCodeId(code) {
+  return code.slice(CUSTOM_CODE_PREFIX.length);
+}
+var CHECK_KEYS, CHECK_LEVELS, MAX_CHECK_MESSAGE = 200, MAX_CHECK_ID = 64;
+var init_custom_checks = __esm(() => {
+  init_findings();
+  init_list();
+  init_unicode();
+  CHECK_KEYS = ["id", "kind", "where", "level", "message"];
+  CHECK_LEVELS = ["error", "warning"];
+});
+
+// src/progressions.js
+function progressionEntry(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    return null;
+  }
+  const from = idText(item.from);
+  const field = typeof item.field === "string" ? item.field : "";
+  if (from === "" || field === "" || item.value === undefined || item.value === null) {
+    return null;
+  }
+  return { from, field, value: item.value };
+}
+function setOwn(target, key, value) {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+function happensAtOrBefore(chronology, earlier, later) {
+  if (chronology.numbers.has(later) && chronology.numbers.has(earlier) && chronology.atOrBefore) {
+    return chronology.atOrBefore(earlier, later);
+  }
+  return !happensAfter(chronology, earlier, later);
+}
+function sortProgressions(list, chronology) {
+  const known = [];
+  const unknown = [];
+  for (const item of list) {
+    const from = item && typeof item === "object" && !Array.isArray(item) ? idText(item.from) : "";
+    (Number.isNaN(chapterPosition(chronology, from)) ? unknown : known).push({ item, from });
+  }
+  known.sort((left, right) => chronology.compare(left.from, right.from));
+  return [...known, ...unknown].map((entry) => entry.item);
+}
+function entityStateAt(data, atChapterId, chronology) {
+  if (Number.isNaN(chapterPosition(chronology, atChapterId))) {
+    throw usageError(`Unknown chapter ${atChapterId}`);
+  }
+  const state = {};
+  for (const [key, value] of Object.entries(data ?? {})) {
+    if (key !== "progressions") {
+      setOwn(state, key, value);
+    }
+  }
+  const entries = (Array.isArray(data?.progressions) ? data.progressions : []).map(progressionEntry).filter((entry) => entry !== null && !Number.isNaN(chapterPosition(chronology, entry.from)) && happensAtOrBefore(chronology, entry.from, atChapterId));
+  entries.sort((left, right) => chronology.compare(left.from, right.from));
+  const changes = [];
+  for (const entry of entries) {
+    changes.push({ field: entry.field, value: entry.value, from: entry.from, previous: Object.hasOwn(state, entry.field) ? state[entry.field] : undefined });
+    setOwn(state, entry.field, entry.value);
+  }
+  return { state, changes };
+}
+function validateProgressions(data, label, rules, chronology, errors) {
+  if (data.progressions === undefined) {
+    return;
+  }
+  if (!Array.isArray(data.progressions)) {
+    errors.push(err("field-not-list", `${label} frontmatter field progressions must be a list`, label));
+    return;
+  }
+  const seen = new Map;
+  let latest = null;
+  for (const [index, item] of data.progressions.entries()) {
+    const entryLabel = `${label} progressions[${index}]`;
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      errors.push(err("entry-not-mapping", `${entryLabel} must be a mapping with from, field, and value`, label));
+      continue;
+    }
+    const from = idText(item.from);
+    if (from === "") {
+      errors.push(err("missing-field", `${entryLabel} is missing from (the chapter the change takes effect)`, label));
+    }
+    const field = item.field;
+    let fieldOk = false;
+    if (typeof field !== "string" || field.trim() === "") {
+      errors.push(err("missing-field", `${entryLabel} is missing field`, label));
+    } else if (field !== kebabCase(field)) {
+      errors.push(err("id-not-kebab", `${entryLabel} field ${field} must be kebab-case`, label));
+    } else if (RESERVED_FIELDS.has(field) || rules.fixed?.has(field)) {
+      errors.push(err("progression-fixed-field", `${entryLabel} cannot change ${field}${field === "died-in" || field === "revived-in" ? "; set it on the character and story continuity reads it by chapter" : field === "born" ? "; a birth date stays the same, and story context works out the age at each chapter" : ""}`, label));
+    } else if (rules.lists.has(field)) {
+      errors.push(err("progression-list-field", `${entryLabel} cannot change ${field}, which is a list; a progression holds a single value`, label));
+    } else {
+      fieldOk = true;
+    }
+    const value = item.value;
+    if (value === undefined || value === null) {
+      errors.push(err("missing-field", `${entryLabel} is missing value`, label));
+    } else if (typeof value === "object") {
+      errors.push(err("field-not-scalar", `${entryLabel} value must be a single value, not a list or mapping`, label));
+    } else if (fieldOk && rules.enums.has(field) && !rules.enums.get(field).has(value)) {
+      errors.push(err("unsupported-value", `${entryLabel} ${field} has unsupported value ${value}`, label));
+    }
+    if (from !== "" && fieldOk) {
+      const key = `${from}\x00${field}`;
+      if (seen.has(key)) {
+        errors.push(err("progression-duplicate", `${entryLabel} repeats ${field} from ${from} (progressions[${seen.get(key)}])`, label));
+      } else {
+        seen.set(key, index);
+      }
+    }
+    if (Number.isNaN(chapterPosition(chronology, from))) {
+      continue;
+    }
+    if (latest && happensAfter(chronology.linear ?? chronology, latest.from, from)) {
+      errors.push(err("progression-out-of-order", `${entryLabel} from ${from} comes before progressions[${latest.index}] from ${latest.from} in the story; list progressions in story order`, label));
+      continue;
+    }
+    latest = { from, index };
+  }
+}
+function formatStateChanges(changes, atChapterId) {
+  if (changes.length === 0) {
+    return "";
+  }
+  const lines = [`State at ${atChapterId}:`];
+  for (const change of changes) {
+    const blank = typeof change.previous === "string" && change.previous.trim() === "";
+    const previous = change.previous === undefined || blank ? "" : `, was ${change.previous}`;
+    lines.push(`- ${change.field}: ${change.value === "" ? "(cleared)" : change.value} (from ${change.from}${previous})`);
+  }
+  return `${lines.join(`
+`)}
+`;
+}
+var PROGRESSION_KINDS, RESERVED_FIELDS;
+var init_progressions = __esm(() => {
+  init_chronology();
+  init_exit_codes();
+  init_findings();
+  init_markdown();
+  PROGRESSION_KINDS = ["character", "location", "faction"];
+  RESERVED_FIELDS = new Set(["progressions", "id", "died-in", "revived-in"]);
+});
+
+// src/deaths.js
+function statusProgressions(character) {
+  if (!STATUS_PROGRESSIONS.has(character)) {
+    const list = Array.isArray(character.frontmatter.progressions) ? character.frontmatter.progressions : [];
+    STATUS_PROGRESSIONS.set(character, list.map((item, index) => ({ index, entry: progressionEntry(item) })).filter(({ entry }) => entry !== null && entry.field === "status").map(({ index, entry }) => ({ index, from: entry.from, value: idText(entry.value) })));
+  }
+  return STATUS_PROGRESSIONS.get(character);
+}
+function progressionStatusAt(character, chapterId, chronology) {
+  let status = idText(character.status);
+  let from = "";
+  let deadFrom = "";
+  if (chronology.numbers.has(chapterId) && statusProgressions(character).length > 0) {
+    for (const change of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
+      if (change.field !== "status") {
+        continue;
+      }
+      const value = idText(change.value);
+      if (value === "deceased" && status !== "deceased") {
+        deadFrom = change.from;
+      }
+      status = value;
+      from = change.from;
+    }
+  }
+  return { status, from, deadFrom };
+}
+function progressionDeathAt(character, chapterId, chronology) {
+  const from = progressionDeathFrom(character, chapterId, chronology);
+  if (from === null || from !== "" && !happensAfter(chronology, chapterId, from)) {
+    return null;
+  }
+  return { from };
+}
+function branchDeathFrom(character, chapterId, chronology) {
+  const statuses = new Map;
+  for (const { field, from, value } of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
+    if (field === "status" && (!character.diedIn || happensAfter(chronology, from, character.revivedIn))) {
+      statuses.set(from, idText(value));
+    }
+  }
+  const deaths = !character.diedIn && character.status === "deceased" ? [""] : [];
+  const recoveries = [];
+  for (const [from, status] of statuses) {
+    if (status === "deceased")
+      deaths.push(from);
+    else
+      recoveries.push(from);
+  }
+  return deaths.find((from) => stillOnPath(chronology, from, chapterId, recoveries)) ?? null;
+}
+function progressionDeathFrom(character, chapterId, chronology) {
+  const revived = character.revivedIn;
+  if (character.diedIn && (revived === "" || !chronology.numbers.has(chapterId) || statusProgressions(character).length === 0 || !happensAfter(chronology, revived, character.diedIn))) {
+    return null;
+  }
+  if (chronology.branching && chronology.placed(chapterId) && statusProgressions(character).length > 0) {
+    return branchDeathFrom(character, chapterId, chronology);
+  }
+  if (!character.diedIn) {
+    const { status, deadFrom } = progressionStatusAt(character, chapterId, chronology);
+    return status === "deceased" ? deadFrom : null;
+  }
+  let status = "alive";
+  let deadFrom = "";
+  for (const change of entityStateAt(character.frontmatter, chapterId, chronology).changes) {
+    if (change.field !== "status" || !happensAfter(chronology, change.from, revived)) {
+      continue;
+    }
+    const value = idText(change.value);
+    if (value === "deceased" && status !== "deceased") {
+      deadFrom = change.from;
+    }
+    status = value;
+  }
+  return status === "deceased" ? deadFrom : null;
+}
+function characterLifeline(character, bookChronology) {
+  const chronology = orderedChronology(bookChronology);
+  const status = idText(character.status);
+  const chapters = chronology.order;
+  if (chapters.length === 0 || character.diedIn && !chronology.numbers.has(character.diedIn)) {
+    const dead = status === "deceased";
+    return { deadAtStart: dead, deadAtEnd: dead, events: [] };
+  }
+  const leadIn = status === "deceased" && Boolean(character.diedIn) && statusProgressions(character).some(({ from, value }) => value !== "deceased" && happensAfter(chronology, character.diedIn, from));
+  const deadAtStart = status === "deceased" && (!character.diedIn || leadIn);
+  if (!character.diedIn && statusProgressions(character).length === 0) {
+    return { deadAtStart, deadAtEnd: deadAtStart, events: [] };
+  }
+  const window = deathWindow(character, chronology, { planned: true });
+  const events = [];
+  let dead = deadAtStart;
+  for (const chapter of chapters) {
+    const byDiedIn = window !== null && (chapter === window.died || window.deadIn(chapter));
+    const beforeDeath = leadIn && happensAfter(chronology, window.died, chapter) && progressionStatusAt(character, chapter, chronology).status === "deceased";
+    const now = byDiedIn || beforeDeath || progressionDeathFrom(character, chapter, chronology) !== null;
+    if (!now && dead && chapter !== window?.revived) {
+      const current = progressionStatusAt(character, chapter, chronology);
+      if (current.from === "" || current.status === "deceased") {
+        continue;
+      }
+    }
+    if (now !== dead) {
+      events.push(now ? { type: "death", chapter, source: chapter === window?.died ? "died-in" : "progression" } : { type: "revival", chapter, source: chapter === window?.revived ? "revived-in" : "progression" });
+      dead = now;
+    }
+  }
+  return { deadAtStart, deadAtEnd: dead, events };
+}
+function diesAgainIn(lifeline, chapterId, bookChronology) {
+  const chronology = orderedChronology(bookChronology);
+  const first = lifeline.events.findIndex((event) => event.type === "death");
+  return first !== -1 && lifeline.events.some((event, index) => index > first && event.type === "revival" && happensAfter(chronology, chapterId, event.chapter));
+}
+function revivedBy(lifeline, chapterId, bookChronology) {
+  const chronology = orderedChronology(bookChronology);
+  return chronology.numbers.has(chapterId) && lifeline.events.some((event) => event.type === "revival" && !happensAfter(chronology, event.chapter, chapterId));
+}
+var STATUS_PROGRESSIONS;
+var init_deaths = __esm(() => {
+  init_branch_state();
+  init_chronology();
+  init_progressions();
+  STATUS_PROGRESSIONS = new WeakMap;
+});
+
+// src/names.js
+import path12 from "node:path";
+function nameWords(name) {
+  const text = nfc(name);
+  if (!UNSPACED_LETTER2.test(text)) {
+    return splitWords(text);
+  }
+  return text.trim().split(/\s+/u).flatMap((part) => UNSPACED_LETTER2.test(part) ? part.split(NAME_DOT).map((word) => word.replace(EDGE_PUNCTUATION, "")).filter((word) => word !== "") : splitWords(part));
+}
+function isTitleWord(word, pack) {
+  const titles = checkSet(pack, "titleWords");
+  if (!titles) {
+    return false;
+  }
+  const key = lowerCase(word, pack).replace(/’/g, "'");
+  return titles.has(key) || titles.has(key.replace(/[.']/g, "")) || pack.code === "fr" && key.startsWith("l'") && titles.has(key.slice(2).replace(/\./g, ""));
+}
+function givenName(name, pack = languagePack()) {
+  const words = nameWords(name);
+  const index = words.findIndex((word) => !isTitleWord(word, pack));
+  return index === -1 ? "" : words[index];
+}
+function isInitial(word) {
+  return /^[\p{Lu}\p{Ll}\p{Lt}]$/u.test(word);
+}
+function existingNames(project, { cut = false } = {}) {
+  const pack = project.pack ?? languagePack();
+  const names = [];
+  const add = (kind, entity, name, role = "", given = false, full = name) => {
+    if (typeof name === "string" && name.trim() !== "") {
+      const file = path12.relative(project.root, entity.file).split(path12.sep).join("/");
+      names.push({ kind, id: entity.id, name: name.trim(), full: String(full).trim(), role, given, file });
+    }
+  };
+  for (const character of project.characters) {
+    if (character.status === "cut" && !cut) {
+      continue;
+    }
+    const first = givenName(character.name, pack);
+    const single = first !== "" && first === nfc(String(character.name).trim());
+    add("character", character, String(character.name), character.role, single);
+    if (first !== "" && !single) {
+      add("character", character, first, character.role, true, character.name);
+    }
+    for (const alias of character.aliases ?? []) {
+      add("character", character, alias, character.role);
+    }
+  }
+  for (const [kind, list] of [["location", project.locations], ["faction", project.factions], ["artifact", project.artifacts], ["system", project.systems]]) {
+    for (const entity of list) {
+      add(kind, entity, String(entity.name));
+    }
+  }
+  for (const term of project.glossaryTerms) {
+    add("term", term, String(term.term));
+    for (const alias of term.aliases ?? []) {
+      add("term", term, alias);
+    }
+  }
+  return names;
+}
+function checkNames(candidates, names, pack = languagePack()) {
+  const errors = [];
+  const warnings = [];
+  const results = [];
+  for (const raw of candidates) {
+    const candidate = String(raw).trim();
+    if (candidate === "") {
+      continue;
+    }
+    const key = normalize(candidate);
+    const first = normalize(givenName(candidate, pack));
+    const clashes = [];
+    const lookalikes = [];
+    const initials = [];
+    const seen = new Set;
+    for (const entry of names) {
+      const tag = `${entry.kind} ${entry.id}`;
+      const existing = normalize(entry.name);
+      const initial = entry.given && isInitial(entry.name);
+      const wholeMatch = existing === key && (!initial || entry.name === entry.full);
+      if (wholeMatch || entry.given && !initial && existing === first) {
+        if (!seen.has(`clash ${tag}`)) {
+          clashes.push(entry);
+          seen.add(`clash ${tag}`);
+        }
+        continue;
+      }
+      const alike = entry.given ? looksAlike(first, existing) : !existing.includes(" ") && !key.includes(" ") && looksAlike(key, existing);
+      if (alike && !seen.has(`like ${tag}`)) {
+        lookalikes.push(entry);
+        seen.add(`like ${tag}`);
+      } else if (entry.given && MAJOR_ROLES.has(entry.role) && first !== "" && first[0] === existing[0] && !seen.has(`initial ${entry.id}`)) {
+        initials.push(entry);
+        seen.add(`initial ${entry.id}`);
+      }
+    }
+    const reportedLookalikes = lookalikes.filter((entry) => !clashes.some((clash) => clash.kind === entry.kind && clash.id === entry.id));
+    const reportedInitials = initials.filter((entry) => !clashes.concat(lookalikes).some((other) => other.kind === "character" && other.id === entry.id));
+    for (const entry of clashes) {
+      errors.push(err("name-clash", `"${candidate}" clashes with ${entry.kind} ${entry.id} (${entry.name})`));
+    }
+    for (const entry of reportedLookalikes) {
+      warnings.push(warn("name-look-alike", `"${candidate}" looks like ${entry.kind} ${entry.id} (${entry.full})`));
+    }
+    for (const entry of reportedInitials) {
+      warnings.push(warn("name-shared-initial", `"${candidate}" shares an initial with ${entry.role} ${entry.id} (${entry.full})`));
+    }
+    const status = clashes.length > 0 ? "taken" : reportedLookalikes.length + reportedInitials.length > 0 ? "check" : "clear";
+    results.push({ name: candidate, status, clashes: clashes.map(match), lookalikes: reportedLookalikes.map(match), initials: reportedInitials.map(match) });
+  }
+  return { results, errors, warnings };
+}
+function match(entry) {
+  return { kind: entry.kind, id: entry.id, name: entry.name, full: entry.full, file: entry.file };
+}
+function looksAlike(left, right) {
+  if (left.length < 3 || right.length < 3) {
+    return false;
+  }
+  if (left.slice(0, 4) === right.slice(0, 4) && Math.min(left.length, right.length) >= 4) {
+    return true;
+  }
+  const limit = Math.min(left.length, right.length) >= 5 ? 2 : 1;
+  return left[0] === right[0] && editDistance(left, right) <= limit;
+}
+function normalize(value) {
+  return nfc(foldLatin(value).toLowerCase()).replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+}
+function formatNames(report) {
+  const lines = [];
+  for (const result of report.results) {
+    lines.push(`${result.name}: ${result.status}`);
+  }
+  return `${lines.join(`
+`)}
+`;
+}
+var MAJOR_ROLES, UNSPACED_LETTER2, NAME_DOT, EDGE_PUNCTUATION;
+var init_names = __esm(() => {
+  init_findings();
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_unicode();
+  init_words();
+  MAJOR_ROLES = new Set(["protagonist", "antagonist", "deuteragonist", "narrator"]);
+  UNSPACED_LETTER2 = new RegExp(`[${UNSPACED_LETTERS}]`, "u");
+  NAME_DOT = /[・·()（）[\]［］【】「」『』]/u;
+  EDGE_PUNCTUATION = /^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu;
+});
+
+// src/punctuation.js
+function punctuation(pack = languagePack()) {
+  if (!CACHE.has(pack)) {
+    CACHE.set(pack, buildPunctuation(pack));
+  }
+  return CACHE.get(pack);
+}
+function buildPunctuation(pack) {
+  const pairs = (pack.quotes ?? []).map(([open, close]) => ({
+    open,
+    close,
+    kind: APOSTROPHES.has(close) ? "single" : open === close ? "straight" : "explicit"
+  }));
+  const byOpener = new Map;
+  for (const pair of pairs) {
+    byOpener.set(pair.open, [...byOpener.get(pair.open) ?? [], pair]);
+  }
+  const ends = pack.sentenceEnd ?? [];
+  return {
+    pairs,
+    byOpener,
+    openers: unique2(pairs.map((pair) => pair.open)),
+    closers: unique2(pairs.map((pair) => pair.close)),
+    spacedEnds: unique2(ends.filter((mark) => !FULL_WIDTH.test(mark))),
+    fullWidthEnds: unique2(ends.filter((mark) => FULL_WIDTH.test(mark))),
+    dashes: pack.dialogueDash ? unique2([...[].concat(pack.dialogueDash), QUOTATION_DASH]) : ""
+  };
+}
+function unique2(marks) {
+  return [...new Set(marks.join(""))].join("");
+}
+function charClass(marks) {
+  return marks.replace(/[\\\]\[^-]/g, "\\$&");
+}
+function anyOf(marks) {
+  return marks === "" ? "(?!)" : `[${charClass(marks)}]`;
+}
+var SENTENCE_OPENERS = "¿¡", QUESTION_MARKS = "?？؟", EXCLAMATION_MARKS = "!！", QUOTATION_DASH = "―", FULL_WIDTH, APOSTROPHES, CACHE;
+var init_punctuation = __esm(() => {
+  init_languages();
+  FULL_WIDTH = /^[　-〿＀-￯]$/u;
+  APOSTROPHES = new Set(["'", "’"]);
+  CACHE = new WeakMap;
 });
 
 // src/mentions.js
@@ -20378,7 +18302,7 @@ function withExemptions(project, result) {
 }
 function checkCharacterDeaths(project, context, errors, warnings) {
   for (const character of project.characters) {
-    const label = relative2(project, character.file);
+    const label = relative(project, character.file);
     if (character.revivedIn && !character.diedIn) {
       errors.push(err("revived-without-death", `${label} has revived-in ${character.revivedIn} but no died-in; set died-in or remove revived-in`, label));
     }
@@ -20465,7 +18389,7 @@ function checkBirths(project, context, errors) {
     if (!born) {
       continue;
     }
-    const label = relative2(project, character.file);
+    const label = relative(project, character.file);
     const death = latest.get(character.diedIn);
     if (death && bornAfter(born, death.days)) {
       errors.push(err("born-after-death", `${label} is born ${born.text}, after dying in ${character.diedIn} (${death.text}); fix born or the chapter's date`, label));
@@ -20475,7 +18399,7 @@ function checkBirths(project, context, errors) {
       const day = latest.get(chapter.id);
       if (day && castIncludes(chapter, character.id) && bornAfter(born, day.days)) {
         reportedChapters.add(chapter.id);
-        errors.push(err("appears-before-birth", `${relative2(project, chapter.file)} lists ${character.id}, who is born ${born.text}, in a chapter dated ${day.text}; move them to mentions or fix the dates`, relative2(project, chapter.file), chapter.id));
+        errors.push(err("appears-before-birth", `${relative(project, chapter.file)} lists ${character.id}, who is born ${born.text}, in a chapter dated ${day.text}; move them to mentions or fix the dates`, relative(project, chapter.file), chapter.id));
       }
     }
     for (const { scene, day: explicit, inherited } of scenes) {
@@ -20484,7 +18408,7 @@ function checkBirths(project, context, errors) {
         continue;
       }
       if (day && castIncludes(scene, character.id) && bornAfter(born, day.days)) {
-        errors.push(err("appears-before-birth", `${relative2(project, scene.file)} lists ${character.id}, who is born ${born.text}, in a scene dated ${day.text}; move them to mentions or fix the dates`, relative2(project, scene.file), chapterOf(scene)));
+        errors.push(err("appears-before-birth", `${relative(project, scene.file)} lists ${character.id}, who is born ${born.text}, in a scene dated ${day.text}; move them to mentions or fix the dates`, relative(project, scene.file), chapterOf(scene)));
       }
     }
   }
@@ -20504,7 +18428,7 @@ function checkBirths(project, context, errors) {
       const childBorn = births.get(child);
       if (parentBorn.first >= childBorn.last) {
         reported.add(`${parent}>${child}`);
-        const file = relative2(project, context.characters.get(parent).file);
+        const file = relative(project, context.characters.get(parent).file);
         errors.push(err("parent-born-after-child", `${file} is born ${parentBorn.text}, not before ${child}, their child, born ${childBorn.text}; fix born or the relationship`, file));
       }
     }
@@ -20525,7 +18449,7 @@ function checkStatusAppearances(project, character, chronology, warnings) {
     }
     const chapterId = entry.chapter ?? entry.id;
     const death = progressionDeathAt(character, chapterId, chronology);
-    const entryLabel = relative2(project, entry.file);
+    const entryLabel = relative(project, entry.file);
     if (death?.from === "") {
       warnings.push(warn("deceased-in-cast", `${entryLabel} lists ${character.id}, who died before the story (deceased with no died-in); move appearances to mentions`, entryLabel, chapterOf(entry)));
     } else if (death) {
@@ -20562,18 +18486,18 @@ function checkProgressionDeath(character, label, chronology, warnings) {
 function checkChapterCasts(project, warnings) {
   for (const chapter of project.chapters.filter((entry) => !entry.verse)) {
     if (chapter.pov && !chapter.characters.includes(chapter.pov) && !chapter.mentions.includes(chapter.pov)) {
-      warnings.push(warn("pov-not-in-cast", `${relative2(project, chapter.file)} POV character ${chapter.pov} is not listed in characters`, relative2(project, chapter.file), chapter.id));
+      warnings.push(warn("pov-not-in-cast", `${relative(project, chapter.file)} POV character ${chapter.pov} is not listed in characters`, relative(project, chapter.file), chapter.id));
     }
     const scenePovs = [...new Set(project.scenes.filter((scene) => scene.chapter === chapter.id && scene.pov).map((scene) => scene.pov))];
     if (chapter.pov && scenePovs.length > 0 && !scenePovs.includes(chapter.pov)) {
-      warnings.push(warn("pov-scene-mismatch", `${relative2(project, chapter.file)} has POV ${chapter.pov} but its scenes are told by ${scenePovs.join(", ")}`, relative2(project, chapter.file), chapter.id));
+      warnings.push(warn("pov-scene-mismatch", `${relative(project, chapter.file)} has POV ${chapter.pov} but its scenes are told by ${scenePovs.join(", ")}`, relative(project, chapter.file), chapter.id));
     }
   }
 }
 function checkSceneCasts(project, warnings) {
   const chapters = new Map(project.chapters.map((chapter) => [chapter.id, chapter]));
   for (const scene of project.scenes) {
-    const label = relative2(project, scene.file);
+    const label = relative(project, scene.file);
     if (scene.pov && chapters.get(scene.chapter)?.verse !== true && !scene.characters.includes(scene.pov) && !scene.mentions.includes(scene.pov)) {
       warnings.push(warn("pov-not-in-cast", `${label} POV character ${scene.pov} is not listed in characters`, label, chapterOf(scene)));
     }
@@ -20583,11 +18507,11 @@ function checkSceneCasts(project, warnings) {
     }
     for (const characterId of scene.characters) {
       if (!chapter.characters.includes(characterId) && !chapter.mentions.includes(characterId)) {
-        warnings.push(warn("scene-cast-not-in-chapter", `${label} lists ${characterId} but ${relative2(project, chapter.file)} does not list them in characters or mentions`, label, chapterOf(scene)));
+        warnings.push(warn("scene-cast-not-in-chapter", `${label} lists ${characterId} but ${relative(project, chapter.file)} does not list them in characters or mentions`, label, chapterOf(scene)));
       }
     }
     if (scene.location && !chapter.locations.includes(scene.location)) {
-      warnings.push(warn("scene-location-not-in-chapter", `${label} is set in ${scene.location} but ${relative2(project, chapter.file)} does not list that location`, label, chapterOf(scene)));
+      warnings.push(warn("scene-location-not-in-chapter", `${label} is set in ${scene.location} but ${relative(project, chapter.file)} does not list that location`, label, chapterOf(scene)));
     }
   }
 }
@@ -20599,13 +18523,13 @@ function checkCutCharacters(project, warnings) {
   for (const entry of [...project.chapters, ...project.scenes]) {
     const listed = [...new Set([idText(entry.pov), ...entry.characters.map(idText)])].filter((id) => cut.has(id));
     for (const id of listed) {
-      warnings.push(warn("cut-character-in-cast", `${relative2(project, entry.file)} lists ${id}, who has status: cut; drop them from pov and characters`, relative2(project, entry.file), chapterOf(entry)));
+      warnings.push(warn("cut-character-in-cast", `${relative(project, entry.file)} lists ${id}, who has status: cut; drop them from pov and characters`, relative(project, entry.file), chapterOf(entry)));
     }
   }
   for (const arc of project.arcs) {
     for (const id of new Set(arc.characters.map(idText))) {
       if (cut.has(id)) {
-        warnings.push(warn("cut-character-in-arc", `${relative2(project, arc.file)} lists ${id}, who has status: cut; drop them from characters`, relative2(project, arc.file)));
+        warnings.push(warn("cut-character-in-arc", `${relative(project, arc.file)} lists ${id}, who has status: cut; drop them from characters`, relative(project, arc.file)));
       }
     }
   }
@@ -20619,7 +18543,7 @@ function checkCutCharacters(project, warnings) {
         continue;
       }
       const who = cut.has(target) ? target : character.id;
-      warnings.push(warn("cut-character-relationship", `${relative2(project, character.file)} has a relationship with ${target}, but ${who} has status: cut; drop the relationship on both sides`, relative2(project, character.file)));
+      warnings.push(warn("cut-character-relationship", `${relative(project, character.file)} has a relationship with ${target}, but ${who} has status: cut; drop the relationship on both sides`, relative(project, character.file)));
     }
   }
 }
@@ -20639,7 +18563,7 @@ function checkPromises(project, context, errors, warnings) {
     if (promise.status === "abandoned") {
       continue;
     }
-    const label = relative2(project, promise.file);
+    const label = relative(project, promise.file);
     const plantedNumber = referencedChapterNumber(context.chapterNumbers, promise.planted);
     if (scheduledOutOfOrder(context, promise.planted, promise.payoff)) {
       errors.push(err("promise-payoff-before-plant", `${label} pays off in ${promise.payoff} before it is planted in ${promise.planted}`, label));
@@ -20665,7 +18589,7 @@ function checkQuestions(project, context, errors, warnings) {
     if (question.status === "abandoned") {
       continue;
     }
-    const label = relative2(project, question.file);
+    const label = relative(project, question.file);
     if (scheduledOutOfOrder(context, question.introduced, question.resolved)) {
       errors.push(err("question-resolved-before-introduced", `${label} resolves in ${question.resolved} before it is introduced in ${question.introduced}`, label));
     }
@@ -20689,17 +18613,17 @@ function checkStoryCompletion(project, errors) {
   }
   for (const promise of project.promises) {
     if (promise.status === "planned" || promise.status === "planted") {
-      errors.push(err("complete-with-open-promise", `story.md is complete but ${relative2(project, promise.file)} is still ${promise.status}`, "story.md"));
+      errors.push(err("complete-with-open-promise", `story.md is complete but ${relative(project, promise.file)} is still ${promise.status}`, "story.md"));
     }
   }
   for (const question of project.questions) {
     if (question.status === "open") {
-      errors.push(err("complete-with-open-question", `story.md is complete but ${relative2(project, question.file)} is still open`, "story.md"));
+      errors.push(err("complete-with-open-question", `story.md is complete but ${relative(project, question.file)} is still open`, "story.md"));
     }
   }
   for (const clue of project.clues) {
     if (clue.status === "planned" || clue.status === "planted") {
-      errors.push(err("complete-with-open-clue", `story.md is complete but ${relative2(project, clue.file)} is still ${clue.status}`, "story.md"));
+      errors.push(err("complete-with-open-clue", `story.md is complete but ${relative(project, clue.file)} is still ${clue.status}`, "story.md"));
     }
   }
 }
@@ -20708,7 +18632,7 @@ function checkClues(project, context, errors, warnings) {
     if (clue.status === "abandoned") {
       continue;
     }
-    const label = relative2(project, clue.file);
+    const label = relative(project, clue.file);
     const plantedNumber = referencedChapterNumber(context.chapterNumbers, clue.planted);
     if (scheduledOutOfOrder(context, clue.planted, clue.payoff)) {
       errors.push(err("clue-payoff-before-plant", `${label} pays off in ${clue.payoff} before it is planted in ${clue.planted}`, label));
@@ -20887,7 +18811,7 @@ function checkContinuityState(project, context, errors, warnings) {
       errors.push(err("state-missing-chapter", `${entryLabel} references missing since chapter ${since}`, label));
     }
     if (entry.status && artifact && artifact.status && entry.status !== artifact.status && latestObjectEntry(data, artifactId, context) === entry) {
-      warnings.push(warn("state-status-conflict", `${entryLabel} status ${entry.status} conflicts with ${relative2(project, artifact.file)} status ${artifact.status}`, label));
+      warnings.push(warn("state-status-conflict", `${entryLabel} status ${entry.status} conflicts with ${relative(project, artifact.file)} status ${artifact.status}`, label));
     }
   }
 }
@@ -20919,7 +18843,7 @@ function checkSceneLearning(project, context, errors, warnings) {
         continue;
       }
       const character = context.characters.get(idText(change.character));
-      checkPosthumousLearning(character, scene.chapter, `${relative2(project, scene.file)} state-change`, relative2(project, scene.file), context, errors, warnings);
+      checkPosthumousLearning(character, scene.chapter, `${relative(project, scene.file)} state-change`, relative(project, scene.file), context, errors, warnings);
     }
   }
 }
@@ -20992,7 +18916,7 @@ function checkStateAgainstStory(project, context, warnings) {
       used.add(pair.index);
       continue;
     }
-    warnings.push(warn("knowledge-not-recorded", `${relative2(project, scene.file)} state-changes record ${character} learning "${String(change.knowledge).trim()}" but ${label} has no knowledge-state entry for it learned by ${scene.chapter}`, relative2(project, scene.file), chapterOf(scene)));
+    warnings.push(warn("knowledge-not-recorded", `${relative(project, scene.file)} state-changes record ${character} learning "${String(change.knowledge).trim()}" but ${label} has no knowledge-state entry for it learned by ${scene.chapter}`, relative(project, scene.file), chapterOf(scene)));
   }
   for (const [index, entry] of stateEntries(data["character-state"]).entries()) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
@@ -21016,7 +18940,7 @@ function checkStateAgainstStory(project, context, warnings) {
     }
     const last = scenesOf(current.id).filter((scene) => inCast(scene, character) && scene.location).pop();
     if (last && last.location !== location && !current.locations.includes(location)) {
-      warnings.push(warn("state-location-drift", `${entryLabel} puts ${character} at ${location}, but their last scene in ${current.id}, ${relative2(project, last.file)}, is at ${last.location} and the chapter does not list ${location}`, label, current.id));
+      warnings.push(warn("state-location-drift", `${entryLabel} puts ${character} at ${location}, but their last scene in ${current.id}, ${relative(project, last.file)}, is at ${last.location} and the chapter does not list ${location}`, label, current.id));
     }
   }
   const lastSet = new Map;
@@ -21070,18 +18994,18 @@ function checkStateAgainstStory(project, context, warnings) {
       continue;
     }
     const { artifact, field } = sets[0];
-    const where = sets.map((set) => `${relative2(project, set.scene.file)} sets ${set.value}`).join(", ");
+    const where = sets.map((set) => `${relative(project, set.scene.file)} sets ${set.value}`).join(", ");
     warnings.push(warn("state-differs-by-path", `${label} object-state for ${artifact} cannot match every path to ${current.id}: ${where}; set ${artifact} ${field} again in a chapter the branches share, or check each path by hand`, label, current.id));
   }
   for (const { artifact, field, value, scene, entry } of settled) {
     if (!entry) {
-      warnings.push(warn("object-not-recorded", `${relative2(project, scene.file)} state-changes set ${artifact} ${field} ${value} but ${label} has no object-state entry for ${artifact}${byPath ? " on this path" : ""}`, relative2(project, scene.file), chapterOf(scene)));
+      warnings.push(warn("object-not-recorded", `${relative(project, scene.file)} state-changes set ${artifact} ${field} ${value} but ${label} has no object-state entry for ${artifact}${byPath ? " on this path" : ""}`, relative(project, scene.file), chapterOf(scene)));
       continue;
     }
     const stated = idText(entry[field]);
     if (stated !== value) {
       const index = stateEntries(data["object-state"]).indexOf(entry);
-      warnings.push(warn("state-object-drift", `${label} object-state[${index}] gives ${artifact} ${field} ${stated || "(unset)"}, but ${relative2(project, scene.file)} state-changes last set it to ${value}`, label, chapterOf(scene)));
+      warnings.push(warn("state-object-drift", `${label} object-state[${index}] gives ${artifact} ${field} ${stated || "(unset)"}, but ${relative(project, scene.file)} state-changes last set it to ${value}`, label, chapterOf(scene)));
     }
   }
 }
@@ -21120,17 +19044,8 @@ function compareSince(left, right, after) {
   }
   return after(left, right) ? 1 : after(right, left) ? -1 : 0;
 }
-function idText(value) {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return "";
-}
 function posthumousAppearance(project, record, character) {
-  const file = relative2(project, record.file);
+  const file = relative(project, record.file);
   const finding = err("posthumous-appearance", `${file} lists ${character.id}, who died in ${character.diedIn}; move posthumous appearances to mentions`, file, chapterOf(record));
   const index = record.characters.indexOf(character.id);
   const field = index < 0 ? "pov" : "characters";
@@ -21139,7 +19054,7 @@ function posthumousAppearance(project, record, character) {
   if (line && deathLine) {
     finding.locations = [
       { file, field, line },
-      { file: relative2(project, character.file), field: "died-in", line: deathLine }
+      { file: relative(project, character.file), field: "died-in", line: deathLine }
     ];
   }
   return finding;
@@ -21159,9 +19074,6 @@ function requireMapping(entry, entryLabel, file, errors) {
     return false;
   }
   return true;
-}
-function relative2(project, file) {
-  return projectPath(project.root, file);
 }
 function chapterOf(record) {
   const id = record.chapter !== undefined ? idText(record.chapter) : record.id;
@@ -21183,7 +19095,7 @@ function checkPropCustody(project, context, errors) {
       if (!named && !used || !inWindow(scene.chapter)) {
         continue;
       }
-      const sceneLabel = relative2(project, scene.file);
+      const sceneLabel = relative(project, scene.file);
       if (used) {
         reported?.uses.add(scene);
         errors.push(err("gone-artifact-used", `${sceneLabel} uses ${artifact}, destroyed/lost ${beforeStory ? "before the story" : `since ${since}`}`, sceneLabel, chapterOf(scene)));
@@ -21197,7 +19109,7 @@ function checkPropCustody(project, context, errors) {
       const named = beforeStory ? null : namedAs(chapter);
       if (named && !reported?.mentions.has(chapter) && inWindow(chapter.id)) {
         reported?.mentions.add(chapter);
-        errors.push(err("gone-artifact-mentioned", `${relative2(project, chapter.file)} ${named} ${artifact}, destroyed/lost since ${since}`, relative2(project, chapter.file), chapter.id));
+        errors.push(err("gone-artifact-mentioned", `${relative(project, chapter.file)} ${named} ${artifact}, destroyed/lost since ${since}`, relative(project, chapter.file), chapter.id));
       }
     }
   }
@@ -21265,7 +19177,7 @@ function checkClock(project, errors, warnings) {
   const timeHours = dayLengthKnown(project.calendar) ? hours : MAX_HOURS_PER_DAY;
   const clock = hours === DEFAULT_HOURS_PER_DAY ? "" : ` (the story calendar's ${hours}-hour day runs 00:00 to ${lastClockTime(hours)})`;
   for (const scene of project.scenes) {
-    const label = relative2(project, scene.file);
+    const label = relative(project, scene.file);
     if (scene.date !== "" && !calendarInvalid && !parseStoryDate(scene.date, project.calendar)) {
       warnings.push(warn("malformed-date", `${label} has malformed date "${scene.date}"`, label, chapterOf(scene)));
     }
@@ -21281,10 +19193,10 @@ function checkClock(project, errors, warnings) {
   }
   for (const chapter of project.chapters) {
     if (chapter.date !== "" && !calendarInvalid && !parseStoryDate(chapter.date, project.calendar)) {
-      warnings.push(warn("malformed-date", `Chapter ${chapter.number} has malformed date "${chapter.date}"`, relative2(project, chapter.file), chapter.id));
+      warnings.push(warn("malformed-date", `Chapter ${chapter.number} has malformed date "${chapter.date}"`, relative(project, chapter.file), chapter.id));
     }
     if (chapter.time !== "" && parseClockTime(chapter.time, timeHours) === undefined) {
-      warnings.push(warn("malformed-time", `Chapter ${chapter.number} has malformed time "${chapter.time}"${clock}`, relative2(project, chapter.file), chapter.id));
+      warnings.push(warn("malformed-time", `Chapter ${chapter.number} has malformed time "${chapter.time}"${clock}`, relative(project, chapter.file), chapter.id));
     }
   }
   const strands = new Map;
@@ -21300,8 +19212,8 @@ function checkClock(project, errors, warnings) {
     }
     const minutes = parseClockTime(unit.time, hours);
     stamps.push({
-      label: isChapter ? `Chapter ${unit.number}` : relative2(project, unit.file),
-      file: relative2(project, unit.file),
+      label: isChapter ? `Chapter ${unit.number}` : relative(project, unit.file),
+      file: relative(project, unit.file),
       chapter: chapter.id || null,
       isChapter,
       date: parsed.text,
@@ -21432,12 +19344,6 @@ function sceneWindow(days, time, hours = DEFAULT_HOURS_PER_DAY) {
   const [from, to] = span ?? (exact === undefined ? [0, dayMinutes - 1] : [exact, exact]);
   return { earliest: days * dayMinutes + from, latest: days * dayMinutes + to, exact: exact !== undefined };
 }
-function dayMinute(minute, hours) {
-  return Math.round(minute * hours / DEFAULT_HOURS_PER_DAY);
-}
-function lastClockTime(hours) {
-  return `${String(hours - 1).padStart(2, "0")}:59`;
-}
 function charactersPresent(scene, chapter) {
   const present = new Set(scene.characters.map(idText).filter((id) => id !== ""));
   const teller = idText(scene.pov) === "" ? chapter : scene;
@@ -21463,7 +19369,7 @@ function checkRouteTravel(project, hours, errors) {
     for (const characterId of present) {
       const byStrand = sightings.get(characterId) ?? new Map;
       const list = byStrand.get(strand) ?? [];
-      list.push({ scene, label: relative2(project, scene.file), ...window });
+      list.push({ scene, label: relative(project, scene.file), ...window });
       byStrand.set(strand, list);
       sightings.set(characterId, byStrand);
     }
@@ -21551,7 +19457,7 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
     if (found === undefined) {
       continue;
     }
-    const named = scene.travelMode === "" ? undefined : modes.get(foldMode(scene.travelMode));
+    const named = scene.travelMode === "" ? undefined : modes.get(foldText(scene.travelMode));
     let best = null;
     for (const mode of named ? [named] : geography.modes) {
       const needed = hoursNeeded(found.distance, mode, hoursPerDay);
@@ -21562,7 +19468,7 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
     if (scene.travelHours >= best.needed - 0.000000001) {
       continue;
     }
-    const label = relative2(project, scene.file);
+    const label = relative(project, scene.file);
     const how = { listed: "", map: " in a straight line on the map", chain: " by the listed distances" }[found.basis];
     const pace = `${best.mode.speed} ${unit} an hour${best.mode.perDay === undefined ? "" : ` and ${best.mode.perDay} ${unit} a day`}`;
     const by = named ? `the ${best.mode.mode} mode (${pace})` : `even the fastest travel mode, ${best.mode.mode} (${pace}),`;
@@ -21670,91 +19576,7 @@ function shortestRoutesFrom(graph, from) {
 function formatHours(hours, round = Math.round) {
   return `${round(Math.round(hours * 1e6) / 1e5) / 10}h`;
 }
-function storyDateError(value, { freeText = false, calendar = null } = {}) {
-  if (value === undefined || value === null || String(value).trim() === "") {
-    return "";
-  }
-  if (calendar) {
-    if (calendar.invalid) {
-      return freeText ? "" : "date cannot be read until the story.md calendar is fixed (see story validate)";
-    }
-    if (freeText && !calendarShaped(value, calendar)) {
-      return "";
-    }
-    const parsed = parseCalendarDate(value, calendar);
-    return parsed.problem ? `date ${String(value).trim()} is not a day of the story calendar: ${parsed.problem}` : "";
-  }
-  if (freeText && !DATE_SHAPE.test(String(value).trim())) {
-    return "";
-  }
-  if (!parseClockDate(String(value))) {
-    return `date must be a real YYYY-MM-DD calendar day, got ${value}`;
-  }
-  return "";
-}
-function parseStoryDate(value, calendar = null) {
-  if (!calendar) {
-    return parseClockDate(value);
-  }
-  if (calendar.invalid) {
-    return;
-  }
-  const parsed = parseCalendarDate(value, calendar);
-  return parsed.problem ? undefined : parsed;
-}
-function storyTimeError(value, { calendar = null } = {}) {
-  if (value === undefined || value === null || String(value).trim() === "") {
-    return "";
-  }
-  const text = String(value);
-  if (!dayLengthKnown(calendar) && parseClockTime(text, MAX_HOURS_PER_DAY) !== undefined && !TIME_RANKS.has(text.trim().toLowerCase())) {
-    return "time cannot be read until the story.md calendar's hours-per-day is fixed (see story validate)";
-  }
-  const hours = dayHours(calendar);
-  if (parseClockTime(text, hours) === undefined) {
-    const clock = hours === DEFAULT_HOURS_PER_DAY ? "HH:MM" : `HH:MM from 00:00 to ${lastClockTime(hours)} (the story calendar's ${hours}-hour day)`;
-    return `time must be ${clock} or a named part of day (dawn, morning, midday, afternoon, evening, night), got ${value}`;
-  }
-  return "";
-}
-function parseClockDate(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  if (!match) {
-    return;
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(Date.UTC(2000, month - 1, day));
-  date.setUTCFullYear(year, month - 1, day);
-  const days = date.getTime() / 86400000;
-  const roundtrip = new Date(days * 86400000);
-  if (roundtrip.getUTCFullYear() !== year || roundtrip.getUTCMonth() !== month - 1 || roundtrip.getUTCDate() !== day) {
-    return;
-  }
-  return { text: value.trim(), days };
-}
-function parseClockTime(value, dayLength = DEFAULT_HOURS_PER_DAY) {
-  const text = value.trim().toLowerCase();
-  if (text === "") {
-    return;
-  }
-  const named = TIME_RANKS.get(text);
-  if (named !== undefined) {
-    return dayMinute(named, dayLength);
-  }
-  const match = /^(\d{2}):(\d{2})$/.exec(text);
-  if (!match) {
-    return;
-  }
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (hours >= dayLength || minutes > 59) {
-    return;
-  }
-  return hours * 60 + minutes;
-}
-var CHEKHOV_CHAPTER_GAP = 3, QUESTION_CHAPTER_GAP = 12, TIME_RANKS, TIME_RANGES, DATE_SHAPE;
+var CHEKHOV_CHAPTER_GAP = 3, QUESTION_CHAPTER_GAP = 12, TIME_RANGES;
 var init_continuity = __esm(() => {
   init_branch_state();
   init_frontmatter();
@@ -21762,21 +19584,15 @@ var init_continuity = __esm(() => {
   init_exemptions();
   init_findings();
   init_custom_checks();
-  init_files();
   init_markdown();
   init_chronology();
   init_deaths();
   init_mentions();
-  init_progressions();
+  init_geography();
   init_ages();
-  TIME_RANKS = new Map([
-    ["dawn", 300],
-    ["morning", 420],
-    ["midday", 720],
-    ["afternoon", 900],
-    ["evening", 1140],
-    ["night", 1380]
-  ]);
+  init_scan_files();
+  init_story_dates();
+  init_story_dates();
   TIME_RANGES = new Map([
     ["dawn", [240, 419]],
     ["morning", [300, 719]],
@@ -21785,524 +19601,6 @@ var init_continuity = __esm(() => {
     ["evening", [1020, 1319]],
     ["night", [1200, 1439]]
   ]);
-  DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
-});
-
-// src/chronology.js
-function linearChapterChronology(project) {
-  const numbers = new Map(project.chapters.map((chapter) => [chapter.id, chapter.number]));
-  const days = new Map;
-  for (const chapter of project.chapters) {
-    const parsed = parseStoryDate(String(chapter.date ?? ""), project.calendar);
-    if (parsed) {
-      days.set(chapter.id, parsed.days);
-    }
-  }
-  const sceneDays = new Map;
-  for (const scene of project.scenes) {
-    const parsed = parseStoryDate(String(scene.date ?? ""), project.calendar);
-    if (parsed && !scene.flashbackTo && numbers.has(scene.chapter) && !days.has(scene.chapter)) {
-      sceneDays.set(scene.chapter, Math.min(sceneDays.get(scene.chapter) ?? Infinity, parsed.days));
-    }
-  }
-  for (const [id, value] of sceneDays) {
-    days.set(id, value);
-  }
-  const outline = new Set(project.chapters.filter((chapter) => chapter.status === "outline").map((chapter) => chapter.id));
-  return { ...chronologyFrom(numbers, days), outline };
-}
-function chapterChronology(project) {
-  const linear = linearChapterChronology(project);
-  const graph = project.chapters.length > 0 ? branchGraph(project) : null;
-  if (!graph || !graph.branching) {
-    return linear;
-  }
-  return { ...pathChronology(linear, graph.passages), outline: linear.outline, linear };
-}
-function pathChronology(linear, passages) {
-  const { numbers, days } = linear;
-  const links = new Map(passages.map((passage) => [passage.chapter.id, passage.links.map((link) => link.to)]));
-  const downstream = new Map;
-  const reach = (from, avoid = "") => {
-    const blocked = avoid instanceof Set ? avoid : new Set([avoid]);
-    const seen = new Set;
-    const queue = [...links.get(from) ?? []];
-    while (queue.length > 0) {
-      const id = queue.shift();
-      if (seen.has(id) || blocked.has(id)) {
-        continue;
-      }
-      seen.add(id);
-      queue.push(...links.get(id) ?? []);
-    }
-    return seen;
-  };
-  const reaches = (from, to) => {
-    if (!downstream.has(from)) {
-      downstream.set(from, reach(from));
-    }
-    return downstream.get(from).has(to);
-  };
-  const start = passages[0].chapter.id;
-  const onPath = new Set([start, ...reach(start)]);
-  const placed = (id) => onPath.has(id);
-  const pathOrder = (later, earlier) => {
-    const forward = reaches(earlier, later);
-    const back = reaches(later, earlier);
-    if (forward && back) {
-      return null;
-    }
-    return forward ? 1 : back ? -1 : 0;
-  };
-  const after = (later, earlier) => {
-    if (later === earlier) {
-      return false;
-    }
-    if (!placed(later) || !placed(earlier)) {
-      return linear.after(later, earlier);
-    }
-    const order = pathOrder(later, earlier);
-    if (order === 0) {
-      return false;
-    }
-    const readLater = order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
-    if (readLater) {
-      return !days.has(later) || days.get(later) >= earliest.get(earlier);
-    }
-    return days.has(earlier) && storyDays.get(later) > days.get(earlier);
-  };
-  const readAfter = (later, earlier) => {
-    if (!placed(later) || !placed(earlier)) {
-      return numbers.get(later) > numbers.get(earlier);
-    }
-    const order = pathOrder(later, earlier);
-    return order === null ? numbers.get(later) > numbers.get(earlier) : order === 1;
-  };
-  const { storyDays, earliest, changeDays, groups, parents } = pathDates(start, links, numbers, days);
-  const rank = new Map;
-  const ids = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
-  const groupOf = (id) => groups.get(id)?.[0] ?? id;
-  const roots = ids.filter((id) => groupOf(id) === id);
-  const incoming = new Map(roots.map((id) => [id, 0]));
-  const outgoing = new Map(roots.map((id) => [id, new Set]));
-  for (const id of ids) {
-    const from = groupOf(id);
-    for (const target of links.get(id)) {
-      if (!placed(id) && placed(target)) {
-        continue;
-      }
-      const to = groupOf(target);
-      if (to !== from && !outgoing.get(from).has(to)) {
-        outgoing.get(from).add(to);
-        incoming.set(to, incoming.get(to) + 1);
-      }
-    }
-  }
-  while (rank.size < ids.length) {
-    const next = rank.size === 0 ? groupOf(start) : roots.find((id) => !rank.has(id) && incoming.get(id) === 0) ?? roots.find((id) => !rank.has(id));
-    for (const id of groups.get(next) ?? [next]) {
-      rank.set(id, rank.size);
-    }
-    for (const to of outgoing.get(next)) {
-      incoming.set(to, incoming.get(to) - 1);
-    }
-  }
-  const { compare, order } = storyOrder([...rank.keys()], numbers, storyDays);
-  const objectEntryAfter = (left, right) => {
-    if (!placed(left) || !placed(right) || left === right || pathOrder(left, right) === 0) {
-      return after(left, right);
-    }
-    const leftDay = changeDays.get(left);
-    const rightDay = changeDays.get(right);
-    return leftDay === rightDay ? after(left, right) : leftDay > rightDay;
-  };
-  let previousBlocked;
-  let viable;
-  const canFinishWithout = (last, blocked) => {
-    if (previousBlocked?.size === blocked.size && [...blocked].every((id) => previousBlocked.has(id))) {
-      return viable.has(last);
-    }
-    previousBlocked = new Set(blocked);
-    const blockedGroups = new Set([...blocked].map(groupOf));
-    viable = new Set(roots.filter((id) => placed(id) && !outgoing.get(id).size && !blockedGroups.has(id)));
-    for (const id of viable) {
-      for (const parent of parents.get(id) ?? []) {
-        if (!blocked.has(parent)) {
-          viable.add(parent);
-        }
-      }
-    }
-    return viable.has(last);
-  };
-  const deadOnPath = (chapter, died, recoveries) => {
-    const deathFirst = died !== "" && readAfter(chapter, died);
-    const first = deathFirst ? died : chapter;
-    const last = deathFirst ? chapter : died || chapter;
-    const future = new Set([...recoveries].filter((id) => readAfter(id, last)));
-    const unavoidable = future.size > 0 && !canFinishWithout(last, future);
-    if ((!died || !after(died, chapter)) && ![...recoveries].some((id) => after(id, chapter))) {
-      if (future.size === recoveries.size) {
-        return !unavoidable;
-      }
-      return !unavoidable && !recoveries.has(start) && (first === start || reach(start, recoveries).has(first)) && (first === last || reach(first, recoveries).has(last));
-    }
-    const date = days.get(chapter);
-    if (unavoidable && date !== undefined) {
-      return false;
-    }
-    let cutoff = Infinity;
-    if (date === undefined) {
-      if (unavoidable) {
-        const sorted = [...future].sort((a, b) => days.get(a) - days.get(b));
-        let low = 0;
-        let high = sorted.length - 1;
-        while (low < high) {
-          const mid = Math.floor((low + high) / 2);
-          if (canFinishWithout(last, new Set(sorted.slice(0, mid + 1)))) {
-            low = mid + 1;
-          } else {
-            high = mid;
-          }
-        }
-        cutoff = days.get(sorted[low]);
-      }
-      for (const id of recoveries) {
-        if (!future.has(id) && readAfter(id, chapter) && !reach(chapter, id).has(died)) {
-          cutoff = Math.min(cutoff, days.get(id) ?? Infinity);
-        }
-      }
-    }
-    const seen = Array.from({ length: 8 }, () => new Set);
-    const pending = [[start, false, false, false]];
-    while (pending.length) {
-      const [id, visited, pastDeath, pastRevival] = pending.pop();
-      const required = visited ? last : first;
-      if (rank.get(id) > rank.get(required) && groups.get(id) !== groups.get(required)) {
-        continue;
-      }
-      const day = days.get(id);
-      const beyondDeath = pastDeath || day > (date ?? days.get(died));
-      const beyondRevival = pastRevival || day > (date ?? cutoff);
-      const passed = visited || id === first;
-      const key = Number(passed) + 2 * Number(beyondDeath) + 4 * Number(beyondRevival);
-      if (seen[key].has(id)) {
-        continue;
-      }
-      seen[key].add(id);
-      if (date !== undefined) {
-        const before = (readFirst, beyond) => day === undefined ? readFirst && !beyond : day < date || day === date && readFirst;
-        if (id === died && !before(deathFirst, beyondDeath) || recoveries.has(id) && before(readAfter(chapter, id), beyondRevival)) {
-          continue;
-        }
-      } else {
-        if (recoveries.has(id) && readAfter(chapter, id)) {
-          continue;
-        }
-        if (id === chapter) {
-          if (died && !deathFirst && !beyondDeath) {
-            continue;
-          }
-          if (beyondRevival) {
-            continue;
-          }
-        }
-      }
-      if (id === last && passed) {
-        return true;
-      }
-      for (const to of links.get(id)) {
-        pending.push([to, passed, beyondDeath, beyondRevival]);
-      }
-    }
-    return false;
-  };
-  const latestOnPath = (chapter, to, others) => {
-    if (!placed(chapter) || !placed(to)) {
-      return !others.some((id) => linear.after(id, chapter));
-    }
-    const day = changeDays.get(chapter);
-    const blocked = new Set(others.filter((id) => !days.has(id) || days.get(id) >= day));
-    if (chapter !== to && blocked.size && !reach(chapter, blocked).has(to)) {
-      return false;
-    }
-    if (!days.has(chapter) || !blocked.size) {
-      return true;
-    }
-    const seen = new Set;
-    const seenLater = new Set;
-    const pending = [[start, false]];
-    while (pending.length) {
-      const [id, later] = pending.pop();
-      if (id === chapter) {
-        return true;
-      }
-      const visited = later ? seenLater : seen;
-      if (visited.has(id)) {
-        continue;
-      }
-      visited.add(id);
-      const laterDay = days.get(id) > day;
-      if (blocked.has(id) && (laterDay || !days.has(id) && later)) {
-        continue;
-      }
-      for (const next of links.get(id) ?? []) {
-        pending.push([next, later || laterDay]);
-      }
-    }
-    return false;
-  };
-  return {
-    numbers,
-    days,
-    branching: true,
-    readingRank: rank,
-    after,
-    compare,
-    order,
-    atOrBefore: (earlier, later) => earlier === later || after(later, earlier),
-    readBy: (earlier, later) => numbers.has(earlier) && numbers.has(later) && (earlier === later || readAfter(later, earlier)),
-    readAfter: (later, earlier) => numbers.has(later) && numbers.has(earlier) && readAfter(later, earlier),
-    placed,
-    deadOnPath,
-    latestOnPath,
-    objectEntryAfter
-  };
-}
-function pathDates(start, links, numbers, days) {
-  const parents = new Map;
-  const finished = [];
-  const pending = [{ id: start }];
-  const seen = new Set;
-  while (pending.length) {
-    const { id, done } = pending.pop();
-    if (done) {
-      finished.push(id);
-    } else if (!seen.has(id)) {
-      seen.add(id);
-      pending.push({ id, done: true });
-      for (const to of links.get(id)) {
-        if (!parents.has(to)) {
-          parents.set(to, []);
-        }
-        parents.get(to).push(id);
-        pending.push({ id: to });
-      }
-    }
-  }
-  const storyDays = new Map(days);
-  const changeDays = new Map(days);
-  const latest = new Map;
-  const earliest = new Map;
-  const groups = new Map;
-  for (const root of finished.reverse()) {
-    if (!seen.has(root)) {
-      continue;
-    }
-    const group = [];
-    let day = -Infinity;
-    let first = Infinity;
-    const stack = [root];
-    while (stack.length) {
-      const id = stack.pop();
-      if (seen.delete(id)) {
-        group.push(id);
-        groups.set(id, group);
-        first = Math.min(first, earliest.get(id) ?? Infinity);
-        day = Math.max(day, latest.get(id) ?? -Infinity);
-        for (const parent of parents.get(id) ?? []) {
-          stack.push(parent);
-        }
-      }
-    }
-    let exitDays;
-    if (group.length > 1) {
-      exitDays = new Map;
-      const byDay = new Map;
-      for (const id of group) {
-        const date = days.get(id) ?? -Infinity;
-        if (!byDay.has(date)) {
-          byDay.set(date, []);
-        }
-        if (id === start || earliest.has(id)) {
-          const arrival = Math.max(date, earliest.get(id) ?? -Infinity);
-          if (!byDay.has(arrival)) {
-            byDay.set(arrival, []);
-          }
-          byDay.get(arrival).push(id);
-        }
-      }
-      for (const date of [...byDay.keys()].sort((a, b) => a - b)) {
-        for (const id of byDay.get(date)) {
-          if (exitDays.has(id)) {
-            continue;
-          }
-          exitDays.set(id, date);
-          for (const to of links.get(id)) {
-            if (groups.get(to) === group) {
-              byDay.get(Math.max(date, days.get(to) ?? -Infinity)).push(to);
-            }
-          }
-        }
-      }
-    }
-    group.sort((a, b) => numbers.get(a) - numbers.get(b));
-    if (first === Infinity) {
-      first = -Infinity;
-    }
-    for (const id of group) {
-      earliest.set(id, days.get(id) ?? first);
-      first = Math.max(first, earliest.get(id));
-      storyDays.set(id, days.get(id) ?? day);
-      day = Math.max(day, storyDays.get(id));
-    }
-    for (const id of group) {
-      changeDays.set(id, days.get(id) ?? day);
-      for (const to of links.get(id)) {
-        if (groups.get(to) === group) {
-          continue;
-        }
-        earliest.set(to, Math.min(earliest.get(to) ?? Infinity, exitDays?.get(id) ?? first));
-        latest.set(to, Math.max(latest.get(to) ?? -Infinity, day));
-      }
-    }
-  }
-  return { storyDays, earliest, changeDays, groups, parents };
-}
-function chronologyFrom(numbers, days) {
-  const reading = [...numbers.keys()].sort((left, right) => numbers.get(left) - numbers.get(right) || (left < right ? -1 : left > right ? 1 : 0));
-  const { compare, order } = storyOrder(reading, numbers, days);
-  const after = (later, earlier) => compare(later, earlier) > 0;
-  return {
-    numbers,
-    days,
-    branching: false,
-    after,
-    compare,
-    order,
-    atOrBefore: (earlier, later) => !after(earlier, later),
-    readBy: (earlier, later) => numbers.has(earlier) && numbers.has(later) && numbers.get(earlier) <= numbers.get(later)
-  };
-}
-function plannedChapterNumber(id) {
-  const match = /^chapter-(\d+)$/.exec(id);
-  const number = match ? Number(match[1]) : Number.NaN;
-  return Number.isFinite(number) && number > 0 ? number : Number.NaN;
-}
-function storyOrder(reading, numbers, days) {
-  const keys = new Map;
-  const latest = [];
-  let reached = -Infinity;
-  reading.forEach((id, index) => {
-    const day = days.get(id) ?? reached;
-    keys.set(id, [day, index, 0, id]);
-    reached = Math.max(reached, day);
-    latest.push(reached);
-  });
-  const byNumber = [...reading].sort((left, right) => numbers.get(left) - numbers.get(right));
-  const lastRead = [];
-  for (const id of byNumber) {
-    lastRead.push(Math.max(lastRead.at(-1) ?? -1, keys.get(id)[1]));
-  }
-  const plannedKey = (id) => {
-    const number = plannedChapterNumber(id);
-    let below = 0;
-    let above = byNumber.length;
-    while (below < above) {
-      const middle = below + above >> 1;
-      if (numbers.get(byNumber[middle]) < number) {
-        below = middle + 1;
-      } else {
-        above = middle;
-      }
-    }
-    const place = below === 0 ? -1 : lastRead[below - 1];
-    return [place === -1 ? -Infinity : latest[place], place + 0.5, number, id];
-  };
-  const key = (id) => {
-    if (!keys.has(id)) {
-      keys.set(id, plannedKey(id));
-    }
-    return keys.get(id);
-  };
-  const compare = (left, right) => {
-    const leftKey = key(left);
-    const rightKey = key(right);
-    const at = leftKey.findIndex((value, index) => value !== rightKey[index]);
-    return at === -1 ? 0 : leftKey[at] < rightKey[at] ? -1 : 1;
-  };
-  return { compare, order: [...reading].sort(compare) };
-}
-function orderedChronology(chronology) {
-  if (!chronology.branching) {
-    return chronology;
-  }
-  if (!ORDERED.has(chronology)) {
-    const { numbers, days, outline, compare, order } = chronology;
-    const after = (later, earlier) => compare(later, earlier) > 0;
-    ORDERED.set(chronology, { numbers, days, outline, branching: false, compare, order, after, atOrBefore: (earlier, later) => !after(earlier, later) });
-  }
-  return ORDERED.get(chronology);
-}
-function knowledgeAudience(chronology, learnedIn, atChapterId) {
-  if (learnedIn === "") {
-    return "reader";
-  }
-  if (!chronology.numbers.has(learnedIn) || !chronology.atOrBefore(learnedIn, atChapterId)) {
-    return null;
-  }
-  return chronology.readBy(learnedIn, atChapterId) ? "reader" : "character";
-}
-function formatKnowledgeMark(learnedIn, audience, { atChapterId = "", scene = "" } = {}) {
-  if (audience === "character") {
-    return `character-knowledge, learned in ${learnedIn}; not yet shown to the reader, do not reveal`;
-  }
-  if (learnedIn === "") {
-    return "reader-knowledge, pre-existing";
-  }
-  if (atChapterId !== "" && learnedIn === atChapterId) {
-    return scene === "" ? "reader-knowledge, learned in this chapter" : `reader-knowledge, learned in this chapter, scene ${scene}`;
-  }
-  return `reader-knowledge, learned in ${learnedIn}`;
-}
-function renumberedChronology(chronology, oldId, newId, number) {
-  const numbers = new Map(chronology.numbers);
-  const days = new Map(chronology.days);
-  numbers.delete(oldId);
-  numbers.set(newId, number);
-  if (days.has(oldId)) {
-    days.set(newId, days.get(oldId));
-    days.delete(oldId);
-  }
-  return chronologyFrom(numbers, days);
-}
-function deathWindow(character, chronology, options = {}) {
-  const died = character.diedIn;
-  if (!died || !chronology.numbers.has(died)) {
-    return null;
-  }
-  if (options.planned !== true && chronology.outline.has(died)) {
-    return null;
-  }
-  const revived = character.revivedIn && chronology.numbers.has(character.revivedIn) ? character.revivedIn : "";
-  return {
-    died,
-    revived,
-    deadIn(chapterId) {
-      if (!chronology.numbers.has(chapterId) || !chronology.after(chapterId, died)) {
-        return false;
-      }
-      if (!chronology.branching || revived === "" || ![chapterId, died, revived].every(chronology.placed)) {
-        return revived === "" || chronology.after(revived, chapterId);
-      }
-      return chapterId !== revived && (!chronology.after(chapterId, revived) || chronology.deadOnPath(chapterId, died, new Set([revived])));
-    }
-  };
-}
-var ORDERED;
-var init_chronology = __esm(() => {
-  init_continuity();
-  init_scan();
-  ORDERED = new WeakMap;
 });
 
 // src/context.js
@@ -22420,7 +19718,7 @@ function entityStateAtTarget(frontmatter, chronology, chapterId) {
     return Number(/^chapter-(\d+)$/.exec(id)?.[1]) <= targetNumber;
   };
   const data = frontmatter ?? {};
-  const progressions = asList(data.progressions).filter((entry) => isMapping2(entry) && readBy(entry.from));
+  const progressions = asList(data.progressions).filter((entry) => isMapping(entry) && readBy(entry.from));
   return entityStateAt({ ...data, progressions }, chapterId, chronology);
 }
 function characterStateAt(character, chronology, chapterId) {
@@ -22518,7 +19816,7 @@ function buildContext(project, targetId, readBody, options = {}) {
   essentials.push(item("story", "story.md essentials", "story.md", storyText));
   if (project.styleSheet) {
     const data = project.styleSheet.data;
-    const preferred = (Array.isArray(data.preferred) ? data.preferred : []).filter((entry) => isMapping2(entry) && typeof entry.use === "string" && typeof entry.avoid === "string").map((entry) => `${entry.use} (not ${entry.avoid})`);
+    const preferred = (Array.isArray(data.preferred) ? data.preferred : []).filter((entry) => isMapping(entry) && typeof entry.use === "string" && typeof entry.avoid === "string").map((entry) => `${entry.use} (not ${entry.avoid})`);
     const body = styleRules(project.styleSheet.body);
     essentials.push(item("style-sheet", "Style sheet", relative(project.styleSheet.file), lines("### Style sheet", field("Dialect", data.dialect), field("Preferred", preferred), field("Watch words", Array.isArray(data["watch-words"]) ? data["watch-words"] : []), body === "" ? null : `
 ${body}`)));
@@ -22528,7 +19826,7 @@ ${body}`)));
   if (pov !== "") {
     const known = { reader: [], character: [] };
     for (const entry of project.continuity ? asList(project.continuity.data["knowledge-state"]) : []) {
-      if (!isMapping2(entry) || idText(entry.character) !== pov || String(entry.knows ?? "").trim() === "") {
+      if (!isMapping(entry) || idText(entry.character) !== pov || String(entry.knows ?? "").trim() === "") {
         continue;
       }
       const learnedIn = idText(entry["learned-in"]);
@@ -22561,7 +19859,7 @@ ${body}`)));
     const byPath = Boolean(chronology.branching && current);
     const readBefore = byPath ? (!onPath || chronology.placed(current.id)) && chronology.readAfter(target.chapter.id, current.id) : Number.isInteger(currentChapter) && currentChapter < targetNumber;
     const sibling = byPath && !readBefore && current.id !== target.chapter.id && !chronology.readAfter(current.id, target.chapter.id);
-    const stateEntries = project.continuity ? asList(project.continuity.data["character-state"]).filter((entry) => isMapping2(entry) && idText(entry.character) === pov) : [];
+    const stateEntries = project.continuity ? asList(project.continuity.data["character-state"]).filter((entry) => isMapping(entry) && idText(entry.character) === pov) : [];
     if (stateEntries.length > 0 && readBefore && (!current || chronology.atOrBefore(current.id, target.chapter.id))) {
       state.push(...stateEntries.map((entry) => `- As of chapter ${currentChapter}: ${describeMapping(entry, ["character"])}`));
       stateSources.add(statePath);
@@ -22574,7 +19872,7 @@ ${body}`)));
         continue;
       }
       for (const change of scene.stateChanges) {
-        if (isMapping2(change) && (idText(change.character) === pov || idText(change.owner) === pov)) {
+        if (isMapping(change) && (idText(change.character) === pov || idText(change.owner) === pov)) {
           state.push(`- ${scene.chapter} scene ${scene.scene}: ${describeMapping(change, ["character"])}`);
           stateSources.add(relative(scene.file));
         }
@@ -22691,7 +19989,7 @@ function sceneRecordsFact(scene, characterId, entry) {
   return false;
 }
 function recordsKnowledge(change, characterId) {
-  return isMapping2(change) && idText(change.character) === characterId && change.knowledge !== undefined;
+  return isMapping(change) && idText(change.character) === characterId && change.knowledge !== undefined;
 }
 function sameFact(fact, change) {
   if (fact === "") {
@@ -22713,9 +20011,6 @@ function earlierScenes(project, target, upToTarget) {
 }
 function asList(value) {
   return Array.isArray(value) ? value : [];
-}
-function isMapping2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function describeMapping(entry, skip) {
   return Object.entries(entry).filter(([key, value]) => !skip.includes(key) && String(value ?? "").trim() !== "").map(([key, value]) => `${key} ${value}`).join("; ");
@@ -22754,6 +20049,7 @@ var DEFAULT_CONTEXT_BUDGET = 6000, DEFAULT_CONTEXT_SCENES = 5, SPACED_SIXTHS = 8
 var init_context = __esm(() => {
   init_chronology();
   init_continuity();
+  init_story_dates();
   init_ages();
   init_findings();
   init_files();
@@ -22819,6 +20115,9 @@ function roundedShares(values) {
     left -= 1;
   }
   return shares;
+}
+function formatNumber3(value) {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 // src/pacing.js
@@ -23553,8 +20852,8 @@ var init_finding_locations = __esm(() => {
 });
 
 // src/check-formats.js
-import fs6 from "node:fs";
-import path15 from "node:path";
+import fs5 from "node:fs";
+import path13 from "node:path";
 function checkFormat(value) {
   const format = value === undefined ? "text" : String(value);
   if (!CHECK_FORMATS.includes(format)) {
@@ -23573,11 +20872,11 @@ function codeCell(text) {
   const cut = characters.length > SUMMARY_CELL_LIMIT ? `${characters.slice(0, SUMMARY_CELL_LIMIT).join("")}…` : characters.join("");
   return outputText(cut).split("|").map(codeSpan).join("\\|");
 }
-function realPath(filePath) {
+function realPath2(filePath) {
   try {
-    return fs6.realpathSync(filePath);
+    return fs5.realpathSync(filePath);
   } catch {
-    return path15.resolve(filePath);
+    return path13.resolve(filePath);
   }
 }
 function locate(projectRoot, workspace, findings) {
@@ -23592,9 +20891,9 @@ function locate(projectRoot, workspace, findings) {
     if (typeof finding.file !== "string" || finding.file === "") {
       return { level, finding, file: null, line: null, endLine: null };
     }
-    const absolute = path15.resolve(projectRoot, finding.file);
-    const relative = path15.relative(workspace, absolute);
-    if (relative === "" || relative === ".." || relative.startsWith(`..${path15.sep}`) || path15.isAbsolute(relative)) {
+    const absolute = path13.resolve(projectRoot, finding.file);
+    const relative = path13.relative(workspace, absolute);
+    if (relative === "" || relative === ".." || relative.startsWith(`..${path13.sep}`) || path13.isAbsolute(relative)) {
       return { level, finding, file: null, line: null, endLine: null };
     }
     const file = portablePath(relative);
@@ -23651,13 +20950,13 @@ function githubSummary(located, result, heading) {
 `;
 }
 function reportGithub(io, projectRoot, result, { env = process.env, cwd = process.cwd(), heading = "Story checks" } = {}) {
-  const workspace = realPath(typeof env.GITHUB_WORKSPACE === "string" && env.GITHUB_WORKSPACE !== "" ? env.GITHUB_WORKSPACE : cwd);
-  const located = locate(realPath(projectRoot), workspace, levelled(result));
+  const workspace = realPath2(typeof env.GITHUB_WORKSPACE === "string" && env.GITHUB_WORKSPACE !== "" ? env.GITHUB_WORKSPACE : cwd);
+  const located = locate(realPath2(projectRoot), workspace, levelled(result));
   (io.workflowStdout ?? io.stdout).write(githubAnnotations(located));
   const summary = env.GITHUB_STEP_SUMMARY;
   if (typeof summary === "string" && summary !== "") {
     try {
-      fs6.appendFileSync(summary, githubSummary(located, result, heading), "utf8");
+      fs5.appendFileSync(summary, githubSummary(located, result, heading), "utf8");
     } catch (error) {
       io.stderr.write(`note: could not write the step summary: ${outputText(error.message)}
 `);
@@ -23665,10 +20964,10 @@ function reportGithub(io, projectRoot, result, { env = process.env, cwd = proces
   }
 }
 function reportGitlab(io, projectRoot, result, { env = process.env, cwd = process.cwd() } = {}) {
-  const root = realPath(projectRoot);
-  const base = realPath(env.CI_PROJECT_DIR || cwd);
+  const root = realPath2(projectRoot);
+  const base = realPath2(env.CI_PROJECT_DIR || cwd);
   const workspace = isPathInside(base, root) ? base : root;
-  const story = projectPath(workspace, path15.join(root, "story.md"));
+  const story = projectPath(workspace, path13.join(root, "story.md"));
   const counts = new Map;
   const fingerprint = (finding) => {
     const key = JSON.stringify([story, finding.file, finding.code, withoutLineNumbers(finding)]);
@@ -23694,6 +20993,1494 @@ var init_check_formats = __esm(() => {
   init_findings();
   init_markdown();
   CHECK_FORMATS = ["text", "github", "gitlab"];
+});
+
+// src/build-style.js
+import path14 from "node:path";
+function styleFields(data) {
+  const value = data["build-style"];
+  return Array.isArray(value) ? Object.assign({}, ...value.filter(isEntry)) : {};
+}
+function fontList(value) {
+  return String(value).split(",").map((item) => {
+    const name = item.trim().replace(/^(["'])(.*)\1$/u, "$2").trim();
+    return GENERIC_FAMILIES.has(name.toLowerCase()) ? name.toLowerCase() : `"${name}"`;
+  }).join(", ");
+}
+function buildStyle(data) {
+  const fields = styleFields(data);
+  const preset = PRESETS[fields.preset] ?? PRESETS.classic;
+  const pick = (key, presetKey) => fields[key] !== undefined ? fields[key] : preset[presetKey] ?? null;
+  const style = {
+    preset: typeof fields.preset === "string" ? fields.preset : "classic",
+    bodyFont: fields["body-font"] === undefined ? null : fontList(fields["body-font"]),
+    presetBodyFont: preset.bodyFont ?? null,
+    headingFont: fields["heading-font"] === undefined ? null : fontList(fields["heading-font"]),
+    presetHeadingFont: preset.headingFont ?? null,
+    headingStyle: pick("heading-style", "headingStyle"),
+    sceneBreak: fields["scene-break"] === undefined ? preset.sceneBreak ?? null : String(fields["scene-break"]).trim(),
+    dropCaps: pick("drop-caps", "dropCaps"),
+    paragraphs: pick("paragraphs", "paragraphs"),
+    css: typeof fields.css === "string" ? fields.css.trim() : null
+  };
+  style.styled = ["bodyFont", "presetBodyFont", "headingFont", "presetHeadingFont", "headingStyle", "sceneBreak", "dropCaps", "paragraphs"].some((key) => style[key] !== null);
+  return style;
+}
+function styleFonts(style, type) {
+  const latin = type.fonts.latin;
+  const own = (list) => list === null ? null : latin ? list : `${list}, ${type.fonts.body}`;
+  const body = own(style.bodyFont) ?? (latin ? style.presetBodyFont : null) ?? type.fonts.body;
+  const heading = own(style.headingFont) ?? (latin ? style.presetHeadingFont : null);
+  return { body, heading, heads: heading ?? (body === type.fonts.body ? type.fonts.heads : body) };
+}
+function styleSheetFile(root, value) {
+  const css = String(value).trim();
+  if (PATH_CONTROL_CHARACTERS.test(css)) {
+    throw controlCharacterError("build-style css", css);
+  }
+  if (!/\.css$/i.test(css) || /[\\/]\.css$/i.test(css) || css.toLowerCase() === ".css") {
+    throw projectError(`story.md build-style css ${css} must be a .css file`);
+  }
+  const filePath = path14.resolve(root, css);
+  if (!isPathInside(root, filePath)) {
+    throw projectError(`story.md build-style css ${css} must be inside the project`);
+  }
+  if (!lstatIfExists(filePath)) {
+    throw projectError(`story.md build-style css ${css} does not exist`);
+  }
+  let text;
+  try {
+    assertSafeProjectPath(filePath, root);
+    text = readTextFile(filePath);
+  } catch (error) {
+    throw projectError(`story.md build-style css ${css}: ${String(error.message).replace(`${filePath}: `, "")}`);
+  }
+  if (/<\/style/i.test(text)) {
+    throw projectError(`story.md build-style css ${css} must not contain </style`);
+  }
+  text = text.replace(/^﻿/, "").replace(/\r\n?/g, `
+`);
+  return { filePath, text: text === "" || text.endsWith(`
+`) ? text : `${text}
+` };
+}
+function validateBuildStyle(data, errors, root = null) {
+  const value = data["build-style"];
+  if (value === undefined) {
+    return;
+  }
+  const fail = (message) => errors.push(err("invalid-build-style", `story.md build-style ${message}`, "story.md"));
+  if (!Array.isArray(value) || !value.every(isEntry)) {
+    fail("must be a list of key: value entries, such as - preset: modern (see docs/manuscripts.md#build-styles)");
+    return;
+  }
+  const seen = new Set;
+  for (const entry of value) {
+    for (const [key, setting] of Object.entries(entry)) {
+      if (!BUILD_STYLE_KEYS.includes(key)) {
+        fail(`key ${key} is not a style setting; use ${BUILD_STYLE_KEYS.join(", ")}`);
+        continue;
+      }
+      if (seen.has(key)) {
+        fail(`sets ${key} more than once`);
+        continue;
+      }
+      seen.add(key);
+      const problem = settingProblem(key, setting);
+      if (problem !== "") {
+        fail(problem);
+      } else if (key === "css" && root !== null) {
+        try {
+          styleSheetFile(root, setting);
+        } catch (error) {
+          errors.push(err("invalid-build-style", error.message, "story.md"));
+        }
+      }
+    }
+  }
+}
+function settingProblem(key, value) {
+  const choice = (choices) => typeof value === "string" && choices.includes(value) ? "" : `${key} must be one of ${choices.join(", ")}`;
+  switch (key) {
+    case "preset":
+      return choice(BUILD_STYLE_PRESETS);
+    case "heading-style":
+      return choice(HEADING_STYLES);
+    case "paragraphs":
+      return choice(PARAGRAPH_STYLES);
+    case "body-font":
+    case "heading-font":
+      return typeof value === "string" && FONT_PATTERN.test(value) ? "" : `${key} must be a comma-separated list of font names, such as Iowan Old Style, Georgia, serif`;
+    case "scene-break":
+      return typeof value === "string" && SCENE_BREAK_PATTERN.test(value) ? "" : `${key} must be one line of text, such as "* * *" or "~"`;
+    case "drop-caps":
+      return typeof value === "boolean" ? "" : `${key} must be true or false`;
+    default:
+      return typeof value === "string" && value.trim() !== "" ? "" : `${key} must be the path to a .css file in the project`;
+  }
+}
+var BUILD_STYLE_PRESETS, HEADING_STYLES, PARAGRAPH_STYLES, BUILD_STYLE_KEYS, NAME = `[^,"'\\\\/<>;{}()\\u0000-\\u001f\\u007f]`, SOLID = `[^\\s,"'\\\\/<>;{}()\\u0000-\\u001f\\u007f]`, FAMILY, ITEM, FONT_PATTERN, SCENE_BREAK_PATTERN, GENERIC_FAMILIES, SANS_STACK = `"Avenir Next", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif`, OLD_STYLE_STACK = `Palatino, "Palatino Linotype", "Book Antiqua", "Iowan Old Style", Georgia, serif`, PRESETS, isEntry = (value) => value !== null && typeof value === "object" && !Array.isArray(value), CLASSIC_STYLE;
+var init_build_style = __esm(() => {
+  init_findings();
+  init_files();
+  init_exit_codes();
+  init_scan();
+  BUILD_STYLE_PRESETS = ["classic", "modern", "elegant"];
+  HEADING_STYLES = ["centered", "small-caps", "left"];
+  PARAGRAPH_STYLES = ["indented", "block"];
+  BUILD_STYLE_KEYS = ["preset", "body-font", "heading-font", "heading-style", "scene-break", "drop-caps", "paragraphs", "css"];
+  FAMILY = `${NAME}*${SOLID}${NAME}*`;
+  ITEM = `\\s*(?:"${FAMILY}"|'${FAMILY}'|${FAMILY})\\s*`;
+  FONT_PATTERN = new RegExp(`^${ITEM}(?:,${ITEM})*$`, "u");
+  SCENE_BREAK_PATTERN = /^[^\u0000-\u001f\u007f]*[^\s\u0000-\u001f\u007f][^\u0000-\u001f\u007f]*$/u;
+  GENERIC_FAMILIES = new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong"]);
+  PRESETS = {
+    classic: {},
+    modern: { headingFont: SANS_STACK, headingStyle: "left", sceneBreak: "• • •", dropCaps: false, paragraphs: "block" },
+    elegant: { bodyFont: OLD_STYLE_STACK, headingStyle: "small-caps", sceneBreak: "❦", dropCaps: true, paragraphs: "indented" }
+  };
+  CLASSIC_STYLE = Object.freeze(buildStyle({}));
+});
+
+// src/series.js
+import fs6 from "node:fs";
+import path15 from "node:path";
+function seriesDisplayName(data) {
+  const title = data?.["series-title"];
+  return typeof title === "string" && title.trim() !== "" ? title.trim() : seriesId(data);
+}
+function seriesLinkPath(fromRoot, toRoot) {
+  return projectPath(fromRoot, toRoot);
+}
+function seriesLinks(root, data, field) {
+  const raw = data[field];
+  const values = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
+  return values.filter((value) => typeof value === "string" && value.trim() !== "").map((value) => path15.resolve(root, value));
+}
+function seriesId(data) {
+  const value = data?.series;
+  if (value === undefined || value === null) {
+    return;
+  }
+  return String(value).trim() === "" ? undefined : value;
+}
+function areSiblingBooks(left, right) {
+  return path15.dirname(canonicalPath(left)) === path15.dirname(canonicalPath(right));
+}
+function linksInclude(links, root) {
+  const key = canonicalPath(root);
+  return links.some((link) => link === root || canonicalPath(link) === key);
+}
+function validateSeriesLinks(projectRoot, data, errors) {
+  const root = canonicalPath(projectRoot);
+  for (const [field, inverse] of SERIES_LINK_INVERSES) {
+    const raw = Array.isArray(data[field]) ? data[field] : [data[field]];
+    const backslashed = raw.filter((value) => typeof value === "string" && value.includes("\\"));
+    for (const value of backslashed) {
+      errors.push(err("series-link-backslash", `story.md ${field} ${value} uses a backslash; write ${value.replace(/\\/g, "/")} so the link works on every system`, "story.md"));
+    }
+    for (const target of seriesLinks(root, { [field]: raw.filter((value) => !backslashed.includes(value)) }, field)) {
+      const label = `story.md ${field} ${seriesLinkPath(root, target)}`;
+      const targetRoot = canonicalPath(target);
+      if (targetRoot === root) {
+        errors.push(err("series-link-self", `${label} points at this book`, "story.md"));
+        continue;
+      }
+      let other;
+      try {
+        other = readBookFrontmatter(target);
+      } catch (error) {
+        errors.push(err("series-link-unreadable", `${label}: ${error.message}`, "story.md"));
+        continue;
+      }
+      if (!other) {
+        errors.push(err("series-link-not-project", `${label} is not a story project: missing story.md`, "story.md"));
+        continue;
+      }
+      if (!areSiblingBooks(root, target)) {
+        errors.push(err("series-link-not-sibling", `${label} is not in the same parent folder as this book; story series only follows links between sibling book folders`, "story.md"));
+      }
+      if (!linksInclude(seriesLinks(targetRoot, other, inverse), root)) {
+        errors.push(err("series-missing-backlink", `${label} is missing backlink: add ${seriesLinkPath(targetRoot, root)} to its ${inverse}`, "story.md"));
+      }
+      const ownSeries = seriesId(data);
+      const otherSeries = seriesId(other);
+      if (ownSeries !== undefined && otherSeries !== undefined && ownSeries !== otherSeries) {
+        errors.push(err("series-link-other-series", `${label} belongs to series ${otherSeries}, not ${ownSeries}`, "story.md"));
+      }
+    }
+  }
+}
+function withSeriesBacklink(targetRoot, field, linkedRoot, newSeriesId, markdown = readTextFile(path15.join(targetRoot, "story.md"))) {
+  const storyPath = path15.join(targetRoot, "story.md");
+  const { data } = parseFrontmatter(markdown, storyPath);
+  const current = data[field];
+  const existing = Array.isArray(current) ? current : typeof current === "string" && current.trim() !== "" ? [current] : [];
+  const linked = linksInclude(seriesLinks(targetRoot, { [field]: existing }, field), linkedRoot);
+  const addSeries = seriesId(data) === undefined && newSeriesId !== undefined;
+  if (linked && !addSeries) {
+    return null;
+  }
+  return replaceFrontmatter(markdown, {
+    ...data,
+    ...addSeries ? { series: newSeriesId } : {},
+    ...linked ? {} : { [field]: existing.concat(seriesLinkPath(targetRoot, linkedRoot)) }
+  });
+}
+function buildSeries(startRoot, scan) {
+  const errors = [];
+  const warnings = [];
+  const books = discoverBooks(startRoot, scan, errors).books;
+  if (books.length === 0) {
+    return {
+      root: startRoot,
+      series: null,
+      seriesTitle: null,
+      books: [],
+      ordered: false,
+      shared: [],
+      ok: false,
+      errors,
+      warnings
+    };
+  }
+  const seriesIds = [...new Set(books.map((book) => book.series).filter((series) => series !== undefined))].sort();
+  if (seriesIds.length > 1) {
+    errors.push(err("series-conflict", `Linked books belong to different series: ${seriesIds.join(", ")}`));
+  }
+  const unnamed = books.filter((book) => book.series === undefined);
+  if (seriesIds.length === 1 && unnamed.length > 0) {
+    warnings.push(warn("series-id-missing", `Linked books ${unnamed.map((book) => book.title).join(", ")} set no series id; add series: ${seriesIds[0]}`));
+  }
+  for (const book of books.filter((candidate) => candidate.invalidBookNumber)) {
+    errors.push(err("invalid-book-number", `${book.label}: story.md book-number ${JSON.stringify(book.project.story.data["book-number"])} is not a number 0 or more; the book is listed as unnumbered`, path15.posix.join(book.label, "story.md")));
+  }
+  const seriesTitles = [...new Set(books.map((book) => book.seriesTitle).filter((title) => title !== undefined))].sort();
+  if (seriesTitles.length > 1) {
+    warnings.push(warn("series-title-mismatch", `Linked books set different series-title values: ${seriesTitles.map((title) => `"${title}"`).join(", ")}; keep the series name identical everywhere`));
+  }
+  checkDuplicateBookNumbers(books, errors);
+  const chronology = chronologicalOrder(books, errors);
+  if (chronology) {
+    checkSharedCanon(chronology, errors, warnings);
+  }
+  return {
+    root: startRoot,
+    series: books[0]?.series ?? seriesIds[0] ?? null,
+    seriesTitle: books[0]?.seriesTitle ?? seriesTitles[0] ?? null,
+    books: (chronology ? chronology.order : books).map((book) => ({
+      title: book.title,
+      label: book.label,
+      bookNumber: book.bookNumber,
+      status: book.status
+    })),
+    ordered: Boolean(chronology),
+    shared: sharedCanon(books),
+    ok: errors.length === 0,
+    errors,
+    warnings
+  };
+}
+function formatSeriesReport(report) {
+  const lines = [
+    `# Series: ${report.seriesTitle ?? report.series ?? "Unnamed series"}`,
+    "",
+    report.ordered ? "Chronological order:" : "Books (unordered):"
+  ];
+  report.books.forEach((book, index) => {
+    const details = [book.bookNumber === null ? "unnumbered" : `book ${book.bookNumber}`, book.status || "no status"];
+    lines.push(`${index + 1}. ${book.title} (${details.join(", ")}) - ${book.label}`);
+  });
+  lines.push("", "Shared canon:");
+  if (report.shared.length === 0) {
+    lines.push("- None");
+  }
+  for (const entry of report.shared) {
+    lines.push(`- ${entry.label}: ${entry.ids.join(", ")}`);
+  }
+  return `${lines.join(`
+`)}
+
+`;
+}
+function canonicalPath(target) {
+  const resolved = path15.resolve(target);
+  const tail = [];
+  let current = resolved;
+  while (current !== path15.dirname(current)) {
+    try {
+      const real = fs6.realpathSync.native(current);
+      return tail.length === 0 ? real : path15.join(real, ...tail.reverse());
+    } catch {
+      tail.push(path15.basename(current));
+      current = path15.dirname(current);
+    }
+  }
+  try {
+    return path15.join(fs6.realpathSync.native(current), ...tail.reverse());
+  } catch {
+    return path15.join(current, ...tail.reverse());
+  }
+}
+function discoverBooks(startRoot, scan, errors) {
+  const startResolved = path15.resolve(startRoot);
+  const scopeRoot = path15.dirname(startResolved);
+  const scopeReal = canonicalPath(scopeRoot);
+  const visited = new Map;
+  const queue = [startResolved];
+  while (queue.length > 0) {
+    const root = queue.shift();
+    const resolved = path15.resolve(root);
+    const effective = canonicalPath(resolved);
+    if (visited.has(effective)) {
+      continue;
+    }
+    if (visited.size >= MAX_SERIES_BOOKS) {
+      errors.push(err("series-too-many-books", "Series links exceed the " + MAX_SERIES_BOOKS + " book limit; refusing to traverse further"));
+      break;
+    }
+    const label = seriesLinkPath(startRoot, root) || ".";
+    if (path15.dirname(resolved) !== scopeRoot || path15.dirname(effective) !== scopeReal) {
+      const outside = !isPathInside(scopeRoot, resolved) || !isPathInside(scopeReal, effective);
+      errors.push(outside ? err("series-link-outside", label + " points outside the series directory " + scopeRoot + "; refusing to follow") : err("series-link-not-sibling", label + " is not a sibling folder in the series directory " + scopeRoot + "; keep series books side by side, refusing to follow"));
+      visited.set(effective, null);
+      continue;
+    }
+    if (!fs6.existsSync(path15.join(root, "story.md"))) {
+      errors.push(err("series-link-not-project", `${label} is not a story project: missing story.md`));
+      visited.set(effective, null);
+      continue;
+    }
+    let project;
+    try {
+      project = scan(root);
+    } catch (error) {
+      errors.push(err("series-link-unreadable", `${label}: ${error.message}`));
+      visited.set(effective, null);
+      continue;
+    }
+    for (const scanError of project.fileErrors ?? []) {
+      errors.push({ ...scanError, message: `${label}: ${scanError.message}`, file: path15.posix.join(label, scanError.file) });
+    }
+    if (project.story?.unreadable) {
+      visited.set(effective, null);
+      continue;
+    }
+    const data = project.story.data;
+    const book = {
+      root,
+      key: effective,
+      label,
+      project,
+      title: String(data.title ?? path15.basename(root)),
+      series: seriesId(data),
+      status: data.status,
+      bookNumber: isBookNumber(data["book-number"]) ? data["book-number"] : null,
+      invalidBookNumber: data["book-number"] !== undefined && !isBookNumber(data["book-number"]),
+      seriesTitle: typeof data["series-title"] === "string" && data["series-title"].trim() !== "" ? data["series-title"].trim() : undefined,
+      follows: seriesLinks(root, data, "follows"),
+      precedes: seriesLinks(root, data, "precedes")
+    };
+    visited.set(effective, book);
+    for (const next of book.follows.concat(book.precedes)) {
+      queue.push(next);
+    }
+  }
+  const books = [...visited.values()].filter(Boolean);
+  return { books, complete: books.length === visited.size };
+}
+function discoverSeriesBooks(startRoot, scan) {
+  const errors = [];
+  const { books, complete } = discoverBooks(startRoot, scan, errors);
+  return { books, complete, errors };
+}
+function chronologicalOrder(books, errors) {
+  const byKey = new Map(books.map((book) => [book.key, book]));
+  const later = new Map(books.map((book) => [book.key, new Set]));
+  for (const book of books) {
+    for (const earlier of book.follows.map(canonicalPath)) {
+      if (byKey.has(earlier) && earlier !== book.key) {
+        later.get(earlier).add(book.key);
+      }
+    }
+    for (const next of book.precedes.map(canonicalPath)) {
+      if (byKey.has(next) && next !== book.key) {
+        later.get(book.key).add(next);
+      }
+    }
+  }
+  const indegree = new Map(books.map((book) => [book.key, 0]));
+  for (const targets of later.values()) {
+    for (const target of targets) {
+      indegree.set(target, indegree.get(target) + 1);
+    }
+  }
+  const order = [];
+  const ready = books.filter((book) => indegree.get(book.key) === 0);
+  const compareTitles = compareText(seriesPack(books));
+  while (ready.length > 0) {
+    ready.sort((left, right) => compareBooks(left, right, compareTitles));
+    const book = ready.shift();
+    order.push(book);
+    for (const target of later.get(book.key)) {
+      indegree.set(target, indegree.get(target) - 1);
+      if (indegree.get(target) === 0) {
+        ready.push(byKey.get(target));
+      }
+    }
+  }
+  if (order.length < books.length) {
+    const cycle = books.filter((book) => !order.includes(book)).map((book) => book.title);
+    errors.push(err("series-cycle", `Series chronology has a cycle between ${cycle.join(", ")}; check follows and precedes`));
+    return null;
+  }
+  return { order, later };
+}
+function checkDuplicateBookNumbers(books, errors) {
+  const byNumber = new Map;
+  for (const book of books) {
+    if (book.bookNumber !== null) {
+      byNumber.set(book.bookNumber, (byNumber.get(book.bookNumber) ?? []).concat(book.label));
+    }
+  }
+  for (const [number, labels] of [...byNumber].sort((left, right) => left[0] - right[0])) {
+    if (labels.length > 1) {
+      errors.push(err("duplicate-book-number", `Books ${labels.join(", ")} share book-number ${number}; book-number is publication order and must be unique`));
+    }
+  }
+}
+function compareBooks(left, right, compareTitles) {
+  return (left.bookNumber ?? Infinity) - (right.bookNumber ?? Infinity) || compareTitles(left.title, right.title) || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0);
+}
+function seriesPack(books) {
+  const languages = new Set(books.map((book) => (book.project.pack ?? languagePack()).locale.split("-")[0]));
+  return languages.size === 1 ? languagePack([...languages][0]) : languagePack();
+}
+function checkSharedCanon({ order, later }, errors, warnings) {
+  const reachable = new Map(order.map((book) => [book.key, collectLater(book.key, later, new Set)]));
+  for (const book of order) {
+    const earlierBooks = order.filter((candidate) => reachable.get(candidate.key).has(book.key));
+    checkCanonNames(book, earlierBooks, warnings);
+    checkCanonBirths(book, earlierBooks, warnings, reachable);
+    checkCanonDeaths(book, earlierBooks, errors);
+    checkDestroyedArtifacts(book, earlierBooks, errors, warnings, reachable);
+    checkKnownFacts(book, earlierBooks, errors);
+  }
+}
+function collectLater(root, later, seen) {
+  for (const next of later.get(root)) {
+    if (!seen.has(next)) {
+      seen.add(next);
+      collectLater(next, later, seen);
+    }
+  }
+  return seen;
+}
+function checkCanonNames(book, earlierBooks, warnings) {
+  for (const [key, , field] of SHARED_CANON) {
+    const canon = new Map;
+    for (const earlier of earlierBooks) {
+      for (const entity of earlier.project[key]) {
+        canon.set(entity.id, { book: earlier, entity });
+      }
+    }
+    for (const entity of book.project[key]) {
+      const match = canon.get(entity.id);
+      if (match && canonText(entity[field]) !== canonText(match.entity[field])) {
+        warnings.push(warn("canon-name-mismatch", `${bookFile(book, entity.file)} ${field} "${entity[field]}" differs from "${match.entity[field]}" in ${bookFile(match.book, match.entity.file)}`, bookFile(book, entity.file)));
+      }
+      const said = pronunciationText(entity.pronunciation);
+      const saidBefore = pronunciationText(match?.entity.pronunciation);
+      if (said !== "" && saidBefore !== "" && said !== saidBefore) {
+        warnings.push(warn("canon-pronunciation-mismatch", `${bookFile(book, entity.file)} pronunciation "${said}" differs from "${saidBefore}" in ${bookFile(match.book, match.entity.file)}`, bookFile(book, entity.file)));
+      }
+    }
+  }
+}
+function checkCanonBirths(book, earlierBooks, warnings, reachable) {
+  const calendarKey = (project) => JSON.stringify(project.calendar ? { months: project.calendar.months, eras: project.calendar.eras } : null);
+  const canon = new Map;
+  for (const earlier of earlierBooks) {
+    for (const character of earlier.project.characters) {
+      const born = readBorn(character.born, earlier.project.calendar);
+      if (born) {
+        canon.set(character.id, [...canon.get(character.id) ?? [], { book: earlier, character, born }]);
+      }
+    }
+  }
+  for (const character of book.project.characters) {
+    const born = readBorn(character.born, book.project.calendar);
+    if (!born) {
+      continue;
+    }
+    const entries = (canon.get(character.id) ?? []).filter((entry) => calendarKey(entry.book.project) === calendarKey(book.project));
+    const latest = entries.filter((entry) => !entries.some((other) => other !== entry && reachable.get(entry.book.key).has(other.book.key)));
+    for (const match of latest) {
+      if (born.last < match.born.first || born.first > match.born.last) {
+        warnings.push(warn("canon-born-mismatch", `${bookFile(book, character.file)} born ${born.text} differs from ${match.born.text} in ${bookFile(match.book, match.character.file)}`, bookFile(book, character.file)));
+      }
+    }
+  }
+}
+function pronunciationText(value) {
+  return typeof value === "string" ? nfc(value.trim()) : "";
+}
+function canonText(value) {
+  return typeof value === "string" ? nfc(value) : value;
+}
+function checkCanonDeaths(book, earlierBooks, errors) {
+  const deaths = deathsBefore(earlierBooks);
+  const { chronology, lifelines } = bookLifelines(book);
+  const deadAt = (id, chapterId) => deaths.has(id) && !(lifelines.has(id) && revivedBy(lifelines.get(id), chapterId, chronology));
+  for (const character of book.project.characters) {
+    const death = deaths.get(character.id);
+    if (!death) {
+      continue;
+    }
+    if (character.status !== "deceased") {
+      errors.push(err("canon-death-status", `${bookFile(book, character.file)} has status ${idText(character.status) || "unset"}, but ${character.id} is deceased in earlier book ${death.title}; set status: deceased`, bookFile(book, character.file)));
+    }
+  }
+  for (const record of book.project.chapters.concat(book.project.scenes)) {
+    const chapterId = record.chapter ?? record.id;
+    for (const [id, death] of deaths) {
+      if ((record.characters.includes(id) || record.pov === id && !record.mentions.includes(id)) && deadAt(id, chapterId)) {
+        errors.push(err("canon-posthumous-appearance", `${bookFile(book, record.file)} lists ${id}, who died in earlier book ${death.title}; move appearances to mentions`, bookFile(book, record.file)));
+      }
+    }
+  }
+  for (const entry of knowledgeEntries(book)) {
+    const death = deaths.get(entry.character);
+    if (death && entry.learnedIn && deadAt(entry.character, entry.learnedIn)) {
+      errors.push(err("canon-posthumous-learning", `${bookFile(book, entry.file)} knowledge-state[${entry.index}] has ${entry.character} learn something in ${entry.learnedIn}, but ${entry.character} died in earlier book ${death.title}; drop learned-in or the entry`, bookFile(book, entry.file)));
+    }
+  }
+}
+function deathsBefore(earlierBooks) {
+  const deaths = new Map;
+  for (const earlier of earlierBooks) {
+    const { lifelines } = bookLifelines(earlier);
+    for (const character of earlier.project.characters) {
+      const lifeline = lifelines.get(character.id);
+      if (lifeline.deadAtEnd && (lifeline.events.length > 0 || !deaths.has(character.id))) {
+        deaths.set(character.id, earlier);
+      } else if (!lifeline.deadAtEnd && lifeline.events.some((event) => event.type === "revival")) {
+        deaths.delete(character.id);
+      }
+    }
+  }
+  return deaths;
+}
+function bookLifelines(book) {
+  if (!LIFELINES.has(book.project)) {
+    const chronology = chapterChronology(book.project);
+    const lifelines = new Map(book.project.characters.map((character) => [character.id, characterLifeline(character, chronology)]));
+    LIFELINES.set(book.project, { chronology, lifelines });
+  }
+  return LIFELINES.get(book.project);
+}
+function checkDestroyedArtifacts(book, earlierBooks, errors, warnings, reachable) {
+  const destroyed = new Map;
+  for (const earlier of earlierBooks) {
+    for (const { id, status } of earlier.project.artifacts) {
+      if (status === "destroyed") {
+        if (!destroyed.has(id)) {
+          destroyed.set(id, []);
+        }
+        destroyed.get(id).push(earlier);
+      } else if (status === "active" && destroyed.has(id)) {
+        const remaining = destroyed.get(id).filter((source) => !reachable.get(source.key).has(earlier.key));
+        if (remaining.length) {
+          destroyed.set(id, remaining);
+        } else {
+          destroyed.delete(id);
+        }
+      }
+    }
+  }
+  for (const artifact of book.project.artifacts) {
+    const earlier = destroyed.get(artifact.id)?.[0];
+    if (earlier && artifact.status !== "destroyed") {
+      warnings.push(warn("canon-destroyed-status", `${bookFile(book, artifact.file)} has status ${artifact.status || "unset"}, but ${artifact.id} was destroyed in earlier book ${earlier.title}`, bookFile(book, artifact.file)));
+    }
+    if (artifact.status === "active") {
+      destroyed.delete(artifact.id);
+    }
+  }
+  for (const scene of book.project.scenes) {
+    for (const [id, [earlier]] of destroyed) {
+      if (scene.stateChanges.some((change) => change && typeof change === "object" && String(change.target ?? "") === id)) {
+        errors.push(err("canon-destroyed-artifact-used", `${bookFile(book, scene.file)} uses ${id}, which was destroyed in earlier book ${earlier.title}; set status: active in its artifact file if it returns, or remove the state change`, bookFile(book, scene.file)));
+      }
+    }
+  }
+}
+function checkKnownFacts(book, earlierBooks, errors) {
+  const known = new Map;
+  for (const earlier of earlierBooks) {
+    for (const entry of knowledgeFacts(earlier)) {
+      if (!known.has(entry.key)) {
+        known.set(entry.key, { book: earlier, entry });
+      }
+    }
+  }
+  for (const entry of knowledgeFacts(book)) {
+    const prior = known.get(entry.key);
+    if (prior && entry.learnedIn) {
+      errors.push(err("canon-fact-relearned", `${bookFile(book, entry.file)} knowledge-state[${entry.index}] has ${entry.character} learn ${entry.fact} in ${entry.learnedIn}, but they already know it in earlier book ${prior.book.title} (${bookFile(prior.book, prior.entry.file)} knowledge-state[${prior.entry.index}])`, bookFile(book, entry.file)));
+    }
+  }
+}
+function knowledgeEntries(book) {
+  const continuity = book.project.continuity;
+  const entries = continuity && Array.isArray(continuity.data["knowledge-state"]) ? continuity.data["knowledge-state"] : [];
+  const file = path15.join(book.root, "continuity", "state.md");
+  return entries.flatMap((entry, index) => {
+    const character = idText(entry?.character);
+    return character ? [{
+      index,
+      file,
+      character,
+      fact: String(entry.fact ?? ""),
+      learnedIn: entry["learned-in"] ? String(entry["learned-in"]) : ""
+    }] : [];
+  });
+}
+function knowledgeFacts(book) {
+  return knowledgeEntries(book).filter((entry) => entry.fact !== "").map((entry) => ({
+    ...entry,
+    key: `${entry.character}\x00${entry.fact}`
+  }));
+}
+function sharedCanon(books) {
+  const shared = [];
+  for (const [key, label] of SHARED_CANON) {
+    const counts = new Map;
+    for (const book of books) {
+      for (const entity of book.project[key]) {
+        counts.set(entity.id, (counts.get(entity.id) ?? 0) + 1);
+      }
+    }
+    const ids = [...counts].filter(([, count]) => count > 1).map(([id]) => id).sort();
+    if (ids.length > 0) {
+      shared.push({ label, ids });
+    }
+  }
+  const factBooks = new Map;
+  for (const book of books) {
+    for (const entry of knowledgeFacts(book)) {
+      factBooks.set(entry.fact, (factBooks.get(entry.fact) ?? new Set).add(book.root));
+    }
+  }
+  const facts = [...factBooks].filter(([, roots]) => roots.size > 1).map(([fact]) => fact).sort();
+  if (facts.length > 0) {
+    shared.push({ label: "Facts", ids: facts });
+  }
+  return shared;
+}
+function bookFile(book, file) {
+  return path15.posix.join(portablePath(book.label), projectPath(book.root, file));
+}
+var SERIES_LINK_INVERSES, MAX_SERIES_BOOKS = 100, SHARED_CANON, LIFELINES;
+var init_series = __esm(() => {
+  init_chronology();
+  init_ages();
+  init_deaths();
+  init_findings();
+  init_languages();
+  init_locale();
+  init_unicode();
+  init_frontmatter();
+  init_scan_files();
+  init_scan_ids();
+  init_files();
+  SERIES_LINK_INVERSES = [["follows", "precedes"], ["precedes", "follows"]];
+  SHARED_CANON = [
+    ["characters", "Characters", "name"],
+    ["locations", "Locations", "name"],
+    ["systems", "Systems", "name"],
+    ["factions", "Factions", "name"],
+    ["artifacts", "Artifacts", "name"],
+    ["glossaryTerms", "Glossary terms", "term"]
+  ];
+  LIFELINES = new WeakMap;
+});
+
+// src/publishing.js
+function isPlaceholder(value) {
+  return typeof value === "string" && /^\[TODO\b/i.test(value.trim());
+}
+function contactLines(values) {
+  return values.flatMap((value) => {
+    if (typeof value !== "string")
+      return [value];
+    const lines = [];
+    const openings = [];
+    for (const line of value.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed)
+        continue;
+      lines.push(line);
+      const placeholder = isPlaceholder(trimmed);
+      if (!openings.length && !placeholder)
+        continue;
+      for (let i = 0;i < trimmed.length; i += 1) {
+        if (trimmed[i] === "[") {
+          openings.push(i === 0 && placeholder ? lines.length : 0);
+        } else if (trimmed[i] === "]") {
+          const end = openings.pop();
+          if (end)
+            lines.length = end;
+          if (!openings.length)
+            break;
+        }
+      }
+    }
+    return lines;
+  });
+}
+function nameList(value) {
+  const names = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
+  return names.filter((name) => typeof name === "string" && name.trim() !== "" && !isPlaceholder(name)).map((name) => name.trim());
+}
+function creditLines(meta) {
+  const authors = meta.authors ?? [];
+  const editors = meta.editors ?? [];
+  const lines = [];
+  if (authors.length > 0) {
+    lines.push(joinNames(authors, meta.labels));
+  }
+  if (editors.length > 0) {
+    lines.push(fillLabel(meta.labels, "edited-by", { names: joinNames(editors, meta.labels) }));
+  }
+  return lines;
+}
+function leadNames(meta) {
+  return joinNames(meta.authors.length > 0 ? meta.authors : meta.editors, meta.labels);
+}
+function chapterByline(names, labels) {
+  return names.length === 0 ? "" : fillLabel(labels, "byline", { names: joinNames(names, labels) });
+}
+function publishingMeta(data) {
+  const text = (field) => typeof data[field] === "string" && !isPlaceholder(data[field]) ? data[field].trim() : "";
+  const list = (field) => Array.isArray(data[field]) ? data[field].filter((item) => typeof item === "string" && item.trim() !== "" && !isPlaceholder(item)).map((item) => item.trim()) : [];
+  const authors = list("authors");
+  const author = text("author");
+  const pack = languagePack(projectLanguage(data));
+  return {
+    authors: authors.length > 0 ? authors : author === "" ? [] : [author],
+    editors: nameList(data.editor),
+    surname: text("surname"),
+    shortTitle: text("short-title"),
+    language: text("language") || "en",
+    writingMode: text("writing-mode") || "horizontal",
+    chapterNumerals: chapterNumerals(data),
+    isbn: normalizeIsbn(typeof data.isbn === "number" ? String(data.isbn) : text("isbn")),
+    publisher: text("publisher"),
+    publicationDate: text("publication-date"),
+    description: text("description"),
+    keywords: list("keywords"),
+    subjects: list("subjects"),
+    copyright: text("copyright"),
+    coverAlt: text("cover-alt"),
+    aiDisclosure: text("ai-disclosure"),
+    labels: buildLabels(data, pack),
+    narrationRate: pack.narrationRate,
+    countUnit: pack.countUnit
+  };
+}
+function buildLabels(data, pack = languagePack(projectLanguage(data))) {
+  const labels = { ...languagePack("en").labels, ...pack.labels };
+  const set = (key, value) => {
+    if (typeof value !== "string" || isPlaceholder(value) || isBlankLabel(key, value)) {
+      return false;
+    }
+    if (key === "and") {
+      delete labels[SPANISH_JOINER];
+    }
+    labels[key] = key !== "chapter" ? value : value.includes("{n}") ? value.trim() : `${value.trim()} {n}`;
+    return true;
+  };
+  set("chapter", data["chapter-label"]);
+  set("contents", typeof data["contents-label"] === "string" ? data["contents-label"].trim() : undefined);
+  for (const [key, value] of mappingEntries(data.labels)) {
+    if (LABEL_KEYS.includes(key) && set(key, value) && COUNT_LABELS.includes(key)) {
+      dropCountForms(labels, key);
+    }
+  }
+  return labels;
+}
+function isBlankLabel(key, value) {
+  return key !== "by" && value.trim() === "";
+}
+function validatePublishing(data, errors, warnings) {
+  for (const field of SCALAR_FIELDS) {
+    if (data[field] !== undefined && typeof data[field] !== "string" && !(field === "isbn" && typeof data[field] === "number")) {
+      errors.push(err("field-not-text", `story.md frontmatter field ${field} must be text`, "story.md"));
+    }
+  }
+  for (const field of ["keywords", "subjects", "authors"]) {
+    if (data[field] !== undefined && (!Array.isArray(data[field]) || data[field].some((item) => typeof item !== "string"))) {
+      errors.push(err("field-not-list", `story.md frontmatter field ${field} must be a list of text`, "story.md"));
+    }
+  }
+  validateNames(data, "editor", "story.md", errors);
+  if (data.labels !== undefined) {
+    if (!Array.isArray(data.labels) || !data.labels.every(isMapping)) {
+      errors.push(err("field-not-list", "story.md frontmatter field labels must be a list of label: text entries, such as - chapter: Teil {n}", "story.md"));
+    } else {
+      for (const [key, value] of mappingEntries(data.labels)) {
+        if (!LABEL_KEYS.includes(key)) {
+          warnings.push(warn("unknown-label", `story.md labels entry ${key} is not a build label; builds ignore it (see docs/manuscripts.md#build-labels)`, "story.md"));
+        } else if (typeof value !== "string") {
+          errors.push(err("field-not-text", `story.md labels entry ${key} must be text`, "story.md"));
+        } else if (isPlaceholder(value)) {
+          warnings.push(warn("todo-placeholder", `story.md labels entry ${key} is still a [TODO] placeholder; builds use the language's own text`, "story.md"));
+        } else if (isBlankLabel(key, value)) {
+          warnings.push(warn("blank-label", `story.md labels entry ${key} is blank; builds use the language's own text`, "story.md"));
+        }
+      }
+    }
+  }
+  if (typeof data.language === "string" && !isPlaceholder(data.language) && !isLanguageTag(data.language)) {
+    errors.push(err("invalid-language", `story.md language ${data.language} must be a BCP 47 tag such as en, en-GB, or fr`, "story.md"));
+  }
+  const isbn = typeof data.isbn === "number" ? String(data.isbn) : data.isbn;
+  if (typeof isbn === "string" && isbn.trim() !== "" && !isPlaceholder(isbn) && normalizeIsbn(isbn) === "") {
+    const hint = typeof data.isbn === "number" ? "; quote it so leading zeros survive" : "";
+    errors.push(err("invalid-isbn", `story.md isbn ${isbn} is not a valid ISBN-13 or ISBN-10 (check the digits and checksum${hint})`, "story.md"));
+  }
+  if (typeof data["publication-date"] === "string" && !isPlaceholder(data["publication-date"])) {
+    const dateError = storyDateError(data["publication-date"]);
+    if (dateError !== "") {
+      errors.push(err("invalid-date", `story.md publication-date ${dateError}`, "story.md"));
+    }
+  }
+  if (Array.isArray(data.subjects)) {
+    for (const subject of data.subjects) {
+      if (typeof subject === "string" && !isPlaceholder(subject) && !BISAC_PATTERN.test(subject.trim())) {
+        errors.push(err("invalid-subject", `story.md subject ${subject} must be a BISAC code such as FIC022000`, "story.md"));
+      }
+    }
+  }
+  if (Array.isArray(data.keywords) && data.keywords.length > MAX_KEYWORDS) {
+    warnings.push(warn("too-many-keywords", `story.md lists ${data.keywords.length} keywords; most retailers accept ${MAX_KEYWORDS}`, "story.md"));
+  }
+  for (const field of [...SCALAR_FIELDS, "authors", "editor", "keywords", "subjects", "contact"]) {
+    const values = Array.isArray(data[field]) ? data[field] : [data[field]];
+    if ((field === "contact" ? contactLines(values) : values).some(isPlaceholder)) {
+      warnings.push(warn("todo-placeholder", `story.md ${field} is still a [TODO] placeholder; builds leave it out`, "story.md"));
+    }
+  }
+  if (data.author !== undefined && data.authors !== undefined) {
+    warnings.push(warn("author-and-authors", "story.md sets both author and authors; builds use authors", "story.md"));
+  }
+}
+function validateNames(data, field, label, errors) {
+  const value = data[field];
+  if (value === undefined) {
+    return;
+  }
+  const names = Array.isArray(value) ? value : [value];
+  if (names.some((name) => typeof name !== "string" || name.trim() === "")) {
+    errors.push(err("field-not-text", `${label} frontmatter field ${field} must be a name or a list of names, such as ${field}: Ada Writer`, label));
+  }
+}
+function normalizeIsbn(value) {
+  const compact = String(value ?? "").replace(/[\s-]/g, "").toUpperCase();
+  if (/^97[89]\d{10}$/.test(compact)) {
+    const sum = [...compact.slice(0, 12)].reduce((total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3), 0);
+    return (10 - sum % 10) % 10 === Number(compact[12]) ? compact : "";
+  }
+  if (/^\d{9}[\dX]$/.test(compact)) {
+    const sum = [...compact].reduce((total, char, index) => total + (char === "X" ? 10 : Number(char)) * (10 - index), 0);
+    return sum % 11 === 0 ? compact : "";
+  }
+  return "";
+}
+function isCopyrightMatter(entry) {
+  return entry.id === "copyright" || /copyright/i.test(entry.title);
+}
+function copyrightPageTodos(meta) {
+  return COPYRIGHT_PAGE_FIELDS.map(([field, key]) => ({ field, markers: countTodoMarkers(meta[key]) })).filter((entry) => entry.markers > 0);
+}
+function copyrightPage(meta) {
+  const lines = [meta.copyright, "", fillLabel(meta.labels, "all-rights-reserved")];
+  if (meta.publisher !== "") {
+    lines.push("", fillLabel(meta.labels, "published-by", { publisher: meta.publisher }));
+  }
+  if (meta.isbn !== "") {
+    lines.push("", `ISBN ${meta.isbn}`);
+  }
+  if (meta.aiDisclosure !== "") {
+    lines.push("", meta.aiDisclosure);
+  }
+  return lines.join(`
+`);
+}
+function metadataSheet(input) {
+  const { title, data, meta, words, characters, pages } = input;
+  const descriptionLength = [...meta.description].length;
+  const seriesName = seriesDisplayName(data);
+  const series = typeof seriesName === "string" ? `${seriesName}${isBookNumber(data["book-number"]) ? `, book ${data["book-number"]}` : ""}` : "";
+  const rows = [
+    ["Title", title],
+    ["Series", series],
+    ["Author(s)", meta.authors.join("; ")],
+    ...meta.editors.length === 0 ? [] : [["Editor(s)", meta.editors.join("; ")]],
+    ["ISBN", meta.isbn],
+    ["Publisher", meta.publisher],
+    ["Publication date", meta.publicationDate],
+    ["Language", meta.language],
+    ["Genre", [data.genre, data["sub-genre"]].filter((value) => typeof value === "string" && value !== "").join(" / ")],
+    ["Form", typeof data.form === "string" ? data.form : ""],
+    characters === undefined ? ["Word count", String(words)] : ["Character count", String(characters)],
+    ["Estimated print pages", Object.entries(pages).map(([trim, count]) => `${count} at ${trim}`).join(", ")],
+    ["Description", meta.description === "" ? "" : `${descriptionLength} characters (limit ${DESCRIPTION_LIMIT})`],
+    ["Keywords", meta.keywords.length === 0 ? "" : `${meta.keywords.length} of ${MAX_KEYWORDS}: ${meta.keywords.join("; ")}`],
+    ["BISAC subjects", meta.subjects.join("; ")],
+    ["Copyright", meta.copyright],
+    ["Cover", typeof data.cover === "string" ? data.cover : ""],
+    ["Cover alt text", meta.coverAlt],
+    ["AI disclosure", meta.aiDisclosure]
+  ];
+  const checks = [
+    ["Author named (`author` or `authors`, or an anthology's `editor`)", meta.authors.length > 0 || meta.editors.length > 0],
+    ["ISBN for this edition (`isbn`), or a retailer-assigned identifier", meta.isbn !== ""],
+    ["Publisher or imprint (`publisher`)", meta.publisher !== ""],
+    ["Publication date (`publication-date`)", meta.publicationDate !== "" && !storyDateError(data["publication-date"])],
+    [`Description under ${DESCRIPTION_LIMIT} characters (\`description\`)`, meta.description !== "" && descriptionLength <= DESCRIPTION_LIMIT],
+    [`Keywords, up to ${MAX_KEYWORDS} (\`keywords\`)`, meta.keywords.length > 0 && meta.keywords.length <= MAX_KEYWORDS],
+    ["BISAC subjects (`subjects`)", meta.subjects.length > 0 && meta.subjects.length === data.subjects.length && meta.subjects.every((subject) => BISAC_PATTERN.test(subject))],
+    [`Copyright line (\`copyright\`) or copyright matter page${(input.pendingCopyright ?? []).length > 0 ? ` (pending permission: ${input.pendingCopyright.join(", ")})` : ""}`, meta.copyright !== "" || input.hasCopyrightPage],
+    ["Cover image (`cover`)", Boolean(input.coverReady)],
+    ["Cover alt text (`cover-alt`)", meta.coverAlt !== ""],
+    ["AI-use statement decided (`ai-disclosure`)", meta.aiDisclosure !== ""],
+    [`Permissions cleared for quoted matter (\`permission\`${(input.pendingPermissions ?? []).length > 0 ? `; pending: ${input.pendingPermissions.join(", ")}` : ""})`, (input.pendingPermissions ?? []).length === 0],
+    [`No \`[TODO\` markers in chapter prose${(input.todoChapters ?? []).length > 0 ? ` (found in: ${input.todoChapters.join(", ")})` : ""}`, (input.todoChapters ?? []).length === 0],
+    [`No \`[TODO\` markers on matter pages${(input.todoMatter ?? []).length > 0 ? ` (found in: ${input.todoMatter.join(", ")})` : ""}`, (input.todoMatter ?? []).length === 0],
+    ["Story status is complete", data.status === "complete"]
+  ];
+  return [
+    `# ${title}: Retailer Metadata`,
+    "",
+    "Generated from story.md. Retailer limits change; check each retailer's current requirements before upload.",
+    "",
+    "| Field | Value |",
+    "| --- | --- |",
+    ...rows.map(([field, value]) => `| ${field} | ${value === "" ? "(missing)" : tableCell(value)} |`),
+    "",
+    "## Description",
+    "",
+    meta.description === "" ? "(missing)" : meta.description,
+    "",
+    "## Readiness",
+    "",
+    ...checks.map(([label, ok]) => `- [${ok ? "x" : " "}] ${label}`),
+    ""
+  ].join(`
+`);
+}
+function tableCell(value) {
+  return String(value).replace(/(\\*)\|/g, "$1$1\\|").replace(/\n/g, " ");
+}
+var MAX_KEYWORDS = 7, BISAC_PATTERN, SCALAR_FIELDS, COPYRIGHT_PAGE_FIELDS, DESCRIPTION_LIMIT = 4000;
+var init_publishing = __esm(() => {
+  init_story_dates();
+  init_findings();
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_numerals();
+  init_scan_ids();
+  init_series();
+  init_typesetting();
+  BISAC_PATTERN = /^[A-Z]{3}\d{6}$/;
+  SCALAR_FIELDS = ["author", "surname", "short-title", "language", "isbn", "publisher", "publication-date", "description", "copyright", "cover-alt", "ai-disclosure", "chapter-label", "contents-label"];
+  COPYRIGHT_PAGE_FIELDS = [["copyright", "copyright"], ["publisher", "publisher"], ["ai-disclosure", "aiDisclosure"]];
+});
+
+// src/html.js
+function labelledParagraphs(part) {
+  let count = 0;
+  return part.paragraphs.map((paragraph) => {
+    if (paragraph === null) {
+      return null;
+    }
+    if (paragraph.figure) {
+      return { figure: true, label: null, paragraph };
+    }
+    count += 1;
+    return { label: `${part.key}-p${count}`, paragraph };
+  });
+}
+function paragraphLabels(book) {
+  return book.parts.flatMap((part) => labelledParagraphs(part).filter((entry) => entry !== null && !entry.figure).map((entry) => ({ label: entry.label, key: part.key, text: entry.paragraph.text, ...entry.paragraph.numbered === undefined ? {} : { numbered: entry.paragraph.numbered } })));
+}
+function openingWords(text, count = 6) {
+  const source = String(text);
+  const words = wordSpans(source, /(?<!\S)\S*[\p{L}\p{N}]\S*/gu);
+  const opening = words.length > count ? source.slice(0, words[count].start) : source;
+  const collapsed = opening.split(/\s+/).filter((word) => word !== "").join(" ");
+  return words.length > count ? `${collapsed}…` : collapsed;
+}
+function noteFields(gitlab, label, stamp, quote) {
+  const title = `[${label}] `;
+  if (gitlab) {
+    const where = [label, stamp].filter(Boolean).map(codeSpan).join(" · ");
+    return [["issue[title]", title], ["issue[description]", `${where}
+
+> ${codeSpan(quote)}
+
+`]];
+  }
+  const fields = [["title", title], ["anchor", label]];
+  if (stamp !== "") {
+    fields.push(["build", stamp]);
+  }
+  fields.push(["quote", quote]);
+  return fields;
+}
+function noteLinks(noteUrl, stamp) {
+  const hash = noteUrl.indexOf("#");
+  const base = hash === -1 ? noteUrl : noteUrl.slice(0, hash);
+  const fragment = hash === -1 ? "" : noteUrl.slice(hash);
+  const gitlab = /\/-\/(?:issues|work_items)\/new\/?$/.test(base.split("?", 1)[0]);
+  const prefix = base + (base.includes("?") ? "&" : "?");
+  return (label, text) => {
+    const fields = noteFields(gitlab, label, stamp, openingWords(text));
+    const query = fields.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&");
+    return `${prefix}${query}${fragment}`;
+  };
+}
+function indentsFirstLines(format, style = CLASSIC_STYLE) {
+  return format === "print" ? style.paragraphs !== "block" : style.paragraphs === "indented";
+}
+function reviewHtml(book, { stamp = "", noteUrl = "", style = CLASSIC_STYLE } = {}) {
+  const labels = book.labels;
+  const label = (key, values) => fillLabel(labels, key, values);
+  const contents = label("contents");
+  const noteHref = noteUrl === "" ? null : noteLinks(noteUrl, stamp);
+  const type = typesetting(book.language, book.writingMode);
+  const rtl = type.rtl;
+  const fonts = styleFonts(style, type);
+  const toc = [];
+  const sections = [];
+  for (const part of book.parts) {
+    const sectionId = part.kind === "chapter" ? part.key : `matter-${part.key}`;
+    toc.push(`<li><a href="#${sectionId}">${escapeHtml(part.title)}</a></li>`);
+    const body = [];
+    const opening = style.styled && part.kind === "chapter" ? part.paragraphs.find((paragraph) => !paragraph?.figure) : null;
+    for (const entry of labelledParagraphs(part)) {
+      if (entry === null) {
+        body.push({ quote: false, markup: `<hr class="scene-break" aria-label="${escapeHtml(label("scene-break"))}">` });
+        continue;
+      }
+      if (entry.figure) {
+        body.push({ quote: entry.paragraph.quote, markup: `<figure>${entry.paragraph.html}</figure>` });
+        continue;
+      }
+      const { label: anchor, paragraph } = entry;
+      const note = noteHref === null ? "" : `<a class="note-link" href="${escapeHtml(noteHref(anchor, paragraph.text))}" title="${escapeHtml(label("note-title", { label: anchor }))}" target="_blank" rel="noopener noreferrer">${escapeHtml(label("note"))}</a>`;
+      body.push({ quote: paragraph.quote, markup: `<p id="${anchor}"${paragraph === opening ? ' class="first"' : ""}><a class="anchor" href="#${anchor}" title="${escapeHtml(label("anchor-title", { label: anchor }))}">${anchor}</a>${note}${paragraph.html}</p>` });
+    }
+    const heading = part.heading ? `<h2>${escapeHtml(part.title)}</h2>` : `<h2 class="visually-hidden">${escapeHtml(part.title)}</h2>`;
+    const partByline = (part.byline ?? "") === "" ? "" : `<p class="byline">${escapeHtml(part.byline)}</p>
+`;
+    sections.push(`<section id="${sectionId}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}
+${partByline}${withBlockquotes(body).join(`
+`)}${footnotesHtml(part, labels, "h3")}
+</section>`);
+  }
+  const byline = bookCredits(book).map((line) => `<p class="byline">${escapeHtml(line)}</p>`).join(`
+`);
+  const sentence = (key, values) => fillLabel(labels, key, values, escapeHtml);
+  const code = (text) => `<code>${escapeHtml(text)}</code>`;
+  const intro = joinSentences([
+    stamp === "" ? sentence("review-intro") : sentence("review-intro-build", { build: code(stamp) }),
+    sentence("review-labels", { label: code("ch03-p12") }),
+    sentence(stamp === "" ? "review-quote" : "review-quote-build"),
+    noteUrl === "" ? "" : sentence("review-note-link")
+  ]);
+  return `<!DOCTYPE html>
+${htmlRoot(book.language)}
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(label("review-title", { title: book.title }))}</title>
+<style>
+:root { --bg: #fdfcf8; --fg: #1d1b16; --muted: #6b665c; --rule: #ddd6c8; --accent: #7c3aed; }
+@media (prefers-color-scheme: dark) { :root { --bg: #16150f; --fg: #ece8dd; --muted: #a39e92; --rule: #3a372f; --accent: #b794f4; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 1.1rem/1.65 ${fonts.body}; }
+main { max-width: 38rem; margin: 0 auto; padding: 2rem 1rem 6rem; }
+header h1 { font-size: 2rem; line-height: 1.2; margin: 2rem 0 0.25rem; }
+.byline, .note { color: var(--muted); margin: 0 0 1rem; }
+.note { font: 0.9rem/1.5 system-ui, sans-serif; border-left: 3px solid var(--accent); padding-left: 0.75rem; }
+nav ol { padding-left: 1.25rem; }
+nav a, .anchor { color: var(--accent); }
+section { border-top: 1px solid var(--rule); margin-top: 3rem; padding-top: 1rem; }
+h2 { font-size: 1.4rem; margin: 1rem 0 1.5rem; }
+p { position: relative; margin: 0 0 1rem; }
+.anchor { position: absolute; left: -5.5rem; width: 5rem; text-align: right; font: 0.7rem/2.2 system-ui, sans-serif; text-decoration: none; opacity: 0.35; }
+p:hover .anchor, p:target .anchor, .anchor:focus { opacity: 1; }
+p:target { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+blockquote { margin: 0 0 1rem; margin-inline-start: 1.5rem; }
+.scene-break { border: 0; text-align: center; margin: 2rem 0; }
+.scene-break::after { content: "${cssString(style.sceneBreak ?? "* * *")}"; color: var(--muted); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+${book.images ? imageRules(type, "1rem") : ""}${book.notes ? REVIEW_NOTE_RULES : ""}@media (max-width: 52rem) { .anchor { position: static; display: block; width: auto; text-align: left; line-height: 1.4; opacity: 0.6; } }
+${noteUrl === "" ? "" : `.note-link { position: absolute; left: -5.5rem; top: 1.5rem; width: 5rem; text-align: right; font: 0.7rem/1.4 system-ui, sans-serif; color: var(--accent); text-decoration: none; opacity: 0.35; }
+p:hover .note-link, p:target .note-link, .note-link:focus { opacity: 1; }
+@media (max-width: 52rem) { .note-link { position: static; display: block; width: fit-content; margin-top: -1.4em; margin-inline-start: auto; opacity: 0.6; } }
+`}${rtl ? `[dir="rtl"] .note { border-left: 0; padding-left: 0; border-right: 3px solid var(--accent); padding-right: 0.75rem; }
+[dir="rtl"] nav ol { padding-left: 0; padding-right: 1.25rem; }
+[dir="rtl"] .anchor { left: auto; right: -5.5rem; text-align: left; }
+@media (max-width: 52rem) { [dir="rtl"] .anchor { text-align: right; } }
+${noteUrl === "" ? "" : `[dir="rtl"] .note-link { left: auto; right: -5.5rem; text-align: left; }
+`}` : ""}${type.vertical ? REVIEW_VERTICAL : ""}${reviewStyleRules(style, type, fonts, hasBylines(book))}</style>
+${extraStyle(style)}</head>
+<body>
+<main>
+<header>
+<h1>${escapeHtml(book.title)}</h1>
+${byline}
+<p class="note">${intro}</p>
+</header>
+<nav aria-label="${escapeHtml(contents)}"><h2>${escapeHtml(contents)}</h2><ol>
+${toc.join(`
+`)}
+</ol></nav>
+${sections.join(`
+`)}
+</main>
+</body>
+</html>
+`;
+}
+function imageRules(type, gap, trim = null, inside = null) {
+  const margin = type.vertical ? `0 ${gap}` : `${gap} 0`;
+  const size = type.vertical ? `max-height: 100%; max-width: calc(100vw - 2 * ${gap});` : "max-width: 100%; height: auto;";
+  const paper = type.vertical && trim ? `@media print { img { max-width: calc(${trim.width} - ${inside} - 0.5in - 2 * ${gap}); } }
+` : "";
+  return `figure { margin: ${margin}; text-align: center;${trim ? " break-inside: avoid;" : ""} }
+img { ${size} }
+${paper}`;
+}
+function footnotesHtml(part, labels, tag) {
+  if (part.notes === undefined) {
+    return "";
+  }
+  const notes = part.notes.map((note) => {
+    const paragraphs = (note.html.length === 0 ? [""] : note.html).map((html, index) => `<p>${index === 0 ? `<a href="#${note.backlink}" role="doc-backlink">${note.number}.</a> ` : ""}${html}</p>`);
+    return `<div class="footnote" id="${note.id}" role="doc-footnote">${paragraphs.join("")}</div>`;
+  });
+  return `
+<aside class="footnotes"><${tag}>${escapeHtml(fillLabel(labels, "footnotes"))}</${tag}>
+${notes.join(`
+`)}
+</aside>`;
+}
+function reviewStyleRules(style, type, fonts, bylines = false) {
+  const rules = [];
+  if (fonts.heading !== null) {
+    rules.push(`header h1, section > h2 { font-family: ${fonts.heading}; }`);
+  }
+  if (bylines && style.paragraphs === "indented") {
+    rules.push("section > p.byline { text-indent: 0; margin-block-end: 1rem; }");
+  }
+  const heading = headingRule(style.headingStyle, type);
+  if (heading !== "") {
+    rules.push(`section > h2 { ${heading} }`);
+  }
+  if (style.paragraphs === "indented") {
+    rules.push("section p { margin-block-end: 0; text-indent: 1.5em; }", "section > p.first, .scene-break + p, blockquote p, section.front p, section.back p { text-indent: 0; }", "section.front p, section.back p { margin-block-end: 1rem; }", "section.verse > p:not(.byline), blockquote p { margin-block-end: 1rem; text-indent: 0; }");
+  }
+  if (style.dropCaps === true && type.cased && !type.vertical) {
+    rules.push(`@media (min-width: 52.01rem) { section.chapter > p.first::first-letter { ${DROP_CAP_RULE} } }`);
+  }
+  return rules.length === 0 ? "" : `${rules.join(`
+`)}
+`;
+}
+function headingRule(headingStyle, type) {
+  if (headingStyle === "centered") {
+    return "text-align: center; font-weight: normal;";
+  }
+  if (headingStyle === "small-caps") {
+    return `text-align: center; font-weight: normal;${type.cased ? " font-variant: small-caps; letter-spacing: 0.08em;" : ""}`;
+  }
+  if (headingStyle === "left") {
+    return `text-align: ${type.rtl ? "right" : "left"}; font-weight: bold;`;
+  }
+  return "";
+}
+function printDropCap(html) {
+  const prefix = /^(?:&quot;|(?!&)[\p{Pi}\p{Pf}\p{Ps}\p{Pe}\p{Po}\u00a0\u202f])*/u;
+  const leading = html.match(/^\s*(?:<sup class="noteref"><a [^>]+>\d+<\/a><\/sup>\s*)*/u)[0];
+  const quote = html.slice(leading.length).match(prefix)[0];
+  const rest = html.slice(leading.length + quote.length);
+  const tags = rest.match(/^(?:<strong>)?(?:<em>)?/)[0];
+  const text = rest.slice(tags.length);
+  const punctuation = text.match(prefix)[0];
+  const letter = text.slice(punctuation.length).match(/^[\p{L}\p{N}]\p{M}*/u);
+  if (!letter)
+    return html;
+  const initial = punctuation + letter[0];
+  const tail = text.slice(initial.length);
+  if (!quote || !tags) {
+    return `${leading}${tags}<span class="drop-cap">${quote}${initial}</span>${tail}`;
+  }
+  const close = (tags.includes("<em>") ? "</em>" : "") + (tags.includes("<strong>") ? "</strong>" : "");
+  const remainder = tail.startsWith(close) ? tail.slice(close.length) : tags + tail;
+  return `${leading}<span class="drop-cap">${quote}${tags}${initial}${close}</span>${remainder}`;
+}
+function extraStyle(style) {
+  return style.cssText ? `<style>
+${style.cssText}</style>
+` : "";
+}
+function printStyleRules(style, type, fonts) {
+  const rules = [];
+  if (fonts.heading !== null) {
+    rules.push(`h1 { font-family: ${fonts.heading}; }`);
+  }
+  const heading = headingRule(style.headingStyle, type);
+  if (heading !== "") {
+    rules.push(`section.chapter > h1, section.front > h1, section.back > h1 { ${heading} }`);
+  }
+  if (style.paragraphs === "block") {
+    rules.push(`p { text-indent: 0; ${type.vertical ? "margin-left" : "margin-bottom"}: 0.7em; }`);
+  }
+  if (style.dropCaps === true && type.cased && !type.vertical) {
+    rules.push(`span.drop-cap { ${DROP_CAP_RULE} }`);
+  }
+  return rules.length === 0 ? "" : `${rules.join(`
+`)}
+`;
+}
+function printHtml(book, trimName = DEFAULT_TRIM, style = CLASSIC_STYLE) {
+  const trim = TRIM_SIZES.get(trimName);
+  if (!trim) {
+    throw usageError(`Unsupported trim size: ${trimName}. Supported sizes: ${[...TRIM_SIZES.keys()].join(", ")}`, "trim");
+  }
+  const pages = estimateBookPages(book, trimName);
+  const inside = insideMargin(pages);
+  const author = leadNames(bookMeta(book));
+  const credits = bookCredits(book);
+  const bylines = hasBylines(book);
+  const type = typesetting(book.language, book.writingMode);
+  const fonts = styleFonts(style, type);
+  const rtl = type.rtl;
+  const recto = rtl || type.vertical ? "left" : "right";
+  const verso = rtl || type.vertical ? "right" : "left";
+  const heads = `${type.cased ? "italic " : ""}9pt ${fonts.heads}`;
+  const sceneBreak = style.sceneBreak === null ? "*&#8195;*&#8195;*" : escapeHtml(style.sceneBreak);
+  const toc = [];
+  const sections = [];
+  for (const part of book.parts) {
+    const paragraphs = [];
+    let paragraphClass = "first";
+    for (const paragraph of part.paragraphs) {
+      if (paragraph === null) {
+        paragraphs.push({ quote: false, markup: `<p class="scene-break" aria-label="${escapeHtml(fillLabel(book.labels, "scene-break"))}">${sceneBreak}</p>` });
+        paragraphClass = "first after-break";
+        continue;
+      }
+      if (paragraph.figure) {
+        paragraphs.push({ quote: paragraph.quote, markup: `<figure>${paragraph.html}</figure>` });
+        continue;
+      }
+      const dropCap = paragraphClass === "first" && part.kind === "chapter" && !paragraph.quote && style.dropCaps === true && type.cased && !type.vertical;
+      const html = dropCap ? printDropCap(paragraph.html) : paragraph.html;
+      paragraphs.push({ quote: paragraph.quote, markup: paragraphClass ? `<p class="${paragraphClass}">${html}</p>` : `<p>${html}</p>` });
+      paragraphClass = "";
+    }
+    if (part.kind === "chapter") {
+      toc.push(`<li><a href="#${part.key}">${escapeHtml(part.title)}</a></li>`);
+    }
+    const heading = part.heading ? `<h1>${escapeHtml(part.title)}</h1>${(part.byline ?? "") === "" ? "" : `
+<p class="byline">${escapeHtml(part.byline)}</p>`}` : part.placement === "back" ? `<div class="running-head" aria-hidden="true"></div>` : "";
+    sections.push(`<section id="${part.key}" class="${part.kind}${part.verse ? " verse" : ""}">${heading}
+${withBlockquotes(paragraphs).join(`
+`)}${footnotesHtml(part, book.labels, "h2")}
+</section>`);
+  }
+  const copyrightIndex = book.parts.findIndex((part) => part.copyright && part.placement === "front");
+  const beforeToc = copyrightIndex === -1 ? [] : [sections[copyrightIndex]];
+  const afterToc = sections.filter((_, index) => index !== copyrightIndex);
+  const tocPageNumbers = rtl ? `.toc li { position: relative; padding-left: 2.5em; }
+.toc a::after { content: target-counter(attr(href), page); position: absolute; left: 0; bottom: 0; }` : `.toc a::after { content: " " target-counter(attr(href), page); float: ${type.vertical ? "none" : "right"}; }`;
+  return `<!DOCTYPE html>
+${htmlRoot(book.language)}
+<head>
+<meta charset="utf-8">
+<title>${escapeHtml(book.title)}</title>
+<!-- Print interior for ${trimName} trim (${trim.width} x ${trim.height}), about ${pages} pages.
+     Render to PDF with a CSS paged-media engine, for example:
+       npx pagedjs-cli book.print.html -o book.pdf
+       weasyprint book.print.html book.pdf
+       prince book.print.html -o book.pdf
+${type.vertical ? `     Vertical text needs an engine that sets it, such as Vivliostyle or Prince.
+` : ""}     Check the printer's current specs for margins, bleed, and fonts before upload. -->
+<style>
+@page { size: ${trim.width} ${trim.height}; margin: 0.75in 0.5in 0.75in ${inside}; }
+@page :left { margin-left: 0.5in; margin-right: ${inside}; }
+@page :${verso} {
+  @top-center { content: "${cssString(author || book.title)}"; font: ${heads}; } }
+@page :${recto} {
+  @top-center { content: string(chapter-title, first-except); font: ${heads}; } }
+@page chapter { @bottom-center { content: counter(page); font: 9pt ${fonts.heads}; } }
+@page :blank { @top-center { content: none; } @bottom-center { content: none; } }
+@page front { @top-center { content: none; } @bottom-center { content: none; } }
+html { font: 11pt/1.4 ${fonts.body}; }
+body { margin: 0; hyphens: auto; }
+.title-page, .toc, section.front { page: front; break-before: ${recto}; }
+section.front.copyright-page { break-before: page; font-size: 9pt; }
+.title-page { text-align: center; padding-top: 30%; }
+.title-page h1 { font-size: 26pt; font-weight: normal; margin: 0 0 1em; }
+.title-page .author { text-align: center; text-indent: 0; font-size: 14pt${type.cased ? "; font-variant: small-caps; letter-spacing: 0.05em" : ""}; }
+.toc h1 { font-size: 14pt; font-weight: normal; text-align: center${type.cased ? "; font-variant: small-caps" : ""}; }
+.toc ol { list-style: none; padding: 0; }
+.toc a { color: inherit; text-decoration: none; }
+${tocPageNumbers}
+section.chapter, section.back { page: chapter; break-before: ${recto}; }
+section.chapter > h1, section.back > h1, section.back > .running-head { string-set: chapter-title content(text); }
+.running-head { height: 0; margin: 0; }
+h1 { font-size: 16pt; font-weight: normal; text-align: center; margin: 1.5in 0 0.5in; break-after: avoid; }
+p { margin: 0; text-indent: 1.5em; text-align: justify; widows: 2; orphans: 2; }
+p.first { text-indent: 0; }
+${bylines ? `p.byline { text-align: center; text-indent: 0; margin: -0.3in 0 0.4in;${type.cased ? " font-style: italic;" : ""} break-after: avoid; }
+` : ""}${type.cased && style.dropCaps === null ? `/* A raised initial: floated drop caps render inconsistently across engines. */
+section.chapter > p.first:where(:not(.after-break))::first-letter { font-size: 2.4em; line-height: 1; }
+` : ""}${book.images ? imageRules(type, "0.8em", trim, inside) : ""}${book.notes ? PRINT_NOTE_RULES : ""}blockquote { margin: 0.8em 1.5em; }
+blockquote p { text-indent: 0; text-align: start; }
+section.verse > p:not(.byline):not(.scene-break) { text-indent: 0; text-align: start; margin-${type.vertical ? "left" : "bottom"}: 0.8em; }
+blockquote p + p { margin-${type.vertical ? "right" : "top"}: 0.8em; }
+section.front p, section.back p { text-indent: 0; margin-${type.vertical ? "left" : "bottom"}: 0.6em; text-align: ${rtl ? "right" : "left"}; }
+section.front:not(.copyright-page) p { text-align: center; }
+section.front p.scene-break, section.back p.scene-break, p.scene-break { text-align: center; text-indent: 0; margin: ${type.vertical ? "0 0.8em" : "0.8em 0"}; break-after: avoid; }
+@media screen { body { max-width: ${trim.width}; margin: 2rem auto; padding: 0 1rem; } section { margin-top: 3rem; } }
+${type.vertical ? `${PRINT_VERTICAL}@media screen { body { max-width: none; max-height: ${trim.height}; margin: auto 2rem; padding: 1rem 0; } section { margin-top: 0; margin-right: 3rem; } }
+` : ""}${printStyleRules(style, type, fonts)}</style>
+${extraStyle(style)}</head>
+<body>
+<section class="title-page"><h1>${escapeHtml(book.title)}</h1>${credits.map((line) => `<p class="author">${escapeHtml(line)}</p>`).join("")}</section>
+${beforeToc.join(`
+`)}
+<nav class="toc"><h1>${escapeHtml(fillLabel(book.labels, "contents"))}</h1><ol>
+${toc.join(`
+`)}
+</ol></nav>
+${afterToc.join(`
+`)}
+</body>
+</html>
+`;
+}
+function bookMeta(book) {
+  return { authors: book.authors ?? [], editors: book.editors ?? [], labels: book.labels };
+}
+function bookCredits(book) {
+  return creditLines(bookMeta(book));
+}
+function hasBylines(book) {
+  return book.parts.some((part) => (part.byline ?? "") !== "");
+}
+function joinSentences(sentences) {
+  return sentences.filter((sentence) => sentence !== "").reduce((text, sentence) => text === "" || /[。！？]$/u.test(text) ? `${text}${sentence}` : `${text} ${sentence}`, "");
+}
+function htmlRoot(language) {
+  const dir = typesetting(language).rtl ? ` dir="rtl"` : "";
+  return `<html lang="${escapeHtml(language)}"${dir}>`;
+}
+function estimateBookPages(book, trimName = DEFAULT_TRIM) {
+  const trim = TRIM_SIZES.get(trimName) ?? TRIM_SIZES.get(DEFAULT_TRIM);
+  const [perPage, length] = book.unit === "characters" ? [trim.charactersPerPage, (part) => part.characters] : [trim.wordsPerPage, (part) => part.words];
+  const chapters = book.parts.filter((part) => part.kind === "chapter").length;
+  let pages = 2 + Math.max(1, Math.ceil(chapters / CONTENTS_ENTRIES_PER_PAGE)) + 0.5;
+  for (const part of book.parts.filter((entry) => !(entry.copyright && entry.placement === "front"))) {
+    const sink = part.heading ? OPENING_SINK_PAGES : 0;
+    pages += Math.max(1, Math.ceil((length(part) ?? 0) / perPage + sink)) + 0.5;
+  }
+  return Math.ceil(pages);
+}
+function insideMargin(pages) {
+  if (pages <= 150) {
+    return "0.625in";
+  }
+  if (pages <= 300) {
+    return "0.75in";
+  }
+  if (pages <= 500) {
+    return "0.875in";
+  }
+  return "1in";
+}
+function withBlockquotes(items) {
+  const out = [];
+  let open = false;
+  for (const item of items) {
+    if (item.quote && !open) {
+      out.push("<blockquote>");
+    } else if (!item.quote && open) {
+      out.push("</blockquote>");
+    }
+    open = item.quote;
+    out.push(item.markup);
+  }
+  if (open) {
+    out.push("</blockquote>");
+  }
+  return out;
+}
+function escapeHtml(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function cssString(value) {
+  return String(value).replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/</g, "\\3C ").replace(/>/g, "\\3E ").replace(/&/g, "\\26 ").replace(/[\r\n\f]+/g, " ").replace(/[\u0000-\u001f\u007f]/g, (char) => `\\${char.charCodeAt(0).toString(16).toUpperCase()} `);
+}
+var TRIM_SIZES, DEFAULT_TRIM = "5.5x8.5", REVIEW_NOTE_RULES = `.footnotes { margin-top: 2rem; padding-top: 0.5rem; border-top: 1px solid var(--rule); font-size: 0.9rem; }
+.footnotes h3 { font-size: 1rem; margin: 0 0 0.75rem; }
+.noteref a, .footnote a { color: var(--accent); text-decoration: none; }
+`, PRINT_NOTE_RULES = `.footnotes { margin-top: 1.5em; font-size: 9pt; }
+.footnotes h2 { font-size: 9pt; font-weight: normal; text-align: center; margin: 0 0 0.5em; }
+.footnotes p { text-indent: 0; text-align: start; margin: 0 0 0.3em; }
+.noteref a, .footnote a { color: inherit; text-decoration: none; }
+`, REVIEW_VERTICAL = `html { writing-mode: vertical-rl; }
+main { max-width: none; max-height: 38rem; margin: auto 0; padding: 1rem 2rem 1rem 6rem; }
+header h1 { margin: 0; margin-block: 2rem 0.25rem; }
+.byline, .note, p { margin: 0; margin-block-end: 1rem; }
+.note { border-left: 0; padding-left: 0; border-top: 3px solid var(--accent); padding-top: 0.75rem; }
+nav ol { padding-left: 0; padding-top: 1.25rem; }
+section { border-top: 0; margin-top: 0; padding-top: 0; border-right: 1px solid var(--rule); margin-right: 3rem; padding-right: 1rem; }
+h2 { margin: 0; margin-block: 1rem 1.5rem; }
+.anchor, .note-link { position: static; display: block; width: auto; margin: 0; text-align: start; opacity: 0.6; }
+blockquote { margin: 0; margin-inline-start: 1.5rem; margin-block-end: 1rem; }
+.scene-break { margin: 0 2rem; }
+`, PRINT_VERTICAL = `html { writing-mode: vertical-rl; }
+h1 { margin: 1in 0 0 0.5in; }
+blockquote { margin: 1.5em 0.8em; }
+p.byline { margin: 0 -0.3in 0 0.4in; }
+.footnotes { margin: 0 1.5em 0 0; }
+.footnotes h2 { margin: 0 0 0 0.5em; }
+.footnotes p { margin: 0 0 0 0.3em; }
+`, DROP_CAP_RULE = "float: left; font-size: 3.2em; line-height: 0.8; margin: 0.08em 0.08em 0 0;", OPENING_SINK_PAGES = 0.3, CONTENTS_ENTRIES_PER_PAGE = 25;
+var init_html = __esm(() => {
+  init_typesetting();
+  init_build_style();
+  init_exit_codes();
+  init_languages();
+  init_publishing();
+  init_words();
+  init_markdown();
+  TRIM_SIZES = new Map([
+    ["5x8", { width: "5in", height: "8in", wordsPerPage: 230, charactersPerPage: 480 }],
+    ["5.25x8", { width: "5.25in", height: "8in", wordsPerPage: 250, charactersPerPage: 520 }],
+    ["5.5x8.5", { width: "5.5in", height: "8.5in", wordsPerPage: 275, charactersPerPage: 580 }],
+    ["6x9", { width: "6in", height: "9in", wordsPerPage: 300, charactersPerPage: 640 }],
+    ["a5", { width: "148mm", height: "210mm", wordsPerPage: 270, charactersPerPage: 560 }]
+  ]);
 });
 
 // src/release-schedule.js
@@ -23869,7 +22656,7 @@ function formatDate(days) {
 }
 var RELEASE_SOON_DAYS = 3, MONTHS_PATTERN, MAX_RELEASE_MONTHS = 999999, LAST_DAY;
 var init_release_schedule = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_files();
   init_findings();
   MONTHS_PATTERN = /^(\d+)\s+months?$/i;
@@ -24166,12 +22953,9 @@ function formatPercent(percent, places) {
   }
   return value.toFixed(places);
 }
-function formatNumber3(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
 var PACE_SESSIONS = 7, HISTORY_WEEKS = 4, MAX_HISTORY_WEEKS = 52, WEEKDAYS, WEEKDAY_NAMES, PROJECTION_HORIZON_DAYS;
 var init_progress = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_exit_codes();
   init_release_schedule();
   WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
@@ -24376,7 +23160,7 @@ function formatComparison(comparison, label) {
   const lines = [
     `Compared with ${label}`,
     `Chapters: ${comparison.beforeChapters} then, ${comparison.afterChapters} now (${added} added, ${removed} removed${moved > 0 ? `, ${moved} moved` : ""})`,
-    `Words: ${formatNumber4(comparison.beforeWords)} then, ${formatNumber4(comparison.afterWords)} now (${signed(comparison.afterWords - comparison.beforeWords)})`,
+    `Words: ${formatNumber3(comparison.beforeWords)} then, ${formatNumber3(comparison.afterWords)} now (${signed(comparison.afterWords - comparison.beforeWords)})`,
     ""
   ];
   if (comparison.chapters.length === 0) {
@@ -24385,13 +23169,13 @@ function formatComparison(comparison, label) {
   for (const chapter of comparison.chapters) {
     const name = `${chapter.id} ${chapter.title}${chapter.movedFrom ? ` (moved from ${chapter.movedFrom})` : ""}`;
     if (chapter.status === "added") {
-      lines.push(`- ${name}: added (${formatNumber4(chapter.after)} words)`);
+      lines.push(`- ${name}: added (${formatNumber3(chapter.after)} words)`);
     } else if (chapter.status === "removed") {
-      lines.push(`- ${name}: removed (was ${formatNumber4(chapter.before)} words)`);
+      lines.push(`- ${name}: removed (was ${formatNumber3(chapter.before)} words)`);
     } else if (chapter.status === "unchanged") {
-      lines.push(`- ${name}: unchanged (${formatNumber4(chapter.after)} words)`);
+      lines.push(`- ${name}: unchanged (${formatNumber3(chapter.after)} words)`);
     } else {
-      lines.push(`- ${name}: ${formatNumber4(chapter.before)} -> ${formatNumber4(chapter.after)} words (${signed(chapter.after - chapter.before)}), ${formatPercent(chapter.unchanged * 100, 0)}% of paragraphs unchanged`);
+      lines.push(`- ${name}: ${formatNumber3(chapter.before)} -> ${formatNumber3(chapter.after)} words (${signed(chapter.after - chapter.before)}), ${formatPercent(chapter.unchanged * 100, 0)}% of paragraphs unchanged`);
     }
     for (const { from, to } of chapter.edits ?? []) {
       if (from)
@@ -24574,10 +23358,7 @@ function formatLabelMapping(mapping, label) {
 `;
 }
 function signed(value) {
-  return `${value > 0 ? "+" : value < 0 ? "-" : "±"}${formatNumber4(Math.abs(value))}`;
-}
-function formatNumber4(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${value > 0 ? "+" : value < 0 ? "-" : "±"}${formatNumber3(Math.abs(value))}`;
 }
 var MOVED_SHARE = 0.5, SIMILAR_SHARE = 0.5, MAX_EXACT_CANDIDATES = 16;
 var init_compare = __esm(() => {
@@ -24590,7 +23371,7 @@ var init_compare = __esm(() => {
 import fs7 from "node:fs";
 import os from "node:os";
 import path16 from "node:path";
-import { Buffer as Buffer6 } from "node:buffer";
+import { Buffer as Buffer4 } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 function isPdfEngineName(value) {
@@ -24761,7 +23542,7 @@ ${detail}`}`;
       throw refusedError(withDetail(`PDF engine ${engine.name} (${engine.file}) ${reason}`));
     }
     const pdf = fs7.existsSync(output) ? fs7.readFileSync(output) : null;
-    if (result.status !== 0 || pdf === null || !pdf.subarray(0, 5).equals(Buffer6.from("%PDF-"))) {
+    if (result.status !== 0 || pdf === null || !pdf.subarray(0, 5).equals(Buffer4.from("%PDF-"))) {
       const outcome = result.status !== 0 ? `exited with ${result.status === null ? `signal ${result.signal}` : `code ${result.status}`}` : pdf === null ? "wrote no PDF" : "wrote a file that is not a PDF";
       throw refusedError(withDetail(`PDF engine ${engine.name} (${engine.file}) ${outcome}`));
     }
@@ -24835,6 +23616,1382 @@ var init_pdf = __esm(() => {
   ENGINE_NAMES = PDF_ENGINES.map((engine) => engine.name);
   ENGINE_ALIASES = { pagedjs: "pagedjs-cli", "paged.js": "pagedjs-cli" };
   ENGINE_TIMEOUT_MS = 10 * 60 * 1000;
+});
+
+// src/deflate.js
+import { Buffer as Buffer5 } from "node:buffer";
+function codeTable(bases, size) {
+  const table = new Uint8Array(size);
+  let code = 0;
+  for (let value = bases[0];value < size; value += 1) {
+    if (code + 1 < bases.length && bases[code + 1] <= value) {
+      code += 1;
+    }
+    table[value] = code;
+  }
+  return table;
+}
+function deflateRaw(data, { blockSymbols = BLOCK_SYMBOLS, codeBits = MAX_CODE_BITS, codeLengthBits = MAX_CODE_LENGTH_BITS, stats = {} } = {}) {
+  const length = data.length;
+  const writer = bitWriter(length);
+  const limits = { codeBits, codeLengthBits };
+  stats.blocks = [];
+  const head = new Uint32Array(HASH_MASK + 1);
+  const prev = new Uint32Array(Math.min(length, WINDOW_SIZE));
+  const block = {
+    values: new Uint16Array(Math.min(length, blockSymbols)),
+    distances: new Uint16Array(Math.min(length, blockSymbols)),
+    count: 0,
+    literals: new Array(286).fill(0),
+    distanceCodes: new Array(30).fill(0)
+  };
+  let foundDistance = 0;
+  let tries = 0;
+  const hashAt = (position) => (data[position] << 10 ^ data[position + 1] << 5 ^ data[position + 2]) & HASH_MASK;
+  const insert = (position) => {
+    if (position + MIN_MATCH <= length) {
+      const hash = hashAt(position);
+      prev[position & WINDOW_MASK] = head[hash];
+      head[hash] = position + 1;
+    }
+  };
+  const longestMatch = (position, chain) => {
+    if (position + MIN_MATCH > length) {
+      return 0;
+    }
+    const limit = Math.min(MAX_MATCH, length - position);
+    const enough = Math.min(NICE_MATCH, limit);
+    let best = 0;
+    let candidate = head[hashAt(position)] - 1;
+    for (let left = Math.min(chain, TRIES_PER_BYTE * position + MAX_CHAIN - tries);left > 0 && candidate >= 0 && position - candidate <= WINDOW_SIZE; left -= 1) {
+      tries += 1;
+      if (data[candidate + best] === data[position + best]) {
+        let run = 0;
+        while (run < limit && data[candidate + run] === data[position + run]) {
+          run += 1;
+        }
+        if (run > best) {
+          best = run;
+          foundDistance = position - candidate;
+          if (best >= enough) {
+            break;
+          }
+        }
+      }
+      candidate = prev[candidate & WINDOW_MASK] - 1;
+    }
+    return best < MIN_MATCH || best === MIN_MATCH && foundDistance > FAR_MATCH ? 0 : best;
+  };
+  const emit = (value, distance, symbol) => {
+    if (block.count === blockSymbols) {
+      stats.blocks.push(writeBlock(writer, block, false, limits));
+    }
+    block.values[block.count] = value;
+    block.distances[block.count] = distance;
+    block.count += 1;
+    block.literals[symbol] += 1;
+    if (distance > 0) {
+      block.distanceCodes[DISTANCE_CODE[distance]] += 1;
+    }
+  };
+  const emitLiteral = (byte) => emit(byte, 0, byte);
+  const emitMatch = (matchLength, distance) => emit(matchLength, distance, 257 + LENGTH_CODE[matchLength]);
+  let position = 0;
+  let matchLength = longestMatch(0, MAX_CHAIN);
+  let matchDistance = foundDistance;
+  while (position < length) {
+    insert(position);
+    if (matchLength > 0 && matchLength < NICE_MATCH) {
+      const nextLength = longestMatch(position + 1, matchLength >= GOOD_MATCH ? MAX_CHAIN >> 2 : MAX_CHAIN);
+      if (nextLength > matchLength) {
+        emitLiteral(data[position]);
+        position += 1;
+        matchLength = nextLength;
+        matchDistance = foundDistance;
+        continue;
+      }
+    }
+    if (matchLength > 0) {
+      emitMatch(matchLength, matchDistance);
+      for (let step = 1;step < matchLength; step += 1) {
+        insert(position + step);
+      }
+      position += matchLength;
+    } else {
+      emitLiteral(data[position]);
+      position += 1;
+    }
+    matchLength = longestMatch(position, MAX_CHAIN);
+    matchDistance = foundDistance;
+  }
+  stats.blocks.push(writeBlock(writer, block, true, limits));
+  stats.tries = tries;
+  return writer.finish();
+}
+function bitWriter(size) {
+  let bytes = new Uint8Array(Math.max(64, size >> 1));
+  let used = 0;
+  let pending = 0;
+  let pendingBits = 0;
+  const push = (byte) => {
+    if (used === bytes.length) {
+      const grown = new Uint8Array(bytes.length * 2);
+      grown.set(bytes);
+      bytes = grown;
+    }
+    bytes[used] = byte;
+    used += 1;
+  };
+  return {
+    write(value, bits) {
+      pending |= value << pendingBits;
+      pendingBits += bits;
+      while (pendingBits >= 8) {
+        push(pending & 255);
+        pending >>>= 8;
+        pendingBits -= 8;
+      }
+    },
+    finish() {
+      if (pendingBits > 0) {
+        push(pending);
+      }
+      return Buffer5.from(bytes.buffer, 0, used);
+    }
+  };
+}
+function writeBlock(writer, block, final, limits) {
+  block.literals[END_OF_BLOCK] = 1;
+  const literalLengths = huffmanLengths(block.literals, limits.codeBits);
+  const distanceLengths = huffmanLengths(block.distanceCodes, limits.codeBits);
+  const header = dynamicHeader(literalLengths, distanceLengths, limits.codeLengthBits);
+  const dynamicBits = header.bits + codedBits(block.literals, literalLengths) + codedBits(block.distanceCodes, distanceLengths);
+  const fixedBits = codedBits(block.literals, FIXED_LITERAL_LENGTHS) + codedBits(block.distanceCodes, FIXED_DISTANCE_LENGTHS);
+  const type = fixedBits <= dynamicBits ? "fixed" : "dynamic";
+  writer.write(final ? 1 : 0, 1);
+  if (type === "fixed") {
+    writer.write(1, 2);
+    writeSymbols(writer, block, FIXED_LITERAL_CODES, FIXED_LITERAL_LENGTHS, FIXED_DISTANCE_CODES, FIXED_DISTANCE_LENGTHS);
+  } else {
+    writer.write(2, 2);
+    header.write(writer);
+    writeSymbols(writer, block, canonicalCodes(literalLengths), literalLengths, canonicalCodes(distanceLengths), distanceLengths);
+  }
+  block.count = 0;
+  block.literals.fill(0);
+  block.distanceCodes.fill(0);
+  return type;
+}
+function writeSymbols(writer, block, literalCodes, literalLengths, distanceCodes, distanceLengths) {
+  for (let index = 0;index < block.count; index += 1) {
+    const value = block.values[index];
+    const distance = block.distances[index];
+    if (distance === 0) {
+      writer.write(literalCodes[value], literalLengths[value]);
+      continue;
+    }
+    const lengthCode = LENGTH_CODE[value];
+    writer.write(literalCodes[257 + lengthCode], literalLengths[257 + lengthCode]);
+    writer.write(value - LENGTH_BASE[lengthCode], LENGTH_EXTRA[lengthCode]);
+    const distanceCode = DISTANCE_CODE[distance];
+    writer.write(distanceCodes[distanceCode], distanceLengths[distanceCode]);
+    writer.write(distance - DISTANCE_BASE[distanceCode], DISTANCE_EXTRA[distanceCode]);
+  }
+  writer.write(literalCodes[END_OF_BLOCK], literalLengths[END_OF_BLOCK]);
+}
+function codedBits(frequencies, lengths) {
+  let bits = 0;
+  for (let symbol = 0;symbol < frequencies.length; symbol += 1) {
+    bits += frequencies[symbol] * lengths[symbol];
+  }
+  return bits;
+}
+function dynamicHeader(literalLengths, distanceLengths, codeLengthBits) {
+  const literalCount = lastUsed(literalLengths) + 1;
+  const distanceCount = lastUsed(distanceLengths) + 1;
+  const items = runLengths([...literalLengths.slice(0, literalCount), ...distanceLengths.slice(0, distanceCount)]);
+  const frequencies = new Array(19).fill(0);
+  for (const [symbol] of items) {
+    frequencies[symbol] += 1;
+  }
+  const lengths = huffmanLengths(frequencies, codeLengthBits);
+  const codes = canonicalCodes(lengths);
+  let orderCount = CODE_LENGTH_ORDER.length;
+  while (orderCount > 4 && lengths[CODE_LENGTH_ORDER[orderCount - 1]] === 0) {
+    orderCount -= 1;
+  }
+  let bits = 5 + 5 + 4 + 3 * orderCount;
+  for (const [symbol] of items) {
+    bits += lengths[symbol] + CODE_LENGTH_EXTRA[symbol];
+  }
+  return {
+    bits,
+    write(writer) {
+      writer.write(literalCount - 257, 5);
+      writer.write(distanceCount - 1, 5);
+      writer.write(orderCount - 4, 4);
+      for (let index = 0;index < orderCount; index += 1) {
+        writer.write(lengths[CODE_LENGTH_ORDER[index]], 3);
+      }
+      for (const [symbol, extra] of items) {
+        writer.write(codes[symbol], lengths[symbol]);
+        writer.write(extra, CODE_LENGTH_EXTRA[symbol]);
+      }
+    }
+  };
+}
+function lastUsed(lengths) {
+  let index = lengths.length - 1;
+  while (lengths[index] === 0) {
+    index -= 1;
+  }
+  return index;
+}
+function runLengths(lengths) {
+  const items = [];
+  for (let index = 0;index < lengths.length; ) {
+    const value = lengths[index];
+    let run = 1;
+    while (index + run < lengths.length && lengths[index + run] === value) {
+      run += 1;
+    }
+    index += run;
+    if (value === 0) {
+      for (;run >= 11; run -= Math.min(run, 138)) {
+        items.push([18, Math.min(run, 138) - 11]);
+      }
+      if (run >= 3) {
+        items.push([17, run - 3]);
+        run = 0;
+      }
+    } else {
+      items.push([value, 0]);
+      run -= 1;
+      for (;run >= 3; run -= Math.min(run, 6)) {
+        items.push([16, Math.min(run, 6) - 3]);
+      }
+    }
+    for (;run > 0; run -= 1) {
+      items.push([value, 0]);
+    }
+  }
+  return items;
+}
+function huffmanLengths(frequencies, limit) {
+  let weights = Array.from(frequencies);
+  let used = weights.filter((weight) => weight > 0).length;
+  for (let symbol = 0;used < 2; symbol += 1) {
+    if (weights[symbol] === 0) {
+      weights[symbol] = 1;
+      used += 1;
+    }
+  }
+  let lengths = treeDepths(weights);
+  while (Math.max(...lengths) > limit) {
+    weights = weights.map((weight) => weight + 1 >> 1);
+    lengths = treeDepths(weights);
+  }
+  return lengths;
+}
+function treeDepths(weights) {
+  const leaves = [];
+  for (let symbol = 0;symbol < weights.length; symbol += 1) {
+    if (weights[symbol] > 0) {
+      leaves.push(symbol);
+    }
+  }
+  leaves.sort((a, b) => weights[a] - weights[b] || a - b);
+  const nodeWeights = leaves.map((symbol) => weights[symbol]);
+  const parents = [];
+  let leaf = 0;
+  let inner = leaves.length;
+  const lightest = () => leaf < leaves.length && (inner === nodeWeights.length || nodeWeights[leaf] <= nodeWeights[inner]) ? leaf++ : inner++;
+  while (nodeWeights.length < 2 * leaves.length - 1) {
+    const first = lightest();
+    const second = lightest();
+    parents[first] = nodeWeights.length;
+    parents[second] = nodeWeights.length;
+    nodeWeights.push(nodeWeights[first] + nodeWeights[second]);
+  }
+  const depths = new Array(nodeWeights.length).fill(0);
+  for (let node = nodeWeights.length - 2;node >= 0; node -= 1) {
+    depths[node] = depths[parents[node]] + 1;
+  }
+  const lengths = new Array(weights.length).fill(0);
+  leaves.forEach((symbol, index) => {
+    lengths[symbol] = depths[index];
+  });
+  return lengths;
+}
+function canonicalCodes(lengths) {
+  const counts = new Array(MAX_CODE_BITS + 1).fill(0);
+  for (const length of lengths) {
+    counts[length] += 1;
+  }
+  counts[0] = 0;
+  const next = [0];
+  for (let bits = 1;bits <= MAX_CODE_BITS; bits += 1) {
+    next[bits] = next[bits - 1] + counts[bits - 1] << 1;
+  }
+  return lengths.map((length) => {
+    if (length === 0) {
+      return 0;
+    }
+    let code = next[length];
+    next[length] += 1;
+    let reversed = 0;
+    for (let bit = 0;bit < length; bit += 1) {
+      reversed = reversed << 1 | code & 1;
+      code >>= 1;
+    }
+    return reversed;
+  });
+}
+var WINDOW_SIZE = 32768, WINDOW_MASK, MIN_MATCH = 3, MAX_MATCH = 258, MAX_CHAIN = 256, NICE_MATCH = 128, GOOD_MATCH = 32, TRIES_PER_BYTE = 16, FAR_MATCH = 4096, HASH_BITS = 15, HASH_MASK, BLOCK_SYMBOLS = 16384, END_OF_BLOCK = 256, MAX_CODE_BITS = 15, MAX_CODE_LENGTH_BITS = 7, LENGTH_BASE, LENGTH_EXTRA, DISTANCE_BASE, DISTANCE_EXTRA, CODE_LENGTH_ORDER, CODE_LENGTH_EXTRA, LENGTH_CODE, DISTANCE_CODE, FIXED_LITERAL_LENGTHS, FIXED_DISTANCE_LENGTHS, FIXED_LITERAL_CODES, FIXED_DISTANCE_CODES;
+var init_deflate = __esm(() => {
+  WINDOW_MASK = WINDOW_SIZE - 1;
+  HASH_MASK = (1 << HASH_BITS) - 1;
+  LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  DISTANCE_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  DISTANCE_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+  CODE_LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 7];
+  LENGTH_CODE = codeTable(LENGTH_BASE, MAX_MATCH + 1);
+  DISTANCE_CODE = codeTable(DISTANCE_BASE, WINDOW_SIZE + 1);
+  FIXED_LITERAL_LENGTHS = Array.from({ length: 288 }, (_, symbol) => symbol < 144 ? 8 : symbol < 256 ? 9 : symbol < 280 ? 7 : 8);
+  FIXED_DISTANCE_LENGTHS = new Array(30).fill(5);
+  FIXED_LITERAL_CODES = canonicalCodes(FIXED_LITERAL_LENGTHS);
+  FIXED_DISTANCE_CODES = canonicalCodes(FIXED_DISTANCE_LENGTHS);
+});
+
+// src/packaging.js
+import { Buffer as Buffer6 } from "node:buffer";
+function buildTimestamp() {
+  const raw = process.env.SOURCE_DATE_EPOCH;
+  if (raw !== undefined && raw !== "") {
+    const date = /^\d+$/.test(raw.trim()) ? new Date(Number(raw.trim()) * 1000) : null;
+    if (date !== null && !Number.isNaN(date.getTime()) && date.getUTCFullYear() <= 9999) {
+      return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+    }
+  }
+  return "2000-01-01T00:00:00Z";
+}
+function writeEpub(outFile, storyId, manuscript, writeOptions = {}) {
+  const meta = manuscript.meta ?? publishingMeta({});
+  const lang = xmlEscape(meta.language);
+  const type = typesetting(meta.language, meta.writingMode);
+  const rtl = type.rtl;
+  const root = `xml:lang="${lang}" lang="${lang}"${rtl ? ` dir="rtl"` : ""}`;
+  const style = manuscript.style ?? CLASSIC_STYLE;
+  const bylines = manuscript.chapters.some((chapter) => (chapter.byline ?? "") !== "");
+  const placesImages = [...manuscript.front, ...manuscript.chapters, ...manuscript.back].some((entry) => [...entry.images?.values() ?? []].some((image) => image !== null));
+  const stylesheet = `${epubStylesheet(type, style, bylines)}${placesImages ? imageRules(type, "1em") : ""}`;
+  const extra = style.cssText ?? "";
+  const head = [
+    stylesheet === "" ? "" : `<link rel="stylesheet" type="text/css" href="style.css"/>`,
+    extra === "" ? "" : `<link rel="stylesheet" type="text/css" href="extra.css"/>`
+  ].join("");
+  const figures = new Map;
+  let described = true;
+  const figure = (image) => {
+    if (!figures.has(image.filePath)) {
+      const number = figures.size + 1;
+      figures.set(image.filePath, { id: `figure-${number}`, href: `images/figure-${number}.${image.extension}`, image });
+    }
+    return figures.get(image.filePath).href;
+  };
+  const markup = {
+    styled: style.styled,
+    sceneBreak: style.sceneBreak ?? "* * *",
+    ownIndent: style.paragraphs === "indented",
+    image: (image) => {
+      described &&= image.alt !== "";
+      return `<img src="${figure(image)}" alt="${xmlEscape(image.alt)}"/>`;
+    }
+  };
+  const documents = [];
+  const pushMatter = (placement) => (entry) => documents.push({
+    id: `${placement}-${entry.id}`,
+    label: entry.title,
+    content: matterXhtml(entry, placement, root, head, markup)
+  });
+  manuscript.front.forEach(pushMatter("front"));
+  for (const chapter of manuscript.chapters) {
+    documents.push({
+      id: `chapter-${String(chapter.number).padStart(2, "0")}`,
+      label: chapter.heading,
+      content: chapterXhtml(chapter, root, head, markup),
+      bodymatter: true
+    });
+  }
+  manuscript.back.forEach(pushMatter("back"));
+  const coverEntries = [];
+  const coverItems = [];
+  const coverMeta = [];
+  const coverSpine = [];
+  if (manuscript.cover) {
+    const href = `images/cover.${manuscript.cover.extension}`;
+    const alt = meta.coverAlt === "" ? fillLabel(meta.labels, "cover-alt", { title: manuscript.title }) : meta.coverAlt;
+    coverEntries.push({ name: `OEBPS/${href}`, content: readFileBytes(manuscript.cover.filePath, manuscript.cover.maxBytes), stored: true }, { name: "OEBPS/cover.xhtml", content: `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${root}><head><title>${xmlEscape(manuscript.title)}</title>${head}</head><body epub:type="cover"><img src="${href}" alt="${xmlEscape(alt)}"/></body></html>` });
+    coverItems.push(`<item id="cover-image" href="${href}" media-type="${manuscript.cover.mediaType}" properties="cover-image"/>`, `<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>`);
+    coverMeta.push(`<meta name="cover" content="cover-image"/>`);
+    coverSpine.push(`<itemref idref="cover"/>`);
+  }
+  const creator = epubCreators(meta, manuscript.chapters);
+  const identifier = meta.isbn === "" ? xmlEscape(storyId) : `urn:isbn:${meta.isbn}`;
+  const optional = [
+    meta.publisher === "" ? "" : `<dc:publisher>${xmlEscape(meta.publisher)}</dc:publisher>`,
+    meta.publicationDate === "" ? "" : `<dc:date>${xmlEscape(meta.publicationDate)}</dc:date>`,
+    meta.description === "" ? "" : `<dc:description>${xmlEscape(meta.description)}</dc:description>`,
+    ...meta.subjects.map((subject) => `<dc:subject>${xmlEscape(subject)}</dc:subject>`),
+    meta.copyright === "" ? "" : `<dc:rights>${xmlEscape(meta.copyright)}</dc:rights>`
+  ].join("");
+  const figureEntries = [...figures.values()].map((entry) => ({ name: `OEBPS/${entry.href}`, content: proseImageBytes(entry.image), stored: true }));
+  const figureItems = [...figures.values()].map((entry) => `<item id="${entry.id}" href="${entry.href}" media-type="${entry.image.mediaType}"/>`);
+  const accessibility = epubAccessibilityMeta(Boolean(manuscript.cover), meta.labels, figures.size > 0, described);
+  const items = [...figureItems, ...documents.map((doc) => `<item id="${doc.id}" href="${doc.id}.xhtml" media-type="application/xhtml+xml"/>`)];
+  const spine = documents.map((doc) => `<itemref idref="${doc.id}"/>`);
+  const modified = buildTimestamp();
+  writeZip(outFile, [
+    { name: "mimetype", content: "application/epub+zip", stored: true },
+    { name: "META-INF/container.xml", content: `<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>` },
+    { name: "OEBPS/content.opf", content: `<?xml version="1.0" encoding="UTF-8"?><package version="3.0" unique-identifier="book-id" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="book-id">${identifier}</dc:identifier><dc:title>${xmlEscape(manuscript.title)}</dc:title>${creator}<dc:language>${lang}</dc:language>${optional}<meta property="dcterms:modified">${modified}</meta>${accessibility}${coverMeta.join("")}${type.vertical ? `<meta name="primary-writing-mode" content="vertical-rl"/>` : ""}</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${stylesheet === "" ? "" : `<item id="style" href="style.css" media-type="text/css"/>`}${extra === "" ? "" : `<item id="extra-style" href="extra.css" media-type="text/css"/>`}${coverItems.join("")}${items.join("")}</manifest><spine${rtl || type.vertical ? ` page-progression-direction="rtl"` : ""}>${coverSpine.join("")}${spine.join("")}</spine></package>` },
+    { name: "OEBPS/nav.xhtml", content: navXhtml(manuscript.title, documents, root, meta.labels, head) },
+    ...stylesheet === "" ? [] : [{ name: "OEBPS/style.css", content: stylesheet }],
+    ...extra === "" ? [] : [{ name: "OEBPS/extra.css", content: extra }],
+    ...coverEntries,
+    ...figureEntries,
+    ...documents.map((doc) => ({ name: `OEBPS/${doc.id}.xhtml`, content: doc.content }))
+  ], writeOptions);
+}
+function epubCreators(meta, chapters) {
+  const storyAuthors = new Set(chapters.flatMap((chapter) => chapter.authors ?? []));
+  const credited = new Set([...meta.authors, ...meta.editors]);
+  const contributors = [...storyAuthors].filter((name) => !credited.has(name));
+  if (meta.editors.length === 0 && contributors.length === 0) {
+    return meta.authors.map((name) => `<dc:creator>${xmlEscape(name)}</dc:creator>`).join("");
+  }
+  const entry = (element, id, name, roles) => `<dc:${element} id="${id}">${xmlEscape(name)}</dc:${element}>${roles.map((role) => `<meta refines="#${id}" property="role" scheme="marc:relators">${role}</meta>`).join("")}`;
+  const authors = new Set(meta.authors);
+  return [
+    ...meta.authors.map((name, index) => entry("creator", `author-${index + 1}`, name, ["aut"])),
+    ...meta.editors.map((name, index) => entry("creator", `editor-${index + 1}`, name, storyAuthors.has(name) && !authors.has(name) ? ["edt", "aut"] : ["edt"])),
+    ...contributors.map((name, index) => entry("contributor", `contributor-${index + 1}`, name, ["aut"]))
+  ].join("");
+}
+function epubStylesheet(type, style = CLASSIC_STYLE, bylines = false) {
+  const rules = [];
+  if (type.vertical) {
+    rules.push("html { -epub-writing-mode: vertical-rl; -webkit-writing-mode: vertical-rl; writing-mode: vertical-rl; }");
+  }
+  const fonts = styleFonts(style, type);
+  if (!type.fonts.latin || fonts.body !== type.fonts.body) {
+    rules.push(`body { font-family: ${fonts.body}; }`);
+  }
+  if (!style.styled) {
+    return rules.length === 0 ? "" : `${rules.join(`
+`)}
+`;
+  }
+  if (fonts.heading !== null) {
+    rules.push(`h1 { font-family: ${fonts.heading}; }`);
+  }
+  const heading = headingRule(style.headingStyle, type);
+  if (heading !== "") {
+    rules.push(`h1 { ${heading} }`);
+  }
+  const after = type.vertical ? "0 0 0 0.8em" : "0 0 0.8em";
+  if (style.paragraphs === "indented") {
+    rules.push("p { margin: 0; text-indent: 1.5em; }", "h1 + p, p.byline + p, p.first, p.scene-break + p, blockquote p, body.matter p { text-indent: 0; }", `body.matter p { margin: ${after}; }`);
+    rules.push(`body.verse > p:not(.scene-break), blockquote p { margin: ${after}; text-indent: 0; }`);
+  } else if (style.paragraphs === "block") {
+    rules.push(`p { margin: ${after}; text-indent: 0; }`);
+  }
+  rules.push("p.scene-break { text-align: center; text-indent: 0; margin: 1em 0; }");
+  if (bylines) {
+    rules.push(`p.byline { text-align: center; text-indent: 0; margin: ${after}; }`);
+  }
+  if (style.dropCaps === true && type.cased && !type.vertical) {
+    rules.push(`body > p.first::first-letter { ${DROP_CAP_RULE} }`);
+  }
+  return `${rules.join(`
+`)}
+`;
+}
+function navXhtml(title, documents, root, labels, head = "") {
+  const links = documents.map((doc) => `<li><a href="${doc.id}.xhtml">${xmlEscape(doc.label)}</a></li>`);
+  const start = documents.find((doc) => doc.bodymatter);
+  const landmarks = start ? `<nav epub:type="landmarks" hidden="hidden"><ol><li><a epub:type="bodymatter" href="${start.id}.xhtml">${xmlEscape(fillLabel(labels, "start-of-content"))}</a></li></ol></nav>` : "";
+  return `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${root}><head><title>${xmlEscape(title)}</title>${head}</head><body><nav epub:type="toc" id="toc"><h1>${xmlEscape(fillLabel(labels, "contents"))}</h1><ol>${links.join("")}</ol></nav>${landmarks}</body></html>`;
+}
+function epubAccessibilityMeta(hasCover, labels, hasImages = false, described = true) {
+  const visual = hasCover || hasImages;
+  const alternative = hasCover && !hasImages || hasImages && described;
+  const features = ["tableOfContents", "readingOrder", "structuralNavigation", ...alternative ? ["alternativeText"] : []];
+  const summaryKey = hasImages ? described ? "accessibility-summary-images" : "accessibility-summary-unlabeled-images" : hasCover ? "accessibility-summary-cover" : "accessibility-summary";
+  const summary = xmlEscape(fillLabel(labels, summaryKey));
+  return [
+    `<meta property="schema:accessMode">textual</meta>`,
+    ...visual ? [`<meta property="schema:accessMode">visual</meta>`] : [],
+    `<meta property="schema:accessModeSufficient">textual</meta>`,
+    ...features.map((feature) => `<meta property="schema:accessibilityFeature">${feature}</meta>`),
+    `<meta property="schema:accessibilityHazard">none</meta>`,
+    `<meta property="schema:accessibilitySummary">${summary}</meta>`
+  ].join("");
+}
+function xhtmlParagraphs(body, markup, images = null, verse = false) {
+  const sceneBreak = markup.styled ? `<p class="scene-break">${xmlEscape(markup.sceneBreak)}</p>` : "<p>* * *</p>";
+  const { paragraphs, notes } = bookBody(body, { ownIndent: markup.ownIndent, images, verse });
+  const media = {
+    image: markup.image,
+    note: (note) => `<a epub:type="noteref" role="doc-noteref" id="${xhtmlNoteRef(note.number, note.reference)}" href="#note-${note.number}"><sup>${note.number}</sup></a>`
+  };
+  const first = markup.chapter && markup.styled ? paragraphs.find((paragraph) => !paragraph.figure) : null;
+  const content = withBlockquotes(paragraphs.filter(shownParagraph).map((paragraph) => {
+    const inline = paragraph.sceneBreak ? "" : paragraph.runs.map((run) => runMarkup(run, xmlEscape, "<br/>", media)).join("");
+    return {
+      quote: Boolean(paragraph.quote),
+      markup: paragraph.sceneBreak ? sceneBreak : paragraph.figure ? `<figure>${inline}</figure>` : `<p${paragraph === first ? ' class="first"' : ""}>${inline}</p>`
+    };
+  })).join("");
+  const asides = notes.map((note) => {
+    const texts = note.paragraphs.length === 0 ? [[]] : note.paragraphs;
+    const noteParagraphs = texts.map((runs, index) => `<p>${index === 0 ? `<a role="doc-backlink" href="#${xhtmlNoteRef(note.number, 1)}">${note.number}.</a> ` : ""}${runs.map((run) => runMarkup(run, xmlEscape, "<br/>")).join("")}</p>`);
+    return `<aside epub:type="footnote" role="doc-footnote" id="note-${note.number}">${noteParagraphs.join("")}</aside>`;
+  });
+  return content + asides.join("");
+}
+function xhtmlNoteRef(number, reference) {
+  return reference === 1 ? `noteref-${number}` : `noteref-${number}-${reference}`;
+}
+function shownParagraph(paragraph) {
+  return !paragraph.figure || paragraph.runs.length > 0;
+}
+function xhtmlDocument(title, root, head, bodyType, content, bodyClass = "") {
+  const classes = bodyClass === "" ? "" : ` class="${bodyClass}"`;
+  return `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${root}><head><title>${xmlEscape(title)}</title>${head}</head><body epub:type="${bodyType}"${classes}>${content}</body></html>`;
+}
+function chapterXhtml(chapter, root, head, markup) {
+  const heading = chapter.heading;
+  const title = String(chapter.title ?? "").trim() || heading;
+  const byline = (chapter.byline ?? "") === "" ? "" : `<p class="byline"><em>${xmlEscape(chapter.byline)}</em></p>`;
+  return xhtmlDocument(title, root, head, "bodymatter chapter", `<h1>${xmlEscape(heading)}</h1>${byline}${xhtmlParagraphs(chapter.body, { ...markup, chapter: true }, chapter.images, chapter.verse)}`, markup.styled ? chapter.verse ? "chapter verse" : "chapter" : "");
+}
+function matterXhtml(entry, placement, root, head, markup) {
+  const heading = entry.heading ? `<h1>${xmlEscape(entry.title)}</h1>` : "";
+  const bodyType = entry.copyright ? `${placement}matter copyright-page` : `${placement}matter`;
+  return xhtmlDocument(entry.title, root, head, bodyType, `${heading}${xhtmlParagraphs(entry.body, markup, entry.images)}`, markup.styled ? "matter" : "");
+}
+function htmlBook(manuscript, ownIndent = false) {
+  const characters = (body) => manuscript.unit === "characters" ? { characters: characterCount(body) } : {};
+  const sources = new Map;
+  const image = (entry) => {
+    if (!sources.has(entry.filePath)) {
+      sources.set(entry.filePath, `data:${entry.mediaType};base64,${Buffer6.from(proseImageBytes(entry)).toString("base64")}`);
+    }
+    return `<img src="${sources.get(entry.filePath)}" alt="${escapeHtml(entry.alt)}">`;
+  };
+  const content = (key, body, images, verse = false) => {
+    const parsed = bookBody(body, { ownIndent, images: images ?? null, verse });
+    const ref = (number, reference) => `${key}-fnref${number}${reference === 1 ? "" : `-${reference}`}`;
+    const media = {
+      image,
+      note: (note) => `<sup class="noteref"><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}" role="doc-noteref">${note.number}</a></sup>`
+    };
+    const plain = (texts) => texts.join("").split(LINE_BREAK2).join(" ").replace(/\s+/g, " ").trim();
+    const paragraphs = parsed.paragraphs.filter(shownParagraph).map((paragraph) => {
+      if (paragraph.sceneBreak) {
+        return null;
+      }
+      const { runs } = paragraph;
+      return {
+        html: runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join(""),
+        text: plain(runs.map((run) => run.text)),
+        ...runs.some((run) => run.note) ? { numbered: plain(runs.map((run) => run.note ? shunnComparisonText(String(run.note.number), true) : shunnComparisonText(run.text))) } : {},
+        quote: paragraph.quote,
+        ...paragraph.figure ? { figure: true } : {}
+      };
+    });
+    const notes = parsed.notes.map((note) => ({
+      number: note.number,
+      id: `${key}-fn${note.number}`,
+      backlink: ref(note.number, 1),
+      html: note.paragraphs.map((runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>")).join(""))
+    }));
+    return { paragraphs, ...notes.length > 0 ? { notes } : {} };
+  };
+  const matter = (placement) => (entry) => ({
+    key: `${placement}-${entry.id}`,
+    kind: entry.copyright ? `${placement} copyright-page` : placement,
+    copyright: Boolean(entry.copyright),
+    placement,
+    title: entry.title,
+    heading: entry.heading,
+    words: wordCount(entry.body),
+    ...characters(entry.body),
+    ...content(`${placement}-${entry.id}`, entry.body, entry.images)
+  });
+  const parts = [
+    ...manuscript.front.map(matter("front")),
+    ...manuscript.chapters.map((chapter) => ({
+      key: chapter.key,
+      kind: "chapter",
+      placement: "body",
+      title: chapter.heading,
+      heading: true,
+      byline: chapter.byline ?? "",
+      words: wordCount(chapter.body),
+      ...chapter.verse ? { verse: true } : {},
+      ...characters(chapter.body),
+      ...content(chapter.key, chapter.body, chapter.images, chapter.verse)
+    })),
+    ...manuscript.back.map(matter("back"))
+  ];
+  return {
+    title: manuscript.title,
+    ...manuscript.unit === "characters" ? { unit: "characters" } : {},
+    authors: manuscript.meta.authors,
+    editors: manuscript.meta.editors ?? [],
+    language: manuscript.meta.language,
+    writingMode: manuscript.meta.writingMode,
+    labels: manuscript.meta.labels,
+    words: manuscript.chapters.reduce((sum, chapter) => sum + wordCount(chapter.body), 0),
+    ...sources.size > 0 ? { images: true } : {},
+    ...parts.some((part) => part.notes !== undefined) ? { notes: true } : {},
+    parts
+  };
+}
+function postBody(body, { key, verse = false } = {}) {
+  const ref = (number, reference) => `${key}-fnref${number}${reference === 1 ? "" : `-${reference}`}`;
+  const media = { note: (note) => `<sup><a href="#${key}-fn${note.number}" id="${ref(note.number, note.reference)}">${note.number}</a></sup>` };
+  const lines = (runs) => runs.map((run) => run.note === undefined ? run.text : `[${run.note.number}]`).join("").split(LINE_BREAK2).join(`
+`);
+  const html = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
+  const parsed = bookBody(body, { verse });
+  const paragraphs = parsed.paragraphs.filter((paragraph) => !paragraph.figure || paragraph.runs.length > 0).map((paragraph) => paragraph.sceneBreak ? null : { html: html(paragraph.runs), lines: lines(paragraph.runs), quote: paragraph.quote });
+  const notes = parsed.notes.map((note) => ({
+    number: note.number,
+    id: `${key}-fn${note.number}`,
+    backlink: ref(note.number, 1),
+    html: note.paragraphs.map(html),
+    lines: note.paragraphs.map(lines)
+  }));
+  return { paragraphs, notes };
+}
+function writeDocx(outFile, manuscript, writeOptions = {}) {
+  writeZip(outFile, docxEntries(manuscript), writeOptions);
+}
+function docxEntries(manuscript, trace = null) {
+  const meta = manuscript.meta ?? publishingMeta({});
+  const script = docxScript(meta);
+  const note = (entry) => trace?.push(entry);
+  const credits = creditLines(meta);
+  const bodyParts = [paragraphXml(script, manuscript.title, "Title"), ...credits.map((line) => paragraphXml(script, line, "Credit"))];
+  note(traceEntry("title", null));
+  credits.forEach(() => note(traceEntry("credit", null)));
+  const pushSection = (heading, body, byline, part, images, verse = false) => {
+    if (heading !== null) {
+      bodyParts.push(paragraphXml(script, heading, "Heading1"));
+      note(traceEntry("heading", part));
+    }
+    if (byline !== "") {
+      bodyParts.push(paragraphXml(script, byline, "Byline"));
+      note(traceEntry("byline", part));
+    }
+    let index = 0;
+    const { paragraphs, notes } = bookBody(body, { ownIndent: true, images, verse });
+    const sectionMedia = { drawing: media.drawing, footnote: (reference) => media.footnote(notes[reference.number - 1]) };
+    paragraphs.filter(shownParagraph).forEach((paragraph) => {
+      if (paragraph.figure) {
+        bodyParts.push(paragraphXml(script, "", "Figure", paragraph.runs, sectionMedia));
+        note(traceEntry("figure", part, index - 1));
+        return;
+      }
+      bodyParts.push(paragraph.sceneBreak ? paragraphXml(script, "* * *", "SceneBreak") : paragraphXml(script, "", paragraph.quote ? "Quote" : verse ? "Stanza" : "", paragraph.runs, sectionMedia));
+      note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
+      index += 1;
+    });
+  };
+  const media = docxMedia(script);
+  const pushMatter = (placement) => (entry) => pushSection(entry.heading ? entry.title : null, entry.body, "", { placement, id: entry.id }, entry.images ?? null);
+  manuscript.front.forEach(pushMatter("front"));
+  manuscript.chapters.forEach((chapter, chapterIndex) => {
+    pushSection(chapter.heading, chapter.body, chapter.byline ?? "", { placement: "body", chapter: chapterIndex }, chapter.images ?? null, chapter.verse);
+  });
+  manuscript.back.forEach(pushMatter("back"));
+  if (manuscript.sample) {
+    bodyParts.push(paragraphXml(script, SAMPLE_END, "Credit"));
+    note(traceEntry("sample-end", null));
+  }
+  return docxPackageEntries(script, bodyParts.join(""), "", [], media, manuscript.sample, manuscript.chapters.some((chapter) => chapter.verse));
+}
+function docxMedia(script) {
+  const images = new Map;
+  const footnotes = [];
+  let drawings = 0;
+  return {
+    images: () => [...images.values()],
+    footnotes: () => footnotes,
+    footnote(note) {
+      const id = footnotes.length + 1;
+      const mark = `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/>${script.rtl}</w:rPr><w:footnoteRef/></w:r><w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}<w:t xml:space="preserve"> </w:t></w:r>`;
+      const paragraphs = (note.paragraphs.length === 0 ? [[]] : note.paragraphs).map((runs, index) => paragraphXml(script, "", "FootnoteText", runs, null, index === 0 ? mark : ""));
+      footnotes.push(`<w:footnote w:id="${id}">${paragraphs.join("")}</w:footnote>`);
+      return id;
+    },
+    drawing(image) {
+      if (!images.has(image.filePath)) {
+        const number = images.size + 1;
+        const content = proseImageBytes(image);
+        images.set(image.filePath, {
+          relationship: `rIdImage${number}`,
+          name: `image${number}.${image.extension}`,
+          extension: image.extension,
+          mediaType: image.mediaType,
+          content,
+          size: imageSize(content, image.mediaType)
+        });
+      }
+      drawings += 1;
+      return docxDrawingXml(images.get(image.filePath), image.alt, drawings);
+    }
+  };
+}
+function docxDrawingXml(entry, alt, id) {
+  const natural = entry.size === null ? { width: 4 * 914400, height: 3 * 914400 } : { width: entry.size.width * EMU_PER_PIXEL, height: entry.size.height * EMU_PER_PIXEL };
+  const scale = Math.min(1, MAX_IMAGE_EMU.width / natural.width, MAX_IMAGE_EMU.height / natural.height);
+  const cx = Math.max(1, Math.round(natural.width * scale));
+  const cy = Math.max(1, Math.round(natural.height * scale));
+  const description = xmlEscape(alt);
+  return `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${description}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="${entry.name}" descr="${description}"/><pic:cNvPicPr><a:picLocks noChangeAspect="1"/></pic:cNvPicPr></pic:nvPicPr><pic:blipFill><a:blip r:embed="${entry.relationship}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>`;
+}
+function traceEntry(kind, part, index = null) {
+  return { kind, part, index };
+}
+function docxScript(meta) {
+  const language = meta?.language ?? "en";
+  const type = typesetting(language, meta?.writingMode);
+  const { eastAsia, cs, eastAsian } = type.docx;
+  const complex = type.docx.complex || type.rtl;
+  const written = writtenTag(language);
+  const tag = xmlEscape(written);
+  const font = (name) => `"${name ?? "Times New Roman"}"`;
+  return {
+    lang: written === "en" || written === "und" ? "" : `<w:lang w:val="${tag}"${eastAsian ? ` w:eastAsia="${tag}"` : ""}${complex ? ` w:bidi="${tag}"` : ""}/>`,
+    bidi: type.rtl ? "<w:bidi/>" : "",
+    rtl: type.rtl ? "<w:rtl/>" : "",
+    bold: complex ? "<w:b/><w:bCs/>" : "<w:b/>",
+    italic: complex ? "<w:i/><w:iCs/>" : "<w:i/>",
+    sizeCs: complex,
+    shunnFont: `<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"${type.script === "Arab" || type.script === "Hebr" ? ' w:cs="Courier New"' : ""}/>`,
+    fonts: `<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia=${font(eastAsia)} w:cs=${font(cs)}${eastAsian ? ` w:hint="eastAsia"` : ""}/>`,
+    direction: type.vertical ? `<w:textDirection w:val="tbRl"/>` : type.rtl ? "<w:bidi/>" : ""
+  };
+}
+function docxSection(script, page = "", headers = []) {
+  const references = headers.map((header, index) => `<w:headerReference w:type="${header.type}" r:id="${docxHeaderId(index)}"/>`).join("");
+  const titlePage = headers.some((header) => header.type === "first") ? "<w:titlePg/>" : "";
+  const content = `${references}${page}${titlePage}${script.direction}`;
+  return content === "" ? "<w:sectPr/>" : `<w:sectPr>${content}</w:sectPr>`;
+}
+function docxHeaderId(index) {
+  return `rId${index + 2}`;
+}
+function shunnPaper(name) {
+  const paper = SHUNN_PAPERS.get(name ?? DEFAULT_PAPER);
+  if (paper === undefined) {
+    throw new Error(`Unsupported paper: ${name}`);
+  }
+  return paper;
+}
+function docxPackageEntries(script, body, page = "", headers = [], media = null, sample = false, verse = false) {
+  const sampleType = sample ? '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>' : "";
+  const sampleRelationship = sample ? '<Relationship Id="rIdSample" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>' : "";
+  const properties = sample ? [{
+    name: "docProps/custom.xml",
+    content: `<?xml version="1.0" encoding="UTF-8"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="StorySkillsSample"><vt:bool>true</vt:bool></property></Properties>`
+  }] : [];
+  const headerName = (index) => `header${index + 1}.xml`;
+  const headerTypes = headers.map((header, index) => `<Override PartName="/word/${headerName(index)}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>`).join("");
+  const headerRelationships = headers.map((header, index) => `<Relationship Id="${docxHeaderId(index)}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="${headerName(index)}"/>`).join("");
+  const images = media?.images() ?? [];
+  const footnotes = media?.footnotes() ?? [];
+  const footnoteEntries = footnotes.length === 0 ? [] : [{
+    name: "word/footnotes.xml",
+    content: `<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>${footnotes.join("")}</w:footnotes>`
+  }];
+  const footnoteType = footnotes.length === 0 ? "" : `<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>`;
+  const footnoteRelationship = footnotes.length === 0 ? "" : `<Relationship Id="rIdFootnotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>`;
+  const imageTypes = [...new Map(images.map((image) => [image.extension, image.mediaType]))].map(([extension, type]) => `<Default Extension="${extension}" ContentType="${type}"/>`).join("");
+  const imageRelationships = images.map((image) => `<Relationship Id="${image.relationship}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${image.name}"/>`).join("");
+  const relationshipsNamespace = headers.length === 0 && images.length === 0 ? "" : ` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`;
+  const drawingNamespace = images.length === 0 ? "" : ` xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"`;
+  return [
+    { name: "[Content_Types].xml", content: `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${imageTypes}<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${headerTypes}${footnoteType}${sampleType}</Types>` },
+    { name: "_rels/.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>${sampleRelationship}</Relationships>` },
+    ...properties,
+    { name: "word/_rels/document.xml.rels", content: `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${headerRelationships}${imageRelationships}${footnoteRelationship}</Relationships>` },
+    { name: "word/styles.xml", content: docxStyles(script, { verse, figure: images.length > 0, footnotes: footnotes.length > 0 }) },
+    ...headers.map((header, index) => ({ name: `word/${headerName(index)}`, content: `<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${header.content}</w:hdr>` })),
+    ...images.map((image) => ({ name: `word/media/${image.name}`, content: image.content, stored: true })),
+    ...footnoteEntries,
+    { name: "word/document.xml", content: `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"${relationshipsNamespace}${drawingNamespace}><w:body>${body}${docxSection(script, page, headers)}</w:body></w:document>` }
+  ];
+}
+function docxStyles(script, { verse = false, figure = false, footnotes = false } = {}) {
+  return `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` + `<w:docDefaults><w:rPrDefault><w:rPr>${script.fonts}<w:sz w:val="24"/><w:szCs w:val="24"/>${script.lang}</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="360" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` + `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="56"/>${script.sizeCs ? `<w:szCs w:val="56"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Credit"><w:name w:val="Credit"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:contextualSpacing/><w:jc w:val="center"/></w:pPr><w:rPr><w:sz w:val="28"/>${script.sizeCs ? `<w:szCs w:val="28"/>` : ""}</w:rPr></w:style>` + `<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="480" w:after="240"/><w:ind w:firstLine="0"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>${script.bold}<w:sz w:val="32"/>${script.sizeCs ? `<w:szCs w:val="32"/>` : ""}</w:rPr></w:style>` + (verse ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Stanza"><w:name w:val="Stanza"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/></w:pPr></w:style>` : "") + `<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:spacing w:before="120" w:after="120"/><w:ind w:left="720" w:right="720" w:firstLine="0"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` + `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr>${script.italic}</w:rPr></w:style>` + (figure ? `<w:style w:type="paragraph" w:customStyle="1" w:styleId="Figure"><w:name w:val="Figure"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>` : "") + (footnotes ? `<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="20"/>${script.sizeCs ? `<w:szCs w:val="20"/>` : ""}</w:rPr></w:style><w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>` : "") + `</w:styles>`;
+}
+function shunnRunProperties(script, { strong = false, em = false, superscript = false } = {}) {
+  return `<w:rPr>${script.shunnFont}${strong ? script.bold : ""}${em ? script.italic : ""}${SHUNN_SIZE}${superscript ? `<w:vertAlign w:val="superscript"/>` : ""}${script.rtl}</w:rPr>`;
+}
+function shunnComparisonText(text, raised = false) {
+  const escaped = text.replaceAll("^", "^^");
+  return raised ? escaped.replace(/\d/g, "^$&") : escaped;
+}
+function shunnRunsXml(script, runs) {
+  return runs.map((run) => run.note === undefined ? shunnRunXml(script, run.text, run) : shunnRunXml(script, String(run.note.number), { ...run, superscript: true })).join("");
+}
+function shunnNotes(notes, labels) {
+  return {
+    heading: fillLabel(labels, "footnotes"),
+    notes: notes.map((note) => (note.paragraphs.length === 0 ? [[]] : note.paragraphs).map((runs, index) => index === 0 ? [{ text: `${note.number}. `, strong: false, em: false }, ...runs] : runs))
+  };
+}
+function shunnRunXml(script, text, decoration) {
+  return `<w:r>${shunnRunProperties(script, decoration)}${docxTextXml(text)}</w:r>`;
+}
+function shunnHeadParts(meta) {
+  const name = meta.surname ? oneLine2(meta.surname) : headFit(headSurname(meta.lead ?? meta.author ?? "", meta.pack?.familyNameFirst), HEAD_NAME_COLUMNS, meta.labels);
+  const title = meta.shortTitle ? oneLine2(meta.shortTitle) : headFit(headTitle(meta.title), HEAD_TITLE_COLUMNS, meta.labels);
+  return [name, title].filter((part) => part !== "");
+}
+function oneLine2(text) {
+  return String(text).replace(/[ \u0000-\u001f\u007f-\u009f\u2028\u2029\ue001]+/g, " ").replace(/^ | $/g, "");
+}
+function headSurname(name, familyFirst = false) {
+  const words = (oneLine2(name).split(",").find((part) => part.trim() !== "") ?? "").split(" ").filter((word) => word !== "");
+  if (familyFirst) {
+    return words[0] ?? "";
+  }
+  while (words.length > 1 && NAME_SUFFIX.test(words[words.length - 1])) {
+    words.pop();
+  }
+  return words[words.length - 1] ?? "";
+}
+function headTitle(title) {
+  const text = oneLine2(title);
+  const main = text.split(/:\s|\uff1a|\u2014/u)[0].replace(/\s+$/u, "");
+  return main === "" ? text : main;
+}
+function headColumns(char) {
+  return /\p{M}/u.test(char) ? 0 : WIDE_CHARACTER.test(char) ? 2 : 1;
+}
+function headFit(text, limit, labels) {
+  let kept = "";
+  let width = 0;
+  for (const char of text) {
+    width += headColumns(char);
+    if (width > limit) {
+      const cut = /[ -]/.test(char) ? kept.length : Math.max(kept.lastIndexOf(" "), kept.lastIndexOf("-"));
+      return withoutDangling(cut > 0 ? kept.slice(0, cut) : kept, labels);
+    }
+    kept += char;
+  }
+  return text;
+}
+function withoutDangling(text, labels) {
+  const joiners = new Set(["and", String(labels?.and ?? "").replace(/\{[ab]\}/g, "").trim().toLowerCase()]);
+  if (spanishJoiner(labels))
+    joiners.add("e");
+  const dangling = /[\s,;:/&\u2013\u2014\u3001\uff0c-]+$/u;
+  let rest = text.replace(dangling, "");
+  let space = rest.lastIndexOf(" ");
+  while (space > 0 && joiners.has(rest.slice(space + 1).toLowerCase())) {
+    rest = rest.slice(0, space).replace(dangling, "");
+    space = rest.lastIndexOf(" ");
+  }
+  return rest;
+}
+function shunnHeaders(script, meta) {
+  const paragraph = (runs) => `<w:p><w:pPr>${script.bidi}<w:spacing w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="right"/></w:pPr>${runs}</w:p>`;
+  const text = shunnHeadParts(meta).map((part) => `${part} / `).join("");
+  const field = [`<w:fldChar w:fldCharType="begin"/>`, `<w:instrText xml:space="preserve"> PAGE </w:instrText>`, `<w:fldChar w:fldCharType="separate"/>`, `<w:fldChar w:fldCharType="end"/>`].map((content) => `<w:r>${shunnRunProperties(script)}${content}</w:r>`).join("");
+  return [
+    { type: "default", content: paragraph(`${shunnRunXml(script, text)}${field}`) },
+    { type: "first", content: paragraph("") }
+  ];
+}
+function shunnParagraphXml(script, runXml, centered, quote = false, verse = false) {
+  const layout = centered ? `<w:ind w:firstLine="0"/><w:jc w:val="center"/>` : quote ? `<w:ind w:left="720" w:right="720" w:firstLine="0"/>` : `<w:ind w:firstLine="${verse ? 0 : 720}"/>`;
+  const spacing = quote || verse ? `<w:spacing w:after="240" w:line="480" w:lineRule="auto"/>` : SHUNN_PARAGRAPH_SPACING;
+  return `<w:p><w:pPr>${script.bidi}${spacing}${layout}</w:pPr>${runXml}</w:p>`;
+}
+function shunnChapterHeadingXml(script, text) {
+  return `<w:p><w:pPr>${script.bidi}${SHUNN_PARAGRAPH_SPACING}<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}<w:br w:type="page"/></w:r>${shunnRunXml(script, text, { strong: true })}</w:p>`;
+}
+function shunnRounded(count) {
+  const step = count < 1000 ? 1 : count < 40000 ? 100 : 1000;
+  return Math.round(count / step) * step;
+}
+function shunnLength(meta) {
+  const pack = meta.pack ?? languagePack();
+  const characters = meta.characters !== undefined;
+  const count = shunnRounded(characters ? meta.characters : meta.words);
+  const key = pluralLabelKey(meta.labels, characters ? "approximate-characters" : "approximate-words", count, pack);
+  return fillLabel(meta.labels, key, { [characters ? "characters" : "words"]: formatNumber2(count, pack) });
+}
+function shunnByline(meta) {
+  const lines = [];
+  if (meta.author) {
+    const by = fillLabel(meta.labels, "by");
+    lines.push(...by === "" ? [meta.author] : [by, meta.author]);
+  }
+  if (meta.editors) {
+    lines.push(meta.editors);
+  }
+  return lines;
+}
+function shunnChapterByline(chapter, meta) {
+  return meta.shortForm || meta.anonymous ? "" : chapter.byline ?? "";
+}
+function shunnTitlePageXml(script, meta) {
+  const line = (text, decoration) => shunnParagraphXml(script, shunnRunXml(script, text, decoration), true);
+  const lines = [line(meta.title, { strong: true })];
+  lines.push(...shunnByline(meta).map((text) => line(text)));
+  lines.push(line(shunnLength(meta)));
+  for (const contactLine of meta.contact) {
+    lines.push(line(String(contactLine)));
+  }
+  return lines;
+}
+function writeShunnDocx(outFile, manuscript, meta, writeOptions = {}, paperName = DEFAULT_PAPER) {
+  writeZip(outFile, shunnDocxEntries(manuscript, meta, paperName), writeOptions);
+}
+function shunnDocxEntries(manuscript, meta, paperName = DEFAULT_PAPER, trace = null) {
+  const script = docxScript(manuscript.meta);
+  const note = (entry) => trace?.push(entry);
+  const paragraphs = [...shunnTitlePageXml(script, meta)];
+  paragraphs.forEach(() => note(traceEntry("title-page", null)));
+  const sceneBreak = meta.shortForm ? "#" : "* * *";
+  const hash = shunnParagraphXml(script, shunnRunXml(script, "#"), true);
+  if (meta.shortForm) {
+    paragraphs.push(shunnParagraphXml(script, "", true));
+    note(traceEntry("blank", null));
+  }
+  let sections = 0;
+  manuscript.chapters.forEach((chapter, chapterIndex) => {
+    const part = { placement: "body", chapter: chapterIndex };
+    const { paragraphs: body, notes } = bookBody(chapter.body, { ownIndent: true, verse: chapter.verse });
+    if (!meta.shortForm) {
+      paragraphs.push(shunnChapterHeadingXml(script, chapter.heading));
+      note(traceEntry("heading", part));
+      const byline = shunnChapterByline(chapter, meta);
+      if (byline !== "") {
+        paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, byline), true));
+        note(traceEntry("byline", part));
+      }
+    } else if (body.length === 0) {
+      return;
+    } else if (sections++ > 0) {
+      paragraphs.push(hash);
+      note(traceEntry("separator", null));
+    }
+    body.forEach((paragraph, index) => {
+      paragraphs.push(paragraph.sceneBreak ? shunnParagraphXml(script, shunnRunXml(script, sceneBreak), true) : shunnParagraphXml(script, shunnRunsXml(script, paragraph.runs), false, paragraph.quote, chapter.verse));
+      note(traceEntry(paragraph.sceneBreak ? "scene-break" : "paragraph", part, index));
+    });
+    if (notes.length > 0) {
+      const set = shunnNotes(notes, manuscript.meta?.labels);
+      paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, set.heading), true));
+      note(traceEntry("notes", part, body.length - 1));
+      for (const noteParagraph of set.notes.flat()) {
+        paragraphs.push(shunnParagraphXml(script, shunnRunsXml(script, noteParagraph), false));
+        note(traceEntry("note", part, body.length - 1));
+      }
+    }
+  });
+  if (manuscript.sample) {
+    paragraphs.push(shunnParagraphXml(script, shunnRunXml(script, SAMPLE_END), true));
+    note(traceEntry("sample-end", null));
+  }
+  const paper = shunnPaper(paperName);
+  const page = `<w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>`;
+  return docxPackageEntries(script, paragraphs.join(""), page, shunnHeaders(script, meta), null, manuscript.sample);
+}
+function writeShunnMarkdown(outFile, manuscript, meta, writeOptions = {}) {
+  const lines = [meta.title];
+  lines.push(...shunnByline(meta), "", shunnLength(meta), "");
+  for (const contactLine of meta.contact) {
+    lines.push(String(contactLine));
+  }
+  const sceneBreak = meta.shortForm ? "#" : "* * *";
+  if (meta.shortForm) {
+    lines.push("");
+  }
+  let sections = 0;
+  for (const chapter of manuscript.chapters) {
+    const { text, notes: definitions } = splitFootnotes(chapter.body);
+    const body = markdownParagraphs(text, true, chapter.verse);
+    const numbers = new Map;
+    const numbered = (paragraph) => {
+      if (paragraph.code || definitions.size === 0) {
+        return paragraph.text;
+      }
+      let result = "";
+      let position = 0;
+      for (const marker of footnoteMarkers(paragraph.text)) {
+        const label = footnoteLabel(marker.label);
+        if (definitions.has(label)) {
+          if (!numbers.has(label)) {
+            numbers.set(label, numbers.size + 1);
+          }
+          result += `${paragraph.text.slice(position, marker.start)}[${numbers.get(label)}]`;
+          position = marker.end;
+        }
+      }
+      return result + paragraph.text.slice(position);
+    };
+    if (!meta.shortForm) {
+      lines.push("\f", `# ${chapter.heading}`, "");
+      const byline = shunnChapterByline(chapter, meta);
+      if (byline !== "") {
+        lines.push(byline, "");
+      }
+    } else if (body.length === 0) {
+      continue;
+    } else if (sections++ > 0) {
+      lines.push("#", "");
+    }
+    for (const paragraph of body) {
+      if (paragraph.sceneBreak) {
+        lines.push(sceneBreak, "");
+        continue;
+      }
+      const prefix = paragraph.quote ? "> " : "";
+      const texts = numbered(paragraph).split(LINE_BREAK2);
+      lines.push((paragraph.code ? texts.map((text) => text.replace(/^(?=#{1,6}(?:[ \t]|$)|>)/, "\\")) : texts).map((text) => `${prefix}${text}`).join("\\\n"), "");
+    }
+    if (numbers.size > 0) {
+      lines.push(fillLabel(manuscript.meta?.labels, "footnotes"), "");
+      for (const [label, number] of numbers) {
+        const noteBody = markdownParagraphs(definitions.get(label).text).filter((paragraph) => !paragraph.sceneBreak);
+        const texts = noteBody.length === 0 ? [""] : noteBody.map((paragraph) => paragraph.text.split(LINE_BREAK2).join("\\\n   "));
+        lines.push(texts.map((noteText, index) => `${index === 0 ? `${number}. ` : "   "}${noteText}`).join(`
+
+`), "");
+      }
+    }
+  }
+  writeFile(outFile, `${lines.join(`
+`).trimEnd()}
+`, writeOptions);
+}
+function shunnHtml(manuscript, meta, paperName = DEFAULT_PAPER) {
+  const paper = shunnPaper(paperName);
+  const language = manuscript.meta?.language ?? "en";
+  const type = typesetting(language, "horizontal");
+  const fonts = `"Courier New", Courier, ${type.fonts.latin ? "monospace" : type.fonts.body}`;
+  const head = shunnHeadParts(meta).map((part) => `"${cssString(part)} / "`).join(" ");
+  const headBox = type.rtl ? "@top-left" : "@top-right";
+  const sceneBreak = meta.shortForm ? "#" : "* * *";
+  const media = { note: (note) => `<sup>${note.number}</sup>` };
+  const inline = (runs) => runs.map((run) => runMarkup(run, escapeHtml, "<br>", media)).join("");
+  const paragraphMarkup = (paragraph, verse) => ({
+    quote: Boolean(paragraph.quote),
+    markup: paragraph.sceneBreak ? `<p class="break">${escapeHtml(sceneBreak)}</p>` : `<p${verse && !paragraph.quote ? ' class="stanza"' : ""}>${inline(paragraph.runs)}</p>`
+  });
+  const notesMarkup = (notes) => {
+    if (notes.length === 0) {
+      return "";
+    }
+    const set = shunnNotes(notes, manuscript.meta?.labels);
+    return `
+<p class="break">${escapeHtml(set.heading)}</p>
+${set.notes.flat().map((runs) => `<p>${inline(runs)}</p>`).join(`
+`)}`;
+  };
+  const body = [];
+  let sections = 0;
+  for (const chapter of manuscript.chapters) {
+    const { paragraphs, notes } = bookBody(chapter.body, { ownIndent: true, verse: chapter.verse });
+    if (!meta.shortForm) {
+      const byline = shunnChapterByline(chapter, meta);
+      body.push(`<section class="chapter"><h2>${escapeHtml(chapter.heading)}</h2>
+${byline === "" ? "" : `<p class="byline">${escapeHtml(byline)}</p>
+`}${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join(`
+`)}${notesMarkup(notes)}
+</section>`);
+      continue;
+    }
+    if (paragraphs.length === 0) {
+      continue;
+    }
+    if (sections++ > 0) {
+      body.push(`<p class="break">#</p>`);
+    }
+    body.push(`${withBlockquotes(paragraphs.map((paragraph) => paragraphMarkup(paragraph, chapter.verse))).join(`
+`)}${notesMarkup(notes)}`);
+  }
+  const dir = type.rtl ? ` dir="rtl"` : "";
+  return `<!DOCTYPE html>
+<html lang="${escapeHtml(language)}"${dir}>
+<head>
+<meta charset="utf-8">
+<title>${escapeHtml(meta.title)}</title>
+<style>
+@page { size: ${paper.css}; margin: 1in;
+  ${headBox} { content: ${head === "" ? "" : `${head} `}counter(page); font: 12pt ${fonts}; } }
+@page :first { ${headBox} { content: none; } }
+html { font: 12pt/2 ${fonts}; }
+body { margin: 0; }
+p { margin: 0; text-indent: 0.5in; text-align: start; widows: 2; orphans: 2; }
+.title-page { line-height: 1.2; }
+.title-page p { text-indent: 0; }
+.title-page .length { float: ${type.rtl ? "left" : "right"}; }
+.title-block { clear: both; text-align: center; margin-top: ${meta.shortForm ? "2.5in" : "3in"}; }
+.title-block h1, .chapter h2 { font: inherit; font-weight: bold; margin: 0; }
+.title-block p { text-indent: 0; text-align: center; }
+.short-form { margin-top: 2em; }
+.chapter { break-before: page; }
+.chapter h2 { text-align: center; margin: 2.25in 0 1em; break-after: avoid; }
+p.break, p.byline { text-align: center; text-indent: 0; }
+blockquote { margin: 0 0.5in; }
+blockquote p, p.stanza { text-indent: 0; margin-bottom: 1em; }
+</style>
+</head>
+<body>
+<header class="title-page">
+<p class="length">${escapeHtml(shunnLength(meta))}</p>
+${meta.contact.map((line) => `<p>${escapeHtml(String(line))}</p>`).join(`
+`)}
+</header>
+<div class="title-block"><h1>${escapeHtml(meta.title)}</h1>
+${shunnByline(meta).map((line) => `<p>${escapeHtml(line)}</p>`).join(`
+`)}
+</div>
+${meta.shortForm ? `<div class="short-form">
+${body.join(`
+`)}
+</div>` : body.join(`
+`)}
+</body>
+</html>
+`;
+}
+function docxTextXml(text) {
+  return String(text).split(LINE_BREAK2).map((part) => `<w:t xml:space="preserve">${xmlEscape(part)}</w:t>`).join("<w:br/>");
+}
+function paragraphXml(script, text, style = "", runs = [{ text }], media = null, lead = "") {
+  const properties = `${style ? `<w:pStyle w:val="${style}"/>` : ""}${script.bidi}`;
+  const styleXml = properties === "" ? "" : `<w:pPr>${properties}</w:pPr>`;
+  const runXml = runs.map((run) => {
+    if (run.image !== undefined) {
+      return media === null ? "" : `<w:r>${script.rtl === "" ? "" : `<w:rPr>${script.rtl}</w:rPr>`}${media.drawing(run.image)}</w:r>`;
+    }
+    if (run.note !== undefined) {
+      return media === null ? "" : `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/>${script.rtl}</w:rPr><w:footnoteReference w:id="${media.footnote(run.note)}"/></w:r>`;
+    }
+    const decoration = `${run.strong ? script.bold : ""}${run.em ? script.italic : ""}${script.rtl}`;
+    const runStyle = decoration === "" ? "" : `<w:rPr>${decoration}</w:rPr>`;
+    return `<w:r>${runStyle}${docxTextXml(run.text)}</w:r>`;
+  });
+  return `<w:p>${styleXml}${lead}${runXml.join("")}</w:p>`;
+}
+function cleanHeadingText(text) {
+  const heading = scanComments(text).text.replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").replace(/(?:^|[ \t])#+[ \t]*$/, "").replace(/(?<!\\)\{[#.-][^{}]*\}\s*$/, "").trim();
+  return inlineRuns(heading.replaceAll(IMAGE_START, "�")).map((run) => run.text).join("").trim();
+}
+function inlineHtml(text) {
+  return inlineRuns(String(text)).map((run) => runMarkup(run, escapeHtml, "<br>")).join("");
+}
+function runMarkup(run, escape, lineBreak, media = {}) {
+  if (run.image !== undefined) {
+    return media.image === undefined ? "" : media.image(run.image);
+  }
+  if (run.note !== undefined) {
+    return media.note === undefined ? "" : media.note(run.note);
+  }
+  let markup = escape(run.text).split(LINE_BREAK2).join(lineBreak);
+  if (run.em) {
+    markup = `<em>${markup}</em>`;
+  }
+  if (run.strong) {
+    markup = `<strong>${markup}</strong>`;
+  }
+  return markup;
+}
+function wordParagraphs(body, verse = false, defined = null, images = null) {
+  return bookBody(body, { ownIndent: true, defined, verse, images }).paragraphs.map((paragraph) => {
+    if (paragraph.sceneBreak)
+      return { sceneBreak: true };
+    if (paragraph.figure)
+      return { figure: true };
+    return { quote: paragraph.quote, code: paragraph.code, runs: textRuns(paragraph.runs.filter((run) => run.image === undefined)) };
+  });
+}
+function textRuns(runs) {
+  const joined = [];
+  for (const run of runs.filter((entry) => entry.note === undefined)) {
+    const previous = joined.at(-1);
+    if (previous !== undefined && previous.strong === run.strong && previous.em === run.em) {
+      joined[joined.length - 1] = { ...previous, text: previous.text + run.text };
+    } else {
+      joined.push(run);
+    }
+  }
+  return joined;
+}
+function bookBody(body, { ownIndent = false, images: imageOf = null, defined = null, verse = false } = {}) {
+  const images = [];
+  const media = imageOf === null ? null : { images, keep: (image) => (imageOf.get(image.destination) ?? null) !== null };
+  const { text, notes: definitions } = splitFootnotes(body);
+  const known = defined === null ? definitions : {
+    size: definitions.size + defined.size,
+    has: (label) => definitions.has(label) || defined.has(label),
+    get: (label) => definitions.get(label) ?? defined.get(label)
+  };
+  const notes = [];
+  const numbers = new Map;
+  const paragraphs = markdownParagraphs(text, ownIndent, verse, media).map((paragraph) => {
+    if (paragraph.sceneBreak) {
+      return { sceneBreak: true };
+    }
+    const runs = inlineRuns(paragraph.text, paragraph.code, images, known).map((run) => {
+      if (run.image !== undefined) {
+        return { ...run, image: { ...imageOf.get(run.image.destination), alt: imageAlt(run.image.alt) } };
+      }
+      if (run.note === undefined) {
+        return run;
+      }
+      if (!numbers.has(run.note)) {
+        const definition = known.get(run.note);
+        numbers.set(run.note, notes.length);
+        notes.push({ number: notes.length + 1, label: definition.label, references: 0, paragraphs: noteParagraphs(definition.text) });
+      }
+      const note = notes[numbers.get(run.note)];
+      note.references += 1;
+      return { ...run, note: { number: note.number, reference: note.references } };
+    }).filter((run) => !paragraph.figure || run.image !== undefined);
+    return { quote: Boolean(paragraph.quote), code: Boolean(paragraph.code), figure: Boolean(paragraph.figure), runs };
+  });
+  return { paragraphs, notes: notes.map(({ number, label, paragraphs: noteText }) => ({ number, label, paragraphs: noteText })) };
+}
+function noteParagraphs(text) {
+  return markdownParagraphs(text).filter((paragraph) => !paragraph.sceneBreak).map((paragraph) => inlineRuns(paragraph.text, paragraph.code));
+}
+function imageAlt(alt) {
+  return inlineRuns(plainLinks(alt)).map((run) => run.text).join("").split(LINE_BREAK2).join(" ").replace(/\s+/g, " ").trim();
+}
+function writeZip(outFile, entries, writeOptions = {}, maxBytes = ZIP_MAX_BYTES, compress = deflateRaw) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const name = Buffer6.from(entry.name, "utf8");
+    const content = Buffer6.isBuffer(entry.content) ? entry.content : Buffer6.from(entry.content, "utf8");
+    if (offset + content.length > maxBytes) {
+      throw projectError(`Cannot write the build: its archive would pass 4 GiB, more than a ZIP without ZIP64 can hold; use fewer or smaller images`);
+    }
+    const crc = crc32(content);
+    const deflated = entry.stored ? null : compress(content);
+    const compressed = deflated !== null && deflated.length < content.length;
+    const body = compressed ? deflated : content;
+    const method = compressed ? ZIP_DEFLATED : ZIP_STORED;
+    const localHeader = Buffer6.alloc(30);
+    localHeader.writeUInt32LE(67324752, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(ZIP_UTF8_NAME_FLAG, 6);
+    localHeader.writeUInt16LE(method, 8);
+    localHeader.writeUInt16LE(0, 10);
+    localHeader.writeUInt16LE(ZIP_DOS_DATE, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(body.length, 18);
+    localHeader.writeUInt32LE(content.length, 22);
+    localHeader.writeUInt16LE(name.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+    localParts.push(localHeader, name, body);
+    const centralHeader = Buffer6.alloc(46);
+    centralHeader.writeUInt32LE(33639248, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(ZIP_UTF8_NAME_FLAG, 8);
+    centralHeader.writeUInt16LE(method, 10);
+    centralHeader.writeUInt16LE(0, 12);
+    centralHeader.writeUInt16LE(ZIP_DOS_DATE, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(body.length, 20);
+    centralHeader.writeUInt32LE(content.length, 24);
+    centralHeader.writeUInt16LE(name.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+    centralParts.push(centralHeader, name);
+    offset += localHeader.length + name.length + body.length;
+  }
+  let centralSize = 0;
+  for (const part of centralParts) {
+    centralSize += part.length;
+  }
+  const end = Buffer6.alloc(22);
+  end.writeUInt32LE(101010256, 0);
+  end.writeUInt16LE(0, 4);
+  end.writeUInt16LE(0, 6);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(offset, 16);
+  end.writeUInt16LE(0, 20);
+  const archive = Buffer6.concat(localParts.concat(centralParts, end));
+  writeFile(outFile, archive, writeOptions);
+  return archive;
+}
+function crc32(buffer) {
+  let crc = 4294967295;
+  for (const byte of buffer) {
+    crc = CRC_TABLE[(crc ^ byte) & 255] ^ crc >>> 8;
+  }
+  return (crc ^ 4294967295) >>> 0;
+}
+function xmlEscape(value) {
+  return String(value).replace(XML_INVALID_CHARACTERS, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+var SAMPLE_END = "[End of manuscript sample]", EMU_PER_PIXEL = 9525, MAX_IMAGE_EMU, SHUNN_PAPERS, DEFAULT_PAPER = "letter", BUILD_FORMAT_ALIASES, SHUNN_SIZE = `<w:sz w:val="24"/>`, SHUNN_PARAGRAPH_SPACING = `<w:spacing w:line="480" w:lineRule="auto"/>`, HEAD_NAME_COLUMNS = 20, HEAD_TITLE_COLUMNS = 30, NAME_SUFFIX, WIDE_CHARACTER, ZIP_DOS_DATE, ZIP_UTF8_NAME_FLAG = 2048, ZIP_STORED = 0, ZIP_DEFLATED = 8, ZIP_MAX_BYTES = 4294967295, CRC_TABLE, XML_INVALID_CHARACTERS;
+var init_packaging = __esm(() => {
+  init_deflate();
+  init_files();
+  init_exit_codes();
+  init_scan_cover();
+  init_html();
+  init_build_style();
+  init_languages();
+  init_locale();
+  init_markdown();
+  init_paragraphs();
+  init_publishing();
+  init_typesetting();
+  init_paragraphs();
+  MAX_IMAGE_EMU = { width: 6 * 914400, height: 8 * 914400 };
+  SHUNN_PAPERS = new Map([
+    ["letter", { css: "letter", width: 12240, height: 15840 }],
+    ["a4", { css: "A4", width: 11906, height: 16838 }]
+  ]);
+  BUILD_FORMAT_ALIASES = { md: "markdown" };
+  NAME_SUFFIX = /^(?:jr|jnr|sr|snr|ii|iii|iv|phd|ph\.d|md|m\.d|esq)\.?$/i;
+  WIDE_CHARACTER = /[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
+  ZIP_DOS_DATE = 0 << 9 | 1 << 5 | 1;
+  CRC_TABLE = [];
+  for (let index = 0;index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0;bit < 8; bit += 1) {
+      value = value & 1 ? 3988292384 ^ value >>> 1 : value >>> 1;
+    }
+    CRC_TABLE.push(value >>> 0);
+  }
+  XML_INVALID_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 });
 
 // src/sentences.js
@@ -24988,7 +25145,7 @@ function voiceRules(pack) {
   return RULES2.get(pack);
 }
 function tagTitle(pack) {
-  const titles = (checkList(pack, "titleAbbreviations") ?? []).map(escape);
+  const titles = (checkList(pack, "titleAbbreviations") ?? []).map(escapeRegExp);
   return `(?:${titles.join("|") || NEVER2}|\\p{Lu})\\.(?=\\s+\\p{Lu})`;
 }
 function buildVoiceRules(pack) {
@@ -24997,7 +25154,7 @@ function buildVoiceRules(pack) {
   const suffixes = checkList(pack, "contractionSuffixes");
   const contractedIs = checkList(pack, "contractedIs");
   const elisions = checkList(pack, "elisions") ?? [];
-  const apostrophe = (word) => escape(word).replace(/'/g, "['’]");
+  const apostrophe = (word) => escapeRegExp(word).replace(/'/g, "['’]");
   const marks = punctuation(pack);
   const closers = `[${charClass(marks.closers)})*_]*$`;
   const rules = {
@@ -25178,7 +25335,7 @@ function speakerPatterns(characters, pack, rules) {
     for (const alias of stringList(character.aliases)) {
       names.add(nfc(alias));
     }
-    const alternatives = [...names].sort((left, right) => right.length - left.length).map((name) => escape(name).replace(/['’]/g, "['’]")).join("|");
+    const alternatives = [...names].sort((left, right) => right.length - left.length).map((name) => escapeRegExp(name).replace(/['’]/g, "['’]")).join("|");
     if (alternatives === "") {
       return null;
     }
@@ -25532,13 +25689,10 @@ function similarVoices(left, right) {
 }
 function phrasePattern(phrase, pack) {
   const trimmed = nfc(String(phrase).trim());
-  return new RegExp(wholeWords(escape(matchingCase(trimmed, pack)).replace(/['’]/g, "['’]"), trimmed), "giu");
+  return new RegExp(wholeWords(escapeRegExp(matchingCase(trimmed, pack)).replace(/['’]/g, "['’]"), trimmed), "giu");
 }
 function listWord(word) {
-  return escape(word).replace(/'/g, "['’]").replace(/ /g, "\\s+");
-}
-function escape(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return escapeRegExp(word).replace(/'/g, "['’]").replace(/ /g, "\\s+");
 }
 function stringList(value) {
   return (Array.isArray(value) ? value : []).filter((item) => typeof item === "string" && item.trim() !== "");
@@ -26287,7 +26441,7 @@ function describe(document, from, length) {
   };
 }
 function count(value, noun) {
-  return `${formatNumber4(value)} ${value === 1 ? noun : `${noun}s`}`;
+  return `${formatNumber3(value)} ${value === 1 ? noun : `${noun}s`}`;
 }
 function place(location) {
   return location.from === location.to ? location.from : `${location.from} to ${location.to}`;
@@ -26357,7 +26511,7 @@ function formatSimilarity(report) {
     const passages = chapter.passages === 0 ? "no shared passages" : `${count(chapter.passages, "shared passage")}, ${count(chapter.sharedWords, "word")} (${percent(chapter.sharedWords, chapter.words)})`;
     lines.push(`- ${chapter.file}: ${passages}`);
   }
-  lines.push("", `Total: ${formatNumber4(report.sharedWords)} of ${count(report.words, "word")} shared (${percent(report.sharedWords, report.words)})`);
+  lines.push("", `Total: ${formatNumber3(report.sharedWords)} of ${count(report.words, "word")} shared (${percent(report.sharedWords, report.words)})`);
   lines.push("Shared text is a place to look, not proof of copying: check each passage in context.");
   return `${lines.join(`
 `)}
@@ -26365,7 +26519,6 @@ function formatSimilarity(report) {
 }
 var SIMILARITY_DEFAULTS, MIN_SHINGLE = 5, MAX_PLACES = 1000, QUOTE_WORDS = 24;
 var init_similarity = __esm(() => {
-  init_compare();
   init_exit_codes();
   init_findings();
   init_locale();
@@ -26630,7 +26783,7 @@ function formatRow(row) {
 }
 var SUBMISSION_TRACKER = "submission/tracker.md", SUBMISSION_STATUSES, SHORT_FICTION_STATUSES, BOOK_STATUSES, SHORT_FICTION_HEADERS, WAITING_STATUSES, DEFAULT_FOLLOW_UP_DAYS = 90, MAX_TRACKER_ROWS = 1e4, OVERDUE_FINDING, MAX_FOLLOW_UP_DAYS = 3650, COLUMNS, DELIMITER_ROW, MARKS;
 var init_submissions = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_exit_codes();
   init_files();
   init_findings();
@@ -26681,6 +26834,10 @@ function readCliConfig(root) {
   }
   return { ...parseCliConfig(data), exemptions: readExemptionLog(root) };
 }
+function projectOverrides(root) {
+  const config = readCliConfig(root);
+  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
+}
 function validateCliConfig(data, errors) {
   errors.push(...parseCliConfig(data).errors.map((message) => err("invalid-cli-config", message, "story.md")));
 }
@@ -26699,9 +26856,9 @@ function parseDefaults(raw, errors) {
       continue;
     }
     const name = item.command.trim();
-    const command = COMMANDS.find((entry) => entry.name === name);
+    const command = Object.hasOwn(COMMAND_HELP, name) ? COMMAND_HELP[name] : undefined;
     if (command === undefined) {
-      errors.push(`${label} names unknown command ${name}${suggestion(name, COMMANDS.map((entry) => entry.name))}`);
+      errors.push(`${label} names unknown command ${name}${suggestion(name, Object.keys(COMMAND_HELP))}`);
       continue;
     }
     if (command.project === "none") {
@@ -26716,7 +26873,7 @@ function parseDefaults(raw, errors) {
       errors.push(`${label} repeats command ${name}: put all its defaults in one entry`);
       continue;
     }
-    defaults[name] = parseCommandDefaults(command, item, label, errors);
+    defaults[name] = parseCommandDefaults(name, command.options, item, label, errors);
     const thresholds = { prose: proseThresholds, similarity: similarityOptions, progress: historyWeeks, submissions: followUpDays, next: followUpDays }[name];
     if (thresholds !== undefined) {
       try {
@@ -26732,8 +26889,7 @@ function isOutsidePath(value) {
   const text = String(value).trim();
   return path18.isAbsolute(text) || path18.win32.isAbsolute(text) || /^[A-Za-z]:/.test(text) || path18.posix.normalize(text.replace(/\\/g, "/")).split("/")[0] === ".." || /\p{Cc}/u.test(text);
 }
-function parseCommandDefaults(command, item, label, errors) {
-  const accepted = command.options ?? [];
+function parseCommandDefaults(name, accepted, item, label, errors) {
   const values = {};
   for (const [key, value] of Object.entries(item)) {
     if (key === "command") {
@@ -26747,10 +26903,10 @@ function parseCommandDefaults(command, item, label, errors) {
     } else if (key === "path") {
       errors.push(`${label} sets path: the project is the folder story.md is in`);
     } else if (!accepted.includes(key)) {
-      errors.push(`${label} sets ${key}, which story ${command.name} does not accept${suggestion(key, accepted)}`);
-    } else if ((TARGETED_FLAGS[command.name] ?? []).includes(key)) {
+      errors.push(`${label} sets ${key}, which story ${name} does not accept${suggestion(key, accepted)}`);
+    } else if ((TARGETED_FLAGS[name] ?? []).includes(key)) {
       errors.push(`${label} sets ${key}, which names one target and cannot be a default`);
-    } else if ((ONE_RUN_FLAGS[command.name] ?? []).includes(key)) {
+    } else if ((ONE_RUN_FLAGS[name] ?? []).includes(key)) {
       errors.push(`${label} sets ${key}, which belongs to one run: pass --${key} on the command line`);
     } else if (key === "pdf-engine" && !isPdfEngineName(value)) {
       errors.push(`${label} pdf-engine must name an engine (${PDF_ENGINES.map((engine) => engine.name).join(", ")}); give the path to one with --pdf-engine on the command line`);
@@ -26902,7 +27058,7 @@ function applySeverity(result, overrides = NO_OVERRIDES) {
 }
 var SEVERITY_LEVELS, TARGETED_COMMANDS, TARGETED_FLAGS, ONE_RUN_FLAGS, LINKED_FLAGS, SAMPLE_FLAGS, EMPTY_CONFIG, MAX_GUESSES = 5, MAX_GUESSED_CODE = 64, NO_OVERRIDES;
 var init_config = __esm(() => {
-  init_commands();
+  init_help();
   init_exemptions();
   init_files();
   init_findings();
@@ -29029,7 +29185,7 @@ import os2 from "node:os";
 import path19 from "node:path";
 function withProjectLock(root, run, options = {}) {
   const projectRoot = path19.resolve(root);
-  const key = realPath2(projectRoot);
+  const key = realPath(projectRoot);
   if (held.has(key)) {
     held.set(key, held.get(key) + 1);
     try {
@@ -29060,7 +29216,7 @@ function withProjectLock(root, run, options = {}) {
 }
 function lockedByAnother(root) {
   const projectRoot = path19.resolve(root);
-  return !held.has(realPath2(projectRoot)) && readOwner(path19.join(projectRoot, LOCK_FILE))?.alive === true;
+  return !held.has(realPath(projectRoot)) && readOwner(path19.join(projectRoot, LOCK_FILE))?.alive === true;
 }
 function acquire(lockPath) {
   const deadline = Date.now() + lockWaitMs();
@@ -29090,7 +29246,7 @@ function acquire(lockPath) {
   return created;
 }
 function withProjectLocks(locks, run) {
-  const order = (lock) => realPath2(path19.resolve(lock.root));
+  const order = (lock) => realPath(path19.resolve(lock.root));
   return [...locks].sort((left, right) => order(left) < order(right) ? -1 : order(left) > order(right) ? 1 : 0).reduceRight((inner, lock) => () => withProjectLock(lock.root, inner, lock), run)();
 }
 function removeStale(lockPath, staleText) {
@@ -29212,18 +29368,8 @@ function lockWaitMs() {
   const value = Number.parseInt(process.env.STORY_LOCK_WAIT_MS ?? "", 10);
   return Number.isInteger(value) && value >= 0 ? value : DEFAULT_WAIT_MS;
 }
-function sleep(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 function isDirectory(target) {
   return fs8.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true;
-}
-function realPath2(target) {
-  try {
-    return fs8.realpathSync(target);
-  } catch {
-    return target;
-  }
 }
 var LOCK_FILE = ".story.lock", DEFAULT_WAIT_MS = 1e4, POLL_MS = 50, CREATE_RETRY_MS = 200, FOREIGN_LOCK_STALE_MS, TAKEOVER_FILE = ".story-takeover.tmp", TAKEOVER_STALE_MS = 2000, held, MAX_LOCK_BYTES = 4096, IDENTITY_PATTERN;
 var init_lock = __esm(() => {
@@ -29232,6 +29378,857 @@ var init_lock = __esm(() => {
   FOREIGN_LOCK_STALE_MS = 10 * 60 * 1000;
   held = new Map;
   IDENTITY_PATTERN = /^[0-9a-f-]+ pid:\[\d+\] \d+$/;
+});
+
+// src/translation.js
+import crypto4 from "node:crypto";
+import path20 from "node:path";
+function translationOf(data) {
+  const value = data?.[TRANSLATION_FIELD];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+function translationLabel(value) {
+  return path20.posix.normalize(portablePath(value)).replace(/(.)\/$/, "$1");
+}
+function linkProblem(root, value) {
+  const label = `story.md ${TRANSLATION_FIELD} ${value}`;
+  if (PATH_CONTROL_CHARACTERS.test(value)) {
+    return err("translation-of-invalid", `${label.replace(new RegExp(PATH_CONTROL_CHARACTERS.source, "gu"), "?")} has a control character or a mark that reorders text; write a plain path such as ../book-en`, "story.md");
+  }
+  if (path20.posix.isAbsolute(value) || path20.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value)) {
+    return err("translation-of-absolute", `${label} is an absolute path; write the path from this project's folder, such as ../book-en`, "story.md");
+  }
+  if (value.includes("\\")) {
+    return err("translation-of-backslash", `${label} uses a backslash; write ${value.replace(/\\/g, "/")} so the link works on every system`, "story.md");
+  }
+  const real = canonicalPath(root);
+  let depth = real.slice(path20.parse(real).root.length).split(path20.sep).filter(Boolean).length;
+  for (const segment of value.split("/")) {
+    depth += segment === ".." ? -1 : segment === "" || segment === "." ? 0 : 1;
+    if (depth < 0) {
+      return err("translation-of-invalid", `${label} climbs above the file system root; write the path from this project's folder, such as ../book-en`, "story.md");
+    }
+  }
+  return null;
+}
+function translationSourceToCopy(root, data) {
+  const value = translationOf(data);
+  if (value === undefined || linkProblem(root, value) !== null) {
+    return;
+  }
+  return { real: path20.resolve(canonicalPath(root), value), typed: path20.resolve(root, value) };
+}
+function assertTranslationLink(root) {
+  let data;
+  try {
+    data = readBookFrontmatter(root);
+  } catch {
+    return;
+  }
+  const errors = [];
+  if (data && translationOf(data) !== undefined) {
+    validateTranslationLink(root, data, errors);
+  }
+  if (errors.length > 0) {
+    throw projectError(`Cannot record source hashes: ${errors.map((error) => error.message).join("; ")}`);
+  }
+}
+function validateTranslationLink(root, data, errors) {
+  const value = translationOf(data);
+  if (value === undefined) {
+    return null;
+  }
+  const label = `story.md ${TRANSLATION_FIELD} ${value}`;
+  const problem = linkProblem(root, value);
+  if (problem !== null) {
+    errors.push(problem);
+    return null;
+  }
+  const real = canonicalPath(root);
+  const target = path20.resolve(real, value);
+  if (target === real || canonicalPath(target) === real) {
+    errors.push(err("translation-of-self", `${label} points at this project`, "story.md"));
+    return null;
+  }
+  if (isInside(canonicalPath(target), real)) {
+    errors.push(err("translation-of-invalid", `${label} is a folder that holds this project; keep the translation outside its source, such as beside it`, "story.md"));
+    return null;
+  }
+  let source;
+  try {
+    source = readBookFrontmatter(target);
+  } catch (error) {
+    errors.push(err("translation-of-unreadable", `${label}: ${error.message}`, "story.md"));
+    return null;
+  }
+  if (!source) {
+    errors.push(err("translation-of-not-project", `${label} is not a story project: missing story.md`, "story.md"));
+    return null;
+  }
+  return target;
+}
+function isInside(outer, inner) {
+  const relative = path20.relative(outer, inner);
+  return relative !== "" && !path20.isAbsolute(relative) && !relative.split(path20.sep).includes("..");
+}
+function sourceHash(title, paragraphs) {
+  const text = nfc([String(title ?? ""), ...paragraphs].join(`
+
+`));
+  return crypto4.createHash("sha256").update(text, "utf8").digest("hex").slice(0, SOURCE_HASH_LENGTH);
+}
+function buildTranslation(root, scan, options = {}) {
+  const { record = false, chapter } = options;
+  const project = scan(root);
+  const errors = [...project.fileErrors];
+  const warnings = [];
+  const empty = (source = null) => ({
+    root,
+    title: project.title,
+    language: project.language,
+    source,
+    sourceTitle: null,
+    sourceLanguage: null,
+    chapters: [],
+    missing: [],
+    extra: [],
+    recorded: [],
+    ok: false,
+    errors,
+    warnings
+  });
+  if (project.story.unreadable) {
+    if (record) {
+      assertProjectParses(project, "record source hashes");
+    }
+    return empty();
+  }
+  const value = translationOf(project.story.data);
+  if (value === undefined) {
+    throw projectError(`story.md sets no ${TRANSLATION_FIELD}; add ${TRANSLATION_FIELD}: <path to the source project>, such as ../book-en, to compare this translation with its source`);
+  }
+  const label = translationLabel(value);
+  const linkErrors = [];
+  const sourceRoot = validateTranslationLink(root, project.story.data, linkErrors);
+  errors.push(...linkErrors);
+  if (sourceRoot === null) {
+    if (record) {
+      throw projectError(`Cannot record source hashes: ${linkErrors.map((error) => error.message).join("; ")}`);
+    }
+    return empty(label);
+  }
+  let source;
+  try {
+    source = scan(sourceRoot);
+  } catch (error) {
+    errors.push(err("translation-of-unreadable", `story.md ${TRANSLATION_FIELD} ${value}: ${error.message}`, "story.md"));
+    if (record) {
+      throw projectError(`Cannot record source hashes: ${error.message}`);
+    }
+    return empty(label);
+  }
+  const sourceFile = (file) => path20.posix.join(label, projectPath(source.root, file));
+  const ownFile = (file) => projectPath(project.root, file);
+  for (const scanError of source.fileErrors) {
+    errors.push({ ...scanError, message: `${label}: ${scanError.message}`, file: path20.posix.join(label, scanError.file) });
+  }
+  if (record) {
+    assertProjectParses(project, "record source hashes");
+    assertProjectParses({ fileErrors: source.fileErrors.map((error) => ({ ...error, message: `${label}: ${error.message}` })) }, "record source hashes");
+  }
+  const missing = [];
+  const extra = [];
+  const broken = (scanned) => new Set(scanned.fileErrors.map((error) => error.file));
+  const ownBroken = broken(project);
+  const sourceBroken = broken(source);
+  for (const [key, kind] of COMPARED_KINDS) {
+    const ownIds = new Map(project[key].map((entity) => [entity.id, entity]));
+    const sourceIds = new Map(source[key].map((entity) => [entity.id, entity]));
+    for (const [id, entity] of sourceIds) {
+      if (!ownIds.has(id) && !ownBroken.has(projectPath(source.root, entity.file))) {
+        const file = sourceFile(entity.file);
+        missing.push({ kind, id, file });
+        errors.push(err("translation-missing", `${kind} ${id} is in the source (${file}) but not in the translation; copy it across and translate it`, file));
+      }
+    }
+    for (const [id, entity] of ownIds) {
+      if (!sourceIds.has(id) && !ONLY_MISSING.has(kind) && !sourceBroken.has(projectPath(project.root, entity.file))) {
+        const file = ownFile(entity.file);
+        extra.push({ kind, id, file });
+        errors.push(err("translation-extra", `${file} has ${kind} ${id}, which the source ${label} does not; give it the source's id, or add it to the source first`, file));
+      }
+    }
+  }
+  const sourceChapters = new Map(source.chapters.map((entry) => [entry.id, entry]));
+  const paired = project.chapters.filter((entry) => sourceChapters.has(entry.id));
+  if (chapter !== undefined && !paired.some((entry) => entry.id === chapter)) {
+    throw usageError(`Chapter ${chapter} is not in both the translation and its source ${label}; --chapter takes a chapter id that both have`, "chapter");
+  }
+  const chapters = paired.map((own) => {
+    const original = sourceChapters.get(own.id);
+    const markdown = readMarkdown(own.file, project.root);
+    const ownParagraphs = proseParagraphs(chapterProse(markdown.body), own.verse);
+    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body), original.verse);
+    const recorded = recordedHash(markdown.data);
+    return {
+      own,
+      markdown,
+      entry: {
+        id: own.id,
+        file: ownFile(own.file),
+        sourceFile: sourceFile(original.file),
+        paragraphs: ownParagraphs.length,
+        sourceParagraphs: sourceParagraphs.length,
+        sourceHash: sourceHash(original.title, sourceParagraphs),
+        recordedHash: recorded
+      }
+    };
+  });
+  const recorded = [];
+  if (record) {
+    const targets = chapters.filter(({ entry }) => (chapter === undefined || entry.id === chapter) && entry.recordedHash !== entry.sourceHash);
+    assertWritable(project.root, targets.map(({ own }) => own.file), [], { logged: false });
+    for (const { own, markdown, entry } of targets) {
+      writeFile(own.file, replaceFrontmatter(markdown.rawMarkdown, {
+        ...parseFrontmatter(markdown.rawMarkdown, own.file).data,
+        [SOURCE_HASH_FIELD]: entry.sourceHash
+      }), { root: project.root, unchangedFrom: markdown.rawMarkdown });
+      entry.recordedHash = entry.sourceHash;
+      recorded.push(entry.id);
+    }
+  }
+  for (const { entry } of chapters) {
+    if (entry.paragraphs > 0 && entry.paragraphs !== entry.sourceParagraphs) {
+      warnings.push(warn("translation-paragraph-count", `${entry.file} has ${entry.paragraphs} ${entry.paragraphs === 1 ? "paragraph" : "paragraphs"}; the source ${entry.sourceFile} has ${entry.sourceParagraphs}`, entry.file));
+    }
+    entry.sourceChanged = entry.recordedHash === null ? null : entry.recordedHash !== entry.sourceHash;
+    if (entry.sourceChanged) {
+      warnings.push(warn("translation-source-changed", `${entry.sourceFile} changed since ${entry.file} was translated (${SOURCE_HASH_FIELD} ${entry.recordedHash}, now ${entry.sourceHash}); carry the change across, then run story translation --record --chapter ${entry.id}`, entry.file));
+    }
+  }
+  return {
+    root,
+    title: project.title,
+    language: project.language,
+    source: label,
+    sourceTitle: source.title,
+    sourceLanguage: source.language,
+    chapters: chapters.map(({ entry }) => entry),
+    missing,
+    extra,
+    recorded,
+    ok: errors.length === 0,
+    errors,
+    warnings
+  };
+}
+function recordedHash(data) {
+  const value = data?.[SOURCE_HASH_FIELD];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+function formatTranslationReport(report, { dryRun = false } = {}) {
+  const lines = [
+    `# Translation: ${outputText(report.title)} (${outputText(report.language)})`,
+    "",
+    `Source: ${outputText(report.source ?? "unknown")}${report.sourceTitle === null ? "" : ` - ${outputText(report.sourceTitle)} (${outputText(report.sourceLanguage)})`}`
+  ];
+  if (report.recorded.length > 0) {
+    lines.push(`${dryRun ? "Would record" : "Recorded"} ${SOURCE_HASH_FIELD} in ${report.recorded.length} ${report.recorded.length === 1 ? "chapter" : "chapters"}: ${report.recorded.join(", ")}`);
+  }
+  lines.push("", "Chapters:");
+  if (report.chapters.length === 0) {
+    lines.push("- None in both projects");
+  }
+  for (const entry of report.chapters) {
+    const state = entry.sourceChanged === null ? `no ${SOURCE_HASH_FIELD}` : entry.sourceChanged ? "source changed" : "source unchanged";
+    lines.push(`- ${entry.id}: ${entry.paragraphs} ${entry.paragraphs === 1 ? "paragraph" : "paragraphs"} (source ${entry.sourceParagraphs}), ${state}`);
+  }
+  lines.push("", "Only in the source:");
+  lines.push(...listed(report.missing));
+  lines.push("", "Only in the translation:");
+  lines.push(...listed(report.extra));
+  return `${lines.join(`
+`)}
+
+`;
+}
+function listed(entries) {
+  return entries.length === 0 ? ["- None"] : entries.map((entry) => `- ${entry.kind} ${entry.id} (${entry.file})`);
+}
+var TRANSLATION_FIELD = "translation-of", SOURCE_HASH_FIELD = "source-hash", SOURCE_HASH_LENGTH = 12, ONLY_MISSING, COMPARED_KINDS;
+var init_translation = __esm(() => {
+  init_compare();
+  init_exit_codes();
+  init_files();
+  init_findings();
+  init_frontmatter();
+  init_markdown();
+  init_scan();
+  init_scan_files();
+  init_scan_ids();
+  init_series();
+  init_unicode();
+  ONLY_MISSING = new Set(["matter"]);
+  COMPARED_KINDS = [
+    ["chapters", "chapter"],
+    ["scenes", "scene"],
+    ["characters", "character"],
+    ["locations", "location"],
+    ["systems", "system"],
+    ["factions", "faction"],
+    ["artifacts", "artifact"],
+    ["arcs", "arc"],
+    ["questions", "question"],
+    ["promises", "promise"],
+    ["clues", "clue"],
+    ["glossaryTerms", "term"],
+    ["matter", "matter"]
+  ];
+});
+
+// src/preview.js
+import { Buffer as Buffer8 } from "node:buffer";
+import fs9 from "node:fs";
+import os3 from "node:os";
+import path21 from "node:path";
+function previewChanges(root, run) {
+  const requested = path21.resolve(root);
+  requireStoryFile(requested);
+  const projectRoot = realPath(requested);
+  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch, aliasParent) => {
+    fs9.mkdirSync(path21.dirname(copyRoot), { recursive: true });
+    const alias = mirror(requested);
+    const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    const runRoot = useAlias ? alias : copyRoot;
+    if (useAlias) {
+      const parent = path21.dirname(alias);
+      const physical = path21.dirname(copyRoot);
+      const linkParent = path21.basename(alias) === path21.basename(copyRoot) && !isPathInside(parent, physical) && !isPathInside(physical, parent) && realPath(path21.dirname(requested)) === path21.dirname(projectRoot);
+      const link = linkParent ? parent : alias;
+      fs9.mkdirSync(path21.dirname(link), { recursive: true });
+      fs9.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
+    }
+    const routes = new Set;
+    if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
+      routes.add(alias);
+      let folder = projectRoot;
+      for (const part of path21.relative(projectRoot, path21.dirname(requested)).split(path21.sep)) {
+        folder = path21.join(folder, part);
+        routes.add(path21.join(mirror(realPath(folder)), path21.relative(folder, requested)));
+      }
+    }
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliasParent, aliases: [...routes], ...previewAssets(requested) });
+    if (!atRoot) {
+      copyLinkedBooks(projectRoot, mirror, scratch);
+    }
+    if (!useAlias && alias !== copyRoot && realPath(alias) === copyRoot)
+      return { runRoot: alias };
+    return { runRoot };
+  }, requested);
+}
+function withProjectVersion(root, version, read) {
+  const projectRoot = path21.resolve(root);
+  return inScratch(projectRoot, read, (copyRoot, mirror, atRoot, scratch) => {
+    const copyOf = (file) => isPathInside(projectRoot, file) ? path21.join(copyRoot, path21.relative(projectRoot, file)) : mirror(file);
+    fs9.mkdirSync(copyRoot, { recursive: true });
+    version.writeFiles(copyOf);
+    const listed = existingStyleData(copyRoot)?.samples;
+    const samples = (Array.isArray(listed) ? listed : []).filter((sample) => typeof sample === "string").map((sample) => sample.trim()).filter((sample) => !path21.isAbsolute(sample) && !PATH_CONTROL_CHARACTERS.test(sample));
+    if (!atRoot) {
+      for (const sample of samples) {
+        const file = path21.resolve(projectRoot, sample);
+        version.writeName(file, copyOf(file));
+      }
+      copyLinkedBooks(projectRoot, mirror, scratch, version);
+    }
+    version.writeSymlinks(copyOf, (file) => isPathInside(scratch, realPath(nearestExistingAncestor(file, lookUp).ancestor)));
+    return { isCurrent: (file) => !version.holds(file), targets: samples.map((sample) => path21.resolve(copyRoot, sample)) };
+  }).result;
+}
+function previewNewProject(root, run) {
+  const target = path21.resolve(root);
+  if (target === path21.parse(target).root) {
+    throw usageError(`--dry-run cannot preview a project made at ${target}`);
+  }
+  return inScratch(target, run, (copyRoot, mirror) => {
+    const stats = lstatIfExists(target);
+    const ancestor = stats ? path21.dirname(target) : nearestExistingAncestor(target).ancestor;
+    const isFolder = fs9.statSync(ancestor, { throwIfNoEntry: false })?.isDirectory() === true;
+    fs9.mkdirSync(isFolder ? mirror(ancestor) : path21.dirname(mirror(ancestor)), { recursive: true });
+    if (!isFolder) {
+      fs9.symlinkSync(path21.join(path21.dirname(mirror(ancestor)), ".story-dry-run-link"), mirror(ancestor));
+    }
+    for (let folder = path21.dirname(target);; folder = path21.dirname(folder)) {
+      const story = path21.join(folder, "story.md");
+      if (lstatIfExists(story)?.isFile()) {
+        fs9.mkdirSync(mirror(folder), { recursive: true });
+        copyRegularFile(story, mirror(story));
+      }
+      if (path21.dirname(folder) === folder) {
+        break;
+      }
+    }
+    if (stats?.isSymbolicLink()) {
+      fs9.symlinkSync(path21.join(path21.dirname(copyRoot), ".story-dry-run-link"), copyRoot);
+    } else if (stats?.isDirectory()) {
+      copyProject(target, copyRoot, { realSource: realPath(target), copyRoot, ...previewAssets(target) });
+    } else if (stats) {
+      copyRegularFile(target, copyRoot);
+    }
+    if (isFolder) {
+      fs9.chmodSync(mirror(ancestor), copyMode(ancestor, true));
+    }
+  });
+}
+function inScratch(target, run, prepare, requested = target) {
+  const scratch = fs9.realpathSync(fs9.mkdtempSync(path21.join(os3.tmpdir(), "story-dry-run-")));
+  const fsRoot = path21.parse(target).root;
+  const atRoot = target === fsRoot;
+  const mirror = (file) => {
+    const drive = path21.parse(file).root;
+    return path21.join(scratch, drive.replace(/[:\\/]/g, ""), file.slice(drive.length));
+  };
+  const copyRoot = atRoot ? path21.join(scratch, "project") : mirror(target);
+  const drives = new Set([fsRoot, path21.parse(requested).root]);
+  const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
+  const aliasParent = (real) => {
+    const parent = fs9.mkdtempSync(path21.join(scratch, "alias-"));
+    roots.unshift([parent, real]);
+    return parent;
+  };
+  try {
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch, aliasParent) ?? {};
+    if (!atRoot) {
+      const real = (copy) => {
+        const root = roots.find(([from]) => isPathInside(from, copy));
+        return root ? root[1] + copy.slice(root[0].length) : null;
+      };
+      const realOf = (file, target) => {
+        const source = real(target);
+        return source !== null && isCurrent(source) ? real(file) : null;
+      };
+      const standInLink = (copy, source, text) => {
+        if (path21.isAbsolute(text))
+          return mirror(text);
+        const destination = path21.resolve(path21.dirname(source), text);
+        if (real(path21.resolve(path21.dirname(copy), text)) === destination)
+          return text;
+        return mirror(fs9.realpathSync.native(source));
+      };
+      copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
+    }
+    const { result, changes } = recordChanges(runRoot, () => run(runRoot));
+    return { result: mapPaths(result, roots), changes };
+  } catch (error) {
+    throw toProjectError(error, roots);
+  } finally {
+    removeScratch(scratch);
+  }
+}
+function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
+  const parent = path21.dirname(projectRoot);
+  const realParent = realPath(parent);
+  const home = (real) => version?.home(real) ?? (isPathInside(realParent, real) ? path21.join(parent, path21.relative(realParent, real)) : real);
+  const holds = (file) => version !== null && version.holds(file);
+  const locate = (link) => {
+    const followed = version === null ? link : version.follow(link);
+    return holds(followed) ? home(followed) : realPath(followed);
+  };
+  const alias = (link, book) => {
+    const copy = mirror(link);
+    if (link === book || holds(link) && home(link) === link || lstatIfExists(copy) !== null) {
+      return;
+    }
+    if (!isPathInside(scratch, realPath(nearestExistingAncestor(path21.dirname(copy)).ancestor))) {
+      return;
+    }
+    fs9.mkdirSync(path21.dirname(copy), { recursive: true });
+    fs9.symlinkSync(mirror(book), copy);
+  };
+  const stageStories = (data) => {
+    const stories = Array.isArray(data?.stories) ? data.stories.slice(0, MAX_SCAN_FILES) : [];
+    for (const entry of stories) {
+      if (typeof entry !== "string" || PATH_CONTROL_CHARACTERS.test(entry)) {
+        continue;
+      }
+      const link = path21.resolve(projectRoot, entry.trim());
+      const real = locate(link);
+      const story = path21.join(real, "story.md");
+      const target = mirror(home(real));
+      if (path21.dirname(real) !== realParent || holds(real) || lookUp(story)?.isFile() !== true) {
+        continue;
+      }
+      whereAllowed(() => {
+        if (lstatIfExists(target) === null) {
+          fs9.mkdirSync(target, { recursive: true });
+          copyRegularFile(story, path21.join(target, "story.md"));
+        }
+        alias(link, home(real));
+      });
+    }
+  };
+  const projectReal = realPath(projectRoot);
+  const copies = new Map([[projectReal, projectRoot], [projectRoot, projectRoot]]);
+  const own = copies.size;
+  alias(home(projectReal), projectRoot);
+  const queued = new Set([projectReal]);
+  const queue = [projectRoot];
+  while (queue.length > 0) {
+    const book = queue.shift();
+    let data;
+    try {
+      data = readBookFrontmatter(book === projectRoot || version !== null ? mirror(book) : book);
+    } catch {
+      continue;
+    }
+    if (version !== null && book === projectRoot) {
+      stageStories(data);
+    }
+    const source = translationSourceToCopy(book, data);
+    const links = ["follows", "precedes"].flatMap((field) => seriesLinks(book, data ?? {}, field)).concat(source === undefined ? [] : [source.real]);
+    for (const link of links) {
+      const real = locate(link);
+      if (!copies.has(real)) {
+        const target = mirror(home(real));
+        if (holds(real)) {
+          if (!fs9.existsSync(path21.join(target, "story.md"))) {
+            continue;
+          }
+        } else if (copies.size - own >= MAX_SERIES_BOOKS || !fs9.existsSync(path21.join(real, "story.md")) || fs9.existsSync(target) || version !== null && !isFolder(nearestExistingAncestor(target, lookUp).ancestor)) {
+          continue;
+        } else {
+          fs9.mkdirSync(path21.dirname(target), { recursive: true });
+          copyProject(real, target, { realSource: real, copyRoot: target, ...previewAssets(real) });
+        }
+        copies.set(real, home(real));
+      }
+      alias(link, copies.get(real));
+      if (version !== null) {
+        alias(version.follow(link), copies.get(real));
+      }
+      if (link === source?.real && copies.has(real)) {
+        alias(source.typed, copies.get(real));
+      }
+      if (path21.dirname(link) === parent && !queued.has(real)) {
+        queued.add(real);
+        queue.push(link);
+      }
+    }
+  }
+}
+function copyLinkTargets(context, targets, runRoot) {
+  const { copyRoot } = context;
+  if (!lstatIfExists(copyRoot)?.isDirectory()) {
+    return;
+  }
+  const stage = (target) => {
+    try {
+      const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot) && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
+      if (besideAlias && !fs9.existsSync(context.realOf(target, target)))
+        return;
+      stageLinkTarget(target, context, 0, besideAlias);
+    } catch {}
+  };
+  targets.forEach(stage);
+  for (const file of linkSources(runRoot)) {
+    let body;
+    try {
+      body = readTextFile(file);
+    } catch {
+      continue;
+    }
+    for (const target of extractMarkdownLinkTargets(body)) {
+      if (path21.isAbsolute(target) || !path21.basename(target).endsWith(".md")) {
+        continue;
+      }
+      stage(path21.resolve(path21.dirname(file), target));
+    }
+  }
+}
+function linkSources(copyRoot) {
+  const files = [path21.join(copyRoot, "plot", "timeline.md")];
+  for (const folder of [path21.join("plot", "arcs"), MATTER_DIR]) {
+    let entries = [];
+    try {
+      entries = fs9.readdirSync(path21.join(copyRoot, folder), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    files.push(...entries.filter((entry) => entry.name.endsWith(".md")).slice(0, MAX_SCAN_FILES).map((entry) => path21.join(copyRoot, folder, entry.name)));
+  }
+  return files;
+}
+function stageLinkTarget(file, context, hops, besideAlias) {
+  const { copyRoot, scratch } = context;
+  if (!isPathInside(scratch, file) || file === scratch) {
+    return null;
+  }
+  const parts = path21.relative(scratch, file).split(path21.sep);
+  let current = scratch;
+  for (const [index, part] of parts.entries()) {
+    const next = path21.join(current, part);
+    let stats = lstatIfExists(next);
+    if (!stats) {
+      if (!besideAlias && isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
+        return null;
+      }
+      stats = fs9.lstatSync(next);
+    }
+    if (stats.isSymbolicLink()) {
+      if (hops >= MAX_LINK_HOPS) {
+        return null;
+      }
+      current = stageLinkTarget(path21.resolve(path21.dirname(next), fs9.readlinkSync(next)), context, hops + 1, besideAlias);
+      if (current === null) {
+        return null;
+      }
+    } else {
+      current = next;
+    }
+  }
+  return current;
+}
+function makeStandIn(copy, target, { standInLink, realOf }, last) {
+  const real = realOf(copy, target);
+  const stats = real === null ? null : lstatIfExists(real);
+  if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || last && stats.isFile())) {
+    return false;
+  }
+  withWritable(path21.dirname(copy), () => {
+    if (stats.isSymbolicLink()) {
+      const text = fs9.readlinkSync(real);
+      fs9.symlinkSync(standInLink(copy, real, text), copy, isFolder(real) ? "dir" : "file");
+    } else if (stats.isDirectory()) {
+      fs9.mkdirSync(copy);
+      if (lstatIfExists(path21.join(real, "story.md"))) {
+        fs9.writeFileSync(path21.join(copy, "story.md"), "");
+      }
+    } else {
+      fs9.writeFileSync(copy, "");
+    }
+  });
+  return true;
+}
+function isFolder(target) {
+  try {
+    return fs9.statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function withWritable(folder, make) {
+  const mode = fs9.statSync(folder).mode & 4095;
+  if ((mode & 192) === 192) {
+    make();
+    return;
+  }
+  fs9.chmodSync(folder, mode | 192);
+  try {
+    make();
+  } finally {
+    fs9.chmodSync(folder, mode);
+  }
+}
+function copyAliasRoute(alias, copyRoot) {
+  fs9.mkdirSync(path21.dirname(alias), { recursive: true });
+  fs9.symlinkSync(copyRoot, alias, "junction");
+}
+function copyProject(source, target, roots, depth = 0) {
+  fs9.mkdirSync(target);
+  for (const entry of fs9.readdirSync(source, { withFileTypes: true })) {
+    const from = path21.join(source, entry.name);
+    const to = path21.join(target, entry.name);
+    if (entry.isDirectory()) {
+      if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs9.existsSync(path21.join(from, "story.md"))) {
+        copyProject(from, to, roots, depth + 1);
+      } else {
+        const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
+        if (!alias)
+          continue;
+        copyAliasRoute(alias, roots.copyRoot);
+      }
+    } else if (entry.isSymbolicLink()) {
+      const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
+      if (alias) {
+        const real = realPath(from);
+        if (isPathInside(roots.realSource, real)) {
+          fs9.symlinkSync(path21.join(roots.copyRoot, path21.relative(roots.realSource, real)), to, "junction");
+        } else {
+          const parent = roots.aliasParent(real);
+          copyAliasRoute(path21.join(parent, path21.relative(to, alias)), roots.copyRoot);
+          fs9.symlinkSync(parent, to, "junction");
+        }
+        continue;
+      }
+      fs9.symlinkSync(linkTarget(fs9.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
+    } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
+      const image = IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover;
+      const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
+      copyRegularFile(from, to, image, stylesheet);
+    }
+  }
+  fs9.chmodSync(target, copyMode(source, true));
+}
+function mirrorFolderNames(source, copy) {
+  const existing = lstatIfExists(copy);
+  if (lstatIfExists(source)?.isDirectory() !== true || existing && !existing.isDirectory()) {
+    return;
+  }
+  if (!existing)
+    fs9.mkdirSync(copy);
+  for (const entry of fs9.readdirSync(source, { withFileTypes: true })) {
+    if (existing && lstatIfExists(path21.join(copy, entry.name)))
+      continue;
+    if (entry.isDirectory()) {
+      fs9.mkdirSync(path21.join(copy, entry.name));
+    } else {
+      fs9.writeFileSync(path21.join(copy, entry.name), "", { flag: "wx" });
+    }
+  }
+  fs9.chmodSync(copy, copyMode(source, true));
+}
+function copyRegularFile(from, to, keepHead = false, stylesheet = false) {
+  if (path21.basename(from) === UNDO_LOG && lockedByAnother(path21.dirname(from))) {
+    return;
+  }
+  const { size } = fs9.statSync(from);
+  const readable = allowed(from, fs9.constants.R_OK);
+  if (path21.basename(from) === UNDO_LOG && readable) {
+    copyUndoLog(from, to);
+  } else if ((stylesheet || from.endsWith(".md") || [".gitignore", RENAME_MARKER].includes(path21.basename(from))) && size <= MAX_READ_BYTES && readable) {
+    fs9.writeFileSync(to, readFileBytes(from));
+  } else {
+    fs9.writeFileSync(to, keepHead && readable ? readFilePrefix(from, IMAGE_SIGNATURE_BYTES) : "");
+    fs9.truncateSync(to, size);
+  }
+  fs9.chmodSync(to, copyMode(from, false));
+}
+function copyUndoLog(from, to) {
+  fs9.writeFileSync(to, "");
+  try {
+    forEachLine(from, MAX_UNDO_LINE_BYTES, (line) => fs9.appendFileSync(to, Buffer8.concat([line, LINE_FEED])));
+  } catch {
+    fs9.appendFileSync(to, LINE_FEED);
+  }
+}
+function stylesheetOf(root, data = existingStoryData(root)) {
+  const settings = data?.["build-style"];
+  const css = Array.isArray(settings) && settings.find((entry) => entry?.css !== undefined)?.css;
+  const name = typeof css === "string" ? css.trim() : "";
+  if (!/\.css$/i.test(name) || PATH_CONTROL_CHARACTERS.test(name)) {
+    return null;
+  }
+  const file = path21.resolve(root, name);
+  return isPathInside(root, file) ? file : null;
+}
+function previewAssets(root) {
+  const data = existingStoryData(root);
+  const css = stylesheetOf(root, data);
+  const cover = data?.cover;
+  const text = typeof cover === "string" ? cover.trim() : "";
+  return {
+    cover: text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath(path21.resolve(root, text)).toLowerCase(),
+    css: css && lookUp(css)?.isFile() ? fileIdentity(css) : null
+  };
+}
+function copyMode(source, directory) {
+  let mode = fs9.statSync(source).mode & 4095;
+  const access = [[fs9.constants.R_OK, 292, 256], [fs9.constants.W_OK, 146, 128]];
+  if (directory) {
+    access.push([fs9.constants.X_OK, 73, 64]);
+  }
+  for (const [check, all, owner] of access) {
+    mode = allowed(source, check) ? mode | owner : mode & ~all;
+  }
+  return mode;
+}
+function allowed(file, check) {
+  try {
+    fs9.accessSync(file, check);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function linkTarget(target, { realSource, copyRoot }) {
+  if (!path21.isAbsolute(target)) {
+    return target;
+  }
+  const real = realPath(target);
+  return isPathInside(realSource, real) ? path21.join(copyRoot, path21.relative(realSource, real)) : target;
+}
+function removeScratch(scratch) {
+  try {
+    fs9.rmSync(scratch, { recursive: true, force: true });
+  } catch {
+    makeWritable(scratch);
+    fs9.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+function makeWritable(directory) {
+  try {
+    fs9.chmodSync(directory, 448);
+    for (const entry of fs9.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        makeWritable(path21.join(directory, entry.name));
+      }
+    }
+  } catch {}
+}
+function mapPaths(value, roots) {
+  if (typeof value === "string") {
+    for (const [from, to] of roots)
+      value = value.split(from).join(to);
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => mapPaths(item, roots));
+  }
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, roots)]));
+  }
+  return value;
+}
+function toProjectError(error, roots) {
+  if (!error || typeof error !== "object") {
+    return error;
+  }
+  for (const key of ["message", "hint", "path"]) {
+    if (typeof error[key] === "string") {
+      error[key] = mapPaths(error[key], roots);
+    }
+  }
+  return error;
+}
+function lookUp(file) {
+  try {
+    return lstatIfExists(file);
+  } catch {
+    return null;
+  }
+}
+function whereAllowed(make) {
+  try {
+    make();
+  } catch (error) {
+    if (!NOT_POSSIBLE.has(error.code)) {
+      throw error;
+    }
+  }
+}
+var MAX_LINK_HOPS = 40, LINE_FEED, IMAGE_EXTENSIONS, NOT_POSSIBLE;
+var init_preview = __esm(() => {
+  init_files();
+  init_exit_codes();
+  init_lock();
+  init_scan();
+  init_scan_files();
+  init_series();
+  init_translation();
+  LINE_FEED = Buffer8.from(`
+`);
+  IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
+  NOT_POSSIBLE = new Set(["EEXIST", "EINVAL", "EISDIR", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EPERM", "ERR_INVALID_ARG_VALUE"]);
 });
 
 // src/passes.js
@@ -29719,11 +30716,11 @@ var init_registry_content = __esm(() => {
 });
 
 // src/undo.js
-import { Buffer as Buffer8 } from "node:buffer";
-import path20 from "node:path";
+import { Buffer as Buffer9 } from "node:buffer";
+import path22 from "node:path";
 function interruptedChange(root) {
-  const projectRoot = path20.resolve(root);
-  const file = path20.join(projectRoot, UNDO_LOG);
+  const projectRoot = path22.resolve(root);
+  const file = path22.join(projectRoot, UNDO_LOG);
   if (!logExists(file) || lockedByAnother(projectRoot)) {
     return null;
   }
@@ -29735,7 +30732,7 @@ function interruptedChange(root) {
   return { command: commandName(header) };
 }
 function assertNoInterruptedChange(root, command) {
-  if (!isLogFile(path20.resolve(root))) {
+  if (!isLogFile(path22.resolve(root))) {
     return;
   }
   const interrupted = interruptedChange(root);
@@ -29747,8 +30744,8 @@ function safeCommandName(text) {
   return text.replace(new RegExp(UNSAFE_TEXT.source, "gu"), " ");
 }
 function undoInterruptedChange(root) {
-  const projectRoot = path20.resolve(root);
-  const logFile = path20.join(projectRoot, UNDO_LOG);
+  const projectRoot = path22.resolve(root);
+  const logFile = path22.join(projectRoot, UNDO_LOG);
   if (!logExists(logFile)) {
     return null;
   }
@@ -29772,7 +30769,7 @@ function undoInterruptedChange(root) {
     if (!first || state === stateOf(entry.before)) {
       return;
     }
-    const target = path20.join(projectRoot, ...entry.path.split("/"));
+    const target = path22.join(projectRoot, ...entry.path.split("/"));
     const unchangedFrom = state === ABSENT ? null : currentText(target);
     if (unchangedFrom === null ? state !== ABSENT : contentHash(unchangedFrom) !== state) {
       throw refusedError(`${entry.path} changed on disk while story was putting back what ${command} changed, so it was left as it is. Run this again to finish`);
@@ -29796,7 +30793,7 @@ function logExists(file) {
   }
 }
 function isLogFile(projectRoot) {
-  return lstatIfExists(path20.join(projectRoot, UNDO_LOG))?.isFile() === true;
+  return lstatIfExists(path22.join(projectRoot, UNDO_LOG))?.isFile() === true;
 }
 function readUndoLog(logFile, visit) {
   const seen = new Set;
@@ -29831,16 +30828,16 @@ function parsedLine(bytes) {
   }
 }
 function isUndoEntry(entry, first) {
-  return entry !== null && typeof entry === "object" && typeof entry.path === "string" && isUndoablePath(entry.path) && (entry.after === null || /^[0-9a-f]{64}$/.test(entry.after)) && (!first || entry.before === null || typeof entry.before === "string" && Buffer8.byteLength(entry.before) <= MAX_READ_BYTES) && (entry.mode === undefined || Number.isInteger(entry.mode) && entry.mode >= 0 && entry.mode <= 511);
+  return entry !== null && typeof entry === "object" && typeof entry.path === "string" && isUndoablePath(entry.path) && (entry.after === null || /^[0-9a-f]{64}$/.test(entry.after)) && (!first || entry.before === null || typeof entry.before === "string" && Buffer9.byteLength(entry.before) <= MAX_READ_BYTES) && (entry.mode === undefined || Number.isInteger(entry.mode) && entry.mode >= 0 && entry.mode <= 511);
 }
 function stateOf(value, hashed = false) {
   return value === null ? ABSENT : hashed ? value : contentHash(value);
 }
 function currentState(projectRoot, relative) {
-  const target = path20.join(projectRoot, ...relative.split("/"));
+  const target = path22.join(projectRoot, ...relative.split("/"));
   try {
     assertLexicallyInsideRoot(target, projectRoot);
-    assertExistingAncestorInsideRoot(path20.dirname(target), projectRoot);
+    assertExistingAncestorInsideRoot(path22.dirname(target), projectRoot);
     return lstatIfExists(target) === null ? ABSENT : contentHash(readFileBytes(target));
   } catch {
     return null;
@@ -30020,7 +31017,7 @@ function requireFields(data, fields, label, errors) {
 }
 var TEXT_FIELDS, STORY_TEXT_FIELDS;
 var init_validate_fields = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_frontmatter();
   init_frontmatter_keys();
   init_markdown();
@@ -30046,19 +31043,19 @@ var init_validate_fields = __esm(() => {
 });
 
 // src/validate-files.js
-import fs9 from "node:fs";
-import path21 from "node:path";
+import fs10 from "node:fs";
+import path23 from "node:path";
 function sampleProblem(project, sample) {
-  const target = path21.resolve(project.root, sample);
+  const target = path23.resolve(project.root, sample);
   if (lstatIfExists(target) === null) {
     return warn("style-sample-missing", `${STYLE_SHEET_FILE} samples entry ${sample} names no file or folder in reach of the project`, STYLE_SHEET_FILE);
   }
   const real = canonicalPath(target);
   const self = canonicalPath(project.root);
-  const chapters = path21.join(self, "chapters");
+  const chapters = path23.join(self, "chapters");
   const folder = (file) => {
     try {
-      return fs9.statSync(file).isDirectory();
+      return fs10.statSync(file).isDirectory();
     } catch {
       return false;
     }
@@ -30069,7 +31066,7 @@ function sampleProblem(project, sample) {
   return null;
 }
 function sampleDuplicate(project, sample, seen) {
-  const real = resolvedSample(path21.resolve(project.root, sample));
+  const real = resolvedSample(path23.resolve(project.root, sample));
   if (real === null) {
     return null;
   }
@@ -30086,7 +31083,7 @@ function samplePath(file) {
 }
 function resolvedSample(file) {
   try {
-    return fs9.realpathSync.native(file);
+    return fs10.realpathSync.native(file);
   } catch {
     return null;
   }
@@ -30124,15 +31121,15 @@ function readEntityData(file, root, label, errors, warnings, kind) {
   return data;
 }
 function entityFileNames(root, relativeDir) {
-  const directory = path21.join(root, relativeDir);
-  if (!fs9.existsSync(directory)) {
+  const directory = path23.join(root, relativeDir);
+  if (!fs10.existsSync(directory)) {
     return [];
   }
-  return fs9.readdirSync(directory).filter((name) => name.endsWith(".md") && !name.startsWith(".") && name !== "_index.md").sort().map((name) => path21.posix.join(relativeDir, name));
+  return fs10.readdirSync(directory).filter((name) => name.endsWith(".md") && !name.startsWith(".") && name !== "_index.md").sort().map((name) => path23.posix.join(relativeDir, name));
 }
 function collectStrayFileWarnings(project, warnings) {
   const root = project.root;
-  const topEntries = fs9.readdirSync(root, { withFileTypes: true });
+  const topEntries = fs10.readdirSync(root, { withFileTypes: true });
   const strayTop = [];
   for (const entry of topEntries) {
     if (entry.isFile() && entry.name.endsWith(".md") && !entry.name.startsWith(".") && entry.name !== "story.md" && entry.name !== STYLE_SHEET_FILE && entry.name !== PROGRESS_FILE) {
@@ -30145,14 +31142,14 @@ function collectStrayFileWarnings(project, warnings) {
   }
   const nested = [];
   for (const relativeDir of ENTITY_SCAN_DIRS) {
-    const directory = path21.join(root, relativeDir);
-    if (!fs9.existsSync(directory)) {
+    const directory = path23.join(root, relativeDir);
+    if (!fs10.existsSync(directory)) {
       continue;
     }
     for (const file of markdownFiles(directory)) {
-      const relativePath = path21.relative(directory, file);
-      if (relativePath.includes(path21.sep) || path21.dirname(relativePath) !== ".") {
-        nested.push(portablePath(path21.join(relativeDir, relativePath)));
+      const relativePath = path23.relative(directory, file);
+      if (relativePath.includes(path23.sep) || path23.dirname(relativePath) !== ".") {
+        nested.push(portablePath(path23.join(relativeDir, relativePath)));
       }
     }
   }
@@ -30161,11 +31158,11 @@ function collectStrayFileWarnings(project, warnings) {
     warnings.push(warn("nested-file", `${nestedPath} is nested inside an entity directory and is ignored`, nestedPath));
   }
   for (const relativeDir of ENTITY_SCAN_DIRS) {
-    const directory = path21.join(root, relativeDir);
+    const directory = path23.join(root, relativeDir);
     if (!lstatIfExists(directory)?.isDirectory()) {
       continue;
     }
-    const linked = fs9.readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink() && entry.name.endsWith(".md") && !entry.name.startsWith(".") && entry.name !== "_index.md").map((entry) => path21.posix.join(relativeDir, entry.name)).sort();
+    const linked = fs10.readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isSymbolicLink() && entry.name.endsWith(".md") && !entry.name.startsWith(".") && entry.name !== "_index.md").map((entry) => path23.posix.join(relativeDir, entry.name)).sort();
     for (const linkPath of linked) {
       warnings.push(warn("symlinked-file", `${linkPath} is a symlink and is ignored: replace it with the file itself`, linkPath));
     }
@@ -30176,15 +31173,15 @@ function collectStrayFileWarnings(project, warnings) {
       warnings.push(warn("interrupted-write", `${leftover} has the name of a story temporary file but is ${kind}`, leftover));
       continue;
     }
-    const name = TEMPORARY_FILE_PATTERN.exec(path21.posix.basename(leftover))?.[1];
-    const target = name ? ` to ${path21.posix.join(path21.posix.dirname(leftover), name)}` : "";
+    const name = TEMPORARY_FILE_PATTERN.exec(path23.posix.basename(leftover))?.[1];
+    const target = name ? ` to ${path23.posix.join(path23.posix.dirname(leftover), name)}` : "";
     warnings.push(warn("interrupted-write", `${leftover} was left by an interrupted write${target}; delete it once the files beside it look right`, leftover));
   }
 }
 function temporaryFiles(root, depth = 0, relativeDir = "") {
   const found = [];
-  for (const entry of fs9.readdirSync(path21.join(root, relativeDir), { withFileTypes: true })) {
-    const relativePath = path21.join(relativeDir, entry.name);
+  for (const entry of fs10.readdirSync(path23.join(root, relativeDir), { withFileTypes: true })) {
+    const relativePath = path23.join(relativeDir, entry.name);
     if (TEMPORARY_FILE_PATTERN.test(entry.name) || /^\.story-\d+\.tmp$/.test(entry.name)) {
       found.push([relativePath, entryKind(entry)]);
     } else if (entry.isDirectory() && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && !entry.name.startsWith(".")) {
@@ -30388,7 +31385,7 @@ function validateCover(project, errors) {
   }
 }
 var init_validate_story = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_markdown();
   init_forms();
   init_progress();
@@ -30399,8 +31396,8 @@ var init_validate_story = __esm(() => {
 });
 
 // src/validate-logs.js
-import fs10 from "node:fs";
-import path22 from "node:path";
+import fs11 from "node:fs";
+import path24 from "node:path";
 function sessionsWithoutCharacters(project) {
   if (project.unit.name !== "characters" || project.progressLog === null) {
     return [];
@@ -30413,8 +31410,8 @@ function sessionsWithoutCharacters(project) {
   return [warn("session-without-characters", `${PROGRESS_FILE} ${dates.length === 1 ? "session" : "sessions"} ${dates.join(", ")} ${dates.length === 1 ? "has" : "have"} no characters, so story progress leaves ${dates.length === 1 ? "it" : "them"} out of the pace: this book counts characters, so add characters by hand or remove ${dates.length === 1 ? "it" : "them"}`, PROGRESS_FILE)];
 }
 function validateExemptions(project, errors, warnings) {
-  const exemptionsPath = path22.join(project.root, EXEMPTIONS_FILE);
-  if (!fs10.existsSync(exemptionsPath)) {
+  const exemptionsPath = path24.join(project.root, EXEMPTIONS_FILE);
+  if (!fs11.existsSync(exemptionsPath)) {
     return;
   }
   const label = EXEMPTIONS_FILE;
@@ -30443,7 +31440,7 @@ function validateExemptions(project, errors, warnings) {
       continue;
     }
     const file = typeof entry.file === "string" ? exemptionFile(entry.file) : null;
-    if (file !== null && !lstatIfExists(path22.join(project.root, file))?.isFile()) {
+    if (file !== null && !lstatIfExists(path24.join(project.root, file))?.isFile()) {
       warnings.push(warn("stale-exemption", `${entryLabel} file ${entry.file} is not a file in the project, so the entry matches nothing`, label));
     }
     if (isCustomCode(entry.code) && !project.story.unreadable && !checks.has(customCodeId(entry.code))) {
@@ -30489,7 +31486,7 @@ function validateProgressLog(project, errors, warnings = []) {
   });
 }
 var init_validate_logs = __esm(() => {
-  init_continuity();
+  init_story_dates();
   init_files();
   init_progress();
   init_findings();
@@ -30581,7 +31578,7 @@ function sectionText(value) {
 var SCENE_SETTINGS, NAMED_TIMES, FORM_NOUNS;
 var init_fountain = __esm(() => {
   init_calendar();
-  init_continuity();
+  init_story_dates();
   init_languages();
   init_locale();
   SCENE_SETTINGS = new Map([
@@ -30611,7 +31608,7 @@ var init_fountain = __esm(() => {
 });
 
 // src/validate-entities.js
-import path23 from "node:path";
+import path25 from "node:path";
 function validateCharacters(project, errors, warnings) {
   const chronology = chapterChronology(project);
   for (const character of project.characters) {
@@ -30963,7 +31960,7 @@ function validateScenes(project, errors, warnings) {
     if (Number.isInteger(data.scene) && data.scene <= 0) {
       errors.push(err("field-below-minimum", `${label} scene must be greater than 0`, label));
     }
-    const filenameMatch = SCENE_FILENAME_PATTERN.exec(path23.basename(scene.file));
+    const filenameMatch = SCENE_FILENAME_PATTERN.exec(path25.basename(scene.file));
     if (!filenameMatch) {
       errors.push(err("invalid-filename", `${label} filename must match {chapter}-scene-{NN}.md`, label));
     } else {
@@ -31001,7 +31998,7 @@ function validateTravelMode(project, data, label, errors, warnings) {
     return;
   }
   const modes = project.geography?.modes ?? [];
-  if (modes.length > 0 && !modes.some((entry) => entry.key === foldMode(mode))) {
+  if (modes.length > 0 && !modes.some((entry) => entry.key === foldText(mode))) {
     warnings.push(warn("unknown-travel-mode", `${label} travel-mode ${mode.trim()} is not a travel mode (story.md travel-modes lists ${modes.map((entry) => entry.mode).join(", ")}), so the distance check uses the fastest one`, label));
   }
 }
@@ -31156,7 +32153,7 @@ function validateStyleSheet(project, errors, warnings) {
       continue;
     }
     const sample = entry.trim();
-    if (path23.isAbsolute(sample) || /^[A-Za-z]:/.test(sample)) {
+    if (path25.isAbsolute(sample) || /^[A-Za-z]:/.test(sample)) {
       errors.push(err("field-invalid-items", `${label} samples entry ${sample} must be a path relative to the project folder, such as ../book-one`, label));
     } else {
       const problem = sampleProblem(project, sample) ?? sampleDuplicate(project, sample, seen);
@@ -31175,7 +32172,7 @@ function validateStyleLists(data, field, label, errors, warnings) {
     errors.push(err("field-not-list", `${label} frontmatter field ${field} must be a list of list: words entries, such as - filter-words: sintió, vio`, label));
     return;
   }
-  for (const [key, words] of styleListEntries(value)) {
+  for (const [key, words] of mappingEntries(value)) {
     if (!Object.prototype.hasOwnProperty.call(STYLE_LISTS, key)) {
       warnings.push(warn("unknown-word-list", `${label} ${field} entry ${key} is not a word list; the checks ignore it (see docs/project-format.md#word-lists)`, label));
     } else if (styleWords(words) === null) {
@@ -31267,12 +32264,12 @@ function validateMatter(project, errors, warnings) {
 var PROGRESSION_RULES, STATE_ENTRY_KEYS;
 var init_validate_entities = __esm(() => {
   init_passes();
-  init_continuity();
   init_chronology();
   init_ages();
   init_deaths();
   init_progressions();
   init_frontmatter_keys();
+  init_geography();
   init_publishing();
   init_fountain();
   init_pacing();
@@ -31306,9 +32303,84 @@ var init_validate_entities = __esm(() => {
   };
 });
 
+// src/collection-stories.js
+import fs12 from "node:fs";
+import path26 from "node:path";
+function collectionStories(root, data) {
+  const errors = [];
+  const stories = [];
+  const raw = data?.stories;
+  if (!Array.isArray(raw)) {
+    return { stories, errors };
+  }
+  const entries = raw.filter((value) => typeof value === "string" && value.trim() !== "");
+  if (entries.length > MAX_COLLECTION_STORIES) {
+    errors.push(err("collection-too-many-stories", `story.md stories names ${entries.length} stories, over the ${MAX_COLLECTION_STORIES} story limit`, "story.md"));
+    return { stories, errors };
+  }
+  const collection = canonicalPath(root);
+  const parent = path26.dirname(collection);
+  const seen = new Map;
+  for (const value of entries) {
+    const entry = value.trim();
+    const label = `story.md stories ${outputText(entry)}`;
+    if (PATH_CONTROL_CHARACTERS.test(entry)) {
+      errors.push(err("collection-story-not-project", `${label} holds a control character, so it names no story project folder`, "story.md"));
+      continue;
+    }
+    if (entry.includes("\\")) {
+      errors.push(err("collection-story-backslash", `${label} uses a backslash; write ${entry.replace(/\\/g, "/")} so the path works on every system`, "story.md"));
+      continue;
+    }
+    if (path26.isAbsolute(entry) || path26.win32.isAbsolute(entry)) {
+      errors.push(err("collection-story-outside", `${label} is an absolute path; name the story project relative to this collection, such as ../${path26.basename(entry)}`, "story.md"));
+      continue;
+    }
+    const target = path26.resolve(collection, entry);
+    const real = canonicalPath(target);
+    if (real === collection || isPathInside(collection, real)) {
+      errors.push(err("collection-story-self", `${label} is this collection or a folder inside it; a story is its own project beside the collection`, "story.md"));
+      continue;
+    }
+    if (path26.dirname(real) !== parent) {
+      errors.push(err("collection-story-outside", `${label} is not a sibling folder of this collection; keep each story project in the folder that holds the collection, such as ../low-tide`, "story.md"));
+      continue;
+    }
+    if (seen.has(real)) {
+      errors.push(err("collection-story-duplicate", `${label} names the same story project as ${outputText(seen.get(real))}; list each story once`, "story.md"));
+      continue;
+    }
+    seen.set(real, entry);
+    const storyFile = path26.join(target, "story.md");
+    let story = null;
+    try {
+      if (fs12.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true && fs12.lstatSync(storyFile, { throwIfNoEntry: false })?.isFile() === true) {
+        story = parseFrontmatter(readTextFile(storyFile), storyFile).data;
+      }
+    } catch (error) {
+      errors.push(err("collection-story-unreadable", `${label}: ${outputText(error.message.replace(storyFile, "story.md"))}`, "story.md"));
+      continue;
+    }
+    if (story === null) {
+      errors.push(err("collection-story-not-project", `${label} is not a story project: missing story.md`, "story.md"));
+      continue;
+    }
+    stories.push({ path: entry, root: target, real, data: story });
+  }
+  return { stories, errors };
+}
+var MAX_COLLECTION_STORIES = 500;
+var init_collection_stories = __esm(() => {
+  init_findings();
+  init_files();
+  init_frontmatter();
+  init_scan_ids();
+  init_series();
+});
+
 // src/validate-links.js
-import fs11 from "node:fs";
-import path24 from "node:path";
+import fs13 from "node:fs";
+import path27 from "node:path";
 function validateLinks(root) {
   return validateLinksOf(scanProject(root));
 }
@@ -31584,8 +32656,8 @@ function validateTimelineAndArcBodyRefs(project, chapters, errors, hasScheduledC
       }
     }
   };
-  const timelinePath = path24.join(project.root, "plot", "timeline.md");
-  if (fs11.existsSync(timelinePath)) {
+  const timelinePath = path27.join(project.root, "plot", "timeline.md");
+  if (fs13.existsSync(timelinePath)) {
     try {
       const { body } = readMarkdown(timelinePath, project.root);
       checkTokens("plot/timeline.md", body);
@@ -31645,7 +32717,7 @@ function checkBodyLinkTarget(project, label, target, errors) {
     errors.push(err("link-backslash", `${label} links to ${cleaned} with a backslash; write ${portableSlashes(cleaned)} so the link works on every system`, label));
     return;
   }
-  const base = path24.basename(pathOnly);
+  const base = path27.basename(pathOnly);
   if (!base.endsWith(".md")) {
     return;
   }
@@ -31657,20 +32729,20 @@ function checkBodyLinkTarget(project, label, target, errors) {
     errors.push(err("link-not-kebab", `${label} links to ${cleaned} which must be kebab-case`, label));
     return;
   }
-  const resolved = path24.resolve(path24.dirname(path24.join(project.root, label)), pathOnly);
-  if (!isPathInside(path24.resolve(project.root), resolved)) {
+  const resolved = path27.resolve(path27.dirname(path27.join(project.root, label)), pathOnly);
+  if (!isPathInside(path27.resolve(project.root), resolved)) {
     const linkedBook = ["follows", "precedes"].flatMap((field) => seriesLinks(project.root, project.story.data, field)).find((bookRoot) => isPathInside(bookRoot, resolved));
-    if (linkedBook && fs11.existsSync(resolved) && fs11.statSync(resolved).isFile() && isPathInside(canonicalPath(linkedBook), canonicalPath(resolved))) {
+    if (linkedBook && fs13.existsSync(resolved) && fs13.statSync(resolved).isFile() && isPathInside(canonicalPath(linkedBook), canonicalPath(resolved))) {
       return;
     }
-    errors.push(linkedBook || !fs11.existsSync(resolved) ? err("broken-link", `${label} links to missing file ${cleaned}`, label) : err("link-outside-project", `${label} links to ${cleaned} which resolves outside the project`, label));
+    errors.push(linkedBook || !fs13.existsSync(resolved) ? err("broken-link", `${label} links to missing file ${cleaned}`, label) : err("link-outside-project", `${label} links to ${cleaned} which resolves outside the project`, label));
     return;
   }
-  if (!fs11.existsSync(resolved) || !fs11.statSync(resolved).isFile()) {
+  if (!fs13.existsSync(resolved) || !fs13.statSync(resolved).isFile()) {
     errors.push(err("broken-link", `${label} links to missing file ${cleaned}`, label));
     return;
   }
-  if (!isPathInside(fs11.realpathSync(project.root), fs11.realpathSync(resolved))) {
+  if (!isPathInside(fs13.realpathSync(project.root), fs13.realpathSync(resolved))) {
     errors.push(err("link-outside-project", `${label} links to ${cleaned} which resolves outside the project`, label));
     return;
   }
@@ -31767,13 +32839,12 @@ function inverseRelationshipTypes(type) {
 }
 var RELATIONSHIP_INVERSES, LEGACY_RELATIONSHIP_PAIRS, SYMMETRIC_RELATIONSHIPS;
 var init_validate_links = __esm(() => {
-  init_continuity();
   init_files();
   init_markdown();
   init_frontmatter();
   init_series();
   init_translation();
-  init_collect();
+  init_collection_stories();
   init_findings();
   init_scan();
   init_validate_fields();
@@ -31817,8 +32888,8 @@ var init_validate_links = __esm(() => {
 });
 
 // src/validate.js
-import fs12 from "node:fs";
-import path25 from "node:path";
+import fs14 from "node:fs";
+import path28 from "node:path";
 function validateProject(root) {
   return validateProjectOf(scanProject(root));
 }
@@ -31827,7 +32898,7 @@ function validateProjectOf(project) {
   const warnings = [];
   const projectRoot = project.root;
   for (const requiredPath of REQUIRED_PATHS) {
-    if (!fs12.existsSync(path25.join(projectRoot, requiredPath))) {
+    if (!fs14.existsSync(path28.join(projectRoot, requiredPath))) {
       errors.push(err("missing-required-path", `Missing required path: ${requiredPath} (story migrate adds missing registries)`));
     }
   }
@@ -31870,12 +32941,12 @@ function validateProjectOf(project) {
     errors.push(err("interrupted-change", `${interrupted.command} stopped part way, and ${UNDO_LOG} holds what it changed: run story doctor --fix to put those files back, or run ${interrupted.command} again to finish it`, UNDO_LOG));
   }
   for (const file of ENTITY_SCAN_DIRS.flatMap((dir) => entityFileNames(projectRoot, dir))) {
-    if (WINDOWS_RESERVED_ID.test(path25.basename(file, ".md").toLowerCase())) {
+    if (WINDOWS_RESERVED_ID.test(path28.basename(file, ".md").toLowerCase())) {
       warnings.push(warn("windows-reserved-name", `${file} uses a file name Windows reserves, so the project cannot be checked out on Windows; rename the entity`, file));
     }
   }
   validateSharedIds(project, warnings);
-  const linksFor = (items, prefix = "") => items.map((item) => [`](${prefix}${path25.basename(item.file)})`, projectPath(projectRoot, item.file)]);
+  const linksFor = (items, prefix = "") => items.map((item) => [`](${prefix}${path28.basename(item.file)})`, projectPath(projectRoot, item.file)]);
   const indexChecks = [
     ["characters/_index.md", linksFor(project.characters)],
     ["worldbuilding/_index.md", linksFor(project.locations, "locations/").concat(linksFor(project.systems, "systems/")).concat(linksFor(project.factions, "factions/")).concat(linksFor(project.artifacts, "artifacts/"))],
@@ -31886,8 +32957,8 @@ function validateProjectOf(project) {
     ["continuity/promises/_index.md", linksFor(project.promises)],
     ["continuity/clues/_index.md", linksFor(project.clues)],
     ["glossary/_index.md", linksFor(project.glossaryTerms, "terms/")],
-    ...fs12.existsSync(path25.join(projectRoot, MATTER_DIR, "_index.md")) ? [[path25.posix.join(MATTER_DIR, "_index.md"), linksFor(project.matter)]] : [],
-    ...fs12.existsSync(path25.join(projectRoot, RESEARCH_DIR, "_index.md")) ? [[path25.posix.join(RESEARCH_DIR, "_index.md"), linksFor(project.research)]] : []
+    ...fs14.existsSync(path28.join(projectRoot, MATTER_DIR, "_index.md")) ? [[path28.posix.join(MATTER_DIR, "_index.md"), linksFor(project.matter)]] : [],
+    ...fs14.existsSync(path28.join(projectRoot, RESEARCH_DIR, "_index.md")) ? [[path28.posix.join(RESEARCH_DIR, "_index.md"), linksFor(project.research)]] : []
   ];
   const builders = registryBuilders(project, plotStructure);
   for (const [indexPath, links] of indexChecks) {
@@ -31895,7 +32966,7 @@ function validateProjectOf(project) {
       continue;
     let markdown;
     try {
-      markdown = safeRead(path25.join(projectRoot, indexPath), projectRoot);
+      markdown = safeRead(path28.join(projectRoot, indexPath), projectRoot);
     } catch {
       continue;
     }
@@ -32035,10 +33106,10 @@ function validateIndexFrontmatter(project, errors, warnings) {
   let plotStructure;
   for (const [relativePath, expectedType] of INDEX_SCHEMAS) {
     const label = relativePath;
-    if (!fs12.existsSync(path25.join(project.root, relativePath))) {
+    if (!fs14.existsSync(path28.join(project.root, relativePath))) {
       continue;
     }
-    const data = readValidationData(path25.join(project.root, relativePath), project.root, label, errors, warnings);
+    const data = readValidationData(path28.join(project.root, relativePath), project.root, label, errors, warnings);
     if (!data) {
       continue;
     }
@@ -32062,6 +33133,7 @@ function validateIndexFrontmatter(project, errors, warnings) {
 var init_validate = __esm(() => {
   init_registry_content();
   init_calendar();
+  init_geography();
   init_frontmatter_keys();
   init_files();
   init_undo();
@@ -32076,7 +33148,7 @@ var init_validate = __esm(() => {
   init_list();
   init_custom_checks();
   init_markdown();
-  init_series();
+  init_scan_ids();
   init_findings();
   init_scan();
   init_validate_fields();
@@ -32489,7 +33561,6 @@ function formatCheck(result) {
 var SUPERSEDED_BY;
 var init_report = __esm(() => {
   init_continuity();
-  init_markdown();
   init_config();
   init_passes();
   init_progress();
@@ -32498,1031 +33569,6 @@ var init_report = __esm(() => {
   init_scan();
   init_validate();
   SUPERSEDED_BY = new Map([["malformed-date", "invalid-date"]]);
-});
-
-// src/mutate-writes.js
-import fs13 from "node:fs";
-import path26 from "node:path";
-function withUndo(root, words, run, { beforeLog = () => {
-  return;
-} } = {}) {
-  const command = undoCommand(words);
-  assertNoInterruptedChange(root, command);
-  const undone = undoInterruptedChange(root);
-  try {
-    const prepared = beforeLog();
-    const result = withUndoLog(root, command, () => run(prepared));
-    return undone === null ? result : { ...result, undone };
-  } catch (error) {
-    if (undone !== null) {
-      const note = `${undone.command} had stopped part way, so the ${undone.files.length} ${undone.files.length === 1 ? "file" : "files"} it changed were put back first`;
-      error.hint = typeof error.hint === "string" ? `${error.hint}. ${note}` : note;
-    }
-    throw error;
-  }
-}
-function undoCommand(words) {
-  return safeCommandName(["story", ...words.filter((word) => word !== undefined).map((word) => shellWord(String(word).trim()))].join(" "));
-}
-function flag(name, value) {
-  return value === undefined ? [] : [`--${name}`, value];
-}
-function commitMoves(root, plan, moves, beforeDelete = () => {}, alsoChanged = []) {
-  const originals = moves.map((move) => plan.originals?.get(move.oldFile) ?? readTextFile(move.oldFile));
-  const contents = moves.map((move, index) => plan.get(move.oldFile) ?? originals[index]);
-  const interrupted = interruptedMove(plan, moves);
-  const present = moves.map((move) => fs13.existsSync(move.newFile));
-  moves.forEach((move, index) => {
-    if (present[index] && !interrupted) {
-      throw refusedError(`${projectPath(root, move.newFile)} already exists; nothing was changed`);
-    }
-  });
-  for (const move of moves) {
-    plan.delete(move.oldFile);
-  }
-  assertWritable(root, [...plan.keys(), ...moves.map((move) => move.oldFile), ...alsoChanged], moves.map((move) => move.newFile));
-  commitWrites(() => {
-    writeReferencePlan(root, plan);
-    moves.forEach((move, index) => {
-      const mode = present[index] ? undefined : fs13.statSync(move.oldFile).mode & 511;
-      writeFile(move.newFile, contents[index], { root, mode, unchangedFrom: present[index] ? contents[index] : null });
-    });
-    beforeDelete();
-    for (const index of [...moves.keys()].reverse()) {
-      removeMovedFile(root, { ...moves[index], original: originals[index], written: contents[index] });
-    }
-  });
-}
-function removeMovedFile(root, { oldFile, original, newFile, written }) {
-  try {
-    removeFile(oldFile, { root, unchangedFrom: original });
-  } catch (error) {
-    if (error.changedOnDisk) {
-      removeFile(newFile, { root, unchangedFrom: written });
-      error.message = `${error.message}, and the copy written at ${projectPath(root, newFile)} was removed`;
-      error.hint = "Run the same command again to finish with the change";
-    }
-    throw error;
-  }
-}
-function interruptedMove(plan, moves) {
-  const moving = new Set(moves.map((move) => move.oldFile));
-  if ([...plan.keys()].some((file) => !moving.has(file))) {
-    return false;
-  }
-  return moves.every((move) => !fs13.existsSync(move.newFile) || readTextFile(move.newFile) === (plan.get(move.oldFile) ?? readTextFile(move.oldFile)));
-}
-function ensureDirectory(directory, changed, root) {
-  if (!fs13.existsSync(directory)) {
-    assertLexicallyInsideRoot(directory, root);
-    assertExistingAncestorInsideRoot(directory, root);
-    makeDirectories(directory);
-    assertSafeProjectDirectory(directory, root);
-    changed.push(directory);
-    return;
-  }
-  assertSafeProjectDirectory(directory, root);
-}
-function ensureFile(filePath, contents, changed, root) {
-  if (!fs13.existsSync(filePath)) {
-    writeFile(filePath, contents, { root, unchangedFrom: null });
-    changed.push(filePath);
-    return;
-  }
-  assertSafeProjectPath(filePath, root);
-}
-function writeReferencePlan(root, plan) {
-  for (const [file, contents] of plan) {
-    writeFile(file, contents, { root, unchangedFrom: plan.originals?.get(file) });
-  }
-}
-function undoReferencePlan(root, plan) {
-  for (const [file, contents] of plan) {
-    writeFile(file, plan.originals.get(file), { root, unchangedFrom: contents });
-  }
-}
-function assertWritable(root, changed, created = [], { logged = true } = {}) {
-  const problems = new Map;
-  const check = (target, label) => {
-    try {
-      fs13.accessSync(target, fs13.constants.W_OK);
-    } catch (error) {
-      if (!problems.has(label)) {
-        problems.set(label, UNWRITABLE_REASONS[error.code] ?? error.code ?? error.message);
-      }
-    }
-  };
-  const folder = (file) => {
-    const directory = path26.dirname(file);
-    const shown = projectPath(root, directory);
-    if (fs13.existsSync(directory)) {
-      check(directory, shown === "" ? "the project folder" : `${shown}/`);
-    }
-  };
-  for (const file of changed) {
-    if (fs13.existsSync(file)) {
-      check(file, projectPath(root, file));
-    }
-    if (logged && !isUndoablePath(projectPath(root, file))) {
-      problems.set(projectPath(root, file), "the undo log cannot record this file name, so rename the file");
-    }
-    folder(file);
-  }
-  for (const file of created) {
-    folder(file);
-  }
-  if (problems.size > 0) {
-    const list = [...problems].map(([label, reason]) => `${label} (${reason})`).join(", ");
-    throw refusedError(`Cannot write to ${list}; nothing was changed. Fix ${problems.size === 1 ? "it" : "them"} and run the command again`);
-  }
-}
-function commitWrites(write) {
-  const { result: error, changes } = recordChanges(process.cwd(), () => {
-    try {
-      write();
-      return null;
-    } catch (caught) {
-      return caught;
-    }
-  });
-  if (error !== null) {
-    if (changes.length > 0 && error.hint === undefined) {
-      error.hint = "Some files were already updated: fix the problem and run the same command again to finish";
-    }
-    throw error;
-  }
-}
-function writeChanged(filePath, contents, original, changed, root) {
-  if (original !== contents) {
-    writeFile(filePath, contents, { root, unchangedFrom: original });
-    changed.push(filePath);
-  }
-}
-var UNWRITABLE_REASONS;
-var init_mutate_writes = __esm(() => {
-  init_files();
-  init_exit_codes();
-  init_report();
-  init_undo();
-  UNWRITABLE_REASONS = { EACCES: "permission denied", EPERM: "permission denied", EROFS: "the file system is read-only" };
-});
-
-// src/translation.js
-import crypto4 from "node:crypto";
-import path27 from "node:path";
-function translationOf(data) {
-  const value = data?.[TRANSLATION_FIELD];
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
-}
-function translationLabel(value) {
-  return path27.posix.normalize(portablePath(value)).replace(/(.)\/$/, "$1");
-}
-function linkProblem(root, value) {
-  const label = `story.md ${TRANSLATION_FIELD} ${value}`;
-  if (PATH_CONTROL_CHARACTERS.test(value)) {
-    return err("translation-of-invalid", `${label.replace(new RegExp(PATH_CONTROL_CHARACTERS.source, "gu"), "?")} has a control character or a mark that reorders text; write a plain path such as ../book-en`, "story.md");
-  }
-  if (path27.posix.isAbsolute(value) || path27.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value)) {
-    return err("translation-of-absolute", `${label} is an absolute path; write the path from this project's folder, such as ../book-en`, "story.md");
-  }
-  if (value.includes("\\")) {
-    return err("translation-of-backslash", `${label} uses a backslash; write ${value.replace(/\\/g, "/")} so the link works on every system`, "story.md");
-  }
-  const real = canonicalPath(root);
-  let depth = real.slice(path27.parse(real).root.length).split(path27.sep).filter(Boolean).length;
-  for (const segment of value.split("/")) {
-    depth += segment === ".." ? -1 : segment === "" || segment === "." ? 0 : 1;
-    if (depth < 0) {
-      return err("translation-of-invalid", `${label} climbs above the file system root; write the path from this project's folder, such as ../book-en`, "story.md");
-    }
-  }
-  return null;
-}
-function translationSourceToCopy(root, data) {
-  const value = translationOf(data);
-  if (value === undefined || linkProblem(root, value) !== null) {
-    return;
-  }
-  return { real: path27.resolve(canonicalPath(root), value), typed: path27.resolve(root, value) };
-}
-function assertTranslationLink(root) {
-  let data;
-  try {
-    data = readBookFrontmatter(root);
-  } catch {
-    return;
-  }
-  const errors = [];
-  if (data && translationOf(data) !== undefined) {
-    validateTranslationLink(root, data, errors);
-  }
-  if (errors.length > 0) {
-    throw projectError(`Cannot record source hashes: ${errors.map((error) => error.message).join("; ")}`);
-  }
-}
-function validateTranslationLink(root, data, errors) {
-  const value = translationOf(data);
-  if (value === undefined) {
-    return null;
-  }
-  const label = `story.md ${TRANSLATION_FIELD} ${value}`;
-  const problem = linkProblem(root, value);
-  if (problem !== null) {
-    errors.push(problem);
-    return null;
-  }
-  const real = canonicalPath(root);
-  const target = path27.resolve(real, value);
-  if (target === real || canonicalPath(target) === real) {
-    errors.push(err("translation-of-self", `${label} points at this project`, "story.md"));
-    return null;
-  }
-  if (isInside(canonicalPath(target), real)) {
-    errors.push(err("translation-of-invalid", `${label} is a folder that holds this project; keep the translation outside its source, such as beside it`, "story.md"));
-    return null;
-  }
-  let source;
-  try {
-    source = readBookFrontmatter(target);
-  } catch (error) {
-    errors.push(err("translation-of-unreadable", `${label}: ${error.message}`, "story.md"));
-    return null;
-  }
-  if (!source) {
-    errors.push(err("translation-of-not-project", `${label} is not a story project: missing story.md`, "story.md"));
-    return null;
-  }
-  return target;
-}
-function isInside(outer, inner) {
-  const relative = path27.relative(outer, inner);
-  return relative !== "" && !path27.isAbsolute(relative) && !relative.split(path27.sep).includes("..");
-}
-function sourceHash(title, paragraphs) {
-  const text = nfc([String(title ?? ""), ...paragraphs].join(`
-
-`));
-  return crypto4.createHash("sha256").update(text, "utf8").digest("hex").slice(0, SOURCE_HASH_LENGTH);
-}
-function buildTranslation(root, scan, options = {}) {
-  const { record = false, chapter } = options;
-  const project = scan(root);
-  const errors = [...project.fileErrors];
-  const warnings = [];
-  const empty = (source = null) => ({
-    root,
-    title: project.title,
-    language: project.language,
-    source,
-    sourceTitle: null,
-    sourceLanguage: null,
-    chapters: [],
-    missing: [],
-    extra: [],
-    recorded: [],
-    ok: false,
-    errors,
-    warnings
-  });
-  if (project.story.unreadable) {
-    if (record) {
-      assertProjectParses(project, "record source hashes");
-    }
-    return empty();
-  }
-  const value = translationOf(project.story.data);
-  if (value === undefined) {
-    throw projectError(`story.md sets no ${TRANSLATION_FIELD}; add ${TRANSLATION_FIELD}: <path to the source project>, such as ../book-en, to compare this translation with its source`);
-  }
-  const label = translationLabel(value);
-  const linkErrors = [];
-  const sourceRoot = validateTranslationLink(root, project.story.data, linkErrors);
-  errors.push(...linkErrors);
-  if (sourceRoot === null) {
-    if (record) {
-      throw projectError(`Cannot record source hashes: ${linkErrors.map((error) => error.message).join("; ")}`);
-    }
-    return empty(label);
-  }
-  let source;
-  try {
-    source = scan(sourceRoot);
-  } catch (error) {
-    errors.push(err("translation-of-unreadable", `story.md ${TRANSLATION_FIELD} ${value}: ${error.message}`, "story.md"));
-    if (record) {
-      throw projectError(`Cannot record source hashes: ${error.message}`);
-    }
-    return empty(label);
-  }
-  const sourceFile = (file) => path27.posix.join(label, projectPath(source.root, file));
-  const ownFile = (file) => projectPath(project.root, file);
-  for (const scanError of source.fileErrors) {
-    errors.push({ ...scanError, message: `${label}: ${scanError.message}`, file: path27.posix.join(label, scanError.file) });
-  }
-  if (record) {
-    assertProjectParses(project, "record source hashes");
-    assertProjectParses({ fileErrors: source.fileErrors.map((error) => ({ ...error, message: `${label}: ${error.message}` })) }, "record source hashes");
-  }
-  const missing = [];
-  const extra = [];
-  const broken = (scanned) => new Set(scanned.fileErrors.map((error) => error.file));
-  const ownBroken = broken(project);
-  const sourceBroken = broken(source);
-  for (const [key, kind] of COMPARED_KINDS) {
-    const ownIds = new Map(project[key].map((entity) => [entity.id, entity]));
-    const sourceIds = new Map(source[key].map((entity) => [entity.id, entity]));
-    for (const [id, entity] of sourceIds) {
-      if (!ownIds.has(id) && !ownBroken.has(projectPath(source.root, entity.file))) {
-        const file = sourceFile(entity.file);
-        missing.push({ kind, id, file });
-        errors.push(err("translation-missing", `${kind} ${id} is in the source (${file}) but not in the translation; copy it across and translate it`, file));
-      }
-    }
-    for (const [id, entity] of ownIds) {
-      if (!sourceIds.has(id) && !ONLY_MISSING.has(kind) && !sourceBroken.has(projectPath(project.root, entity.file))) {
-        const file = ownFile(entity.file);
-        extra.push({ kind, id, file });
-        errors.push(err("translation-extra", `${file} has ${kind} ${id}, which the source ${label} does not; give it the source's id, or add it to the source first`, file));
-      }
-    }
-  }
-  const sourceChapters = new Map(source.chapters.map((entry) => [entry.id, entry]));
-  const paired = project.chapters.filter((entry) => sourceChapters.has(entry.id));
-  if (chapter !== undefined && !paired.some((entry) => entry.id === chapter)) {
-    throw usageError(`Chapter ${chapter} is not in both the translation and its source ${label}; --chapter takes a chapter id that both have`, "chapter");
-  }
-  const chapters = paired.map((own) => {
-    const original = sourceChapters.get(own.id);
-    const markdown = readMarkdown(own.file, project.root);
-    const ownParagraphs = proseParagraphs(chapterProse(markdown.body), own.verse);
-    const sourceParagraphs = proseParagraphs(chapterProse(readMarkdown(original.file, source.root).body), original.verse);
-    const recorded = recordedHash(markdown.data);
-    return {
-      own,
-      markdown,
-      entry: {
-        id: own.id,
-        file: ownFile(own.file),
-        sourceFile: sourceFile(original.file),
-        paragraphs: ownParagraphs.length,
-        sourceParagraphs: sourceParagraphs.length,
-        sourceHash: sourceHash(original.title, sourceParagraphs),
-        recordedHash: recorded
-      }
-    };
-  });
-  const recorded = [];
-  if (record) {
-    const targets = chapters.filter(({ entry }) => (chapter === undefined || entry.id === chapter) && entry.recordedHash !== entry.sourceHash);
-    assertWritable(project.root, targets.map(({ own }) => own.file), [], { logged: false });
-    for (const { own, markdown, entry } of targets) {
-      writeFile(own.file, replaceFrontmatter(markdown.rawMarkdown, {
-        ...parseFrontmatter(markdown.rawMarkdown, own.file).data,
-        [SOURCE_HASH_FIELD]: entry.sourceHash
-      }), { root: project.root, unchangedFrom: markdown.rawMarkdown });
-      entry.recordedHash = entry.sourceHash;
-      recorded.push(entry.id);
-    }
-  }
-  for (const { entry } of chapters) {
-    if (entry.paragraphs > 0 && entry.paragraphs !== entry.sourceParagraphs) {
-      warnings.push(warn("translation-paragraph-count", `${entry.file} has ${entry.paragraphs} ${entry.paragraphs === 1 ? "paragraph" : "paragraphs"}; the source ${entry.sourceFile} has ${entry.sourceParagraphs}`, entry.file));
-    }
-    entry.sourceChanged = entry.recordedHash === null ? null : entry.recordedHash !== entry.sourceHash;
-    if (entry.sourceChanged) {
-      warnings.push(warn("translation-source-changed", `${entry.sourceFile} changed since ${entry.file} was translated (${SOURCE_HASH_FIELD} ${entry.recordedHash}, now ${entry.sourceHash}); carry the change across, then run story translation --record --chapter ${entry.id}`, entry.file));
-    }
-  }
-  return {
-    root,
-    title: project.title,
-    language: project.language,
-    source: label,
-    sourceTitle: source.title,
-    sourceLanguage: source.language,
-    chapters: chapters.map(({ entry }) => entry),
-    missing,
-    extra,
-    recorded,
-    ok: errors.length === 0,
-    errors,
-    warnings
-  };
-}
-function recordedHash(data) {
-  const value = data?.[SOURCE_HASH_FIELD];
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-}
-function formatTranslationReport(report, { dryRun = false } = {}) {
-  const lines = [
-    `# Translation: ${outputText(report.title)} (${outputText(report.language)})`,
-    "",
-    `Source: ${outputText(report.source ?? "unknown")}${report.sourceTitle === null ? "" : ` - ${outputText(report.sourceTitle)} (${outputText(report.sourceLanguage)})`}`
-  ];
-  if (report.recorded.length > 0) {
-    lines.push(`${dryRun ? "Would record" : "Recorded"} ${SOURCE_HASH_FIELD} in ${report.recorded.length} ${report.recorded.length === 1 ? "chapter" : "chapters"}: ${report.recorded.join(", ")}`);
-  }
-  lines.push("", "Chapters:");
-  if (report.chapters.length === 0) {
-    lines.push("- None in both projects");
-  }
-  for (const entry of report.chapters) {
-    const state = entry.sourceChanged === null ? `no ${SOURCE_HASH_FIELD}` : entry.sourceChanged ? "source changed" : "source unchanged";
-    lines.push(`- ${entry.id}: ${entry.paragraphs} ${entry.paragraphs === 1 ? "paragraph" : "paragraphs"} (source ${entry.sourceParagraphs}), ${state}`);
-  }
-  lines.push("", "Only in the source:");
-  lines.push(...listed(report.missing));
-  lines.push("", "Only in the translation:");
-  lines.push(...listed(report.extra));
-  return `${lines.join(`
-`)}
-
-`;
-}
-function listed(entries) {
-  return entries.length === 0 ? ["- None"] : entries.map((entry) => `- ${entry.kind} ${entry.id} (${entry.file})`);
-}
-var TRANSLATION_FIELD = "translation-of", SOURCE_HASH_FIELD = "source-hash", SOURCE_HASH_LENGTH = 12, ONLY_MISSING, COMPARED_KINDS;
-var init_translation = __esm(() => {
-  init_compare();
-  init_exit_codes();
-  init_files();
-  init_findings();
-  init_frontmatter();
-  init_markdown();
-  init_mutate_writes();
-  init_scan();
-  init_scan_files();
-  init_scan_ids();
-  init_series();
-  init_unicode();
-  ONLY_MISSING = new Set(["matter"]);
-  COMPARED_KINDS = [
-    ["chapters", "chapter"],
-    ["scenes", "scene"],
-    ["characters", "character"],
-    ["locations", "location"],
-    ["systems", "system"],
-    ["factions", "faction"],
-    ["artifacts", "artifact"],
-    ["arcs", "arc"],
-    ["questions", "question"],
-    ["promises", "promise"],
-    ["clues", "clue"],
-    ["glossaryTerms", "term"],
-    ["matter", "matter"]
-  ];
-});
-
-// src/preview.js
-import { Buffer as Buffer9 } from "node:buffer";
-import fs14 from "node:fs";
-import os3 from "node:os";
-import path28 from "node:path";
-function previewChanges(root, run) {
-  const requested = path28.resolve(root);
-  requireStoryFile(requested);
-  const projectRoot = realPath3(requested);
-  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch, aliasParent) => {
-    fs14.mkdirSync(path28.dirname(copyRoot), { recursive: true });
-    const alias = mirror(requested);
-    const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
-    const runRoot = useAlias ? alias : copyRoot;
-    if (useAlias) {
-      const parent = path28.dirname(alias);
-      const physical = path28.dirname(copyRoot);
-      const linkParent = path28.basename(alias) === path28.basename(copyRoot) && !isPathInside(parent, physical) && !isPathInside(physical, parent) && realPath3(path28.dirname(requested)) === path28.dirname(projectRoot);
-      const link = linkParent ? parent : alias;
-      fs14.mkdirSync(path28.dirname(link), { recursive: true });
-      fs14.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
-    }
-    const routes = new Set;
-    if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
-      routes.add(alias);
-      let folder = projectRoot;
-      for (const part of path28.relative(projectRoot, path28.dirname(requested)).split(path28.sep)) {
-        folder = path28.join(folder, part);
-        routes.add(path28.join(mirror(realPath3(folder)), path28.relative(folder, requested)));
-      }
-    }
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliasParent, aliases: [...routes], ...previewAssets(requested) });
-    if (!atRoot) {
-      copyLinkedBooks(projectRoot, mirror, scratch);
-    }
-    if (!useAlias && alias !== copyRoot && realPath3(alias) === copyRoot)
-      return { runRoot: alias };
-    return { runRoot };
-  }, requested);
-}
-function withProjectVersion(root, version, read) {
-  const projectRoot = path28.resolve(root);
-  return inScratch(projectRoot, read, (copyRoot, mirror, atRoot, scratch) => {
-    const copyOf = (file) => isPathInside(projectRoot, file) ? path28.join(copyRoot, path28.relative(projectRoot, file)) : mirror(file);
-    fs14.mkdirSync(copyRoot, { recursive: true });
-    version.writeFiles(copyOf);
-    const listed = existingStyleData(copyRoot)?.samples;
-    const samples = (Array.isArray(listed) ? listed : []).filter((sample) => typeof sample === "string").map((sample) => sample.trim()).filter((sample) => !path28.isAbsolute(sample) && !PATH_CONTROL_CHARACTERS.test(sample));
-    if (!atRoot) {
-      for (const sample of samples) {
-        const file = path28.resolve(projectRoot, sample);
-        version.writeName(file, copyOf(file));
-      }
-      copyLinkedBooks(projectRoot, mirror, scratch, version);
-    }
-    version.writeSymlinks(copyOf, (file) => isPathInside(scratch, realPath3(nearestExistingAncestor(file, lookUp).ancestor)));
-    return { isCurrent: (file) => !version.holds(file), targets: samples.map((sample) => path28.resolve(copyRoot, sample)) };
-  }).result;
-}
-function previewNewProject(root, run) {
-  const target = path28.resolve(root);
-  if (target === path28.parse(target).root) {
-    throw usageError(`--dry-run cannot preview a project made at ${target}`);
-  }
-  return inScratch(target, run, (copyRoot, mirror) => {
-    const stats = lstatIfExists(target);
-    const ancestor = stats ? path28.dirname(target) : nearestExistingAncestor(target).ancestor;
-    const isFolder = fs14.statSync(ancestor, { throwIfNoEntry: false })?.isDirectory() === true;
-    fs14.mkdirSync(isFolder ? mirror(ancestor) : path28.dirname(mirror(ancestor)), { recursive: true });
-    if (!isFolder) {
-      fs14.symlinkSync(path28.join(path28.dirname(mirror(ancestor)), ".story-dry-run-link"), mirror(ancestor));
-    }
-    for (let folder = path28.dirname(target);; folder = path28.dirname(folder)) {
-      const story = path28.join(folder, "story.md");
-      if (lstatIfExists(story)?.isFile()) {
-        fs14.mkdirSync(mirror(folder), { recursive: true });
-        copyRegularFile(story, mirror(story));
-      }
-      if (path28.dirname(folder) === folder) {
-        break;
-      }
-    }
-    if (stats?.isSymbolicLink()) {
-      fs14.symlinkSync(path28.join(path28.dirname(copyRoot), ".story-dry-run-link"), copyRoot);
-    } else if (stats?.isDirectory()) {
-      copyProject(target, copyRoot, { realSource: realPath3(target), copyRoot, ...previewAssets(target) });
-    } else if (stats) {
-      copyRegularFile(target, copyRoot);
-    }
-    if (isFolder) {
-      fs14.chmodSync(mirror(ancestor), copyMode(ancestor, true));
-    }
-  });
-}
-function inScratch(target, run, prepare, requested = target) {
-  const scratch = fs14.realpathSync(fs14.mkdtempSync(path28.join(os3.tmpdir(), "story-dry-run-")));
-  const fsRoot = path28.parse(target).root;
-  const atRoot = target === fsRoot;
-  const mirror = (file) => {
-    const drive = path28.parse(file).root;
-    return path28.join(scratch, drive.replace(/[:\\/]/g, ""), file.slice(drive.length));
-  };
-  const copyRoot = atRoot ? path28.join(scratch, "project") : mirror(target);
-  const drives = new Set([fsRoot, path28.parse(requested).root]);
-  const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
-  const aliasParent = (real) => {
-    const parent = fs14.mkdtempSync(path28.join(scratch, "alias-"));
-    roots.unshift([parent, real]);
-    return parent;
-  };
-  try {
-    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch, aliasParent) ?? {};
-    if (!atRoot) {
-      const real = (copy) => {
-        const root = roots.find(([from]) => isPathInside(from, copy));
-        return root ? root[1] + copy.slice(root[0].length) : null;
-      };
-      const realOf = (file, target) => {
-        const source = real(target);
-        return source !== null && isCurrent(source) ? real(file) : null;
-      };
-      const standInLink = (copy, source, text) => {
-        if (path28.isAbsolute(text))
-          return mirror(text);
-        const destination = path28.resolve(path28.dirname(source), text);
-        if (real(path28.resolve(path28.dirname(copy), text)) === destination)
-          return text;
-        return mirror(fs14.realpathSync.native(source));
-      };
-      copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
-    }
-    const { result, changes } = recordChanges(runRoot, () => run(runRoot));
-    return { result: mapPaths(result, roots), changes };
-  } catch (error) {
-    throw toProjectError(error, roots);
-  } finally {
-    removeScratch(scratch);
-  }
-}
-function copyLinkedBooks(projectRoot, mirror, scratch, version = null) {
-  const parent = path28.dirname(projectRoot);
-  const realParent = realPath3(parent);
-  const home = (real) => version?.home(real) ?? (isPathInside(realParent, real) ? path28.join(parent, path28.relative(realParent, real)) : real);
-  const holds = (file) => version !== null && version.holds(file);
-  const locate = (link) => {
-    const followed = version === null ? link : version.follow(link);
-    return holds(followed) ? home(followed) : realPath3(followed);
-  };
-  const alias = (link, book) => {
-    const copy = mirror(link);
-    if (link === book || holds(link) && home(link) === link || lstatIfExists(copy) !== null) {
-      return;
-    }
-    if (!isPathInside(scratch, realPath3(nearestExistingAncestor(path28.dirname(copy)).ancestor))) {
-      return;
-    }
-    fs14.mkdirSync(path28.dirname(copy), { recursive: true });
-    fs14.symlinkSync(mirror(book), copy);
-  };
-  const stageStories = (data) => {
-    const stories = Array.isArray(data?.stories) ? data.stories.slice(0, MAX_SCAN_FILES) : [];
-    for (const entry of stories) {
-      if (typeof entry !== "string" || PATH_CONTROL_CHARACTERS.test(entry)) {
-        continue;
-      }
-      const link = path28.resolve(projectRoot, entry.trim());
-      const real = locate(link);
-      const story = path28.join(real, "story.md");
-      const target = mirror(home(real));
-      if (path28.dirname(real) !== realParent || holds(real) || lookUp(story)?.isFile() !== true) {
-        continue;
-      }
-      whereAllowed(() => {
-        if (lstatIfExists(target) === null) {
-          fs14.mkdirSync(target, { recursive: true });
-          copyRegularFile(story, path28.join(target, "story.md"));
-        }
-        alias(link, home(real));
-      });
-    }
-  };
-  const projectReal = realPath3(projectRoot);
-  const copies = new Map([[projectReal, projectRoot], [projectRoot, projectRoot]]);
-  const own = copies.size;
-  alias(home(projectReal), projectRoot);
-  const queued = new Set([projectReal]);
-  const queue = [projectRoot];
-  while (queue.length > 0) {
-    const book = queue.shift();
-    let data;
-    try {
-      data = readBookFrontmatter(book === projectRoot || version !== null ? mirror(book) : book);
-    } catch {
-      continue;
-    }
-    if (version !== null && book === projectRoot) {
-      stageStories(data);
-    }
-    const source = translationSourceToCopy(book, data);
-    const links = ["follows", "precedes"].flatMap((field) => seriesLinks(book, data ?? {}, field)).concat(source === undefined ? [] : [source.real]);
-    for (const link of links) {
-      const real = locate(link);
-      if (!copies.has(real)) {
-        const target = mirror(home(real));
-        if (holds(real)) {
-          if (!fs14.existsSync(path28.join(target, "story.md"))) {
-            continue;
-          }
-        } else if (copies.size - own >= MAX_SERIES_BOOKS || !fs14.existsSync(path28.join(real, "story.md")) || fs14.existsSync(target) || version !== null && !isFolder(nearestExistingAncestor(target, lookUp).ancestor)) {
-          continue;
-        } else {
-          fs14.mkdirSync(path28.dirname(target), { recursive: true });
-          copyProject(real, target, { realSource: real, copyRoot: target, ...previewAssets(real) });
-        }
-        copies.set(real, home(real));
-      }
-      alias(link, copies.get(real));
-      if (version !== null) {
-        alias(version.follow(link), copies.get(real));
-      }
-      if (link === source?.real && copies.has(real)) {
-        alias(source.typed, copies.get(real));
-      }
-      if (path28.dirname(link) === parent && !queued.has(real)) {
-        queued.add(real);
-        queue.push(link);
-      }
-    }
-  }
-}
-function copyLinkTargets(context, targets, runRoot) {
-  const { copyRoot } = context;
-  if (!lstatIfExists(copyRoot)?.isDirectory()) {
-    return;
-  }
-  const stage = (target) => {
-    try {
-      const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot) && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
-      if (besideAlias && !fs14.existsSync(context.realOf(target, target)))
-        return;
-      stageLinkTarget(target, context, 0, besideAlias);
-    } catch {}
-  };
-  targets.forEach(stage);
-  for (const file of linkSources(runRoot)) {
-    let body;
-    try {
-      body = readTextFile(file);
-    } catch {
-      continue;
-    }
-    for (const target of extractMarkdownLinkTargets(body)) {
-      if (path28.isAbsolute(target) || !path28.basename(target).endsWith(".md")) {
-        continue;
-      }
-      stage(path28.resolve(path28.dirname(file), target));
-    }
-  }
-}
-function linkSources(copyRoot) {
-  const files = [path28.join(copyRoot, "plot", "timeline.md")];
-  for (const folder of [path28.join("plot", "arcs"), MATTER_DIR]) {
-    let entries = [];
-    try {
-      entries = fs14.readdirSync(path28.join(copyRoot, folder), { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    files.push(...entries.filter((entry) => entry.name.endsWith(".md")).slice(0, MAX_SCAN_FILES).map((entry) => path28.join(copyRoot, folder, entry.name)));
-  }
-  return files;
-}
-function stageLinkTarget(file, context, hops, besideAlias) {
-  const { copyRoot, scratch } = context;
-  if (!isPathInside(scratch, file) || file === scratch) {
-    return null;
-  }
-  const parts = path28.relative(scratch, file).split(path28.sep);
-  let current = scratch;
-  for (const [index, part] of parts.entries()) {
-    const next = path28.join(current, part);
-    let stats = lstatIfExists(next);
-    if (!stats) {
-      if (!besideAlias && isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
-        return null;
-      }
-      stats = fs14.lstatSync(next);
-    }
-    if (stats.isSymbolicLink()) {
-      if (hops >= MAX_LINK_HOPS) {
-        return null;
-      }
-      current = stageLinkTarget(path28.resolve(path28.dirname(next), fs14.readlinkSync(next)), context, hops + 1, besideAlias);
-      if (current === null) {
-        return null;
-      }
-    } else {
-      current = next;
-    }
-  }
-  return current;
-}
-function makeStandIn(copy, target, { standInLink, realOf }, last) {
-  const real = realOf(copy, target);
-  const stats = real === null ? null : lstatIfExists(real);
-  if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || last && stats.isFile())) {
-    return false;
-  }
-  withWritable(path28.dirname(copy), () => {
-    if (stats.isSymbolicLink()) {
-      const text = fs14.readlinkSync(real);
-      fs14.symlinkSync(standInLink(copy, real, text), copy, isFolder(real) ? "dir" : "file");
-    } else if (stats.isDirectory()) {
-      fs14.mkdirSync(copy);
-      if (lstatIfExists(path28.join(real, "story.md"))) {
-        fs14.writeFileSync(path28.join(copy, "story.md"), "");
-      }
-    } else {
-      fs14.writeFileSync(copy, "");
-    }
-  });
-  return true;
-}
-function isFolder(target) {
-  try {
-    return fs14.statSync(target).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function withWritable(folder, make) {
-  const mode = fs14.statSync(folder).mode & 4095;
-  if ((mode & 192) === 192) {
-    make();
-    return;
-  }
-  fs14.chmodSync(folder, mode | 192);
-  try {
-    make();
-  } finally {
-    fs14.chmodSync(folder, mode);
-  }
-}
-function copyAliasRoute(alias, copyRoot) {
-  fs14.mkdirSync(path28.dirname(alias), { recursive: true });
-  fs14.symlinkSync(copyRoot, alias, "junction");
-}
-function copyProject(source, target, roots, depth = 0) {
-  fs14.mkdirSync(target);
-  for (const entry of fs14.readdirSync(source, { withFileTypes: true })) {
-    const from = path28.join(source, entry.name);
-    const to = path28.join(target, entry.name);
-    if (entry.isDirectory()) {
-      if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs14.existsSync(path28.join(from, "story.md"))) {
-        copyProject(from, to, roots, depth + 1);
-      } else {
-        const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
-        if (!alias)
-          continue;
-        copyAliasRoute(alias, roots.copyRoot);
-      }
-    } else if (entry.isSymbolicLink()) {
-      const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
-      if (alias) {
-        const real = realPath3(from);
-        if (isPathInside(roots.realSource, real)) {
-          fs14.symlinkSync(path28.join(roots.copyRoot, path28.relative(roots.realSource, real)), to, "junction");
-        } else {
-          const parent = roots.aliasParent(real);
-          copyAliasRoute(path28.join(parent, path28.relative(to, alias)), roots.copyRoot);
-          fs14.symlinkSync(parent, to, "junction");
-        }
-        continue;
-      }
-      fs14.symlinkSync(linkTarget(fs14.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
-    } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
-      const image = IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath3(from).toLowerCase() === roots.cover;
-      const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
-      copyRegularFile(from, to, image, stylesheet);
-    }
-  }
-  fs14.chmodSync(target, copyMode(source, true));
-}
-function mirrorFolderNames(source, copy) {
-  const existing = lstatIfExists(copy);
-  if (lstatIfExists(source)?.isDirectory() !== true || existing && !existing.isDirectory()) {
-    return;
-  }
-  if (!existing)
-    fs14.mkdirSync(copy);
-  for (const entry of fs14.readdirSync(source, { withFileTypes: true })) {
-    if (existing && lstatIfExists(path28.join(copy, entry.name)))
-      continue;
-    if (entry.isDirectory()) {
-      fs14.mkdirSync(path28.join(copy, entry.name));
-    } else {
-      fs14.writeFileSync(path28.join(copy, entry.name), "", { flag: "wx" });
-    }
-  }
-  fs14.chmodSync(copy, copyMode(source, true));
-}
-function copyRegularFile(from, to, keepHead = false, stylesheet = false) {
-  if (path28.basename(from) === UNDO_LOG && lockedByAnother(path28.dirname(from))) {
-    return;
-  }
-  const { size } = fs14.statSync(from);
-  const readable = allowed(from, fs14.constants.R_OK);
-  if (path28.basename(from) === UNDO_LOG && readable) {
-    copyUndoLog(from, to);
-  } else if ((stylesheet || from.endsWith(".md") || [".gitignore", RENAME_MARKER].includes(path28.basename(from))) && size <= MAX_READ_BYTES && readable) {
-    fs14.writeFileSync(to, readFileBytes(from));
-  } else {
-    fs14.writeFileSync(to, keepHead && readable ? readFilePrefix(from, IMAGE_SIGNATURE_BYTES) : "");
-    fs14.truncateSync(to, size);
-  }
-  fs14.chmodSync(to, copyMode(from, false));
-}
-function copyUndoLog(from, to) {
-  fs14.writeFileSync(to, "");
-  try {
-    forEachLine(from, MAX_UNDO_LINE_BYTES, (line) => fs14.appendFileSync(to, Buffer9.concat([line, LINE_FEED])));
-  } catch {
-    fs14.appendFileSync(to, LINE_FEED);
-  }
-}
-function stylesheetOf(root, data = existingStoryData(root)) {
-  const settings = data?.["build-style"];
-  const css = Array.isArray(settings) && settings.find((entry) => entry?.css !== undefined)?.css;
-  const name = typeof css === "string" ? css.trim() : "";
-  if (!/\.css$/i.test(name) || PATH_CONTROL_CHARACTERS.test(name)) {
-    return null;
-  }
-  const file = path28.resolve(root, name);
-  return isPathInside(root, file) ? file : null;
-}
-function previewAssets(root) {
-  const data = existingStoryData(root);
-  const css = stylesheetOf(root, data);
-  const cover = data?.cover;
-  const text = typeof cover === "string" ? cover.trim() : "";
-  return {
-    cover: text === "" || PATH_CONTROL_CHARACTERS.test(text) ? null : realPath3(path28.resolve(root, text)).toLowerCase(),
-    css: css && lookUp(css)?.isFile() ? fileIdentity(css) : null
-  };
-}
-function copyMode(source, directory) {
-  let mode = fs14.statSync(source).mode & 4095;
-  const access = [[fs14.constants.R_OK, 292, 256], [fs14.constants.W_OK, 146, 128]];
-  if (directory) {
-    access.push([fs14.constants.X_OK, 73, 64]);
-  }
-  for (const [check, all, owner] of access) {
-    mode = allowed(source, check) ? mode | owner : mode & ~all;
-  }
-  return mode;
-}
-function allowed(file, check) {
-  try {
-    fs14.accessSync(file, check);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function linkTarget(target, { realSource, copyRoot }) {
-  if (!path28.isAbsolute(target)) {
-    return target;
-  }
-  const real = realPath3(target);
-  return isPathInside(realSource, real) ? path28.join(copyRoot, path28.relative(realSource, real)) : target;
-}
-function removeScratch(scratch) {
-  try {
-    fs14.rmSync(scratch, { recursive: true, force: true });
-  } catch {
-    makeWritable(scratch);
-    fs14.rmSync(scratch, { recursive: true, force: true });
-  }
-}
-function makeWritable(directory) {
-  try {
-    fs14.chmodSync(directory, 448);
-    for (const entry of fs14.readdirSync(directory, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        makeWritable(path28.join(directory, entry.name));
-      }
-    }
-  } catch {}
-}
-function mapPaths(value, roots) {
-  if (typeof value === "string") {
-    for (const [from, to] of roots)
-      value = value.split(from).join(to);
-    return value;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => mapPaths(item, roots));
-  }
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, mapPaths(item, roots)]));
-  }
-  return value;
-}
-function toProjectError(error, roots) {
-  if (!error || typeof error !== "object") {
-    return error;
-  }
-  for (const key of ["message", "hint", "path"]) {
-    if (typeof error[key] === "string") {
-      error[key] = mapPaths(error[key], roots);
-    }
-  }
-  return error;
-}
-function lookUp(file) {
-  try {
-    return lstatIfExists(file);
-  } catch {
-    return null;
-  }
-}
-function whereAllowed(make) {
-  try {
-    make();
-  } catch (error) {
-    if (!NOT_POSSIBLE.has(error.code)) {
-      throw error;
-    }
-  }
-}
-function realPath3(target) {
-  try {
-    return fs14.realpathSync(target);
-  } catch {
-    return target;
-  }
-}
-var MAX_LINK_HOPS = 40, LINE_FEED, IMAGE_EXTENSIONS, NOT_POSSIBLE;
-var init_preview = __esm(() => {
-  init_files();
-  init_exit_codes();
-  init_lock();
-  init_scan();
-  init_series();
-  init_translation();
-  LINE_FEED = Buffer9.from(`
-`);
-  IMAGE_EXTENSIONS = /\.(?:gif|jpe?g|png|webp)$/i;
-  NOT_POSSIBLE = new Set(["EEXIST", "EINVAL", "EISDIR", "ENAMETOOLONG", "ENOENT", "ENOTDIR", "EPERM", "ERR_INVALID_ARG_VALUE"]);
 });
 
 // src/mutate-references.js
@@ -34088,7 +34134,6 @@ function addFrontmatterListValue(root, relativePath, field, value) {
 }
 var EXEMPTION_TEXT_KEYS, SEPARATOR, ENTITY_DIR, ENTITY_PATH, ID_TOKEN_REGISTRIES, ENTRY_IDENTITY_FIELDS, NESTED_TO_KINDS, FRONTMATTER_FILES;
 var init_mutate_references = __esm(() => {
-  init_continuity();
   init_frontmatter();
   init_files();
   init_markdown();
@@ -34121,8 +34166,137 @@ var init_mutate_references = __esm(() => {
   ]);
 });
 
-// src/mutate-maintenance.js
+// src/mutate-writes.js
 import fs16 from "node:fs";
+function withUndo(root, words, run, { beforeLog = () => {
+  return;
+} } = {}) {
+  const command = undoCommand(words);
+  assertNoInterruptedChange(root, command);
+  const undone = undoInterruptedChange(root);
+  try {
+    const prepared = beforeLog();
+    const result = withUndoLog(root, command, () => run(prepared));
+    return undone === null ? result : { ...result, undone };
+  } catch (error) {
+    if (undone !== null) {
+      const note = `${undone.command} had stopped part way, so the ${undone.files.length} ${undone.files.length === 1 ? "file" : "files"} it changed were put back first`;
+      error.hint = typeof error.hint === "string" ? `${error.hint}. ${note}` : note;
+    }
+    throw error;
+  }
+}
+function undoCommand(words) {
+  return safeCommandName(["story", ...words.filter((word) => word !== undefined).map((word) => shellWord(String(word).trim()))].join(" "));
+}
+function flag(name, value) {
+  return value === undefined ? [] : [`--${name}`, value];
+}
+function commitMoves(root, plan, moves, beforeDelete = () => {}, alsoChanged = []) {
+  const originals = moves.map((move) => plan.originals?.get(move.oldFile) ?? readTextFile(move.oldFile));
+  const contents = moves.map((move, index) => plan.get(move.oldFile) ?? originals[index]);
+  const interrupted = interruptedMove(plan, moves);
+  const present = moves.map((move) => fs16.existsSync(move.newFile));
+  moves.forEach((move, index) => {
+    if (present[index] && !interrupted) {
+      throw refusedError(`${projectPath(root, move.newFile)} already exists; nothing was changed`);
+    }
+  });
+  for (const move of moves) {
+    plan.delete(move.oldFile);
+  }
+  assertWritable(root, [...plan.keys(), ...moves.map((move) => move.oldFile), ...alsoChanged], moves.map((move) => move.newFile));
+  commitWrites(() => {
+    writeReferencePlan(root, plan);
+    moves.forEach((move, index) => {
+      const mode = present[index] ? undefined : fs16.statSync(move.oldFile).mode & 511;
+      writeFile(move.newFile, contents[index], { root, mode, unchangedFrom: present[index] ? contents[index] : null });
+    });
+    beforeDelete();
+    for (const index of [...moves.keys()].reverse()) {
+      removeMovedFile(root, { ...moves[index], original: originals[index], written: contents[index] });
+    }
+  });
+}
+function removeMovedFile(root, { oldFile, original, newFile, written }) {
+  try {
+    removeFile(oldFile, { root, unchangedFrom: original });
+  } catch (error) {
+    if (error.changedOnDisk) {
+      removeFile(newFile, { root, unchangedFrom: written });
+      error.message = `${error.message}, and the copy written at ${projectPath(root, newFile)} was removed`;
+      error.hint = "Run the same command again to finish with the change";
+    }
+    throw error;
+  }
+}
+function interruptedMove(plan, moves) {
+  const moving = new Set(moves.map((move) => move.oldFile));
+  if ([...plan.keys()].some((file) => !moving.has(file))) {
+    return false;
+  }
+  return moves.every((move) => !fs16.existsSync(move.newFile) || readTextFile(move.newFile) === (plan.get(move.oldFile) ?? readTextFile(move.oldFile)));
+}
+function ensureDirectory(directory, changed, root) {
+  if (!fs16.existsSync(directory)) {
+    assertLexicallyInsideRoot(directory, root);
+    assertExistingAncestorInsideRoot(directory, root);
+    makeDirectories(directory);
+    assertSafeProjectDirectory(directory, root);
+    changed.push(directory);
+    return;
+  }
+  assertSafeProjectDirectory(directory, root);
+}
+function ensureFile(filePath, contents, changed, root) {
+  if (!fs16.existsSync(filePath)) {
+    writeFile(filePath, contents, { root, unchangedFrom: null });
+    changed.push(filePath);
+    return;
+  }
+  assertSafeProjectPath(filePath, root);
+}
+function writeReferencePlan(root, plan) {
+  for (const [file, contents] of plan) {
+    writeFile(file, contents, { root, unchangedFrom: plan.originals?.get(file) });
+  }
+}
+function undoReferencePlan(root, plan) {
+  for (const [file, contents] of plan) {
+    writeFile(file, plan.originals.get(file), { root, unchangedFrom: contents });
+  }
+}
+function commitWrites(write) {
+  const { result: error, changes } = recordChanges(process.cwd(), () => {
+    try {
+      write();
+      return null;
+    } catch (caught) {
+      return caught;
+    }
+  });
+  if (error !== null) {
+    if (changes.length > 0 && error.hint === undefined) {
+      error.hint = "Some files were already updated: fix the problem and run the same command again to finish";
+    }
+    throw error;
+  }
+}
+function writeChanged(filePath, contents, original, changed, root) {
+  if (original !== contents) {
+    writeFile(filePath, contents, { root, unchangedFrom: original });
+    changed.push(filePath);
+  }
+}
+var init_mutate_writes = __esm(() => {
+  init_files();
+  init_exit_codes();
+  init_report();
+  init_undo();
+});
+
+// src/mutate-maintenance.js
+import fs17 from "node:fs";
 import path30 from "node:path";
 function reindexProject(root) {
   const project = scanProject(root);
@@ -34131,10 +34305,10 @@ function reindexProject(root) {
   const at = (...parts) => path30.join(project.root, ...parts);
   for (const [file, build] of registryBuilders(project, project.plotStructure ?? "three-act")) {
     const dir = path30.dirname(file);
-    if ((dir === MATTER_DIR || dir === RESEARCH_DIR) && !fs16.existsSync(at(dir)))
+    if ((dir === MATTER_DIR || dir === RESEARCH_DIR) && !fs17.existsSync(at(dir)))
       continue;
     const filePath = at(file);
-    const raw = fs16.existsSync(filePath) ? safeRead(filePath, project.root) : null;
+    const raw = fs17.existsSync(filePath) ? safeRead(filePath, project.root) : null;
     const contents = registryContent((raw ?? "").replace(/\r\n/g, `
 `), build);
     writeChanged(filePath, raw?.includes(`\r
@@ -34150,7 +34324,7 @@ function readRegistrySource(filePath, root) {
 `);
 }
 function refreshStoryField(filePath, storyId, changed, root) {
-  if (!fs16.existsSync(filePath)) {
+  if (!fs17.existsSync(filePath)) {
     return;
   }
   let raw;
@@ -34316,7 +34490,7 @@ function assertRepairable(root) {
     if (!label.endsWith("/_index.md"))
       continue;
     const file = path30.join(project.root, label);
-    if (!fs16.existsSync(file))
+    if (!fs17.existsSync(file))
       continue;
     const source = label === "plot/_index.md" ? null : readRegistrySource(file, project.root);
     if (source !== null && !FRONTMATTER_OPENING_PATTERN.test(source))
@@ -34369,7 +34543,7 @@ var init_mutate_maintenance = __esm(() => {
 });
 
 // src/mutate-init.js
-import fs17 from "node:fs";
+import fs18 from "node:fs";
 import path31 from "node:path";
 function newProjectRoot({ title, cwd = process.cwd(), dir }) {
   const text = String(title ?? "").trim();
@@ -34410,7 +34584,7 @@ function fillStoryProject(root, title, cwd, options) {
   if (isInsideGitDirectory(root, cwd)) {
     throw refusedError(`Refusing to create a story project inside a .git folder: ${root}`);
   }
-  if (fs17.existsSync(root) && !options.force) {
+  if (fs18.existsSync(root) && !options.force) {
     throw refusedError(`${root} already exists. ${options.forceHint ?? "Use --force to add missing starter files; existing files are never overwritten."}`);
   }
   const enclosing = enclosingStoryProject(root);
@@ -34679,7 +34853,7 @@ function planSeriesBacklinks(root, series) {
       continue;
     }
     try {
-      fs17.accessSync(storyPath, fs17.constants.W_OK);
+      fs18.accessSync(storyPath, fs18.constants.W_OK);
     } catch {
       throw refusedError(`Cannot add the series backlink to ${storyPath}: the file is not writable; nothing was created`);
     }
@@ -34708,7 +34882,7 @@ function enclosingStoryProject(root) {
     const storyPath = path31.join(current, "story.md");
     let isProject = false;
     try {
-      isProject = fs17.statSync(storyPath).isFile() && /^﻿?---\r?\n/.test(readTextFile(storyPath).slice(0, 8));
+      isProject = fs18.statSync(storyPath).isFile() && /^﻿?---\r?\n/.test(readTextFile(storyPath).slice(0, 8));
     } catch {
       isProject = false;
     }
@@ -34742,13 +34916,15 @@ var init_mutate_init = __esm(() => {
   init_forms();
   init_languages();
   init_series();
+  init_scan_files();
+  init_scan_ids();
   init_exit_codes();
   init_undo();
   init_scan();
 });
 
 // src/mutate-add.js
-import fs18 from "node:fs";
+import fs19 from "node:fs";
 import path32 from "node:path";
 function requireEntityEnumOptions(kind, options) {
   for (const [field, allowed] of ENTITY_ENUM_OPTIONS[kind] ?? []) {
@@ -34858,7 +35034,7 @@ function createEntity(root, options) {
   let entity = buildEntity(project, kind, name, options);
   assertPortableId(entity.id, kind);
   assertUnambiguousId(project.root, kind, entity.id);
-  const interrupted = (candidate) => fs18.existsSync(candidate.file) && readTextFile(candidate.file) === candidate.markdown && !registryLists(project.root, kind, candidate.file);
+  const interrupted = (candidate) => fs19.existsSync(candidate.file) && readTextFile(candidate.file) === candidate.markdown && !registryLists(project.root, kind, candidate.file);
   const numberOption = { chapter: "number", scene: "scene" }[kind];
   let resumed = false;
   if (numberOption && options[numberOption] === undefined) {
@@ -34871,7 +35047,7 @@ function createEntity(root, options) {
       }
     }
   }
-  if (!resumed && fs18.existsSync(entity.file)) {
+  if (!resumed && fs19.existsSync(entity.file)) {
     if (kind === "matter" && options.order === undefined) {
       const page = project.matter.find((entry) => entry.file === entity.file);
       if (page && Number.isSafeInteger(page.order) && page.order >= 0) {
@@ -34907,7 +35083,7 @@ function missingReferenceWarnings(root, kind, data) {
     }
     for (const item of asArray(value)) {
       const id = typeof item === "string" ? item.trim() : "";
-      if (!isKebabId(id) || kinds.some((other) => fs18.existsSync(path32.join(root, entityConfig(other).dir, `${id}.md`)))) {
+      if (!isKebabId(id) || kinds.some((other) => fs19.existsSync(path32.join(root, entityConfig(other).dir, `${id}.md`)))) {
         continue;
       }
       const backlink = BACKLINKED_FIELDS[kind]?.includes(key) ? ", so no backlink was written" : "";
@@ -34920,7 +35096,7 @@ function registryLists(root, kind, file) {
   const dir = entityConfig(kind).dir;
   const registry = [dir, path32.posix.dirname(dir)].map((entry) => path32.posix.join(entry, "_index.md")).find((entry) => REGISTRY_FILES.has(entry));
   const registryPath = registry && path32.join(root, registry);
-  if (!registryPath || !fs18.existsSync(registryPath)) {
+  if (!registryPath || !fs19.existsSync(registryPath)) {
     return false;
   }
   const link = projectPath(path32.dirname(registryPath), file);
@@ -34985,7 +35161,7 @@ var init_mutate_add = __esm(() => {
 });
 
 // src/mutate-rename.js
-import fs19 from "node:fs";
+import fs20 from "node:fs";
 import path33 from "node:path";
 function renameEntity(root, options) {
   return withUndo(root, ["rename", options.kind, options.id, options.name, ...flag("id", options.newId), ...options.prose ? ["--prose"] : []], () => renameNow(root, options));
@@ -35012,9 +35188,9 @@ function renameNow(root, options) {
   assertPortableId(newId, kind);
   const newFile = path33.join(project.root, config.dir, `${newId}.md`);
   assertSafeProjectPath(newFile, project.root);
-  if (!fs19.existsSync(oldFile)) {
+  if (!fs20.existsSync(oldFile)) {
     const marker = renameMarker(project.root);
-    if (marker?.kind === kind && marker.id === oldId && marker.newId === newId && marker.name === name && fs19.existsSync(newFile) && replaceEntityReferences(project.root, kind, oldId, newId, new Map).size === 0) {
+    if (marker?.kind === kind && marker.id === oldId && marker.newId === newId && marker.name === name && fs20.existsSync(newFile) && replaceEntityReferences(project.root, kind, oldId, newId, new Map).size === 0) {
       const reindexed = reindexProject(project.root);
       const warnings = ambiguousReferenceWarnings(project.root, kind, oldId, newFile, newId);
       removeFile(path33.join(project.root, RENAME_MARKER), { force: true });
@@ -35053,8 +35229,8 @@ function renameNow(root, options) {
     followQueryFilters(project.root, plan, kind, oldId, newId);
     const renamedContents = plan.get(oldFile);
     plan.delete(oldFile);
-    const interrupted = fs19.existsSync(newFile) && plan.size === 0 && readTextFile(newFile) === renamedContents;
-    if (fs19.existsSync(newFile) && !interrupted) {
+    const interrupted = fs20.existsSync(newFile) && plan.size === 0 && readTextFile(newFile) === renamedContents;
+    if (fs20.existsSync(newFile) && !interrupted) {
       throw refusedError(`${kind} ${newId} already exists`);
     }
     if (!interrupted) {
@@ -35068,7 +35244,7 @@ function renameNow(root, options) {
     commitWrites(() => {
       writeReferencePlan(project.root, plan);
       if (!interrupted) {
-        writeFile(newFile, renamedContents, { root: project.root, mode: fs19.statSync(oldFile).mode & 511, unchangedFrom: null });
+        writeFile(newFile, renamedContents, { root: project.root, mode: fs20.statSync(oldFile).mode & 511, unchangedFrom: null });
       }
       removeMovedFile(project.root, { oldFile, original: markdown.rawMarkdown, newFile, written: renamedContents });
     });
@@ -35089,7 +35265,7 @@ function renameNow(root, options) {
 }
 function renameMarker(root) {
   const file = path33.join(root, RENAME_MARKER);
-  if (!fs19.existsSync(file)) {
+  if (!fs20.existsSync(file)) {
     return null;
   }
   try {
@@ -35144,7 +35320,7 @@ function removeNow(root, options) {
   const file = path33.join(project.root, config.dir, `${id}.md`);
   requireKebabId(id, `${kind} id`);
   assertSafeProjectPath(file, project.root);
-  const alreadyGone = !fs19.existsSync(file);
+  const alreadyGone = !fs20.existsSync(file);
   if (alreadyGone && removeEntityReferences(project.root, kind, id, new Map, withoutExemptions(project.root)).size === 0) {
     throw usageError(`${kind} ${id} does not exist`);
   }
@@ -35342,7 +35518,7 @@ var init_finding_ids = __esm(() => {
 });
 
 // src/mutate-move.js
-import fs20 from "node:fs";
+import fs21 from "node:fs";
 import path34 from "node:path";
 function moveEntity(root, options) {
   return withUndo(root, ["move", options.kind, options.id, ...flag("number", options.number), ...flag("chapter", options.chapter), ...flag("scene", options.scene)], () => {
@@ -35420,7 +35596,7 @@ function moveChapter(project, oldId, options) {
   const plan = planReferenceRewrites(project.root, context, new Map([[chapter.file, renumbered]]), idRenamer(oldId, newId), (body, file) => renameIdTokens(project.root, file, sceneContexts.reduce((text, entry) => renameLinkTargets(project.root, file, text, entry.context, entry.newId), renameLinkTargets(project.root, file, body, context, newId)), oldId, newId));
   plan.originals.set(chapter.file, markdown.rawMarkdown);
   const statePath = path34.join(project.root, "continuity", "state.md");
-  if (fs20.existsSync(statePath)) {
+  if (fs21.existsSync(statePath)) {
     const stateText = plan.get(statePath) ?? readTextFile(statePath);
     const stateData = parseFrontmatter(stateText, statePath).data;
     if (stateData["current-chapter"] === chapter.number) {
@@ -35555,7 +35731,7 @@ var init_mutate_move = __esm(() => {
 });
 
 // src/mutate-restructure.js
-import fs21 from "node:fs";
+import fs22 from "node:fs";
 import path35 from "node:path";
 function restructureWrites(root, write) {
   const { result: error, changes } = recordChanges(root, () => {
@@ -35843,7 +36019,7 @@ function assertRestructurable(project, { chapters, scenes, changed, created, run
 }
 function setCurrentChapter(root, from, to, plan = null) {
   const statePath = path35.join(root, "continuity", "state.md");
-  if (!fs21.existsSync(statePath)) {
+  if (!fs22.existsSync(statePath)) {
     return;
   }
   const text = plan?.get(statePath) ?? plan?.originals?.get(statePath) ?? readTextFile(statePath);
@@ -36574,7 +36750,6 @@ function mergedChapter(first, second, project, firstId, secondId) {
 var MERGE_DERIVED_FIELDS, MERGE_SUMMED_FIELDS, CHAPTER_TEXT_HEADING, NOTE_SECTION_HEADING;
 var init_mutate_merge = __esm(() => {
   init_finding_ids();
-  init_continuity();
   init_chronology();
   init_progressions();
   init_frontmatter();
@@ -36612,7 +36787,7 @@ var init_mutate = __esm(() => {
 
 // src/snapshots.js
 import { Buffer as Buffer10 } from "node:buffer";
-import fs22 from "node:fs";
+import fs23 from "node:fs";
 import path38 from "node:path";
 function readManifest(file) {
   return decodeUtf8(readFileBytes(file, MAX_MANIFEST_BYTES), file);
@@ -36639,7 +36814,7 @@ function snapshotId(name, id) {
 }
 function nextSnapshotId(root, prefix) {
   const folder = path38.join(path38.resolve(root), SNAPSHOTS_DIR);
-  const taken = new Set(lstatIfExists(folder)?.isDirectory() ? fs22.readdirSync(folder) : []);
+  const taken = new Set(lstatIfExists(folder)?.isDirectory() ? fs23.readdirSync(folder) : []);
   let next = 1;
   for (const name of taken) {
     const rest = name.startsWith(prefix) ? name.slice(prefix.length) : "";
@@ -36654,7 +36829,7 @@ function nextSnapshotId(root, prefix) {
 }
 function assertSnapshotSpelling(target) {
   const id = path38.basename(target);
-  if (!fs22.readdirSync(path38.dirname(target)).includes(id)) {
+  if (!fs23.readdirSync(path38.dirname(target)).includes(id)) {
     throw refusedError(`Cannot replace snapshot ${id}: its folder has a different spelling. Choose another name`);
   }
 }
@@ -36687,11 +36862,11 @@ function snapshotProject(root, options = {}) {
     const manifest = writeSnapshot(project, target, id, options);
     return { ...manifest, dir: `${SNAPSHOTS_DIR}/${id}`, replaced: false, warnings: [] };
   } catch (error) {
-    fs22.rmSync(target, { recursive: true, force: true });
+    fs23.rmSync(target, { recursive: true, force: true });
     if (madeFolder) {
-      fs22.rmSync(path38.join(folder, SNAPSHOTS_GITIGNORE), { force: true });
+      fs23.rmSync(path38.join(folder, SNAPSHOTS_GITIGNORE), { force: true });
       try {
-        fs22.rmdirSync(folder);
+        fs23.rmdirSync(folder);
       } catch {}
     }
     forgetChanges(madeFolder ? folder : target);
@@ -36701,7 +36876,7 @@ function snapshotProject(root, options = {}) {
 function replaceSnapshot(project, target, id, options) {
   const folder = path38.dirname(target);
   const previous = snapshotFiles(target, project.root);
-  const work = fs22.mkdtempSync(path38.join(folder, `.${id}.story-`));
+  const work = fs23.mkdtempSync(path38.join(folder, `.${id}.story-`));
   const staged = path38.join(work, "new");
   const backup = path38.join(work, "old");
   const warnings = [];
@@ -36721,14 +36896,14 @@ function replaceSnapshot(project, target, id, options) {
           continue;
         throw error;
       }
-      fs22.chmodSync(copy, fs22.statSync(directory).mode & 511);
+      fs23.chmodSync(copy, fs23.statSync(directory).mode & 511);
     }
-    fs22.renameSync(target, backup);
+    fs23.renameSync(target, backup);
     try {
-      fs22.renameSync(staged, target);
+      fs23.renameSync(staged, target);
     } catch (error) {
       publishError = error;
-      fs22.renameSync(backup, target);
+      fs23.renameSync(backup, target);
       publishError = undefined;
       throw error;
     }
@@ -36744,7 +36919,7 @@ function replaceSnapshot(project, target, id, options) {
   } finally {
     if (!publishError) {
       try {
-        fs22.rmSync(work, { recursive: true, force: true });
+        fs23.rmSync(work, { recursive: true, force: true });
       } catch {
         warnings.push(snapshotLeftover(work, id, false));
       }
@@ -36753,7 +36928,7 @@ function replaceSnapshot(project, target, id, options) {
 }
 function snapshotLeftover(work, id, legacy) {
   const dir = `${SNAPSHOTS_DIR}/${path38.basename(work)}`;
-  if (!legacy && !fs22.existsSync(path38.join(work, "old"))) {
+  if (!legacy && !fs23.existsSync(path38.join(work, "old"))) {
     return warn("interrupted-write", `Snapshot replacement left ${dir}. After the command stops, check ${SNAPSHOTS_DIR}/${id} before removing this work folder.`, dir);
   }
   const old = legacy ? dir : `${dir}/old`;
@@ -36778,7 +36953,7 @@ function writeSnapshot(project, target, id, options) {
   for (const file of files) {
     const copy = path38.join(target, path38.relative(projectRoot, file));
     const text = readSnapshotText(projectRoot, file);
-    writeFile(copy, text, { root: projectRoot, mode: fs22.statSync(file).mode & 511 | 384 });
+    writeFile(copy, text, { root: projectRoot, mode: fs23.statSync(file).mode & 511 | 384 });
     sha256[projectPath(projectRoot, file)] = contentHash(text);
   }
   const unparsed = new Set((project.fileErrors ?? []).map((error) => String(error.file).replace(/\\/g, "/")).filter((file) => Object.hasOwn(sha256, file))).size;
@@ -36808,7 +36983,7 @@ function snapshotFiles(directory, root) {
   const directories = new Set;
   const walk = (folder) => {
     directories.add(folder);
-    for (const entry of fs22.readdirSync(folder, { withFileTypes: true })) {
+    for (const entry of fs23.readdirSync(folder, { withFileTypes: true })) {
       const full = path38.join(folder, entry.name);
       if (entry.isDirectory())
         walk(full);
@@ -36828,7 +37003,7 @@ function listSnapshots(root, { withHash = false } = {}) {
     return { ok: true, errors: [], warnings, snapshots: [] };
   }
   assertSafeProjectDirectory(folder, projectRoot);
-  const entries = fs22.readdirSync(folder, { withFileTypes: true });
+  const entries = fs23.readdirSync(folder, { withFileTypes: true });
   for (const entry of entries) {
     const match = /^\.([a-z0-9-]+)\.story-(?:[a-zA-Z0-9_-]{6}|(\d+\.backup))$/.exec(entry.name);
     if (entry.isDirectory() && match)
@@ -36980,7 +37155,7 @@ function planRestore(root, name, { identity = fileIdentity, only } = {}) {
     if (current === text) {
       continue;
     }
-    const mode = existing === null ? fs22.statSync(source).mode & 511 : undefined;
+    const mode = existing === null ? fs23.statSync(source).mode & 511 : undefined;
     writes.push({ path: spelled, text, created: existing === null, original: current, mode });
   }
   const deletes = only !== undefined ? [] : markdownFiles(projectRoot).map((file) => projectPath(projectRoot, file)).filter((file) => !reached.has(file)).map((file) => ({ path: file, original: readSnapshotText(projectRoot, path38.join(projectRoot, ...file.split("/"))) }));
@@ -37036,7 +37211,7 @@ function projectSpelling(projectRoot, identity, id) {
   const identities = new Map;
   const listing = (folder) => {
     if (!listings.has(folder)) {
-      listings.set(folder, lstatIfExists(folder)?.isDirectory() ? fs22.readdirSync(folder).sort() : null);
+      listings.set(folder, lstatIfExists(folder)?.isDirectory() ? fs23.readdirSync(folder).sort() : null);
     }
     return listings.get(folder);
   };
@@ -37086,7 +37261,7 @@ function emptiedFolders(projectRoot, deletes, writes, identity) {
     if (receiving.has(folder) || kept.has(identity(at(folder)))) {
       continue;
     }
-    if (fs22.readdirSync(at(folder)).every((name) => deleted.has(`${folder}/${name}`) || emptied.has(`${folder}/${name}`))) {
+    if (fs23.readdirSync(at(folder)).every((name) => deleted.has(`${folder}/${name}`) || emptied.has(`${folder}/${name}`))) {
       emptied.add(folder);
     }
   }
@@ -37098,7 +37273,7 @@ function removeEmptiedFolders(projectRoot, folders, warnings) {
     const full = path38.join(projectRoot, ...folder.split("/"));
     try {
       assertSafeProjectDirectory(full, projectRoot);
-      if (fs22.readdirSync(full).length === 0) {
+      if (fs23.readdirSync(full).length === 0) {
         removeDirectory(full, { action: "rmdir" });
         removed.push(folder);
       }
@@ -37130,7 +37305,7 @@ function restoreSources(projectRoot, name, only) {
       if (stats?.isSymbolicLink()) {
         throw restoreRefusal(id, `${folder}/ is a symlink, and ${relative} would be written through it`);
       }
-      if (stats !== null && fs22.existsSync(path38.join(full, "story.md"))) {
+      if (stats !== null && fs23.existsSync(path38.join(full, "story.md"))) {
         throw restoreRefusal(id, `${relative} would be written into ${folder}/, which is now a story project of its own`);
       }
     }
@@ -37182,9 +37357,9 @@ function formatRestorePreview(result) {
 `;
 }
 function formatSnapshot(result, pathFlag = "") {
-  const counts = [`${result.chapters} ${result.chapters === 1 ? "chapter" : "chapters"}`, `${formatNumber4(result.words)} words`];
+  const counts = [`${result.chapters} ${result.chapters === 1 ? "chapter" : "chapters"}`, `${formatNumber3(result.words)} words`];
   if (result.characters !== undefined) {
-    counts.push(`${formatNumber4(result.characters)} characters`);
+    counts.push(`${formatNumber3(result.characters)} characters`);
   }
   return `${result.replaced ? "Replaced" : "Saved"} snapshot ${result.id} in ${result.dir}/ (${counts.join(", ")}; ${result.files} ${result.files === 1 ? "file" : "files"}${unparsedNote(result)})
 Compare with it later: story compare --snapshot ${result.id}${pathFlag}
@@ -37199,7 +37374,7 @@ function formatSnapshotList(report) {
   }
   const lines = report.snapshots.map((snapshot) => {
     const when = snapshot.created === null ? "unknown date" : `${snapshot.created.slice(0, 16).replace("T", " ")} UTC`;
-    const words = snapshot.words === null ? "? words" : `${formatNumber4(snapshot.words)} words`;
+    const words = snapshot.words === null ? "? words" : `${formatNumber3(snapshot.words)} words`;
     const chapters = snapshot.chapters === null ? "? chapters" : `${snapshot.chapters} ${snapshot.chapters === 1 ? "chapter" : "chapters"}`;
     const label = snapshot.name === snapshot.id ? snapshot.id : `${snapshot.id} (${snapshot.name})`;
     return `- ${label}: ${when}, ${chapters}, ${words}${unparsedNote(snapshot)}`;
@@ -37221,7 +37396,6 @@ var SNAPSHOTS_DIR = ".snapshots", SNAPSHOT_MANIFEST = "snapshot.json", MAX_INVEN
 var init_snapshots = __esm(() => {
   init_files();
   init_markdown();
-  init_compare();
   init_report();
   init_exit_codes();
   init_findings();
@@ -37235,9 +37409,9 @@ var init_snapshots = __esm(() => {
 
 // src/stdin.js
 import { Buffer as Buffer11 } from "node:buffer";
-import fs23 from "node:fs";
+import fs24 from "node:fs";
 import tty from "node:tty";
-function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs23.readSync, maxBytes = MAX_STDIN_BYTES } = {}) {
+function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs24.readSync, maxBytes = MAX_STDIN_BYTES } = {}) {
   if (isatty(fd)) {
     throw usageError(`story ${command} - reads from stdin, but stdin is a terminal: pipe the text in, such as story ${command} - < draft.md`);
   }
@@ -37250,7 +37424,7 @@ function readStdin(command, { fd = 0, isatty = tty.isatty, readSync = fs23.readS
       read = readSync(fd, buffer, 0, buffer.length, null);
     } catch (error) {
       if (error.code === "EAGAIN") {
-        pause(RETRY_MS);
+        sleep(RETRY_MS);
         continue;
       }
       if (error.code === "EOF") {
@@ -37295,12 +37469,10 @@ function decodeUtf82(bytes, subject, advice, zipAdvice = "Save or export it as m
   }
   return text.replace(/^\uFEFF/, "");
 }
-function pause(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
 var STDIN_ARG = "-", MAX_STDIN_BYTES, CHUNK_BYTES, RETRY_MS = 10;
 var init_stdin = __esm(() => {
   init_exit_codes();
+  init_files();
   MAX_STDIN_BYTES = 5 * 1024 * 1024;
   CHUNK_BYTES = 64 * 1024;
 });
@@ -37510,7 +37682,7 @@ function formatTimeline(timeline, totalChapters) {
   const length = povLength(timeline.unit);
   const shares = roundedShares(timeline.pov.map(length));
   for (const [index, entry] of timeline.pov.entries()) {
-    lines.push(`- ${entry.pov}: ${plural3(entry.chapters, "chapter")}, ${formatNumber5(length(entry))} ${timeline.unit === "characters" ? "characters" : "words"} (${shares[index]}%)`);
+    lines.push(`- ${entry.pov}: ${plural3(entry.chapters, "chapter")}, ${formatNumber3(length(entry))} ${timeline.unit === "characters" ? "characters" : "words"} (${shares[index]}%)`);
   }
   lines.push("", "Character presence:");
   if (timeline.presence.length === 0) {
@@ -37550,12 +37722,10 @@ function describe2(entry) {
 function plural3(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
-function formatNumber5(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
 var init_timeline = __esm(() => {
   init_calendar();
   init_continuity();
+  init_story_dates();
   init_files();
 });
 
@@ -37864,7 +38034,7 @@ var init_diagram = __esm(() => {
 
 // src/git.js
 import { execFileSync } from "node:child_process";
-import fs24 from "node:fs";
+import fs25 from "node:fs";
 import path39 from "node:path";
 function gitEnvironment(folder) {
   const safe = { ...process.env, GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0" };
@@ -37879,7 +38049,7 @@ function gitEnvironment(folder) {
   }
   try {
     const directory = execFileSync("git", [...GIT_SAFE_ARGS, "-C", folder, "rev-parse", "--absolute-git-dir"], { encoding: "utf8", env: found, stdio: ["ignore", "pipe", "ignore"] }).replace(/\r?\n$/, "");
-    return fs24.realpathSync(directory) === fs24.realpathSync(GIT_DIR) ? found : safe;
+    return fs25.realpathSync(directory) === fs25.realpathSync(GIT_DIR) ? found : safe;
   } catch {
     return safe;
   }
@@ -38029,7 +38199,7 @@ function codexPages(project, { spoilers = false } = {}) {
   };
   site.chapterById = new Map(site.chapters.map((chapter) => [chapter.id, chapter]));
   site.appearances = appearances(project, site);
-  site.references = references(project, site);
+  site.references = references(site);
   const pages = [
     { path: "index.html", html: indexPage(site) },
     { path: "timeline.html", html: timelinePage(site) },
@@ -38083,7 +38253,7 @@ function appearances(project, site) {
   const order = new Map(site.chapters.map((chapter, index) => [chapter.id, index]));
   return new Map([...found].map(([key, ids]) => [key, [...ids].sort((left, right) => order.get(left) - order.get(right))]));
 }
-function references(project, site) {
+function references(site) {
   const backlinks = new Map;
   const add = (kind, id, fromKind, fromId) => {
     if (!site.entities.get(kind)?.has(id) || kind === fromKind && id === fromId) {
@@ -38824,7 +38994,6 @@ var init_codex = __esm(() => {
   init_timeline();
   init_progress();
   init_mentions();
-  init_continuity();
   init_chronology();
   init_progressions();
   init_html();
@@ -38885,11 +39054,8 @@ function icsDate(days) {
 function icsTimestamp(iso) {
   return iso.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 }
-function formatNumber6(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
 function countText(count, noun) {
-  return `${formatNumber6(count)} ${noun}${count === 1 ? "" : "s"}`;
+  return `${formatNumber3(count)} ${noun}${count === 1 ? "" : "s"}`;
 }
 function weekdayIndex2(days) {
   return ((days + 3) % 7 + 7) % 7;
@@ -39283,7 +39449,7 @@ var init_ink = __esm(() => {
 });
 
 // src/build.js
-import fs25 from "node:fs";
+import fs26 from "node:fs";
 import path40 from "node:path";
 function exportManuscript(root, options = {}) {
   return exportManuscriptOf(scanProject(root), options);
@@ -39594,7 +39760,7 @@ function outputDirectory(project, out, kind) {
   if (stats !== null && !stats.isDirectory()) {
     throw usageError(`--out ${rawOut} is not a folder: give a folder for --format ${kind.format}`);
   }
-  if (stats !== null && fs25.readdirSync(directory).length > 0 && !kind.isOwn(directory)) {
+  if (stats !== null && fs26.readdirSync(directory).length > 0 && !kind.isOwn(directory)) {
     throw refusedError(`Refusing to write ${kind.noun} into ${projectPath(project.root, directory)}: it holds other files. Use a new or empty folder, such as ${kind.folder}`);
   }
   return { directory, writeOptions: enforceRoot ? { root: project.root, flags: "out" } : { flags: "out" } };
@@ -39610,7 +39776,7 @@ function isCodexPage(file) {
   }
 }
 function removeStaleCodexPages(directory, written) {
-  const stalePages = (folder) => fs25.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".html")).map((entry) => path40.join(folder, entry.name)).filter((file) => !written.has(file) && isCodexPage(file));
+  const stalePages = (folder) => fs26.readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".html")).map((entry) => path40.join(folder, entry.name)).filter((file) => !written.has(file) && isCodexPage(file));
   for (const folder of [directory, ...CODEX_KINDS.map((kind) => path40.join(directory, kind.dir))]) {
     if (lstatIfExists(folder)?.isDirectory() !== true) {
       continue;
@@ -39618,7 +39784,7 @@ function removeStaleCodexPages(directory, written) {
     const stale = stalePages(folder);
     stale.forEach((file) => removeFile(file));
     const keptByWrite = isPlanning() && [...written].some((file) => path40.dirname(file) === folder);
-    if (folder !== directory && !keptByWrite && fs25.readdirSync(folder).length === (isPlanning() ? stale.length : 0)) {
+    if (folder !== directory && !keptByWrite && fs26.readdirSync(folder).length === (isPlanning() ? stale.length : 0)) {
       removeDirectory(folder);
     }
   }
@@ -39702,7 +39868,7 @@ function writePostManifest(output, files) {
 `, output.writeOptions);
 }
 function isPostFolder(directory) {
-  return postManifest(directory) !== null || fs25.readdirSync(directory).every((name) => name.startsWith("."));
+  return postManifest(directory) !== null || fs26.readdirSync(directory).every((name) => name.startsWith("."));
 }
 function projectBuildStyle(project) {
   const errors = [];
@@ -40267,7 +40433,7 @@ function assertNotProjectSource(project, outFile) {
   if (isInsideGitDirectory(outFile, project.root)) {
     throw refusedError(`Refusing to write generated output to ${projectPath(project.root, outFile)}: it is inside a .git folder. Choose a path outside .git`);
   }
-  const realRoot = fs25.realpathSync.native(project.root);
+  const realRoot = fs26.realpathSync.native(project.root);
   const realTarget = realPathThroughAncestors(outFile);
   assertNotReferencedPath(project, outFile, realTarget, referenced);
   assertNotSourcePath(project, outFile, realRoot, realTarget);
@@ -40289,8 +40455,8 @@ function assertNotSourcePath(project, outFile, root, target) {
   }
 }
 function realPathThroughAncestors(target) {
-  const { ancestor, missing } = nearestExistingAncestor(target, fs25.existsSync);
-  return path40.join(fs25.realpathSync.native(ancestor), ...missing);
+  const { ancestor, missing } = nearestExistingAncestor(target, fs26.existsSync);
+  return path40.join(fs26.realpathSync.native(ancestor), ...missing);
 }
 function referencedFiles(project) {
   const files = [];
@@ -40401,7 +40567,7 @@ var init_build = __esm(() => {
   init_codex();
   init_frontmatter_keys();
   init_progress();
-  init_continuity();
+  init_story_dates();
   init_ics();
   init_release_schedule();
   init_grid();
@@ -40513,7 +40679,7 @@ var init_build = __esm(() => {
 });
 
 // src/story.js
-import fs26 from "node:fs";
+import fs27 from "node:fs";
 import os4 from "node:os";
 import path41 from "node:path";
 function checkProjectContinuity(root, { proseReview = false } = {}) {
@@ -40622,7 +40788,7 @@ function draftingContext(root, targetId, options = {}) {
 function seriesReport(root, scan = scanProject) {
   const projectRoot = path41.resolve(root);
   requireStoryFile(projectRoot);
-  return buildSeries(fs26.realpathSync(projectRoot), scan);
+  return buildSeries(fs27.realpathSync(projectRoot), scan);
 }
 function translationReport(root, options = {}) {
   const projectRoot = path41.resolve(root);
@@ -40694,7 +40860,7 @@ function mapProjectLabels(project, anchors, options) {
   return { ok: true, errors: [], warnings: [], label, anchors: mapLabels(previous, current, labels) };
 }
 function labelsIn(root, label) {
-  if (!fs26.existsSync(path41.join(root, "story.md"))) {
+  if (!fs27.existsSync(path41.join(root, "story.md"))) {
     throw projectError(`No story project (story.md) in ${label}`);
   }
   const project = scanProject(root);
@@ -40714,7 +40880,7 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
   const { git, commit } = gitAtRef(root, ref, flag);
   const blobs = markdownAtRef(git, commit, ".");
   const contents = catBlobs(root, blobs.map((entry) => entry.hash), ref, flag);
-  const dir = fs26.mkdtempSync(path41.join(os4.tmpdir(), "story-compare-"));
+  const dir = fs27.mkdtempSync(path41.join(os4.tmpdir(), "story-compare-"));
   try {
     blobs.forEach((entry, index) => {
       const target = path41.join(dir, ...entry.name.split("/"));
@@ -40722,11 +40888,11 @@ function withProjectAtGitRef(root, ref, read, flag = "compare --ref") {
         return;
       }
       makeDirectories(path41.dirname(target));
-      fs26.writeFileSync(target, contents[index]);
+      fs27.writeFileSync(target, contents[index]);
     });
     return read(dir);
   } finally {
-    fs26.rmSync(dir, { recursive: true, force: true });
+    fs27.rmSync(dir, { recursive: true, force: true });
   }
 }
 function compareNoteLabels(left, right) {
@@ -40829,7 +40995,7 @@ function againstReferences(project, against, target, cwd) {
     label = `git ref ${against}`;
     try {
       references = withProjectAtGitRef(project.root, against, (oldRoot) => {
-        if (!fs26.existsSync(path41.join(oldRoot, "story.md"))) {
+        if (!fs27.existsSync(path41.join(oldRoot, "story.md"))) {
           throw projectError(`No story project (story.md) at git ref ${against}`);
         }
         const old = scanProject(oldRoot);
@@ -40874,7 +41040,7 @@ function labelledChapters(project, fileName) {
   }));
 }
 function referenceDocuments(target, display, self) {
-  if (!fs26.statSync(target).isDirectory()) {
+  if (!fs27.statSync(target).isDirectory()) {
     return [textDocument(target, display(target))];
   }
   const documents = [];
@@ -40890,13 +41056,13 @@ function referenceDocuments(target, display, self) {
   return documents;
 }
 function referenceEntries(dir, self, depth = 0, collected = []) {
-  if (fs26.existsSync(path41.join(dir, "story.md"))) {
+  if (fs27.existsSync(path41.join(dir, "story.md"))) {
     if (canonicalPath(dir) !== self) {
       collected.push({ project: true, path: dir });
     }
     return collected;
   }
-  const entries = fs26.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  const entries = fs27.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   for (const entry of entries) {
     if (entry.name.startsWith(".") || SKIPPED_SCAN_DIRECTORIES.has(entry.name) || entry.name === "_index.md") {
       continue;
@@ -41310,6 +41476,7 @@ function prosePassageReport(root, passage, thresholds, options = {}) {
 var noteOrder, REFERENCE_TEXT_FILE, PASSAGE_LABEL = "stdin";
 var init_story = __esm(() => {
   init_continuity();
+  init_story_dates();
   init_chronology();
   init_progressions();
   init_ages();
@@ -41357,7 +41524,7 @@ var init_story = __esm(() => {
 
 // src/import.js
 import { Buffer as Buffer13 } from "node:buffer";
-import fs27 from "node:fs";
+import fs28 from "node:fs";
 import path42 from "node:path";
 function importRules(pack) {
   if (!RULES3.has(pack)) {
@@ -41423,7 +41590,7 @@ function archiveReader(name) {
   return ARCHIVE_READERS.get(/\.([a-z]+)$/i.exec(name)?.[1].toLowerCase()) ?? null;
 }
 function rejectSymlinkedSource(filePath) {
-  if (fs27.lstatSync(filePath).isSymbolicLink()) {
+  if (fs28.lstatSync(filePath).isSymbolicLink()) {
     throw usageError("Refusing to import symlinked source: " + filePath);
   }
 }
@@ -41431,7 +41598,7 @@ function importFileLimit(filePath) {
   return archiveReader(filePath) === null ? MAX_IMPORT_FILE_BYTES : MAX_IMPORT_ARCHIVE_BYTES;
 }
 function assertImportFileSize(filePath) {
-  const size = fs27.statSync(filePath).size;
+  const size = fs28.statSync(filePath).size;
   const limit = importFileLimit(filePath);
   if (size > limit) {
     throw usageError("Refusing to import oversized file " + filePath + ": " + size + " bytes exceeds the " + limit + " byte limit");
@@ -41445,10 +41612,10 @@ function importManuscript(options) {
   const cwd = options.cwd ?? process.cwd();
   const fromStdin = rawSource === STDIN_ARG;
   const source = fromStdin ? null : path42.resolve(cwd, rawSource);
-  if (!fromStdin && !fs27.existsSync(source)) {
+  if (!fromStdin && !fs28.existsSync(source)) {
     throw usageError(`Import source not found: ${source}`);
   }
-  if (!fromStdin && fs27.statSync(source).isDirectory() && fs27.existsSync(path42.join(source, "story.md"))) {
+  if (!fromStdin && fs28.statSync(source).isDirectory() && fs28.existsSync(path42.join(source, "story.md"))) {
     throw usageError(`${rawSource} is already a story project (it has story.md); import reads manuscript files, so point it at the draft instead`);
   }
   if (options.language !== undefined && !isLanguageTag(options.language)) {
@@ -41575,7 +41742,7 @@ function replacedChapters(root) {
     const problem = stats.isSymbolicLink() ? "is a symlink" : "is not a folder";
     throw refusedError(`Cannot import: chapters ${problem}, so --force cannot save its chapters in a snapshot before replacing them. Replace it with a folder of chapter files, then import again. Nothing was changed`);
   }
-  const entries = fs27.readdirSync(folder, { withFileTypes: true }).filter((entry) => /^chapter-\d+\.md$/i.test(entry.name));
+  const entries = fs28.readdirSync(folder, { withFileTypes: true }).filter((entry) => /^chapter-\d+\.md$/i.test(entry.name));
   for (const entry of entries) {
     const problem = entry.isSymbolicLink() ? "is a symlink" : entry.isDirectory() ? "is a folder" : !entry.isFile() ? "is not a regular file" : !entry.name.endsWith(".md") ? "does not end in lower-case .md" : null;
     if (problem !== null) {
@@ -41724,20 +41891,20 @@ function readImportSource(source, rules) {
 }
 function readSourceDocuments(source, rules) {
   rejectSymlinkedSource(source);
-  if (fs27.statSync(source).isFile()) {
+  if (fs28.statSync(source).isFile()) {
     assertImportFileSize(source);
     return [readSourceDocument(path42.basename(source), source, rules)];
   }
   const names = [];
-  for (const entry of fs27.readdirSync(source, { withFileTypes: true })) {
+  for (const entry of fs28.readdirSync(source, { withFileTypes: true })) {
     if (entry.name === "_index.md") {
       continue;
     }
     const fullPath = path42.join(source, entry.name);
-    if (fs27.lstatSync(fullPath).isSymbolicLink()) {
+    if (fs28.lstatSync(fullPath).isSymbolicLink()) {
       let targetIsDocument = false;
       try {
-        targetIsDocument = fs27.statSync(fullPath).isFile();
+        targetIsDocument = fs28.statSync(fullPath).isFile();
       } catch {
         targetIsDocument = false;
       }
@@ -42389,71 +42556,7 @@ var init_import = __esm(() => {
 });
 
 // src/collect.js
-import fs28 from "node:fs";
 import path43 from "node:path";
-function collectionStories(root, data) {
-  const errors = [];
-  const stories = [];
-  const raw = data?.stories;
-  if (!Array.isArray(raw)) {
-    return { stories, errors };
-  }
-  const entries = raw.filter((value) => typeof value === "string" && value.trim() !== "");
-  if (entries.length > MAX_COLLECTION_STORIES) {
-    errors.push(err("collection-too-many-stories", `story.md stories names ${entries.length} stories, over the ${MAX_COLLECTION_STORIES} story limit`, "story.md"));
-    return { stories, errors };
-  }
-  const collection = canonicalPath(root);
-  const parent = path43.dirname(collection);
-  const seen = new Map;
-  for (const value of entries) {
-    const entry = value.trim();
-    const label = `story.md stories ${outputText(entry)}`;
-    if (PATH_CONTROL_CHARACTERS.test(entry)) {
-      errors.push(err("collection-story-not-project", `${label} holds a control character, so it names no story project folder`, "story.md"));
-      continue;
-    }
-    if (entry.includes("\\")) {
-      errors.push(err("collection-story-backslash", `${label} uses a backslash; write ${entry.replace(/\\/g, "/")} so the path works on every system`, "story.md"));
-      continue;
-    }
-    if (path43.isAbsolute(entry) || path43.win32.isAbsolute(entry)) {
-      errors.push(err("collection-story-outside", `${label} is an absolute path; name the story project relative to this collection, such as ../${path43.basename(entry)}`, "story.md"));
-      continue;
-    }
-    const target = path43.resolve(collection, entry);
-    const real = canonicalPath(target);
-    if (real === collection || isPathInside(collection, real)) {
-      errors.push(err("collection-story-self", `${label} is this collection or a folder inside it; a story is its own project beside the collection`, "story.md"));
-      continue;
-    }
-    if (path43.dirname(real) !== parent) {
-      errors.push(err("collection-story-outside", `${label} is not a sibling folder of this collection; keep each story project in the folder that holds the collection, such as ../low-tide`, "story.md"));
-      continue;
-    }
-    if (seen.has(real)) {
-      errors.push(err("collection-story-duplicate", `${label} names the same story project as ${outputText(seen.get(real))}; list each story once`, "story.md"));
-      continue;
-    }
-    seen.set(real, entry);
-    const storyFile = path43.join(target, "story.md");
-    let story = null;
-    try {
-      if (fs28.statSync(target, { throwIfNoEntry: false })?.isDirectory() === true && fs28.lstatSync(storyFile, { throwIfNoEntry: false })?.isFile() === true) {
-        story = parseFrontmatter(readTextFile(storyFile), storyFile).data;
-      }
-    } catch (error) {
-      errors.push(err("collection-story-unreadable", `${label}: ${outputText(error.message.replace(storyFile, "story.md"))}`, "story.md"));
-      continue;
-    }
-    if (story === null) {
-      errors.push(err("collection-story-not-project", `${label} is not a story project: missing story.md`, "story.md"));
-      continue;
-    }
-    stories.push({ path: entry, root: target, real, data: story });
-  }
-  return { stories, errors };
-}
 function collectStories(root, { sourceRoot = root, force = false, cwd = process.cwd() } = {}) {
   return withUndo(root, ["collect", ...force ? ["--force"] : []], (plan) => writeCollection(plan), {
     beforeLog() {
@@ -42758,7 +42861,7 @@ function formatCollect(result, dryRun) {
 `)}
 `;
 }
-var MAX_COLLECTION_STORIES = 500, CHAPTER_JOIN = `
+var CHAPTER_JOIN = `
 
 * * *
 
@@ -42770,6 +42873,7 @@ var init_collect = __esm(() => {
   init_import();
   init_languages();
   init_markdown();
+  init_collection_stories();
   init_forms();
   init_publishing();
   init_scan();
@@ -43307,10 +43411,6 @@ function createLanguageServer({ send, exit, schedule = setTimeout, cancel = clea
   }
   return { handle, log };
 }
-function projectOverrides(root) {
-  const config = readCliConfig(root);
-  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
-}
 function uriPath(uri) {
   if (typeof uri !== "string" || !uri.startsWith("file:")) {
     return null;
@@ -43683,7 +43783,6 @@ var init_impact = __esm(() => {
   init_exit_codes();
   init_markdown();
   init_chronology();
-  init_continuity();
   init_progressions();
   init_mutate_maintenance();
   init_mutate_restructure();
@@ -43721,7 +43820,7 @@ function projectCheckSince(root, ref, { overrides, strict = false }) {
 function findingsAt(oldRoot, ref, project) {
   try {
     const old = scanProject(oldRoot);
-    const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
+    const { findings } = checkProject(old, { overrides: projectOverrides(oldRoot) });
     const { moved, retained } = movedIds(old, project);
     const identify = identifier(oldRoot, retained);
     const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identify);
@@ -43740,10 +43839,6 @@ function sinceNote({ ref, earlier, cleared }) {
   const total = ({ errors, warnings }) => errors + warnings;
   return `New since git ref ${outputText(ref)}: ${plural(total(earlier), "earlier finding")} not shown, ${total(cleared)} cleared
 `;
-}
-function settingsAt(root) {
-  const config = readCliConfig(root);
-  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
 }
 function versionAt(projectRoot, ref) {
   const { git, prefix, commit } = gitAtRef(projectRoot, ref, FLAG);
@@ -44136,7 +44231,7 @@ function newerPinAction(pins) {
 function cliUpdateHint(version, file = fileURLToPath2(import.meta.url), execPath = process.execPath) {
   const location = file.replace(/\\/g, "/");
   if (/\/(\$bunfs|~BUN)\//.test(location)) {
-    return /\/Cellar\/story-skills\//.test(realPath4(execPath).replace(/\\/g, "/")) ? "update it with brew upgrade story-skills" : `download the ${version} binary for your system from ${RELEASES}/tag/v${version}`;
+    return /\/Cellar\/story-skills\//.test(realPath(execPath).replace(/\\/g, "/")) ? "update it with brew upgrade story-skills" : `download the ${version} binary for your system from ${RELEASES}/tag/v${version}`;
   }
   const holder = /^(.*)\/node_modules\/story-skills\//.exec(location)?.[1];
   if (holder !== undefined) {
@@ -44178,13 +44273,6 @@ function packageHint(holder, version) {
 }
 function docsHint(version) {
   return `update it to ${version} (see Update or pin the CLI in docs/getting-started.md)`;
-}
-function realPath4(file) {
-  try {
-    return fs31.realpathSync(file);
-  } catch {
-    return file;
-  }
 }
 function gitHead(root) {
   try {
@@ -46552,7 +46640,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       }
       return { outcome: "blocked", reason: event.gap.refuse ?? "missing", bucket: 2, info: sentInfo(event, sentFile(sentChapter)) };
     }
-    const resolved = { context, ...event.type === "change" ? resolveChange(context, event, hasBase) : event.type === "cut" ? resolveCut(context, event, hasBase) : resolveInsert(context, event, hasBase, authorAdded) };
+    const resolved = { context, ...event.type === "change" ? resolveChange(context, event) : event.type === "cut" ? resolveCut(context, event, hasBase) : resolveInsert(context, event, hasBase, authorAdded) };
     return event.gap.refuse === "section" && resolved.outcome !== "done" ? { ...resolved, outcome: "blocked", reason: "section", ops: [] } : resolved;
   };
   const placedOpenings = new Map;
@@ -46965,7 +47053,7 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
         openings.set(chapter, at);
     });
   }
-  const source = chapterSource(project, chapter, current.manuscript.chapters[index]);
+  const source = chapterSource(chapter, current.manuscript.chapters[index]);
   const runs = hasBase ? addedRuns(status, currentItems) : null;
   const sentPosition = (event) => offsets.has(event.chapter) ? offsets.get(event.chapter) + event.index : null;
   const spans = new Map;
@@ -47131,7 +47219,7 @@ function plannedKeys(context, ops) {
 function plannedKey({ key, code, quote }) {
   return `${key}\x00${code ? "code" : "text"}\x00${quote ? "quote" : ""}`;
 }
-function chapterSource(project, chapter, { body: builtBody, images }) {
+function chapterSource(chapter, { body: builtBody, images }) {
   const raw = readTextFile(chapter.file);
   const { body } = parseFrontmatter(raw, chapter.file);
   const bodyStart = raw.length - body.length;
@@ -48114,7 +48202,7 @@ function findingLine(finding) {
   const message = findingText(finding);
   return FINDING_CODES[finding.code] === "warning" || isCustomCode(finding.code) ? `${message} [${finding.code}]` : message;
 }
-var STDIN_LABEL = "stdin", ADD_KIND_OPTIONS, WRITE_OPTIONS, COMMANDS, IMPACT_CHANGES, IMPACT_DIE, REVIEW_REASONS;
+var STDIN_LABEL = "stdin", COMMANDS, IMPACT_CHANGES, IMPACT_DIE, REVIEW_REASONS;
 var init_commands = __esm(() => {
   init_help();
   init_clues();
@@ -48157,48 +48245,10 @@ var init_commands = __esm(() => {
   init_voices();
   init_story();
   init_exit_codes();
-  ADD_KIND_OPTIONS = {
-    character: ["id", "role", "status", "born", "location", "locations", "arc"],
-    location: ["id", "type", "status", "region", "population", "controlled-by", "character", "characters", "coordinates"],
-    system: ["id", "type", "prevalence"],
-    faction: ["id", "type", "status", "member", "members", "character", "characters", "location", "locations"],
-    artifact: ["id", "type", "status", "owner", "location"],
-    arc: ["id", "type", "status", "character", "characters", "theme", "themes", "acts", "act"],
-    chapter: ["number", "pov", "location", "locations", "character", "characters", "mention", "mentions", "arc", "arcs", "status", "mode", "date", "time", "hook", "beat"],
-    scene: [
-      "chapter",
-      "scene",
-      "pov",
-      "location",
-      "character",
-      "characters",
-      "mention",
-      "mentions",
-      "arc",
-      "arcs",
-      "status",
-      "date",
-      "time",
-      "travel-hours",
-      "travel-mode",
-      "sequel",
-      "outcome",
-      "dilemma"
-    ],
-    question: ["id", "status", "introduced", "resolved", "character", "characters"],
-    promise: ["id", "status", "planted", "payoff", "arc", "arcs", "character", "characters"],
-    clue: ["id", "status", "planted", "payoff", "significance-delayed", "red-herring", "character", "characters", "arc", "arcs"],
-    term: ["id", "category", "alias", "aliases"],
-    matter: ["id", "placement", "order", "heading"],
-    research: ["id", "status", "source", "sources", "used-in", "accuracy", "confidence", "method", "risk"]
-  };
-  WRITE_OPTIONS = ["dry-run", "json"];
   COMMANDS = [
     {
       ...COMMAND_HELP["init"],
-      project: "none",
       args: Infinity,
-      options: ["dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "form", "synopsis", "series", "book-number", "follows", "precedes", "force", ...WRITE_OPTIONS],
       run({ parsed, io, cwd }) {
         const dryRun = isTruthy(parsed.options["dry-run"]);
         const title = nameWords2(parsed, 1, cwd, "init").join(" ");
@@ -48250,9 +48300,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["import"],
-      project: "none",
       args: 1,
-      options: ["title", "dir", "genre", "sub-genre", "setting-era", "theme", "themes", "pov", "tense", "synopsis", "language", "bylines", "fail-on-loss", "force", ...WRITE_OPTIONS],
       run({ parsed, io, cwd }) {
         const dryRun = isTruthy(parsed.options["dry-run"]);
         const options = {
@@ -48322,8 +48370,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["collect"],
-      project: "positional",
-      options: ["force", ...WRITE_OPTIONS],
       writes: true,
       recovers: true,
       change({ parsed, root, cwd }) {
@@ -48337,14 +48383,10 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["validate"],
-      project: "positional",
-      options: ["json"],
       run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "validate", applySeverity(validateProject(root()), overrides), "Project is valid", "Project validation failed")
     },
     {
       ...COMMAND_HELP["reindex"],
-      project: "positional",
-      options: WRITE_OPTIONS,
       writes: true,
       run: (context) => runWrite(context, "reindex", reindexProject, (result) => result.changed.length === 0 ? `Registries already up to date
 ` : `Updated ${result.changed.length} registries
@@ -48352,8 +48394,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["wordcount"],
-      project: "positional",
-      options: ["write", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.write),
       run(context) {
         const write = isTruthy(context.parsed.options.write);
@@ -48371,20 +48411,14 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["links"],
-      project: "positional",
-      options: ["json"],
       run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "links", applySeverity(validateLinks(root()), overrides), "Links are valid", "Link check failed")
     },
     {
       ...COMMAND_HELP["continuity"],
-      project: "positional",
-      options: ["json"],
       run: ({ parsed, io, root, overrides }) => reportCheck(parsed, io, "continuity", applySeverity(checkProjectContinuity(root(), { proseReview: wantsJson(parsed) }), overrides), "No continuity errors in recorded data", "Continuity check failed")
     },
     {
       ...COMMAND_HELP["check"],
-      project: "positional",
-      options: ["strict", "since", "format", "json"],
       run({ parsed, io, cwd, root, overrides }) {
         const format = checkFormat(parsed.options.format);
         const projectRoot = root();
@@ -48414,9 +48448,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["knowledge"],
-      project: "flag",
       args: 1,
-      options: ["at", "json"],
       run({ parsed, io, root }) {
         const characterId = parsed.positionals[1];
         const atChapterId = parsed.options.at;
@@ -48449,9 +48481,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["context"],
-      project: "flag",
       args: 1,
-      options: ["budget", "scenes", "json"],
       run({ parsed, io, root, overrides }) {
         const targetId = parsed.positionals[1];
         if (!targetId) {
@@ -48469,8 +48499,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["compare"],
-      project: "positional",
-      options: ["ref", "against", "snapshot", "anchor", "diff", "json"],
       run({ parsed, io, cwd, root, overrides, defaulted }) {
         const comparison = applySeverity(compareProject(root(), {
           ref: parsed.options.ref,
@@ -48490,9 +48518,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["notes"],
-      project: "flag",
       args: 1,
-      options: ["json"],
       run({ parsed, io, cwd, root, overrides }) {
         const result = applySeverity(projectNotes(root(), parsed.positionals[1], { cwd }), overrides);
         if (wantsJson(parsed)) {
@@ -48504,9 +48530,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["apply"],
-      project: "flag",
       args: 1,
-      options: ["tracked", "ref", "snapshot", ...WRITE_OPTIONS],
       writes: true,
       recovers: true,
       run({ parsed, io, cwd, root, overrides }) {
@@ -48542,8 +48566,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["similarity"],
-      project: "positional",
-      options: ["against", "snapshot", "min-words", "json"],
       run({ parsed, io, cwd, root, overrides, defaulted }) {
         const report = applySeverity(similarityReport(root(), { ...parsed.options, cwd, againstFromProject: defaulted.has("against") }), overrides);
         if (wantsJson(parsed)) {
@@ -48555,8 +48577,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["progress"],
-      project: "positional",
-      options: ["log", "date", "weeks", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.log),
       run({ parsed, io, root, overrides }) {
         const log = isTruthy(parsed.options.log);
@@ -48583,8 +48603,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["submissions"],
-      project: "positional",
-      options: ["date", "days", "json"],
       run({ parsed, io, root, overrides }) {
         const today = todayOption(parsed.options.date, "submissions");
         const days = followUpDays(parsed.options);
@@ -48598,8 +48616,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["timeline"],
-      project: "positional",
-      options: ["json"],
       run({ parsed, io, root, overrides }) {
         const timeline = applySeverity(storyTimeline(root()), overrides);
         if (wantsJson(parsed)) {
@@ -48611,8 +48627,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["prose"],
-      project: "positional",
-      options: ["json", "max-filter-words", "max-adverbs", "max-bookisms", "baseline"],
       run({ parsed, io, cwd, root, overrides }) {
         const report = applySeverity(parsed.positionals[1] === STDIN_ARG ? proseReport(passageRoot(parsed, cwd, false), { ...parsed.options, passage: pipedText(io, "prose") }) : proseReport(root(), parsed.options), overrides);
         if (wantsJson(parsed)) {
@@ -48625,9 +48639,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["diagram"],
-      project: "flag",
       args: 1,
-      options: ["out", ...WRITE_OPTIONS],
       run({ parsed, io, root }) {
         const kind = parsed.positionals[1];
         const dryRun = outputDryRun(parsed, "diagram");
@@ -48650,9 +48662,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["names"],
-      project: "flag",
       args: Infinity,
-      options: ["json"],
       run({ parsed, io, cwd, root, overrides }) {
         const report = applySeverity(namesReport(root(), nameWords2(parsed, 1, cwd, "names")), overrides);
         if (wantsJson(parsed)) {
@@ -48665,9 +48675,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["mentions"],
-      project: "flag",
       args: 2,
-      options: ["json"],
       run({ parsed, io, root, overrides }) {
         const report = applySeverity(mentionsReport(root(), { kind: parsed.positionals[1], id: parsed.positionals[2] }), overrides);
         if (wantsJson(parsed)) {
@@ -48681,8 +48689,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["pacing"],
-      project: "positional",
-      options: ["json"],
       run({ parsed, io, root, overrides }) {
         const report = applySeverity(pacingReport(root()), overrides);
         if (wantsJson(parsed)) {
@@ -48694,8 +48700,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["clues"],
-      project: "positional",
-      options: ["json"],
       run({ parsed, io, root, overrides }) {
         const report = applySeverity(clueReport(root()), overrides);
         if (wantsJson(parsed)) {
@@ -48707,8 +48711,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["grid"],
-      project: "positional",
-      options: ["format", "from", "to", "json"],
       run({ parsed, io, root }) {
         const format = gridFormat(parsed.options.format);
         const report = gridReport(root(), { from: parsed.options.from, to: parsed.options.to });
@@ -48724,9 +48726,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["list"],
-      project: "flag",
       args: 1,
-      options: ["where", "query", "json"],
       run({ parsed, io, root, overrides }) {
         const list = listReport(root(), parsed.positionals[1], parsed.options.where, parsed.options.query);
         const report = applySeverity(list, overrides);
@@ -48745,8 +48745,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["voices"],
-      project: "positional",
-      options: ["json"],
       run({ parsed, io, cwd, root, overrides }) {
         const report = applySeverity(parsed.positionals[1] === STDIN_ARG ? voicesReport(passageRoot(parsed, cwd, true), { passage: pipedText(io, "voices") }) : voicesReport(root()), overrides);
         if (wantsJson(parsed)) {
@@ -48758,8 +48756,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["series"],
-      project: "positional",
-      options: ["json"],
       run({ parsed, io, root, overrides }) {
         const report = applySeverity(seriesReport(root()), overrides);
         if (wantsJson(parsed)) {
@@ -48771,8 +48767,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["translation"],
-      project: "positional",
-      options: ["record", "chapter", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.record),
       run({ parsed, io, root, overrides }) {
         const record = isTruthy(parsed.options.record);
@@ -48808,8 +48802,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["passes"],
-      project: "positional",
-      options: ["init", "start", "done", "chapter", "expect-hash", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.init) || options.start !== undefined || options.done !== undefined,
       run({ parsed, io, root }) {
         const change = { chapter: parsed.options.chapter, expectHash: parsed.options["expect-hash"], init: isTruthy(parsed.options.init), start: parsed.options.start, done: parsed.options.done };
@@ -48849,9 +48841,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["snapshot"],
-      project: "flag",
       args: 1,
-      options: ["id", "list", "restore", "only", "force", ...WRITE_OPTIONS],
       writes: (options) => !isTruthy(options.list),
       run(context) {
         const { parsed, io, root } = context;
@@ -48909,8 +48899,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["report"],
-      project: "positional",
-      options: ["actionable", "json"],
       run({ parsed, io, root, overrides }) {
         const report = projectReport(root(), { displayPath: displayPath2(parsed), overrides });
         if (wantsJson(parsed)) {
@@ -48922,8 +48910,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["next"],
-      project: "positional",
-      options: ["date", "days", "json"],
       run({ parsed, io, root, overrides }) {
         const { releaseFindings, ...report } = projectActions(root(), { displayPath: displayPath2(parsed), overrides, release: true, date: parsed.options.date, days: followUpDays(parsed.options) });
         if (wantsJson(parsed)) {
@@ -48935,8 +48921,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["doctor"],
-      project: "positional",
-      options: ["fix", ...WRITE_OPTIONS],
       writes: (options) => isTruthy(options.fix),
       recovers: true,
       run(context) {
@@ -48959,8 +48943,6 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["migrate"],
-      project: "positional",
-      options: WRITE_OPTIONS,
       writes: true,
       run: (context) => runWrite(context, "migrate", migrateProject, (result, changes) => changes.length === 0 ? `Project already uses the current schema
 ` : `Migrated project to current schema: ${changes.length} ${changes.length === 1 ? "change" : "changes"}
@@ -48968,9 +48950,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["add"],
-      project: "flag",
       args: Infinity,
-      options: [...new Set(Object.values(ADD_KIND_OPTIONS).flat()), ...WRITE_OPTIONS],
       kinds: ADD_KIND_OPTIONS,
       writes: true,
       run(context) {
@@ -48986,9 +48966,7 @@ var init_commands = __esm(() => {
     },
     {
       ...COMMAND_HELP["rename"],
-      project: "flag",
       args: Infinity,
-      options: ["id", "prose", ...WRITE_OPTIONS],
       writes: true,
       recovers: true,
       change({ parsed, cwd }, command = "rename") {
@@ -49009,9 +48987,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
     },
     {
       ...COMMAND_HELP["remove"],
-      project: "flag",
       args: 2,
-      options: WRITE_OPTIONS,
       writes: true,
       recovers: true,
       change({ parsed }) {
@@ -49026,9 +49002,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
     },
     {
       ...COMMAND_HELP["move"],
-      project: "flag",
       args: 2,
-      options: ["number", "chapter", "scene", ...WRITE_OPTIONS],
       writes: true,
       recovers: true,
       change({ parsed }) {
@@ -49048,9 +49022,7 @@ ${formatProseRenames(result)}`, formatProseRenames);
     },
     {
       ...COMMAND_HELP["split"],
-      project: "flag",
       args: 1,
-      options: ["at", "title", ...WRITE_OPTIONS],
       writes: true,
       recovers: true,
       change({ parsed }) {
@@ -49064,9 +49036,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
     },
     {
       ...COMMAND_HELP["merge"],
-      project: "flag",
       args: 2,
-      options: WRITE_OPTIONS,
       writes: true,
       recovers: true,
       change({ parsed }) {
@@ -49080,9 +49050,7 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
     },
     {
       ...COMMAND_HELP["impact"],
-      project: "flag",
       args: Infinity,
-      options: ["strict", "json", "id", "prose", "number", "chapter", "scene", "at", "title"],
       run(context) {
         const { parsed, io, root, overrides } = context;
         const name = String(parsed.positionals[1] ?? "").trim();
@@ -49120,8 +49088,6 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
     },
     {
       ...COMMAND_HELP["export"],
-      project: "positional",
-      options: ["out", "include-pending", ...WRITE_OPTIONS],
       run({ parsed, io, root, overrides }) {
         const dryRun = isTruthy(parsed.options["dry-run"]);
         const projectRoot = root();
@@ -49144,8 +49110,6 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
     },
     {
       ...COMMAND_HELP["build"],
-      project: "positional",
-      options: ["out", "format", "shunn", "anonymous", "trim", "paper", "stamp", "note-url", "pdf", "pdf-engine", "spoilers", "include-pending", "chapter", "from", "to", "max-words", ...WRITE_OPTIONS],
       run({ parsed, io, cwd, root, overrides, defaulted }) {
         const pdf = isTruthy(parsed.options.pdf);
         const dryRun = isTruthy(parsed.options["dry-run"]);
@@ -49191,8 +49155,6 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
     },
     {
       ...COMMAND_HELP["synopsis"],
-      project: "positional",
-      options: ["pages", "out", ...WRITE_OPTIONS],
       run({ parsed, io, root }) {
         const dryRun = outputDryRun(parsed, "synopsis");
         const projectRoot = root();
@@ -49215,8 +49177,6 @@ ${choiceChanges(result, false)}`, (result) => choiceChanges(result, true));
     },
     {
       ...COMMAND_HELP["lsp"],
-      project: "none",
-      options: ["stdio"],
       run({ io }) {
         serveLanguageServer({ input: io.stdin ?? process.stdin, output: io.stdout, exit: io.exit ?? process.exit.bind(process) });
         return EXIT_CODES.ok;

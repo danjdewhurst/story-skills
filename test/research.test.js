@@ -2,9 +2,8 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, formatProjectReport, projectReport, reindexProject, removeEntity, validateLinks, validateProject } from "../src/story.js";
-import { memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { reusableFixture, writeMarkdown, messages, invoke } from "./helpers.js";
 
 const copyProject = reusableFixture("story-research-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Research Story", force: false });
@@ -14,12 +13,6 @@ const copyProject = reusableFixture("story-research-", (cwd) => {
 function researchProject() {
   const { copy: cwd, value } = copyProject();
   return { root: path.join(cwd, value), cwd };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function setChapterStatus(root, status) {

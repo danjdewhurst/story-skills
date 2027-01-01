@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { safeHtml, safeSrcset, safeUrl } from "../site/.vitepress/safe-html.mjs";
+import { startTimer } from "./helpers.js";
 
 // The documentation website (site/) builds every page in docs/, but its
 // sidebar and nav are written by hand in site/.vitepress/config.mjs, and
@@ -168,21 +169,23 @@ describe("docs site raw HTML", () => {
 
   test("reads a long run of spaces or commas inside a URL in linear time", () => {
     const url = `https://example.com/${" ".repeat(200_000)}x`;
-    const start = performance.now();
+    const elapsed = startTimer();
     expect(safeUrl(url)).toBe(true);
     expect(safeSrcset(url)).toBe(true);
     expect(safeSrcset(`a${",".repeat(200_000)}x`)).toBe(true);
-    expect(performance.now() - start).toBeLessThan(1000);
+    // About 10 ms. The regex trim that safeUrl once had takes 28 seconds.
+    expect(elapsed().work).toBeLessThan(5000);
   });
 
   test("scans incomplete tags and comments without retrying overlapping suffixes", () => {
     expect(safeHtml('<a title="x < y">')).toBe('<a title="x < y">');
-    const start = performance.now();
+    const elapsed = startTimer();
     for (const part of ["<a x", "<a x=y", "<!--", `<a x='foo' " x="`]) {
       const html = part.repeat(40_000);
       expect(safeHtml(html)).toBe(html.replaceAll("<", "&lt;"));
     }
-    expect(performance.now() - start).toBeLessThan(1000);
+    // About 150 ms. A scan that retries at each < takes minutes.
+    expect(elapsed().work).toBeLessThan(5000);
   });
 
   test("escapes elements it does not allow and drops handlers, styles, and Vue directives", () => {

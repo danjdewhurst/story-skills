@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { buildBook, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, readArchiveEntries, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, messages, readArchiveEntries, writeMarkdown } from "./helpers.js";
 
 const LETTER = '<w:pgSz w:w="12240" w:h="15840"/>';
 const A4 = '<w:pgSz w:w="11906" w:h="16838"/>';
@@ -22,12 +21,6 @@ function book(extra = "") {
 
 function documentXml(outFile) {
   return readArchiveEntries(outFile).find((entry) => entry.name === "word/document.xml").content.toString("utf8");
-}
-
-function invoke(root, argv) {
-  const io = memoryIo(root);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 describe("--paper for the Shunn builds", () => {

@@ -5,19 +5,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runCli } from "../src/cli.js";
 import { MAX_READ_BYTES, MAX_UNDO_LINE_BYTES, TEMPORARY_FILE_PATTERN, UNDO_LOG, contentHash, removeFile, withUndoLog, writeFile } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { assertNoInterruptedChange, interruptedChange, undoInterruptedChange } from "../src/undo.js";
 import { createStoryProject, mergeChapters, moveEntity, removeEntity, renameEntity, splitChapter, validateProject } from "../src/story.js";
 import { collectStories } from "../src/collect.js";
-import { makeTempDir, memoryIo, otherLivePid, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, otherLivePid, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
 // Every file under `root` with its text, hidden files included.
 function snapshot(root) {

@@ -1,7 +1,7 @@
 // Checks for the progress.md writing log and the exemptions log.
 import fs from "node:fs";
 import path from "node:path";
-import { storyDateError } from "./continuity.js";
+import { storyDateError } from "./story-dates.js";
 import { lstatIfExists } from "./files.js";
 import { PROGRESS_FILE, cleanSessions } from "./progress.js";
 import { err, isCustomCode, warn } from "./findings.js";
