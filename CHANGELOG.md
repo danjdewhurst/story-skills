@@ -8,6 +8,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ## [Unreleased]
 
+## [0.30.0] - 2027-01-01
+
 ### Added
 
 - Contributors can run the CI test job locally with `bun run verify` after setup and see which command to retry if a check fails. ([#1252](https://github.com/danjdewhurst/story-skills/pull/1252))
@@ -2151,7 +2153,8 @@ Added the release script. `rename` and `remove` no longer corrupt prose and unre
 
 First tagged release.
 
-[Unreleased]: https://github.com/danjdewhurst/story-skills/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/danjdewhurst/story-skills/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/danjdewhurst/story-skills/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/danjdewhurst/story-skills/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/danjdewhurst/story-skills/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/danjdewhurst/story-skills/compare/v0.26.1...v0.27.0
