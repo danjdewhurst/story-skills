@@ -2499,7 +2499,7 @@ describe("the packed tarball is smoke-tested (#136)", () => {
     const job = jobs["test-os"];
     expect(job).toContain("    name: Binary ${{ matrix.target }}\n");
     expect(job).toContain("    runs-on: ${{ matrix.runner }}\n");
-    expect(job).toContain('- { target: darwin-arm64, runner: macos-latest, shards: "1 2 3" }\n          - { target: darwin-x64, runner: macos-15-intel, shards: "4" }\n    steps:');
+    expect(job).toContain('- { target: darwin-arm64, runner: macos-15, shards: "1 2 3" }\n          - { target: darwin-x64, runner: macos-15-intel, shards: "4" }\n    steps:');
     expect(job).not.toMatch(/^ {4}if:|continue-on-error/m);
     // Every other macOS job is another wait for a scarce runner.
     for (const [id, text] of Object.entries(jobs)) {

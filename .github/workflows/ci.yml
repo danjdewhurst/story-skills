@@ -201,7 +201,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: darwin-arm64, runner: macos-latest, shards: "1 2 3" }
+          - { target: darwin-arm64, runner: macos-15, shards: "1 2 3" }
           - { target: darwin-x64, runner: macos-15-intel, shards: "4" }
     steps:
       - name: Check out repository

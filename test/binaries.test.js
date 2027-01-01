@@ -338,7 +338,7 @@ done
   test("CI and the publish workflow build and smoke-test each target on its own OS", () => {
     for (const file of [".github/workflows/ci.yml", ".github/workflows/publish.yml"]) {
       const workflow = readRepo(file);
-      for (const [target, runner] of [["darwin-arm64", "macos-latest"], ["darwin-x64", "macos-15-intel"], ["linux-x64", "ubuntu-latest"], ["linux-arm64", "ubuntu-24.04-arm"], ["linux-x64-musl", "ubuntu-latest"], ["linux-arm64-musl", "ubuntu-24.04-arm"], ["windows-x64", "windows-latest"]]) {
+      for (const [target, runner] of [["darwin-arm64", "macos-15"], ["darwin-x64", "macos-15-intel"], ["linux-x64", "ubuntu-latest"], ["linux-arm64", "ubuntu-24.04-arm"], ["linux-x64-musl", "ubuntu-latest"], ["linux-arm64-musl", "ubuntu-24.04-arm"], ["windows-x64", "windows-latest"]]) {
         // CI's macOS entries go on with a shard.
         const entry = `- { target: ${target}, runner: ${runner}`;
         expect([" }", ", "].some((end) => workflow.includes(`${entry}${end}`)), entry).toBe(true);
