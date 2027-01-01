@@ -226,6 +226,8 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story links`, `story check` and `story collect` find sibling projects when you open a book through a symlink in another folder. ([#1124](https://github.com/danjdewhurst/story-skills/issues/1124))
   - Dry runs report the same missing backlinks as real runs when a parent folder is a symlink.
   - Dry runs map paths on both drives when a Windows junction points to another drive.
+  - A dry run of a book opened through a symlink inside that same book reads the book’s real folder and reports paths under the name you gave. A story id taken from the folder name uses the real folder’s name, and links out of the project are checked from there.
+  - Dry runs no longer report a broken link when it goes through a symlink back to the book that passes through a hidden folder.
   - Series checks resolve backlinks and suggest repairs relative to the linked book’s real folder.
 - `story collect` keeps the opening ideographic indent of each chapter it joins. ([#1157](https://github.com/danjdewhurst/story-skills/issues/1157))
   - Renaming a story folder before the first updated collect also keeps chapter metadata such as status and point of view.

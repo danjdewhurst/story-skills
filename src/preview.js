@@ -497,7 +497,7 @@ function copyProject(source, target, roots, depth = 0) {
     } else if (entry.isSymbolicLink()) {
       // Typed as its target is: on Windows a folder link made before its
       // target exists would otherwise be a file link, and unusable.
-      copySymlink(linkTarget(fs.readlinkSync(from), roots), to, isFolder(from));
+      copySymlink(linkTarget(from, roots), to, isFolder(from));
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
       const image = IMAGE_EXTENSIONS.test(entry.name) || (Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover);
       const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
@@ -649,9 +649,11 @@ function allowed(file, check) {
 
 // An absolute symlink into the project points at the same file in the copy,
 // so the command treats it as it would in the project.
-function linkTarget(target, { realSource, copyRoot }) {
+function linkTarget(link, { realSource, copyRoot }) {
+  const target = fs.readlinkSync(link);
   if (!path.isAbsolute(target)) {
-    return target;
+    // A link back to the book may pass through a folder the copy leaves out.
+    return realPath(link) === realSource ? copyRoot : target;
   }
   const real = realPath(target);
   return isPathInside(realSource, real) ? path.join(copyRoot, path.relative(realSource, real)) : target;

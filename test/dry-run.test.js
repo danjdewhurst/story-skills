@@ -293,6 +293,19 @@ describe("--dry-run", () => {
     expect(previewChanges(alias, (copy) => scanProject(copy).storyId).result).toBe(path.basename(book));
   });
 
+  test.if(SYMLINKS_SUPPORTED)("a link back to the book through a hidden folder still works in a dry run", () => {
+    const book = fs.realpathSync(newBook());
+    fs.mkdirSync(path.join(book, ".aliases"));
+    fs.symlinkSync("..", path.join(book, ".aliases", "back"), "dir");
+    fs.symlinkSync(".aliases/back", path.join(book, "current"), "dir");
+    fs.appendFileSync(path.join(book, "plot", "timeline.md"), "\n[One](../current/chapters/chapter-01.md)\n");
+    for (const root of [book, path.join(book, "current")]) {
+      const codes = (args) => invokeJson(root, ["doctor", ...args, "--json"]).envelope.diagnostics.map((entry) => entry.code);
+      expect(codes(["--fix", "--dry-run"]), root).not.toContain("broken-link");
+      expect(codes([]), root).not.toContain("broken-link");
+    }
+  });
+
   test("a folder link is copied as a junction when symlinks are not allowed", () => {
     const book = fs.realpathSync(castBook());
     fs.symlinkSync(book, path.join(book, "current"), "junction");
