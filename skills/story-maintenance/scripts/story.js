@@ -29695,10 +29695,10 @@ function previewChanges(root, run) {
   const requested = path21.resolve(root);
   requireStoryFile(requested);
   const projectRoot = realPath(requested);
-  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch, aliasParent) => {
+  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs9.mkdirSync(path21.dirname(copyRoot), { recursive: true });
     const alias = mirror(requested);
-    const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    const useAlias = !atRoot && !isPathInside(copyRoot, alias);
     const runRoot = useAlias ? alias : copyRoot;
     if (useAlias) {
       const parent = path21.dirname(alias);
@@ -29708,21 +29708,10 @@ function previewChanges(root, run) {
       fs9.mkdirSync(path21.dirname(link), { recursive: true });
       fs9.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    const routes = new Set;
-    if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
-      routes.add(alias);
-      let folder = projectRoot;
-      for (const part of path21.relative(projectRoot, path21.dirname(requested)).split(path21.sep)) {
-        folder = path21.join(folder, part);
-        routes.add(path21.join(mirror(realPath(folder)), path21.relative(folder, requested)));
-      }
-    }
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliasParent, aliases: [...routes], ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-    if (!useAlias && alias !== copyRoot && realPath(alias) === copyRoot)
-      return { runRoot: alias };
     return { runRoot };
   }, requested);
 }
@@ -29791,13 +29780,11 @@ function inScratch(target, run, prepare, requested = target) {
   const copyRoot = atRoot ? path21.join(scratch, "project") : mirror(target);
   const drives = new Set([fsRoot, path21.parse(requested).root]);
   const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
-  const aliasParent = (real) => {
-    const parent = fs9.mkdtempSync(path21.join(scratch, "alias-"));
-    roots.unshift([parent, real]);
-    return parent;
-  };
+  if (!atRoot && requested !== target && isPathInside(target, requested)) {
+    roots.unshift([copyRoot + path21.sep, requested + path21.sep]);
+  }
   try {
-    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch, aliasParent) ?? {};
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
       const real = (copy) => {
         const root = roots.find(([from]) => isPathInside(from, copy));
@@ -29807,15 +29794,7 @@ function inScratch(target, run, prepare, requested = target) {
         const source = real(target);
         return source !== null && isCurrent(source) ? real(file) : null;
       };
-      const standInLink = (copy, source, text) => {
-        if (path21.isAbsolute(text))
-          return mirror(text);
-        const destination = path21.resolve(path21.dirname(source), text);
-        if (real(path21.resolve(path21.dirname(copy), text)) === destination)
-          return text;
-        return mirror(fs9.realpathSync.native(source));
-      };
-      copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
+      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
     }
     const { result, changes } = recordChanges(runRoot, () => run(runRoot));
     return { result: mapPaths(result, roots), changes };
@@ -29923,10 +29902,7 @@ function copyLinkTargets(context, targets, runRoot) {
   }
   const stage = (target) => {
     try {
-      const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot) && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
-      if (besideAlias && !fs9.existsSync(context.realOf(target, target)))
-        return;
-      stageLinkTarget(target, context, 0, besideAlias);
+      stageLinkTarget(target, context, 0);
     } catch {}
   };
   targets.forEach(stage);
@@ -29958,7 +29934,7 @@ function linkSources(copyRoot) {
   }
   return files;
 }
-function stageLinkTarget(file, context, hops, besideAlias) {
+function stageLinkTarget(file, context, hops) {
   const { copyRoot, scratch } = context;
   if (!isPathInside(scratch, file) || file === scratch) {
     return null;
@@ -29969,7 +29945,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
     const next = path21.join(current, part);
     let stats = lstatIfExists(next);
     if (!stats) {
-      if (!besideAlias && isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
+      if (isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
         return null;
       }
       stats = fs9.lstatSync(next);
@@ -29978,7 +29954,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
       if (hops >= MAX_LINK_HOPS) {
         return null;
       }
-      current = stageLinkTarget(path21.resolve(path21.dirname(next), fs9.readlinkSync(next)), context, hops + 1, besideAlias);
+      current = stageLinkTarget(path21.resolve(path21.dirname(next), fs9.readlinkSync(next)), context, hops + 1);
       if (current === null) {
         return null;
       }
@@ -29988,7 +29964,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
   }
   return current;
 }
-function makeStandIn(copy, target, { standInLink, realOf }, last) {
+function makeStandIn(copy, target, { mirror, realOf }, last) {
   const real = realOf(copy, target);
   const stats = real === null ? null : lstatIfExists(real);
   if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || last && stats.isFile())) {
@@ -29997,7 +29973,7 @@ function makeStandIn(copy, target, { standInLink, realOf }, last) {
   withWritable(path21.dirname(copy), () => {
     if (stats.isSymbolicLink()) {
       const text = fs9.readlinkSync(real);
-      fs9.symlinkSync(standInLink(copy, real, text), copy, isFolder(real) ? "dir" : "file");
+      fs9.symlinkSync(path21.isAbsolute(text) ? mirror(text) : text, copy, isFolder(real) ? "dir" : "file");
     } else if (stats.isDirectory()) {
       fs9.mkdirSync(copy);
       if (lstatIfExists(path21.join(real, "story.md"))) {
@@ -30029,10 +30005,6 @@ function withWritable(folder, make) {
     fs9.chmodSync(folder, mode);
   }
 }
-function copyAliasRoute(alias, copyRoot) {
-  fs9.mkdirSync(path21.dirname(alias), { recursive: true });
-  fs9.symlinkSync(copyRoot, alias, "junction");
-}
 function copyProject(source, target, roots, depth = 0) {
   fs9.mkdirSync(target);
   for (const entry of fs9.readdirSync(source, { withFileTypes: true })) {
@@ -30041,26 +30013,9 @@ function copyProject(source, target, roots, depth = 0) {
     if (entry.isDirectory()) {
       if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs9.existsSync(path21.join(from, "story.md"))) {
         copyProject(from, to, roots, depth + 1);
-      } else {
-        const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
-        if (!alias)
-          continue;
-        copyAliasRoute(alias, roots.copyRoot);
       }
     } else if (entry.isSymbolicLink()) {
-      const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
-      if (alias) {
-        const real = realPath(from);
-        if (isPathInside(roots.realSource, real)) {
-          fs9.symlinkSync(path21.join(roots.copyRoot, path21.relative(roots.realSource, real)), to, "junction");
-        } else {
-          const parent = roots.aliasParent(real);
-          copyAliasRoute(path21.join(parent, path21.relative(to, alias)), roots.copyRoot);
-          fs9.symlinkSync(parent, to, "junction");
-        }
-        continue;
-      }
-      fs9.symlinkSync(linkTarget(fs9.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
+      copySymlink(linkTarget(fs9.readlinkSync(from), roots), to, isFolder(from));
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
       const image = IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover;
       const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
@@ -30068,6 +30023,16 @@ function copyProject(source, target, roots, depth = 0) {
     }
   }
   fs9.chmodSync(target, copyMode(source, true));
+}
+function copySymlink(target, link, folder) {
+  try {
+    fs9.symlinkSync(target, link, folder ? "dir" : "file");
+  } catch (error) {
+    if (!folder || error.code !== "EPERM" || !path21.isAbsolute(target)) {
+      throw error;
+    }
+    fs9.symlinkSync(target, link, "junction");
+  }
 }
 function mirrorFolderNames(source, copy) {
   const existing = lstatIfExists(copy);
@@ -30178,7 +30143,7 @@ function makeWritable(directory) {
 function mapPaths(value, roots) {
   if (typeof value === "string") {
     for (const [from, to] of roots)
-      value = value.split(from).join(to);
+      value = value + path21.sep === from ? to.slice(0, -1) : value.split(from).join(to);
     return value;
   }
   if (Array.isArray(value)) {

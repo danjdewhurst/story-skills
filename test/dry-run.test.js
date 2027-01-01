@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { recordChanges, removeFile, writeFile } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
-import { previewChanges } from "../src/preview.js";
+import { mirrorFolderNames, previewChanges } from "../src/preview.js";
 import { scanProject } from "../src/scan.js";
 import { createEntity, validateProject } from "../src/story.js";
 import { MAX_SERIES_BOOKS } from "../src/series.js";
@@ -259,39 +259,79 @@ describe("--dry-run", () => {
     expect(fs.existsSync(path.join(root, "characters", "ada-quill.md"))).toBe(false);
   });
 
-  test.each([".", ".aliases", "dist/links"])("a book alias under %s keeps its own name and story id", (folder) => {
-    const book = fs.realpathSync(castBook());
-    const alias = path.join(book, folder, "current");
-    fs.mkdirSync(path.dirname(alias), { recursive: true });
+  // The dry run reads the physical folder, so only a story id taken from the
+  // folder's name, when the title has no letters for one, differs.
+  test.each([".", ".aliases", "dist/links", "links"])("a book opened through a link to itself under %s previews the real run", (folder) => {
+    const book = fs.realpathSync(newBook());
+    const holder = path.join(book, folder);
+    if (folder === "links") {
+      // The link sits outside the book, behind a linked folder inside it.
+      fs.symlinkSync(makeTempDir(), holder, "junction");
+    } else {
+      fs.mkdirSync(holder, { recursive: true });
+    }
+    const alias = path.join(holder, "current");
     fs.symlinkSync(book, alias, "junction");
+    expect(previewChanges(alias, (copy) => copy).result).toBe(alias);
+    expect(() => previewChanges(alias, (copy) => { throw new Error(copy); })).toThrow(alias);
+
+    // A sibling whose name starts with the book's keeps its own path.
+    const sibling = (root) => [path.join(root, "story.md"), `${root}-two${path.sep}story.md`];
+    expect(previewChanges(alias, sibling).result).toEqual([path.join(alias, "story.md"), path.join(`${book}-two`, "story.md")]);
+
+    const argv = ["add", "character", "Ada Quill", "--path", alias, "--json"];
+    const before = snapshot(path.join(book, "characters"));
+    const preview = invokeJson(book, [...argv, "--dry-run"]);
+    expect(snapshot(path.join(book, "characters"))).toEqual(before);
+    const real = invokeJson(book, argv);
+    expect(real.code).toBe(0);
+    expect(preview.envelope.data).toEqual({ ...real.envelope.data, dryRun: true });
+    expect(preview.envelope.diagnostics).toEqual(real.envelope.diagnostics);
+
     const story = path.join(book, "story.md");
     fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
-    const { result } = previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]);
-    expect(result).toEqual([alias, "current"]);
+    expect(previewChanges(alias, (copy) => scanProject(copy).storyId).result).toBe(path.basename(book));
   });
 
-  test.if(SYMLINKS_SUPPORTED)("a relative alias chain through a hidden folder keeps the requested name", () => {
+  test("a folder link is copied as a junction when symlinks are not allowed", () => {
     const book = fs.realpathSync(castBook());
-    fs.mkdirSync(path.join(book, ".aliases"));
-    fs.symlinkSync("..", path.join(book, ".aliases", "back"), "dir");
-    const alias = path.join(book, "current");
-    fs.symlinkSync(".aliases/back", alias, "dir");
-    const story = path.join(book, "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
-    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
+    fs.symlinkSync(book, path.join(book, "current"), "junction");
+    const symlinkSync = fs.symlinkSync;
+    const types = [];
+    fs.symlinkSync = (target, link, type) => {
+      types.push(type);
+      if (type !== "junction") {
+        throw Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" });
+      }
+      return symlinkSync(target, link, type);
+    };
+    try {
+      expect(previewChanges(book, (copy) => fs.realpathSync(path.join(copy, "current")) === copy).result).toBe(true);
+      expect(types).toEqual(["dir", "junction"]);
+      if (SYMLINKS_SUPPORTED) {
+        // A file link has no such stand-in.
+        fs.unlinkSync(path.join(book, "current"));
+        symlinkSync(path.join(book, "story.md"), path.join(book, "extra.md"), "file");
+        expect(() => previewChanges(book, () => true)).toThrow("EPERM");
+      }
+    } finally {
+      fs.symlinkSync = symlinkSync;
+    }
   });
 
-  test.if(SYMLINKS_SUPPORTED)("a relative parent chain keeps the alias through skipped folders", () => {
-    const book = fs.realpathSync(castBook());
-    fs.mkdirSync(path.join(book, ".aliases"));
-    fs.mkdirSync(path.join(book, "visible"));
-    fs.symlinkSync("../visible", path.join(book, ".aliases", "route"), "dir");
-    fs.symlinkSync(".aliases/route", path.join(book, "links"), "dir");
-    fs.symlinkSync("..", path.join(book, "visible", "current"), "dir");
-    const alias = path.join(book, "links", "current");
-    const story = path.join(book, "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
-    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
+  test("mirrorFolderNames adds the missing names to a folder and leaves a link or file alone", () => {
+    const root = makeTempDir();
+    const [source, copy, outside, link] = ["source", "copy", "outside", "link"].map((name) => path.join(root, name));
+    for (const folder of [path.join(source, "one"), path.join(source, "two"), path.join(copy, "one"), outside]) {
+      fs.mkdirSync(folder, { recursive: true });
+    }
+    fs.writeFileSync(path.join(copy, "one", "kept.md"), "Kept");
+    fs.symlinkSync(outside, link, "junction");
+    mirrorFolderNames(source, copy);
+    expect(fs.readdirSync(copy).sort()).toEqual(["one", "two"]);
+    expect(fs.readdirSync(path.join(copy, "one"))).toEqual(["kept.md"]);
+    mirrorFolderNames(source, link);
+    expect(fs.readdirSync(outside)).toEqual([]);
   });
 
   test("a dry run still refuses a symlinked chapters folder on the requested route", () => {
@@ -304,42 +344,6 @@ describe("--dry-run", () => {
     expect(() => add(alias)).toThrow("symlinked project directory");
     expect(() => previewChanges(alias, add)).toThrow("symlinked project directory");
     expect(fs.readdirSync(outside)).toEqual(["current"]);
-  });
-
-  test("a nested alias through an external folder runs only on the scratch book", () => {
-    const book = fs.realpathSync(castBook());
-    const outside = fs.realpathSync(makeTempDir());
-    fs.symlinkSync(book, path.join(outside, "current"), "junction");
-    fs.symlinkSync(outside, path.join(book, "links"), "junction");
-    const alias = path.join(book, "links", "current");
-    const story = path.join(book, "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
-    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
-    const { changes } = previewChanges(alias, (copy) => createEntity(copy, { kind: "character", name: "Ada Quill" }));
-    expect(changes).toContainEqual({ action: "create", path: "characters/ada-quill.md" });
-    expect(fs.existsSync(path.join(book, "characters", "ada-quill.md"))).toBe(false);
-  });
-
-  test.if(SYMLINKS_SUPPORTED)("a skipped folder keeps the requested route ahead of its resolved parents", () => {
-    const book = fs.realpathSync(castBook());
-    const hidden = path.join(book, ".aliases");
-    fs.mkdirSync(path.join(hidden, "v1"), { recursive: true });
-    fs.symlinkSync("v1", path.join(hidden, "latest"), "dir");
-    fs.symlinkSync("../..", path.join(hidden, "v1", "current"), "dir");
-    const alias = path.join(hidden, "latest", "current");
-    const story = path.join(book, "story.md");
-    fs.writeFileSync(story, fs.readFileSync(story, "utf8").replace(/^title:.*$/m, "title: 星"));
-    expect(previewChanges(alias, (copy) => [copy, scanProject(copy).storyId]).result).toEqual([alias, "current"]);
-  });
-
-  test("a nested alias can reach a hidden folder through a linked parent", () => {
-    const book = fs.realpathSync(castBook());
-    const hidden = path.join(book, ".aliases");
-    fs.mkdirSync(hidden);
-    fs.symlinkSync(book, path.join(hidden, "current"), "junction");
-    fs.symlinkSync(hidden, path.join(book, "links"), "junction");
-    const alias = path.join(book, "links", "current");
-    expect(previewChanges(alias, (copy) => copy).result).toBe(alias);
   });
 
   test.if(process.platform === "win32" && path.parse(os.tmpdir()).root !== path.parse(process.cwd()).root)(
@@ -521,24 +525,16 @@ describe("--dry-run", () => {
     expect(snapshot(sibling)).toEqual(siblingBefore);
   });
 
-  test.each(["sibling", "hidden", "external"])("a symlinked book keeps its alias for generated ids and Markdown links (%s)", (route) => {
+  test("a symlinked book keeps its alias for generated ids and Markdown links", () => {
     const book = fs.realpathSync(castBook());
-    const desk = route === "sibling" ? makeTempDir() : path.join(book, ".aliases");
-    if (route === "hidden") fs.mkdirSync(desk);
+    const parent = makeTempDir();
+    const desk = path.join(parent, "desk");
+    fs.mkdirSync(desk);
     let links = "[Notes](../../notes.md)\n";
-    if (route === "external") {
-      const parent = fs.realpathSync(makeTempDir());
-      fs.mkdirSync(path.join(parent, "desk"));
-      fs.symlinkSync(path.join(parent, "desk"), desk, "junction");
-      if (SYMLINKS_SUPPORTED) {
-        fs.writeFileSync(path.join(parent, "shared.md"), "Shared");
-        fs.symlinkSync("../shared.md", path.join(desk, "extra.md"));
-        links += "[Extra](../../extra.md)\n";
-        if (process.platform !== "win32") {
-          fs.symlinkSync("../missing/../shared.md", path.join(desk, "broken.md"));
-          links += "[Broken](../../broken.md)\n";
-        }
-      }
+    if (SYMLINKS_SUPPORTED) {
+      fs.writeFileSync(path.join(parent, "shared.md"), "Shared");
+      fs.symlinkSync("../shared.md", path.join(desk, "extra.md"));
+      links += "[Extra](../../extra.md)\n";
     }
     const alias = path.join(desk, "desk-book");
     fs.symlinkSync(book, alias, "junction");

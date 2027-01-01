@@ -225,7 +225,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `story collect` records the verse setting it chose in the chapter field `collected-verse`.
 - `story links`, `story check` and `story collect` find sibling projects when you open a book through a symlink in another folder. ([#1124](https://github.com/danjdewhurst/story-skills/issues/1124))
   - Dry runs report the same missing backlinks as real runs when a parent folder is a symlink.
-  - Dry runs preserve nested project aliases and map paths on both drives when a Windows junction points to another drive.
+  - Dry runs map paths on both drives when a Windows junction points to another drive.
   - Series checks resolve backlinks and suggest repairs relative to the linked book’s real folder.
 - `story collect` keeps the opening ideographic indent of each chapter it joins. ([#1157](https://github.com/danjdewhurst/story-skills/issues/1157))
   - Renaming a story folder before the first updated collect also keeps chapter metadata such as status and point of view.
