@@ -307,7 +307,7 @@ error: chapters/chapter-03.md has no hook [custom-chapter-needs-hook]
 
 A check with `level: error` fails `story check` and `story continuity`. A check with `level: warning` fails them only under `--strict`, or when a `severity` entry promotes its code. With `--json`, each finding is a diagnostic with the `custom-<id>` code and `"check": "continuity"`. `story validate` reports a broken check, so a typo in the list fails the job too.
 
-Other commands have no `--strict` flag, but you can fail on any `warning:` line:
+Apart from `check` and `impact`, commands have no `--strict` flag, but you can fail on any `warning:` line:
 
 ```shell
 set -o pipefail
@@ -346,7 +346,7 @@ If you already have a pipeline, merge the variables and jobs into it. Keep the m
 
 ### GitLab Code Quality
 
-To see new findings on merge requests, set `STORY_VERSION` to a release after 0.27.0 that lists `gitlab` in `story help check`. In `story-checks`, replace just the `script` block with the following two keys.
+To see new findings on merge requests, set `STORY_VERSION` to 0.28.0 or later. In `story-checks`, replace just the `script` block with the following two keys.
 
 ```yaml
   script:
@@ -410,7 +410,7 @@ Site removal cannot recall copies readers saved or quotes they submitted in issu
 
 If readers can open issues, you can put a **Note** link beside each paragraph. Check who can see issues separately from Pages. The link itself contains a short quote and sends it to GitLab when a reader follows it.
 
-Set `STORY_VERSION` to a Story Skills release after 0.27.0 before you add `--note-url` to the Pages job's `story build` command. Use the path of the project's issue list, without filters, followed by `/new`.
+Set `STORY_VERSION` to Story Skills 0.28.0 or later before you add `--note-url` to the Pages job's `story build` command. Use the path of the project's issue list, without filters, followed by `/new`.
 
 - For `/-/work_items`, use `--note-url "$CI_PROJECT_URL/-/work_items/new"`.
 - For `/-/issues`, as on GitLab 17.10, use `--note-url "$CI_PROJECT_URL/-/issues/new"`.

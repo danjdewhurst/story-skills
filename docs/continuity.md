@@ -68,7 +68,7 @@ Without prior reviews the agent uses a supplied snapshot, uncommitted edits or y
 
 Most commands take the project as an optional positional path or `--path`. `knowledge`, `names`, `mentions`, and `diagram` take only `--path`, because their positional arguments are a character id, candidate names, an entity kind and id, and a diagram kind.
 
-Only `continuity` and `names` fail because of what the story says: `continuity` on a contradiction, `names` on a candidate that is already taken. The others exit 1 only on files that do not parse, and 2 on bad arguments. `pacing`, `clues`, `prose`, and `voices` exit 1 only when a file they read fails to read or parse, or when a `severity` entry in `story.md` promotes one of their warnings to an error. `similarity` findings are warnings unless `severity` promotes them, and `report`, `next`, and `doctor` exit 0 whatever the checks find. For when each command exits 1, see [Output streams and exit codes](cli-reference.md#output-streams-and-exit-codes).
+A command that reports an error exits 1, and warnings alone exit 0 unless you pass `--strict` to `check` or `impact`. `pacing`, `clues`, `prose`, and `voices` exit 1 only when a file they read fails to read or parse, or when a `severity` entry in `story.md` promotes one of their warnings to an error. `report`, `next`, and `doctor` without `--fix` exit 0 on a readable project whatever the checks find. For when each command exits 1, see [Exit codes](automation.md#exit-codes).
 
 ## Find your message
 
