@@ -30,12 +30,14 @@ export function previewChanges(root, run) {
   const requested = path.resolve(root);
   requireStoryFile(requested);
   const projectRoot = realPath(requested);
-  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch, aliasParent) => {
+  return inScratch(projectRoot, run, (copyRoot, mirror, atRoot, scratch) => {
     fs.mkdirSync(path.dirname(copyRoot), { recursive: true });
     // Mirror the physical folder for series backlinks. Use the caller's
     // alias for folder-derived ids, Markdown targets and reported paths.
+    // A link inside the book that leads back to it (current -> .) runs on
+    // the physical folder, and only the reported paths use its name.
     const alias = mirror(requested);
-    const useAlias = !atRoot && !isPathInside(alias, copyRoot) && !isPathInside(copyRoot, alias);
+    const useAlias = !atRoot && !isPathInside(copyRoot, alias);
     const runRoot = useAlias ? alias : copyRoot;
     if (useAlias) {
       // When only the parent is aliased, sibling paths must work through
@@ -49,27 +51,11 @@ export function previewChanges(root, run) {
       fs.mkdirSync(path.dirname(link), { recursive: true });
       fs.symlinkSync(linkParent ? physical : copyRoot, link, "junction");
     }
-    // Each parent link can pass through a skipped folder. Keep the
-    // remaining route from each physical parent to the requested name.
-    const routes = new Set();
-    if (alias !== copyRoot && isPathInside(copyRoot, alias)) {
-      // A skipped folder copies just one route. Prefer the caller's
-      // spelling, then resolve parent links from the outside in.
-      routes.add(alias);
-      let folder = projectRoot;
-      for (const part of path.relative(projectRoot, path.dirname(requested)).split(path.sep)) {
-        folder = path.join(folder, part);
-        routes.add(path.join(mirror(realPath(folder)), path.relative(folder, requested)));
-      }
-    }
     // The editor keys unsaved buffers by the path it opened.
-    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, aliasParent, aliases: [...routes], ...previewAssets(requested) });
+    copyProject(requested, copyRoot, { realSource: projectRoot, copyRoot: runRoot, ...previewAssets(requested) });
     if (!atRoot) {
       copyLinkedBooks(projectRoot, mirror, scratch);
     }
-    // A nested alias such as current -> . may be part of the copy.
-    // Use it only when it resolves to the scratch project itself.
-    if (!useAlias && alias !== copyRoot && realPath(alias) === copyRoot) return { runRoot: alias };
     return { runRoot };
   }, requested);
 }
@@ -163,7 +149,7 @@ export function previewNewProject(root, run) {
 }
 
 // Runs `run(copyRoot)` in a scratch folder that stands in for the
-// filesystem root, after `prepare(copyRoot, mirror, atRoot, scratch, aliasParent)` copies into it
+// filesystem root, after `prepare(copyRoot, mirror, atRoot, scratch)` copies into it
 // what the command reads (and makes the folders above copyRoot), and
 // removes the folder afterwards. `prepare` may return `isCurrent(path)`,
 // false for a real path the copy must not take from the disk, and `targets`,
@@ -185,15 +171,13 @@ function inScratch(target, run, prepare, requested = target) {
   // Windows drives. Stage and translate paths for both roots.
   const drives = new Set([fsRoot, path.parse(requested).root]);
   const roots = atRoot ? [[copyRoot, target]] : [...drives].map((drive) => [mirror(drive), drive.replace(/[\\/]+$/, "")]);
-  // Stage links beside an external alias against its real folder before
-  // falling back to the general filesystem mirror.
-  const aliasParent = (real) => {
-    const parent = fs.mkdtempSync(path.join(scratch, "alias-"));
-    roots.unshift([parent, real]);
-    return parent;
-  };
+  if (!atRoot && requested !== target && isPathInside(target, requested)) {
+    // The caller gave a link inside the book, so files in the copy are named
+    // through it. The separator keeps book from matching its sibling book-two.
+    roots.unshift([copyRoot + path.sep, requested + path.sep]);
+  }
   try {
-    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch, aliasParent) ?? {};
+    const { isCurrent = () => true, targets = [], runRoot = copyRoot } = prepare(copyRoot, mirror, atRoot, scratch) ?? {};
     if (!atRoot) {
       // The real path a scratch path mirrors; null for an unrelated drive, and
       // for one the copy must not take from the disk.
@@ -206,17 +190,7 @@ function inScratch(target, run, prepare, requested = target) {
         const source = real(target);
         return source !== null && isCurrent(source) ? real(file) : null;
       };
-      const standInLink = (copy, source, text) => {
-        if (path.isAbsolute(text)) return mirror(text);
-        // A relative link leaving a synthetic alias parent needs the real
-        // folder hierarchy. Keep local links relative within the alias.
-        const destination = path.resolve(path.dirname(source), text);
-        if (real(path.resolve(path.dirname(copy), text)) === destination) return text;
-        // Let the filesystem check every component, including missing/..
-        // and intermediate links. A failed lookup leaves the target unstaged.
-        return mirror(fs.realpathSync.native(source));
-      };
-      copyLinkTargets({ copyRoot, scratch, standInLink, realOf }, targets, runRoot);
+      copyLinkTargets({ copyRoot, scratch, mirror, realOf }, targets, runRoot);
     }
     const { result, changes } = recordChanges(runRoot, () => run(runRoot));
     return { result: mapPaths(result, roots), changes };
@@ -377,14 +351,7 @@ function copyLinkTargets(context, targets, runRoot) {
   }
   const stage = (target) => {
     try {
-      // A link beside a nested alias is outside the requested book even
-      // when the physical copy contains its path in a skipped folder.
-      const besideAlias = runRoot !== copyRoot && isPathInside(copyRoot, runRoot)
-        && isPathInside(copyRoot, target) && !isPathInside(runRoot, target);
-      // Match validation through the original junction. Resolving a relative
-      // symlink from its physical parent can make a missing Windows link work.
-      if (besideAlias && !fs.existsSync(context.realOf(target, target))) return;
-      stageLinkTarget(target, context, 0, besideAlias);
+      stageLinkTarget(target, context, 0);
     } catch {
       // A file where a folder would go: the link is reported as missing,
       // as in the real run.
@@ -434,7 +401,7 @@ function linkSources(copyRoot) {
 // the path reached, or null where the walk stops: something missing, a
 // symlink out of the scratch folder (to the real file, which the command
 // reads directly), or too many symlinks.
-function stageLinkTarget(file, context, hops, besideAlias) {
+function stageLinkTarget(file, context, hops) {
   const { copyRoot, scratch } = context;
   if (!isPathInside(scratch, file) || file === scratch) {
     return null;
@@ -445,7 +412,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
     const next = path.join(current, part);
     let stats = lstatIfExists(next);
     if (!stats) {
-      if ((!besideAlias && isPathInside(copyRoot, next)) || !makeStandIn(next, file, context, index === parts.length - 1)) {
+      if (isPathInside(copyRoot, next) || !makeStandIn(next, file, context, index === parts.length - 1)) {
         return null;
       }
       stats = fs.lstatSync(next);
@@ -454,7 +421,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
       if (hops >= MAX_LINK_HOPS) {
         return null;
       }
-      current = stageLinkTarget(path.resolve(path.dirname(next), fs.readlinkSync(next)), context, hops + 1, besideAlias);
+      current = stageLinkTarget(path.resolve(path.dirname(next), fs.readlinkSync(next)), context, hops + 1);
       if (current === null) {
         return null;
       }
@@ -468,7 +435,7 @@ function stageLinkTarget(file, context, hops, besideAlias) {
 // Makes `copy` stand in for the real path it mirrors, and returns whether
 // that path exists. A folder that is a project in fact gets an empty
 // story.md, so a scan of a linked book still skips it as another project.
-function makeStandIn(copy, target, { standInLink, realOf }, last) {
+function makeStandIn(copy, target, { mirror, realOf }, last) {
   const real = realOf(copy, target);
   const stats = real === null ? null : lstatIfExists(real);
   if (!stats || !(stats.isSymbolicLink() || stats.isDirectory() || (last && stats.isFile()))) {
@@ -479,7 +446,7 @@ function makeStandIn(copy, target, { standInLink, realOf }, last) {
   withWritable(path.dirname(copy), () => {
     if (stats.isSymbolicLink()) {
       const text = fs.readlinkSync(real);
-      fs.symlinkSync(standInLink(copy, real, text), copy, isFolder(real) ? "dir" : "file");
+      fs.symlinkSync(path.isAbsolute(text) ? mirror(text) : text, copy, isFolder(real) ? "dir" : "file");
     } else if (stats.isDirectory()) {
       fs.mkdirSync(copy);
       if (lstatIfExists(path.join(real, "story.md"))) {
@@ -515,13 +482,6 @@ function withWritable(folder, make) {
   }
 }
 
-// Recreate only the requested route through a skipped or external folder.
-// This subtree is new, so no copied link can redirect these writes.
-function copyAliasRoute(alias, copyRoot) {
-  fs.mkdirSync(path.dirname(alias), { recursive: true });
-  fs.symlinkSync(copyRoot, alias, "junction");
-}
-
 // Copies the folders a write command can read, as markdownFiles walks them:
 // not dist/, node_modules/, hidden folders, a subfolder that is another
 // project, or folders deeper than the scan limit.
@@ -533,31 +493,11 @@ function copyProject(source, target, roots, depth = 0) {
     if (entry.isDirectory()) {
       if (!entry.name.startsWith(".") && !SKIPPED_SCAN_DIRECTORIES.has(entry.name) && depth < MAX_SCAN_DEPTH && !fs.existsSync(path.join(from, "story.md"))) {
         copyProject(from, to, roots, depth + 1);
-      } else {
-        const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
-        if (!alias) continue;
-        copyAliasRoute(alias, roots.copyRoot);
       }
     } else if (entry.isSymbolicLink()) {
-      // Resolve parent links on the requested route too. Their relative
-      // targets may rely on a directory that is absent from the copy.
-      const alias = roots.aliases?.find((candidate) => isPathInside(to, candidate));
-      if (alias) {
-        const real = realPath(from);
-        if (isPathInside(roots.realSource, real)) {
-          fs.symlinkSync(path.join(roots.copyRoot, path.relative(roots.realSource, real)), to, "junction");
-        } else {
-          // Keep the parent a link so scans still reject symlinked project
-          // directories. Only the requested route belongs in its scratch target.
-          const parent = roots.aliasParent(real);
-          copyAliasRoute(path.join(parent, path.relative(to, alias)), roots.copyRoot);
-          fs.symlinkSync(parent, to, "junction");
-        }
-        continue;
-      }
       // Typed as its target is: on Windows a folder link made before its
       // target exists would otherwise be a file link, and unusable.
-      fs.symlinkSync(linkTarget(fs.readlinkSync(from), roots), to, isFolder(from) ? "dir" : "file");
+      copySymlink(linkTarget(fs.readlinkSync(from), roots), to, isFolder(from));
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
       const image = IMAGE_EXTENSIONS.test(entry.name) || (Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover);
       const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
@@ -570,11 +510,26 @@ function copyProject(source, target, roots, depth = 0) {
   fs.chmodSync(target, copyMode(source, true));
 }
 
+// A Windows account may be allowed junctions and not symlinks, so a folder
+// link refused as a symlink is made as a junction, which the original may be.
+function copySymlink(target, link, folder) {
+  try {
+    fs.symlinkSync(target, link, folder ? "dir" : "file");
+  } catch (error) {
+    if (!folder || error.code !== "EPERM" || !path.isAbsolute(target)) {
+      throw error;
+    }
+    fs.symlinkSync(target, link, "junction");
+  }
+}
+
 // For a folder the copy leaves out (a dot-folder, such as .snapshots/)
 // that a command reads only the names in: makes `copy` with an empty
 // folder or file for each entry of `source`, and the access the original
-// gives this user. A nested alias may already occupy one of these names.
-// Leave it intact and never populate a symlink or a file as a directory.
+// gives this user. Nothing is made when `source` is not a real folder, or
+// when `copy` is a symlink or file, so nothing is written outside the scratch
+// folder. A linked book named through the folder may have made it already:
+// what it holds stays.
 export function mirrorFolderNames(source, copy) {
   const existing = lstatIfExists(copy);
   if (lstatIfExists(source)?.isDirectory() !== true || (existing && !existing.isDirectory())) {
@@ -727,7 +682,7 @@ function makeWritable(directory) {
 
 function mapPaths(value, roots) {
   if (typeof value === "string") {
-    for (const [from, to] of roots) value = value.split(from).join(to);
+    for (const [from, to] of roots) value = value + path.sep === from ? to.slice(0, -1) : value.split(from).join(to);
     return value;
   }
   if (Array.isArray(value)) {
