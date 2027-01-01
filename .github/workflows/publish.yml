@@ -107,8 +107,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    # One failed target leaves the others to finish, so a re-run of the failed
+    # jobs builds only that one. release-assets needs every target to pass.
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - { target: darwin-arm64, runner: macos-latest }
