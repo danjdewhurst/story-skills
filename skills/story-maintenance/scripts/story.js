@@ -30015,7 +30015,7 @@ function copyProject(source, target, roots, depth = 0) {
         copyProject(from, to, roots, depth + 1);
       }
     } else if (entry.isSymbolicLink()) {
-      copySymlink(linkTarget(fs9.readlinkSync(from), roots), to, isFolder(from));
+      copySymlink(linkTarget(from, roots), to, isFolder(from));
     } else if (entry.isFile() && entry.name !== LOCK_FILE && entry.name !== TAKEOVER_FILE) {
       const image = IMAGE_EXTENSIONS.test(entry.name) || Boolean(roots.cover) && realPath(from).toLowerCase() === roots.cover;
       const stylesheet = roots.css !== null && /\.css$/i.test(from) && fileIdentity(from) === roots.css;
@@ -30115,9 +30115,10 @@ function allowed(file, check) {
     return false;
   }
 }
-function linkTarget(target, { realSource, copyRoot }) {
+function linkTarget(link, { realSource, copyRoot }) {
+  const target = fs9.readlinkSync(link);
   if (!path21.isAbsolute(target)) {
-    return target;
+    return realPath(link) === realSource ? copyRoot : target;
   }
   const real = realPath(target);
   return isPathInside(realSource, real) ? path21.join(copyRoot, path21.relative(realSource, real)) : target;
