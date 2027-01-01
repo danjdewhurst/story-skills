@@ -142,7 +142,7 @@ Unknown command: valdate; did you mean validate?
 Run story --help to list commands.
 ```
 
-The help text is generated from the command and option registries in [`src/commands.js`](../src/commands.js) and [`src/options.js`](../src/options.js), so it always matches what the CLI accepts. The version comes from [`src/version.js`](../src/version.js).
+The help text is generated from the command text in [`src/help.js`](../src/help.js) and the option registry in [`src/options.js`](../src/options.js). Tests check that it matches the commands the CLI accepts. The version comes from [`src/version.js`](../src/version.js).
 
 ### Project paths
 

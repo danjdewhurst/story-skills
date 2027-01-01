@@ -10,13 +10,18 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Added
 
-- Contributors can run the CI test job locally with `bun run verify` after setup and see which command to retry if a check fails.
+- Contributors can run the CI test job locally with `bun run verify` after setup and see which command to retry if a check fails. ([#1252](https://github.com/danjdewhurst/story-skills/pull/1252))
 - `story import --fail-on-loss` stops before writing if Word, OpenDocument or EPUB conversion warns that it would leave content out, even with `--force`. ([#954](https://github.com/danjdewhurst/story-skills/pull/954))
-- `story check --since <git-ref>` reports and fails on only the findings your changes added, so a long manuscript's older findings stay out of the way.
+- `story check --since <git-ref>` reports and fails on only the findings your changes added, so a long manuscript's older findings stay out of the way. ([#950](https://github.com/danjdewhurst/story-skills/pull/950))
   - It checks the project as it was at a branch, tag, or commit beside your current files, and says how many earlier findings it left out and how many you cleared.
   - Moved lines, growing counts, renumbered chapters and moved scenes do not make an earlier finding look new.
   - Linked books and other linked files in the same repository are read at the ref too, so deleting a linked book is reported.
   - It works with `--strict`, `--json` (`data.since`), and the GitHub and GitLab formats. [CI setup](docs/automation.md#failing-only-on-new-findings)
+- Story suggests a correction for a mistyped chapter location when exactly one location ID differs by one edit. ([#943](https://github.com/danjdewhurst/story-skills/pull/943))
+- Story now suggests a character ID for a typo in a chapter or scene cast when exactly one ID matches within one edit. ([#940](https://github.com/danjdewhurst/story-skills/pull/940))
+- In compatible editors, you can now jump from a posthumous appearance to the character’s death record or from a travel time error to the earlier time. ([#939](https://github.com/danjdewhurst/story-skills/pull/939))
+- The new style-sheet word list `dropped-g` keeps the apostrophe in speech such as `swimmin'` from being read as a closing quote. ([#1282](https://github.com/danjdewhurst/story-skills/pull/1282))
+  - `story continuity` and `story rename --prose` read it. For example, set `add-words` with `- dropped-g: swimmin`.
 
 ### Fixed
 
@@ -24,10 +29,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story snapshot --force` finishes the new copy before replacing the old one, and `--list` shows where to recover an interrupted replacement. ([#1093](https://github.com/danjdewhurst/story-skills/issues/1093))
   - Restore and compare refuse to substitute another draft when the requested snapshot ID is missing during replacement. If rollback fails, the error reports both failures and the backup path.
 - Private files stay private when `story rename`, `story move` or `story snapshot --restore` creates them at a new or missing path. ([#1094](https://github.com/danjdewhurst/story-skills/issues/1094))
-- Word import, notes and apply now keep prose and tracked changes when a document uses a different XML prefix or the default Word namespace.
-- `story check --since` reports a new posthumous appearance when a replacement chapter repeats the opening of a shortened, moved chapter.
-- `story impact` and `story check --since` keep chapter and scene findings separate when a move repairs a scene filename that matches the chapter's.
-
+- Word import, notes and apply now keep prose and tracked changes when a document uses a different XML prefix or the default Word namespace. ([#1279](https://github.com/danjdewhurst/story-skills/pull/1279))
 - `story collect` keeps status and POV with the correct story when you rename and reorder stories that differ only by an opening ideographic indent. ([#1157](https://github.com/danjdewhurst/story-skills/issues/1157))
 - In branching books, flashbacks and flash-forwards now respect when characters die, return and learn facts. ([#1055](https://github.com/danjdewhurst/story-skills/issues/1055), [#1064](https://github.com/danjdewhurst/story-skills/issues/1064))
   - A later choice to revive a character or recover an artifact only clears an earlier flash-forward if every ending includes a timely recovery. Unreachable loops no longer change the order of reachable chapters.
@@ -39,9 +41,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Branching guides now explain how choices order setups, payoffs and character lifelines. ([#1070](https://github.com/danjdewhurst/story-skills/issues/1070))
 - `story series` now includes knowledge recorded under unquoted numeric character ids. ([#1069](https://github.com/danjdewhurst/story-skills/issues/1069))
 - `story series` now accepts a destroyed artifact’s return when its file sets `status: active` and carries that return into later books. ([#1156](https://github.com/danjdewhurst/story-skills/issues/1156))
-
-- `story compare` now reports edits to duplicate footnote definitions. Builds still use only the first definition for each label.
-- `story lsp` now finds, completes and renames entities before their first save.
+- `story compare` now reports edits to duplicate footnote definitions. ([#1280](https://github.com/danjdewhurst/story-skills/pull/1280))
+  - Builds still use only the first definition for each label.
+- `story lsp` now finds, completes and renames entities before their first save. ([#1256](https://github.com/danjdewhurst/story-skills/pull/1256))
   - Completion waits for a space after a list dash. Comments, block scalar text and the narrative `pov` in `story.md` no longer count as id fields.
   - Closing the last file of a project outside the workspace clears its diagnostics. A workspace folder keeps diagnostics even if you create the book after opening the folder.
 - `story init` now rejects a separate trailing `.` and explains how to use `--dir`. ([#1088](https://github.com/danjdewhurst/story-skills/issues/1088))
@@ -53,8 +55,9 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - A broken `plot/_index.md` now stops edits before they write, and snapshot restores defer reindexing until you repair the file. ([#1091](https://github.com/danjdewhurst/story-skills/issues/1091))
 - Snapshot commands now prefer exact IDs and list the matching IDs when a name is ambiguous. ([#1096](https://github.com/danjdewhurst/story-skills/issues/1096))
 - Snapshot and restore errors for unreadable Markdown now identify the project-relative file in text and JSON. ([#1097](https://github.com/danjdewhurst/story-skills/issues/1097))
-
-- `story context` now directs you to filtered text when the budget leaves items out. Drafting guides clarify when to mark scenes as drafted, and copied skills link to examples online.
+- `story context` now directs you to filtered text when the budget leaves items out. ([#1249](https://github.com/danjdewhurst/story-skills/pull/1249))
+  - Drafting guides clarify when to mark scenes as drafted.
+  - Copied skills link to examples online.
 - After a merge, `story apply` places the second chapter’s new or moved opening paragraphs after the scene break and preserves their order on repeat runs. ([#983](https://github.com/danjdewhurst/story-skills/issues/983))
 - Cutting a footnoted paragraph in a Shunn Word file no longer blocks other edits when the remaining notes renumber. ([#984](https://github.com/danjdewhurst/story-skills/issues/984))
 - `story apply` accepts edits to prose with literal brackets or speech in angle brackets. ([#985](https://github.com/danjdewhurst/story-skills/issues/985))
@@ -65,10 +68,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A standalone image on an omitted page without a heading no longer blocks edits to the preceding chapter.
 - `story import`, `story notes` and `story apply` now read Word files whose main text is stored under a different name or folder. ([#1005](https://github.com/danjdewhurst/story-skills/issues/1005))
   - A stale link to the comments file no longer imports reviewer comments as manuscript prose.
-- Word import warns about omitted equations and handles long runs of no-break spaces faster. Import and apply drop repeated line breaks at paragraph edges.
+- Word import warns about omitted equations and handles long runs of no-break spaces faster. ([#1248](https://github.com/danjdewhurst/story-skills/pull/1248))
+  - Import and apply drop repeated line breaks at paragraph edges.
 - Word import keeps a word upright when its character style toggles italics off inside an italic paragraph, and does the same for bold. ([#1010](https://github.com/danjdewhurst/story-skills/issues/1010))
-- Word import keeps drop cap emphasis and warns about drawings beside rules.
-- EPUB import skips contents pages with quoted links and keeps typed dash lines within prose.
+- EPUB import keeps typed dash lines within prose. ([#1265](https://github.com/danjdewhurst/story-skills/pull/1265))
 - Word import omits text hidden by character and paragraph styles unless the run explicitly makes it visible. ([#1002](https://github.com/danjdewhurst/story-skills/issues/1002))
 - Word import warns about list numbering inherited from a style and skips the warning when numbering is off. ([#1001](https://github.com/danjdewhurst/story-skills/issues/1001))
 - Word import keeps a drop cap with its opening word. ([#999](https://github.com/danjdewhurst/story-skills/issues/999))
@@ -79,9 +82,10 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - EPUB import leaves out MathML annotations so an equation’s TeX source no longer appears beside it. ([#1009](https://github.com/danjdewhurst/story-skills/issues/1009))
 - `story import` keeps the full title when a heading puts `One Night in Rome` on the line after `Chapter Twenty`. ([#1006](https://github.com/danjdewhurst/story-skills/issues/1006))
 - `story import` preserves typed `--` and `---` in Word, OpenDocument and EPUB prose. ([#1000](https://github.com/danjdewhurst/story-skills/issues/1000))
-- Word import, notes and edits keep emoji stored as extended symbols. Notes and edits also keep known Insert Symbol characters and warn when they omit an unknown symbol.
+- Word import, notes and edits keep emoji stored as extended symbols. ([#1248](https://github.com/danjdewhurst/story-skills/pull/1248))
+  - Notes and edits also keep known Insert Symbol characters. When they omit an unknown symbol, `story notes` gives a `note-unknown-symbol` warning and `story apply` an `apply-content-left-out` warning.
 - `story import` now puts Markdown footnotes in each chapter that uses them, so builds include notes defined at the end of the manuscript. ([#1014](https://github.com/danjdewhurst/story-skills/issues/1014))
-  - Import warns and leaves notes in place when an indented paragraph might continue a note or shared copies would exceed 5 MiB per file.
+  - Import warns (`unresolved-import-footnote`) and leaves notes in place when an indented paragraph might continue a note or shared copies would exceed 5 MiB per file.
 - Footnotes stay with their markers after links, adjacent notes and stray backticks. ([#1247](https://github.com/danjdewhurst/story-skills/pull/1247))
   - Validation now finds TODOs immediately after links and brackets and recognises footnote definitions after comments.
   - If moving a definition would split a multiline comment, `story split` stops without changing the chapter. Close the comment before the definition or move the note beside its marker, then retry.
@@ -99,25 +103,23 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Set `first-ordinals` and `ordinal-suffixes` in the style sheet to customise these forms. Spanish headings also accept `Vigésimo primer capítulo`.
 - `story import` matches whole heading and front matter words across scripts and recognises decomposed accents. ([#1255](https://github.com/danjdewhurst/story-skills/pull/1255))
 - Folder import sorts Unicode decimal digits numerically and collapses repeated ASCII spaces in titles derived from filenames. ([#1255](https://github.com/danjdewhurst/story-skills/pull/1255))
-- Import now leaves headingless prologue and epilogue files unnumbered. Moving or merging chapters keeps untitled chapters from printing a second number.
+- Import now leaves headingless prologue and epilogue files unnumbered. ([#1246](https://github.com/danjdewhurst/story-skills/pull/1246))
+  - Moving or merging chapters keeps untitled chapters from printing a second number.
 - `story validate` now flags stale registry rows and totals after manual edits or deletions so `story doctor --fix` can refresh them. ([#1080](https://github.com/danjdewhurst/story-skills/issues/1080))
 - `story doctor --fix` now restores a missing schema version or registry field and rebuilds registries without YAML headers except the plot registry. ([#1083](https://github.com/danjdewhurst/story-skills/issues/1083))
   - This includes existing matter and research registries. Invalid registry YAML or a missing structure in an existing plot registry stops repairs before they write any files.
-- `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. It keeps parentheses in filenames. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
-- `story impact` keeps existing scene errors when a chapter move repairs a scene filename.
-- `story check --since` reports posthumous appearances when `died-in` points to a replacement chapter at the old number.
+- `story links` now reports missing files when an inline link title contains parentheses or uses them as delimiters. ([#1074](https://github.com/danjdewhurst/story-skills/issues/1074))
+  - It keeps parentheses in filenames.
 - `story impact` follows renumbered chapters and renamed characters, and reports a new clock warning when a different scene runs backward. ([#1126](https://github.com/danjdewhurst/story-skills/issues/1126), [#1128](https://github.com/danjdewhurst/story-skills/issues/1128))
   - Moving prose to another line keeps image and footnote findings. When a scene’s filename and chapter field disagree, findings follow the actual file move.
   - Findings can follow prose into either half of a split, a scene into another chapter or a character’s short name through a prose rename.
-  - Moving a chapter leaves matching character filenames alone. Scene errors follow a repaired filename.
-- `story check --since` recognises earlier findings when a chapter reference stays on the first half of a split or points to another book. ([#1129](https://github.com/danjdewhurst/story-skills/issues/1129))
-- `story check --since`, `story impact` and `story doctor --fix --dry-run` now detect invalid text in the book’s CSS file. ([#1045](https://github.com/danjdewhurst/story-skills/issues/1045))
-- `story next` and `story doctor` list warnings from `story links` as an action.
-  - A project with a chapter no choice leads to was called mechanically healthy. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
+  - Scene errors follow a repaired filename.
+- `story impact` and `story doctor --fix --dry-run` now detect invalid text in the book’s CSS file. ([#1045](https://github.com/danjdewhurst/story-skills/issues/1045))
+- `story next` and `story doctor` list warnings from `story links` as an action. ([#1140](https://github.com/danjdewhurst/story-skills/issues/1140))
+  - A project with a chapter no choice leads to was called mechanically healthy.
 - `story list --query` still prints its matches when `story.md` promotes `query-unknown-key` to an error, then exits 1. ([#1192](https://github.com/danjdewhurst/story-skills/issues/1192))
 - `story timeline` now reads a list `pov` or `location` as empty instead of crashing. ([#1193](https://github.com/danjdewhurst/story-skills/issues/1193))
-- Prose renames leave ordinary words at the start of verse lines, after hard breaks and in quoted lists for review. Names stay within their block quote level.
-- Prose renames recognise names after quoted dialogue, protect ordinary words after language-specific sentence endings and find repeated names such as Bora Bora at the start of a block quote.
+- Prose renames recognise names after quoted dialogue and protect ordinary words after language-specific sentence endings. ([#1282](https://github.com/danjdewhurst/story-skills/pull/1282))
 - `story continuity` and `story rename --prose` now distinguish a name after a line wrap from an ordinary word opening a Spanish question, exclamation or quoted sentence. ([#1109](https://github.com/danjdewhurst/story-skills/issues/1109), [#1162](https://github.com/danjdewhurst/story-skills/issues/1162))
 - `story mentions` and `story rename --prose` now find full names wrapped across lines in a block quote and keep the quote markers when renaming them. ([#1110](https://github.com/danjdewhurst/story-skills/issues/1110))
 - `story rename` now preserves every key in a list item when a custom key is a number such as `1998`. ([#957](https://github.com/danjdewhurst/story-skills/issues/957))
@@ -156,7 +158,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story validate` now tells you to remove fields such as `ID` in entity files because the file name sets the id. ([#962](https://github.com/danjdewhurst/story-skills/issues/962))
 - The `reader-panel` skill now gives the sensitivity persona the research notes with a `risk` list that its guide tells it to check. ([#1188](https://github.com/danjdewhurst/story-skills/issues/1188))
 - Finishing or restarting a chapter pass keeps notes between keys, and renaming preserves comments and number formatting in lists with extra indentation. ([#959](https://github.com/danjdewhurst/story-skills/issues/959))
-- The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30.
+- The editor guide explains when to use `story rename` with the version of Eglot bundled with Emacs 29 and 30. ([#1222](https://github.com/danjdewhurst/story-skills/pull/1222))
 - `story synopsis` keeps wrapped years and list items intact, respects punctuation inside emphasis and skips subheadings and scene breaks. ([#1046](https://github.com/danjdewhurst/story-skills/issues/1046))
 - Codex notes keep a multi-line quote inside its list item after a blank line. ([#1201](https://github.com/danjdewhurst/story-skills/issues/1201))
 - Codex pages keep nested lists, scene breaks and wrapped years, and join wrapped Chinese and Japanese text without extra spaces. ([#1054](https://github.com/danjdewhurst/story-skills/issues/1054))
@@ -187,7 +189,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Flashbacks include cards for the characters in `mentions`. Windows line endings no longer expose starter text or stray carriage returns.
 - The draft-next-chapter workflow now asks for the correct drafting context for chapters 1 to 9. ([#1205](https://github.com/danjdewhurst/story-skills/issues/1205))
   - If you already copied the workflow, update step 4 of the prompt in `.github/workflows/draft-next-chapter.yml` from the revised template.
-- `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings.
+- `story check` now compares artifact owners and locations in story time and skips `flashback-to` scenes so flashbacks cannot hide or cause drift warnings. ([#1230](https://github.com/danjdewhurst/story-skills/pull/1230))
 - `story notes` and `story compare --anchor` keep repeated lines in order when earlier chapters grow or the review copy includes extra title lines or scene breaks. ([#1049](https://github.com/danjdewhurst/story-skills/issues/1049))
   - When a chapter shrinks, repeated lines stay in order within it even if many copies appear in later chapters.
 - `story notes` uses distinctive paragraphs to keep heading and repeated-line comments with a renumbered chapter. ([#1050](https://github.com/danjdewhurst/story-skills/issues/1050))
@@ -200,23 +202,27 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story notes` reports title-page comments as unplaced, including Shunn bylines. ([#1053](https://github.com/danjdewhurst/story-skills/issues/1053))
 - `story notes` no longer marks a uniquely matched Shunn paragraph as edited when only its raised footnote numbers differ from the prose. ([#953](https://github.com/danjdewhurst/story-skills/issues/953))
 - `story validate` now suggests quotes for frontmatter text such as `title: Dawn: Part One` that other YAML readers may reject or misread. ([#961](https://github.com/danjdewhurst/story-skills/issues/961))
+  - The new warning code is `unquoted-value`.
 - `story diagram relationships` now draws one edge per pair and gives family links priority over other relationships. ([#1043](https://github.com/danjdewhurst/story-skills/issues/1043))
 - Mermaid flowcharts from `story diagram` now render when an entity id is `call`, `href` or `interpolate`. ([#1042](https://github.com/danjdewhurst/story-skills/issues/1042))
   - Keywords now use a double underscore so `call` and `call-node` appear as separate nodes.
 - `story diagram timeline` keeps events on the same custom-calendar day together even when their dates are written differently. ([#1062](https://github.com/danjdewhurst/story-skills/issues/1062))
-- The reference guides now explain which commands write project files, how chapter numbers and relationship backlinks work, and how to read CLI results.
+- The reference guides now explain which commands write project files, how chapter numbers and relationship backlinks work, and how to read CLI results. ([#1245](https://github.com/danjdewhurst/story-skills/pull/1245))
 - `story compare --ref` now warns and skips malformed frontmatter with a closing delimiter instead of counting it as prose. ([#1131](https://github.com/danjdewhurst/story-skills/issues/1131))
+  - The new warning code is `invalid-frontmatter-at-ref`.
 - `story compare --diff` now numbers quoted paragraphs separately and shows footnote edits after the prose so its numbers match the HTML review copy. ([#1187](https://github.com/danjdewhurst/story-skills/issues/1187))
   - Numbered footnotes sort numerically, so `[^2]` comes before `[^10]`.
 - `story compare` now shows changes to verse line breaks even when the words stay the same. ([#1155](https://github.com/danjdewhurst/story-skills/issues/1155))
 - Rewrapping Chinese or Japanese prose no longer counts as an edit in `story compare` or `story translation`. ([#1125](https://github.com/danjdewhurst/story-skills/issues/1125))
   - Existing translation and chapter review hashes for wrapped Chinese or Japanese text, verse or block quotes may show a change once. Check the text before recording the translation or review again.
-- Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them.
+- Commands that read a git ref, such as `compare --ref`, find the repository from the project folder when a git hook runs them. ([#950](https://github.com/danjdewhurst/story-skills/pull/950))
   - They followed the `GIT_DIR` a hook sets, so a project in a subfolder of the repository was not found. A repository you name in `GIT_DIR` yourself is still used.
-- The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval.
+- The GitHub drafting workflow can now create chapter and maintenance branches without waiting for approval. ([#1225](https://github.com/danjdewhurst/story-skills/pull/1225))
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - `story collect` keeps poems’ line breaks and line counts and warns when one verse setting cannot match every source chapter. ([#1123](https://github.com/danjdewhurst/story-skills/issues/1123))
+  - The new warning code is `collect-verse`.
   - Collection chapters follow later changes between verse and prose unless you set the chapter’s verse mode yourself.
+  - `story collect` records the verse setting it chose in the chapter field `collected-verse`.
 - `story links`, `story check` and `story collect` find sibling projects when you open a book through a symlink in another folder. ([#1124](https://github.com/danjdewhurst/story-skills/issues/1124))
   - Dry runs report the same missing backlinks as real runs when a parent folder is a symlink.
   - Dry runs preserve nested project aliases and map paths on both drives when a Windows junction points to another drive.
@@ -231,7 +237,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - When a chapter fails to parse, `next` and `progress` omit the release schedule and calendar builds stop. ([#1253](https://github.com/danjdewhurst/story-skills/pull/1253))
   - Calendar builds also stop on an unreadable progress log. When a daily target lacks a start date, the warning names both fields needed to schedule a serial.
 - `story submissions` now reports malformed tracker frontmatter even when the file starts with a byte order mark. ([#960](https://github.com/danjdewhurst/story-skills/issues/960))
-- Calendar dates read the day and year in full after a weekday or month name with two or more `İ`.
+- Calendar dates read the day and year in full after a weekday or month name with two or more `İ`. ([#946](https://github.com/danjdewhurst/story-skills/pull/946))
   - The name could take digits of the number after it, so year 301 could be read as year 1 with no error.
 - Spanish credits now read `Ana García e Inés López`, and French credits and cover descriptions avoid incorrect elision. ([#1122](https://github.com/danjdewhurst/story-skills/issues/1122))
 - Print title pages now centre author and editor credits under the title. ([#1035](https://github.com/danjdewhurst/story-skills/issues/1035))
@@ -245,7 +251,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - Shunn word counts and narration pronunciation guides no longer vary with the machine’s locale when language data is missing. ([#1120](https://github.com/danjdewhurst/story-skills/issues/1120))
 - `story build --format shunn --pdf` now ignores `build-style`, so a missing stylesheet no longer blocks a submission. ([#1038](https://github.com/danjdewhurst/story-skills/issues/1038))
 - The PDF guides now explain that Chrome omits chapter titles from running heads. ([#1040](https://github.com/danjdewhurst/story-skills/issues/1040))
-- HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”.
+- HTML and print builds no longer give two parts the same id when an unnumbered chapter is titled like a paragraph label, such as “Prologue P1” beside “Prologue”. ([#946](https://github.com/danjdewhurst/story-skills/pull/946))
   - The later chapter takes the `unnumbered-<NN>` label, so contents links reach their chapter.
 - Chapter edits now stop before writing if scenes share a number or a copy blocks a merge. ([#1257](https://github.com/danjdewhurst/story-skills/pull/1257))
   - Removing a character's revival chapter also stops before writing.
@@ -253,32 +259,31 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - `story merge` lists a shared research chapter only once in `used-in`.
 - `story reindex` clears generated conflicts that span chapter rows and the total count, keeping markers when the conflict includes a note. ([#1257](https://github.com/danjdewhurst/story-skills/pull/1257))
   - Notes after the conflict stay under the total.
-- `story split` now warns and omits artifacts lost or destroyed in the split chapter from the new chapter's `mentions`, so the copied list no longer breaks `story check`.
+- `story split` now warns and omits artifacts lost or destroyed in the split chapter from the new chapter's `mentions`, so the copied list no longer breaks `story check`. ([#1224](https://github.com/danjdewhurst/story-skills/pull/1224))
   - If a character shares the artifact’s id, `split` keeps the mention and warns you to resolve the ambiguity.
-- `story split` keeps comments and fenced blocks that follow the scene break it splits at.
+- `story split` keeps comments and fenced blocks that follow the scene break it splits at. ([#945](https://github.com/danjdewhurst/story-skills/pull/945))
   - They were in neither chapter afterwards, with no warning. They now open the new chapter.
-- `story split` keeps each footnote in the chapter that has its marker.
+- `story split` keeps each footnote in the chapter that has its marker. ([#945](https://github.com/danjdewhurst/story-skills/pull/945))
   - A note both chapters use is in both. Before, notes at the end of the chapter all went to the new one.
-- `story merge` and `story collect` keep each chapter's footnotes apart when two chapters use the same label.
+- `story merge` and `story collect` keep each chapter's footnotes apart when two chapters use the same label. ([#945](https://github.com/danjdewhurst/story-skills/pull/945))
   - The later chapter's label is renamed, in its markers and definitions. Before, both markers printed the first chapter's note, and the second note was left out of builds.
   - A later marker with no note is renamed too when it would take a note an earlier chapter uses.
   - The next `story collect` rewrites a collected story that this changes.
-- Rename, move, split and merge follow every inline link that `story links` checks.
+- Rename, move, split and merge follow every inline link that `story links` checks. ([#945](https://github.com/danjdewhurst/story-skills/pull/945))
   - Links whose text wraps or holds brackets or an image, or whose file name is percent-encoded, were missed, which left them broken or pointing at another chapter.
-- `story rename` and the other restructuring commands now refuse a file name the undo log cannot record, such as one with a backslash, before they change anything.
-- Builds recheck permissions when they read matter text.
-- The `feedback-triage` skill now collects every open reader note from GitHub.
+- `story rename` and the other restructuring commands now refuse a file name the undo log cannot record, such as one with a backslash, before they change anything. ([#945](https://github.com/danjdewhurst/story-skills/pull/945))
+- Builds recheck permissions when they read matter text. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- The `feedback-triage` skill now collects every open reader note from GitHub. ([#947](https://github.com/danjdewhurst/story-skills/pull/947))
   - `gh issue list` stops at 30 issues by default, so later notes were left out with no warning.
-- Split and merge check write access for saved filters before any move.
-- Repository checks, build scripts and evals now run when their path goes through a symlink instead of silently succeeding.
+- Split and merge check write access for saved filters before any move. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- Repository checks, build scripts and evals now run when their path goes through a symlink instead of silently succeeding. ([#1223](https://github.com/danjdewhurst/story-skills/pull/1223))
 - The `publishing` skill's metadata checklist now says to quote a value that has a space or tab before `#`. ([#1191](https://github.com/danjdewhurst/story-skills/issues/1191))
   - It said the text after `#` stays in the value. It is a comment, so an unquoted description was cut off there with no warning.
-- Publishing an older release again from `main` no longer moves the Homebrew formula back to that version.
+- Publishing an older release again from `main` no longer moves the Homebrew formula back to that version. ([#948](https://github.com/danjdewhurst/story-skills/pull/948))
   - Tap updates also run one at a time, so two releases close together no longer leave the older one in place, unless GitHub cancels a waiting update.
 - A default `out` for `build` in `cli-defaults` no longer lets a build in another format, or a sample, replace your usual file. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `--format`, `--shunn`, `--trim`, `--stamp`, `--note-url`, or `--pdf` on the command line drops the default `out`, and the build gets its own default name. A `--format` that repeats the default format keeps it, unless another of these flags is given or has a default.
   - `--chapter`, `--from`, `--to`, and `--max-words` drop it too, except when the default format is `post`. An `--out` on the command line always wins.
-- `story split` and `story merge` now renumber long runs of chapters faster, including with `--dry-run`. ([#1213](https://github.com/danjdewhurst/story-skills/issues/1213))
 - `story merge` keeps opening list dialogue in builds and word counts after an outline with no divider. ([#1076](https://github.com/danjdewhurst/story-skills/issues/1076))
 - `story merge` keeps recovered artifacts available across flashbacks and unreachable chapters, preserves permanent destruction and refuses to put a death and revival in one chapter. ([#1077](https://github.com/danjdewhurst/story-skills/issues/1077))
 - `story merge` keeps one entry for a revision pass that both chapters list, so the merged project no longer fails `story check`. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
@@ -318,6 +323,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - This includes images in block quotes, images separated by hard breaks and groups of individually emphasised images. A caption spanning an image-only line stays in one paragraph.
 - Wrapped image descriptions in block quotes no longer include quote markers in EPUB, HTML, print and DOCX builds. ([#980](https://github.com/danjdewhurst/story-skills/issues/980))
 - EPUB accessibility summaries mention images even when some lack alt text. ([#1028](https://github.com/danjdewhurst/story-skills/issues/1028))
+  - The text for these books has its own label, `accessibility-summary-unlabeled-images`.
 - Shunn title pages omit `[TODO]` contact lines and `story check` warns about them. ([#1030](https://github.com/danjdewhurst/story-skills/issues/1030))
 - Shunn DOCX builds set Courier New as the complex-script font when the book’s `language` specifies or implies Arabic or Hebrew script. ([#1031](https://github.com/danjdewhurst/story-skills/issues/1031))
 - Lines in a code fence keep a leading `#` or `>` in the EPUB, DOCX, Shunn, HTML, print, post, and narration builds. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
@@ -340,7 +346,7 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 - `story import` prints literal character references such as `&mdash;` as written in Word, OpenDocument and EPUB manuscripts. ([#969](https://github.com/danjdewhurst/story-skills/issues/969))
 - `story import` keeps indented lines in italics or bold when the emphasis spans a line break. ([#968](https://github.com/danjdewhurst/story-skills/issues/968))
 - `story import` no longer prints a stray backslash before a scene break at the end of a paragraph. ([#965](https://github.com/danjdewhurst/story-skills/issues/965))
-  Marker lines in preformatted EPUB passages stay in the text, including indented lines.
+  - Marker lines in preformatted EPUB passages stay in the text, including indented lines.
 - `story import` keeps words in italics or bold when punctuation touches the next or previous word. ([#964](https://github.com/danjdewhurst/story-skills/issues/964))
 - `story import` converts Pandoc’s escaped double and triple hyphens to dashes in prose and keeps escaped scene breaks. ([#963](https://github.com/danjdewhurst/story-skills/issues/963))
 - `story import` keeps characters that Word's Insert > Symbol puts in a `.docx`, instead of dropping them without a word. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
@@ -370,7 +376,6 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - A sentence with no space around `www.example.com` or `foo@bar.com` was counted as part of the address, so counts in such books can rise.
 - `story prose` no longer counts common -ly adjectives and nouns such as `unruly`, `cowardly`, `timely` and `firefly` as adverbs. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
 - The Helix setup guide now lists `story` first so you can rename story ids when Marksman is installed. ([#1206](https://github.com/danjdewhurst/story-skills/issues/1206))
-- `story lsp` groups project checks when an editor opens, saves or closes many files, so hover and completion respond faster after a rename.
 - In the editor, Find references and Rename now work on links whose text holds brackets or wraps to the next line. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
   - `story lsp` now finds inline links the way `story rename` does, so both follow the same links.
 - `story timeline`, `prose`, `clues` and `context` with `--json` now print a title written as a bare number, such as `title: 1984`, as text. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
@@ -390,9 +395,6 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
   - Before, text after one could become live markdown, such as an `@mention` or `Closes #12`.
   - Copy the updated `templates/github/draft-next-chapter.yml` to get the change.
 - The automation guide now explains that an unknown command points to `story --help` on stderr. ([#1210](https://github.com/danjdewhurst/story-skills/issues/1210))
-- The guide to `story check --since` on GitLab now gives a complete job that installs git, which the template's image does not include. ([#952](https://github.com/danjdewhurst/story-skills/pull/952))
-  - Without git the job always stopped with `check --since needs git`.
-  - The guide also names an image that already includes git.
 - The concepts guide now shows that skills use the bundled CLI when `story` is unavailable. ([#1209](https://github.com/danjdewhurst/story-skills/issues/1209))
 - Dari, N'Ko, `az-IR`, and `uz-AF` books now build right to left, and `ku-IQ`, `ku-IR`, and `ku-LB` books get Arabic type. ([#1027](https://github.com/danjdewhurst/story-skills/issues/1027))
   - Each builds as the tag with its script written out does (`prs` as `prs-Arab`), in the EPUB, HTML, print, and DOCX builds.
@@ -401,23 +403,23 @@ This file was started after 0.15.0. Entries for 0.15.0 back to 0.12.0 come from 
 
 ### Changed
 
-- The GitHub and GitLab templates use updated actions and Node images.
-- Chapter `[TODO` warnings now point to the first marker the scanner counts in prose. [#944](https://github.com/danjdewhurst/story-skills/pull/944)
+- The GitHub and GitLab templates use updated actions and Node images. ([#956](https://github.com/danjdewhurst/story-skills/pull/956))
+- Chapter `[TODO` warnings now point to the first marker the scanner counts in prose. ([#944](https://github.com/danjdewhurst/story-skills/pull/944))
   - JSON diagnostics add `todoLine` for that marker. The `locations` field still holds a pair of continuity sources.
-- Story suggests a correction for a mistyped chapter location when exactly one location ID differs by one edit. [#943](https://github.com/danjdewhurst/story-skills/pull/943)
-- Story now suggests a character ID for a typo in a chapter or scene cast when exactly one ID matches within one edit. [#940](https://github.com/danjdewhurst/story-skills/pull/940)
-- General CLI help starts faster.
-- Markdown builds scan the project once.
-- `story split` and `story merge` check which files need write access in fewer passes over the book.
-- `story similarity` uses less memory for repeated passages and stops the search for a chapter once a match reaches its end.
-- Checks for vertical text and native chapter numbers use less memory when a language has no matching pack.
-- In compatible editors, you can now jump from a posthumous appearance to the character’s death record or from a travel time error to the earlier time. [#939](https://github.com/danjdewhurst/story-skills/pull/939)
-- Travel time errors now point to both the arrival time and the earlier time used to calculate the gap in text and JSON reports.
+- General CLI help starts faster. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- Markdown builds scan the project once. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- `story similarity` uses less memory for repeated passages and stops the search for a chapter once a match reaches its end. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- Checks for vertical text and native chapter numbers use less memory when a language has no matching pack. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- Travel time errors now point to both the arrival time and the earlier time used to calculate the gap in text and JSON reports. ([#938](https://github.com/danjdewhurst/story-skills/pull/938))
   - If you validate JSON with a local copy of `schemas/result.schema.json`, update it to accept `time` in `locations[].field`.
+- `story split` and `story merge` now renumber long runs of chapters faster, including with `--dry-run`. ([#1213](https://github.com/danjdewhurst/story-skills/issues/1213))
+  - They check which files need write access in fewer passes over the book. ([#941](https://github.com/danjdewhurst/story-skills/pull/941))
+- `story lsp` groups project checks when an editor opens, saves or closes many files, so hover and completion respond faster after a rename. ([#1226](https://github.com/danjdewhurst/story-skills/pull/1226))
 
 ### Removed
 
-- The VS Code extension has been removed. Other editors can still start [`story lsp`](docs/editors.md). ([#886](https://github.com/danjdewhurst/story-skills/issues/886))
+- The VS Code extension has been removed. ([#886](https://github.com/danjdewhurst/story-skills/issues/886))
+  - Other editors can still start [`story lsp`](docs/editors.md).
 
 ## [0.29.0] - 2026-12-19
 
