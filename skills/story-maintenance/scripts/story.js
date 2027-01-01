@@ -30117,11 +30117,12 @@ function allowed(file, check) {
 }
 function linkTarget(link, { realSource, copyRoot }) {
   const target = fs9.readlinkSync(link);
-  if (!path21.isAbsolute(target)) {
-    return realPath(link) === realSource ? copyRoot : target;
+  const absolute = path21.isAbsolute(target);
+  if (!absolute && !target.split(/[\\/]/).some((name) => /^\.[^.]/.test(name) || SKIPPED_SCAN_DIRECTORIES.has(name))) {
+    return target;
   }
-  const real = realPath(target);
-  return isPathInside(realSource, real) ? path21.join(copyRoot, path21.relative(realSource, real)) : target;
+  const real = realPath(absolute ? target : link);
+  return real !== link && isPathInside(realSource, real) ? path21.join(copyRoot, path21.relative(realSource, real)) : target;
 }
 function removeScratch(scratch) {
   try {

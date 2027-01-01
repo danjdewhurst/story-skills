@@ -293,16 +293,21 @@ describe("--dry-run", () => {
     expect(previewChanges(alias, (copy) => scanProject(copy).storyId).result).toBe(path.basename(book));
   });
 
-  test.if(SYMLINKS_SUPPORTED)("a link back to the book through a hidden folder still works in a dry run", () => {
+  test.if(SYMLINKS_SUPPORTED)("a link within the book through a hidden folder still works in a dry run", () => {
     const book = fs.realpathSync(newBook());
     fs.mkdirSync(path.join(book, ".aliases"));
-    fs.symlinkSync("..", path.join(book, ".aliases", "back"), "dir");
-    fs.symlinkSync(".aliases/back", path.join(book, "current"), "dir");
-    fs.appendFileSync(path.join(book, "plot", "timeline.md"), "\n[One](../current/chapters/chapter-01.md)\n");
+    for (const [target, link] of [["..", ".aliases/back"], [".aliases/back", "current"], ["../chapters", ".aliases/route"], [".aliases/route", "parts"], [".aliases/missing", "nowhere"]]) {
+      fs.symlinkSync(target, path.join(book, link), "dir");
+    }
+    fs.appendFileSync(path.join(book, "plot", "timeline.md"), "\n[One](../current/chapters/chapter-01.md)\n[Same](../parts/chapter-01.md)\n[Gone](../nowhere/chapter-01.md)\n");
     for (const root of [book, path.join(book, "current")]) {
-      const codes = (args) => invokeJson(root, ["doctor", ...args, "--json"]).envelope.diagnostics.map((entry) => entry.code);
-      expect(codes(["--fix", "--dry-run"]), root).not.toContain("broken-link");
-      expect(codes([]), root).not.toContain("broken-link");
+      const preview = invokeJson(root, ["doctor", "--fix", "--dry-run", "--json"]);
+      const real = invokeJson(root, ["doctor", "--fix", "--json"]);
+      const broken = ({ envelope }) => envelope.diagnostics.filter((entry) => entry.code === "broken-link");
+      expect(preview.envelope.data, root).not.toBeNull();
+      expect(broken(real), root).toHaveLength(1);
+      expect(broken(preview), root).toEqual(broken(real));
+      expect(preview.code, root).toBe(real.code);
     }
   });
 

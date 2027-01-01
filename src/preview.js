@@ -648,15 +648,16 @@ function allowed(file, check) {
 }
 
 // An absolute symlink into the project points at the same file in the copy,
-// so the command treats it as it would in the project.
+// so the command treats it as it would in the project. So does a relative one
+// that names a folder the copy leaves out, unless it leads nowhere.
 function linkTarget(link, { realSource, copyRoot }) {
   const target = fs.readlinkSync(link);
-  if (!path.isAbsolute(target)) {
-    // A link back to the book may pass through a folder the copy leaves out.
-    return realPath(link) === realSource ? copyRoot : target;
+  const absolute = path.isAbsolute(target);
+  if (!absolute && !target.split(/[\\/]/).some((name) => /^\.[^.]/.test(name) || SKIPPED_SCAN_DIRECTORIES.has(name))) {
+    return target;
   }
-  const real = realPath(target);
-  return isPathInside(realSource, real) ? path.join(copyRoot, path.relative(realSource, real)) : target;
+  const real = realPath(absolute ? target : link);
+  return real !== link && isPathInside(realSource, real) ? path.join(copyRoot, path.relative(realSource, real)) : target;
 }
 
 // A folder copied read-only must be made writable again to delete it.
