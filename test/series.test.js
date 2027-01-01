@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter, replaceFrontmatter } from "../src/frontmatter.js";
 import {
   buildSeries,
@@ -23,13 +22,7 @@ import {
   validateProject
 } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages, CHMOD_IGNORED, SYMLINKS_SUPPORTED } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { makeTempDir, writeMarkdown, messages, CHMOD_IGNORED, SYMLINKS_SUPPORTED, invoke } from "./helpers.js";
 
 function book(cwd, title, options = {}) {
   return createStoryProject({ title, cwd, ...options }).root;

@@ -1,19 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { checkContinuity } from "../src/continuity.js";
 import { dismissByExemptions, exemptionFile, exemptionMatches, parseExemptions, readExemptionLog } from "../src/exemptions.js";
 import { warn } from "../src/findings.js";
 import { createStoryProject, moveEntity, removeEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 // Two drafted chapters told by ann, who is in neither cast (pov-not-in-cast
 // twice, each with its chapter), with a TODO marker in each (todo-markers

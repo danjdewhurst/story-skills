@@ -2,11 +2,12 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MAX_READ_BYTES, MAX_UNDO_LINE_BYTES, RENAME_MARKER, UNDO_LOG, fileIdentity, forEachLine, isPathInside, lstatIfExists, nearestExistingAncestor, readFileBytes, readFilePrefix, readTextFile, recordChanges } from "./files.js";
+import { MAX_READ_BYTES, MAX_UNDO_LINE_BYTES, RENAME_MARKER, UNDO_LOG, fileIdentity, forEachLine, isPathInside, lstatIfExists, nearestExistingAncestor, readFileBytes, readFilePrefix, readTextFile, realPath, recordChanges } from "./files.js";
 import { usageError } from "./exit-codes.js";
 import { LOCK_FILE, TAKEOVER_FILE, lockedByAnother } from "./lock.js";
 import { IMAGE_SIGNATURE_BYTES, MATTER_DIR, MAX_SCAN_DEPTH, MAX_SCAN_FILES, PATH_CONTROL_CHARACTERS, SKIPPED_SCAN_DIRECTORIES, existingStoryData, existingStyleData, extractMarkdownLinkTargets, requireStoryFile } from "./scan.js";
-import { MAX_SERIES_BOOKS, readBookFrontmatter, seriesLinks } from "./series.js";
+import { readBookFrontmatter } from "./scan-files.js";
+import { MAX_SERIES_BOOKS, seriesLinks } from "./series.js";
 import { translationSourceToCopy } from "./translation.js";
 
 // --dry-run: a write command runs unchanged on a scratch copy of the
@@ -772,13 +773,5 @@ export function whereAllowed(make) {
     if (!NOT_POSSIBLE.has(error.code)) {
       throw error;
     }
-  }
-}
-
-function realPath(target) {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return target;
   }
 }

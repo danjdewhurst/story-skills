@@ -9,7 +9,7 @@ import { fileSystemName, isInsideGitDirectory, isPlanning, isShortNameOf, lstatI
 import { CODEX_GENERATOR, CODEX_KINDS, codexPages } from "./codex.js";
 import { FRONTMATTER_KEYS, nearMissKeys } from "./frontmatter-keys.js";
 import { PROGRESS_FILE, cleanSessions, writingDays } from "./progress.js";
-import { parseClockDate } from "./continuity.js";
+import { parseClockDate } from "./story-dates.js";
 import { icsCalendar, scheduleEvents } from "./ics.js";
 import { releaseDates } from "./release-schedule.js";
 import { chapterIndex } from "./grid.js";

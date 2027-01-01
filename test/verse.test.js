@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { isVerseChapter, STORY_FORMS } from "../src/forms.js";
 import { LINE_BREAK, shunnHtml, verseLineCount, wordParagraphs } from "../src/packaging.js";
 import {
@@ -15,15 +14,9 @@ import {
 } from "../src/story.js";
 import { formatPacing } from "../src/pacing.js";
 import { formatProgress } from "../src/progress.js";
-import { makeTempDir, memoryIo, messages, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, messages, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const POEM = "The water goes out\nlike a held breath,\\\nand the mud *shines*.\n\nGulls write their names\non the wet sand\nand the sea erases them.";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // An empty book of each form a test asks for (none when null).
 const books = new Map([null, "poetry-collection", "novel"].map((form) => [form, reusableFixture("story-verse-", (cwd) =>

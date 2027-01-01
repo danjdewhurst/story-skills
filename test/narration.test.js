@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatRuntime, narrationScript } from "../src/narration.js";
 import { buildBook, createEntity, createStoryProject, validateProject } from "../src/story.js";
-import { makeTempDir, reusableFixture, writeMarkdown, messages } from "./helpers.js";
+import { makeTempDir, reusableFixture, writeMarkdown, messages, appendProse } from "./helpers.js";
 
 function project() {
   const cwd = makeTempDir();
@@ -46,10 +46,6 @@ function narration(root) {
 
 function newProject(title = "Bugs") {
   return createStoryProject({ cwd: makeTempDir(), title }).root;
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 function build(root, format) {

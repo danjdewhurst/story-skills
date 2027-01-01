@@ -1,14 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { estimateBookPages, printHtml } from "../src/html.js";
 import { MAX_READ_BYTES } from "../src/files.js";
 import { importManuscript } from "../src/import.js";
 import { shunnWordCount } from "../src/packaging.js";
 import { textDirection } from "../src/publishing.js";
 import { buildBook, computeWordCounts, exportManuscript, synopsisBook, validateProject } from "../src/story.js";
-import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, memoryIo } from "./helpers.js";
+import { expectLinearGrowthFresh, startTimer, makeTempDir, readArchiveEntries, writeMarkdown, messages, readArchiveText, invoke } from "./helpers.js";
 
 const PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 
@@ -62,12 +61,6 @@ number: ${number}
 ${/^status:/m.test(frontmatter) ? "" : "status: draft"}
 ${frontmatter}
 `, `## Chapter Text\n\n${body}\n`);
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 // A book of one chapter.

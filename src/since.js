@@ -6,7 +6,7 @@ import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
 import { pairChapters } from "./compare.js";
-import { findingOverrides, readCliConfig } from "./config.js";
+import { projectOverrides } from "./config.js";
 import { projectError, usageError, withFlags } from "./exit-codes.js";
 import { MAX_READ_BYTES, fileIdentity, isPathInside, lstatIfExists, nearestExistingAncestor, readFilePrefix } from "./files.js";
 import { scenePath, unmatched, withChapterNumbers, withCurrentIds } from "./finding-ids.js";
@@ -56,7 +56,7 @@ export function projectCheckSince(root, ref, { overrides, strict = false }) {
 function findingsAt(oldRoot, ref, project) {
   try {
     const old = scanProject(oldRoot);
-    const { findings } = checkProject(old, { overrides: settingsAt(oldRoot) });
+    const { findings } = checkProject(old, { overrides: projectOverrides(oldRoot) });
     const { moved, retained } = movedIds(old, project);
     const identify = identifier(oldRoot, retained);
     const listed = (severity, findingOf = (finding) => finding) => Object.values(findings).flatMap((check) => check[severity].map(findingOf)).map(identify);
@@ -76,13 +76,6 @@ function findingsAt(oldRoot, ref, project) {
 export function sinceNote({ ref, earlier, cleared }) {
   const total = ({ errors, warnings }) => errors + warnings;
   return `New since git ref ${outputText(ref)}: ${plural(total(earlier), "earlier finding")} not shown, ${total(cleared)} cleared\n`;
-}
-
-// The settings the project had. A cli-defaults or severity entry that was
-// wrong then must not stop a check of the project now.
-function settingsAt(root) {
-  const config = readCliConfig(root);
-  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
 }
 
 // Limits on the version written to the scratch folder.

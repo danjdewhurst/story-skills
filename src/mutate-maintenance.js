@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { registryBuilders, registryContent } from "./registry-content.js";
 import { FRONTMATTER_OPENING_PATTERN, parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
-import { planChanges, projectPath, readTextFile, recordChanges, writeFile } from "./files.js";
+import { assertWritable, planChanges, projectPath, readTextFile, recordChanges, writeFile } from "./files.js";
 import { chapterProse, characterCount, wordCount } from "./markdown.js";
 import { EXIT_CODES, projectError } from "./exit-codes.js";
 import { projectActions } from "./report.js";
@@ -32,7 +32,7 @@ import {
   readMarkdown,
   safeRead
 } from "./scan.js";
-import { ensureDirectory, ensureFile, assertWritable, writeChanged } from "./mutate-writes.js";
+import { ensureDirectory, ensureFile, writeChanged } from "./mutate-writes.js";
 
 export function reindexProject(root) {
   const project = scanProject(root);

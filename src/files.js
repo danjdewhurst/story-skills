@@ -982,6 +982,68 @@ export function isPathInside(root, target) {
   return !path.isAbsolute(relativePath) && (relativePath === "" || !relativePath.split(path.sep).includes(".."));
 }
 
+// `target` with its symlinks resolved, or as given when it cannot be.
+export function realPath(target) {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+// Waits without returning to the event loop, as the synchronous reads and
+// writes here do.
+export function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+const UNWRITABLE_REASONS = { EACCES: "permission denied", EPERM: "permission denied", EROFS: "the file system is read-only" };
+
+// Before a rename, remove, or move writes anything, checks that every file it
+// will rewrite or delete, and every folder it writes into, can be written, so
+// a read-only file stops the command with the project unchanged instead of
+// half renamed. `changed` lists files rewritten or deleted, `created` new
+// files. Writes replace files through a temporary file in the same folder,
+// so the folder must be writable too. A file the undo log could not put
+// back is refused here as well, before the log opens or a write reaches it;
+// `logged` is false for a command that keeps no log.
+export function assertWritable(root, changed, created = [], { logged = true } = {}) {
+  const problems = new Map();
+  const check = (target, label) => {
+    try {
+      fs.accessSync(target, fs.constants.W_OK);
+    } catch (error) {
+      if (!problems.has(label)) {
+        problems.set(label, UNWRITABLE_REASONS[error.code] ?? error.code ?? error.message);
+      }
+    }
+  };
+  // A folder that does not exist yet is made by the write itself.
+  const folder = (file) => {
+    const directory = path.dirname(file);
+    const shown = projectPath(root, directory);
+    if (fs.existsSync(directory)) {
+      check(directory, shown === "" ? "the project folder" : `${shown}/`);
+    }
+  };
+  for (const file of changed) {
+    if (fs.existsSync(file)) {
+      check(file, projectPath(root, file));
+    }
+    if (logged && !isUndoablePath(projectPath(root, file))) {
+      problems.set(projectPath(root, file), "the undo log cannot record this file name, so rename the file");
+    }
+    folder(file);
+  }
+  for (const file of created) {
+    folder(file);
+  }
+  if (problems.size > 0) {
+    const list = [...problems].map(([label, reason]) => `${label} (${reason})`).join(", ");
+    throw refusedError(`Cannot write to ${list}; nothing was changed. Fix ${problems.size === 1 ? "it" : "them"} and run the command again`);
+  }
+}
+
 // Characters HFS+ leaves out of a name when it looks one up (zero-width
 // joiners, direction marks, the byte order mark), with the rest of
 // Unicode's default-ignorable code points.

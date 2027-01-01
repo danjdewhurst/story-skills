@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatKnowledgeMark } from "./chronology.js";
-import { findingOverrides, readCliConfig } from "./config.js";
+import { projectOverrides } from "./config.js";
 import { portablePath, readTextFile, recordChanges, withOpenDocuments, writeFile } from "./files.js";
 import { findingLocator, findingMessage } from "./finding-locations.js";
 import { encodeMessage, messageReader } from "./lsp-transport.js";
@@ -638,14 +638,6 @@ export function createLanguageServer({ send, exit, schedule = setTimeout, cancel
   }
 
   return { handle, log };
-}
-
-// The severity overrides and exemptions story.md sets, as story check
-// applies them. Invalid cli-defaults or severity are a validate error, so
-// the check still runs, with the exemptions alone, and reports them.
-function projectOverrides(root) {
-  const config = readCliConfig(root);
-  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
 }
 
 // The absolute path of a file: uri, or null for any other scheme (an

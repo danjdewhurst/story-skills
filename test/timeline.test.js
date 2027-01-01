@@ -5,16 +5,10 @@ import { runCli } from "../src/cli.js";
 import { checkContinuity } from "../src/continuity.js";
 import { formatTimeline } from "../src/timeline.js";
 import { createEntity, createStoryProject, diagramProject, scanProject, storyTimeline, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, memoryIo, messages, pad, reusableFixture, sweepProject, writeMarkdown } from "./helpers.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function writeChapter(root, number, fields, body = "Word ".repeat(number * 10)) {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `
@@ -56,10 +50,6 @@ const copyTimeline = reusableFixture("story-timeline-", (cwd) => {
 function timelineProject() {
   const { copy: cwd, value } = copyTimeline();
   return { root: path.join(cwd, value), cwd };
-}
-
-function pad(number) {
-  return String(number).padStart(2, "0");
 }
 
 function writeBaseChapter(root, number, fields = "", status = "draft") {
@@ -124,11 +114,6 @@ function setCharacter(root, id, status, extra = "") {
   const file = path.join(root, "characters", `${id}.md`);
   const text = fs.readFileSync(file, "utf8").replace(/^(died-in|revived-in): .*\n/gm, "").replace(/^status: .*$/m, `status: ${status}${extra ? `\n${extra}` : ""}`);
   fs.writeFileSync(file, text, "utf8");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("story timeline", () => {

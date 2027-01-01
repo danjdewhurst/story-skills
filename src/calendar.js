@@ -14,6 +14,8 @@
 // the next era knows where it starts. A date with no era is in the last
 // era, the present one.
 
+import { foldText } from "./values.js";
+
 // A month, weekday, era name, or era abbreviation: text that starts with
 // something other than a digit or a space and holds no comma, so a date
 // such as `3 Thaw, 301 AE` splits one way only. schemas/story.schema.json
@@ -79,10 +81,6 @@ function ordinalSuffix(day) {
     return "th";
   }
   return ["th", "st", "nd", "rd"][day % 10] ?? "th";
-}
-
-function fold(value) {
-  return String(value).trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 function plainName(value) {
@@ -169,7 +167,7 @@ export function parseCalendar(value) {
     } else {
       weekdays = entry.weekdays.map(plainName);
       if (entry["first-weekday"] !== undefined) {
-        firstWeekday = weekdays.findIndex((name) => fold(name) === fold(entry["first-weekday"]));
+        firstWeekday = weekdays.findIndex((name) => foldText(name) === foldText(entry["first-weekday"]));
         if (firstWeekday < 0) {
           problems.push(`${at} first-weekday must be one of the weekdays (${weekdays.join(", ")}), got ${entry["first-weekday"]}`);
         }
@@ -214,10 +212,10 @@ export function parseCalendar(value) {
 function repeated(names, what, problems) {
   const seen = new Set();
   for (const name of names) {
-    if (seen.has(fold(name))) {
+    if (seen.has(foldText(name))) {
       problems.push(`${what} ${name} appears more than once`);
     }
-    seen.add(fold(name));
+    seen.add(foldText(name));
   }
 }
 
@@ -380,7 +378,7 @@ function absoluteYear(year, eraText, calendar) {
   }
   const era = eraText === undefined
     ? calendar.eras[calendar.eras.length - 1]
-    : calendar.eras.find((entry) => fold(entry.name) === fold(eraText) || (entry.abbrev !== "" && fold(entry.abbrev) === fold(eraText)));
+    : calendar.eras.find((entry) => foldText(entry.name) === foldText(eraText) || (entry.abbrev !== "" && foldText(entry.abbrev) === foldText(eraText)));
   if (!era) {
     return { problem: `${eraText} is not one of the calendar's eras (${calendar.eras.map((entry) => entry.abbrev || entry.name).join(", ")})` };
   }

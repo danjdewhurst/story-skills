@@ -1,12 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { compareSimilarity, formatSimilarity, similarityOptions, tokenizeDocument } from "../src/similarity.js";
 import { wordCount } from "../src/markdown.js";
 import { createStoryProject, similarityReport, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { expectLinearGrowth, expectLinearTime, git, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowth, expectLinearTime, git, invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -25,12 +24,6 @@ const similarStory = reusableFixture("story-skills-", (cwd) => {
 function project() {
   const { copy: cwd, value } = similarStory();
   return { cwd, root: path.join(cwd, value) };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function doc(file, ...paragraphs) {

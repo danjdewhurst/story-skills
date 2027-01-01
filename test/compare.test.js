@@ -3,10 +3,9 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { compareChapters, formatComparison, mapLabels, proseParagraphs } from "../src/compare.js";
 import { compareProject } from "../src/story.js";
-import { gitEnv, makeTempDir, memoryIo, messages } from "./helpers.js";
+import { gitEnv, invoke, makeTempDir, messages } from "./helpers.js";
 
 // The files of the smallest project compare reads: story.md and chapters,
 // each a body, or a body and more frontmatter.
@@ -30,12 +29,6 @@ function write(folder, files) {
 }
 
 const within = (folder, files) => Object.fromEntries(Object.entries(files).map(([name, content]) => [`${folder}/${name}`, content]));
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // Commits the files to a branch of a new repository in `repo`, in one git
 // process: a repository needs no more than these folders, and compare does

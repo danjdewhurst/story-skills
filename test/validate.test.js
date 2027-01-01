@@ -3,11 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { validateLinksOf } from "../src/validate-links.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { buildBook, createEntity, createStoryProject, scanProject, validateLinks, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const emptyBook = reusableFixture("story-validate-", (cwd) => path.basename(createStoryProject({ cwd, title: "Gull" }).root));
 
@@ -53,12 +52,6 @@ function writeStory(root, update) {
 // An entity file with nothing but a name, for checks that look only at ids.
 function writeNamed(root, dir, id) {
   writeMarkdown(path.join(root, dir, `${id}.md`), `name: ${id}`);
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 test("cast hints require exactly one character ID one edit away", () => {

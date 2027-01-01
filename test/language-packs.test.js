@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { extractNameCandidates, importManuscript } from "../src/import.js";
 import { checkList, languagePack } from "../src/languages/index.js";
 import { lowerCase } from "../src/languages/locale.js";
@@ -13,19 +11,10 @@ import { splitSentences } from "../src/sentences.js";
 import { createStoryProject, existingStyleData, proseReport, scanProject, validateProject, voicesReport } from "../src/story.js";
 import { narrationOnly, quoteMatches } from "../src/voices.js";
 import { RESULT_SCHEMA_PATH, SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, writeMarkdown } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const storySchema = JSON.parse(fs.readFileSync(SCHEMA_PATH, "utf8"));
-
-function invoke(cwd, argv, stdin) {
-  const io = memoryIo(cwd);
-  if (stdin !== undefined) {
-    io.readStdin = () => Buffer.from(stdin);
-  }
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function languageProject(language) {
   const cwd = makeTempDir();

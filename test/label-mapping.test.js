@@ -1,17 +1,10 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { formatLabelMapping, mapLabels } from "../src/compare.js";
 import { openingWords, paragraphLabels, reviewHtml } from "../src/html.js";
 import { buildBook, compareProject } from "../src/story.js";
-import { expectLinearTime, git, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { expectLinearTime, git, invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 function writeChapter(root, number, body, extra = "", title = `Chapter ${number}`) {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: ${title}\nnumber: ${number}\nstatus: draft\n${extra}`, `## Chapter Text\n\n${body}\n`);

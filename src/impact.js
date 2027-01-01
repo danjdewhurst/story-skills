@@ -12,7 +12,7 @@ import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
 import { usageError } from "./exit-codes.js";
 import { escapeRegExp, footnoteLabel } from "./markdown.js";
 import { chapterChronology } from "./chronology.js";
-import { idText } from "./continuity.js";
+import { idText } from "./values.js";
 import { sortProgressions } from "./progressions.js";
 import { reindexProject } from "./mutate-maintenance.js";
 import { existingChapter } from "./mutate-restructure.js";

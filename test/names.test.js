@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { checkNames, formatNames, givenName, nameWords } from "../src/names.js";
 import { createEntity, createStoryProject, namesReport, voicesReport } from "../src/story.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { makeTempDir, reusableFixture, writeMarkdown, messages, invoke } from "./helpers.js";
 
 const cast = reusableFixture("story-names-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Names", force: false });

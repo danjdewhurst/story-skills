@@ -1,11 +1,13 @@
-import { storyDateError } from "./continuity.js";
+import { storyDateError } from "./story-dates.js";
 import { err, warn } from "./findings.js";
 import { fillLabel, isLanguageTag, joinNames, LABEL_KEYS, languagePack, projectLanguage, SPANISH_JOINER } from "./languages/index.js";
 import { COUNT_LABELS, dropCountForms } from "./languages/locale.js";
 import { countTodoMarkers } from "./markdown.js";
 import { chapterNumerals } from "./numerals.js";
-import { isBookNumber, seriesDisplayName } from "./series.js";
-import { languageScript } from "./typesetting.js";
+import { isBookNumber } from "./scan-ids.js";
+import { seriesDisplayName } from "./series.js";
+export { textDirection } from "./typesetting.js";
+import { isMapping, mappingEntries } from "./values.js";
 
 // Publishing metadata kept in story.md: what retailers, distributors, and the
 // EPUB package need. Every field is optional; validate checks the shape and
@@ -48,15 +50,6 @@ export function contactLines(values) {
     }
     return lines;
   });
-}
-
-// Scripts written right to left.
-const RTL_SCRIPTS = new Set(["Adlm", "Arab", "Armi", "Hebr", "Mand", "Nkoo", "Rohg", "Samr", "Syrc", "Thaa"]);
-
-// The direction of the script the tag is written in (languageScript), so
-// fa-Latn is left to right, and ku-IQ is right to left as ku-Arab is.
-export function textDirection(language) {
-  return RTL_SCRIPTS.has(languageScript(language)) ? "rtl" : "ltr";
 }
 
 // A name field that takes one name or a list (story.md `editor`, chapter
@@ -154,7 +147,7 @@ export function buildLabels(data, pack = languagePack(projectLanguage(data))) {
   };
   set("chapter", data["chapter-label"]);
   set("contents", typeof data["contents-label"] === "string" ? data["contents-label"].trim() : undefined);
-  for (const [key, value] of labelEntries(data.labels)) {
+  for (const [key, value] of mappingEntries(data.labels)) {
     if (LABEL_KEYS.includes(key) && set(key, value) && COUNT_LABELS.includes(key)) {
       dropCountForms(labels, key);
     }
@@ -162,19 +155,9 @@ export function buildLabels(data, pack = languagePack(projectLanguage(data))) {
   return labels;
 }
 
-// story.md `labels:` as [key, value] pairs. The frontmatter has no nested
-// maps, so it is a list of `- key: text` entries.
-function labelEntries(value) {
-  return Array.isArray(value) ? value.filter(isEntry).flatMap((entry) => Object.entries(entry)) : [];
-}
-
 // Whether a label value counts as unset for being blank.
 function isBlankLabel(key, value) {
   return key !== "by" && value.trim() === "";
-}
-
-function isEntry(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export function validatePublishing(data, errors, warnings) {
@@ -190,10 +173,10 @@ export function validatePublishing(data, errors, warnings) {
   }
   validateNames(data, "editor", "story.md", errors);
   if (data.labels !== undefined) {
-    if (!Array.isArray(data.labels) || !data.labels.every(isEntry)) {
+    if (!Array.isArray(data.labels) || !data.labels.every(isMapping)) {
       errors.push(err("field-not-list", "story.md frontmatter field labels must be a list of label: text entries, such as - chapter: Teil {n}", "story.md"));
     } else {
-      for (const [key, value] of labelEntries(data.labels)) {
+      for (const [key, value] of mappingEntries(data.labels)) {
         if (!LABEL_KEYS.includes(key)) {
           warnings.push(warn("unknown-label", `story.md labels entry ${key} is not a build label; builds ignore it (see docs/manuscripts.md#build-labels)`, "story.md"));
         } else if (typeof value !== "string") {

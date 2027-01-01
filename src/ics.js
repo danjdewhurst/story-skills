@@ -10,6 +10,7 @@
 // DTSTAMP is the same fixed build timestamp the EPUB uses.
 
 import { Buffer } from "node:buffer";
+import { formatNumber } from "./plural.js";
 import { WEEKDAYS } from "./progress.js";
 
 // 9999-12-31, the last day a DATE can name, in days since 1970-01-01.
@@ -73,10 +74,6 @@ function icsDate(days) {
 // DATE-TIME, 20000101T000000Z.
 function icsTimestamp(iso) {
   return iso.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-}
-
-function formatNumber(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 // "1 word", "1,250 words".

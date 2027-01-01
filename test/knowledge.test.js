@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { createEntity, createStoryProject, knowledgeAtChapter } from "../src/story.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, reusableFixture, sweepProject, writeMarkdown } from "./helpers.js";
 
 const knowledgeBook = reusableFixture("story-knowledge-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Knowledge", force: false });
@@ -51,12 +50,6 @@ function knowledgeProject() {
   return { root: path.join(cwd, "knowledge"), cwd };
 }
 
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
-
 function writeState(root, lists) {
   writeMarkdown(path.join(root, "continuity", "state.md"), `
 type: continuity-state
@@ -64,11 +57,6 @@ story: knowledge
 current-chapter: 3
 ${lists}
 `, "# Continuity State\n");
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("knowledge queries", () => {

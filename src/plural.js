@@ -25,3 +25,8 @@ export function roundedShares(values) {
   }
   return shares;
 }
+
+// A whole number with a comma between each three digits: 1,250.
+export function formatNumber(value) {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}

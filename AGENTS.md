@@ -37,7 +37,7 @@ Skills guide fiction workflows. The deterministic `story` CLI maintains Markdown
 
 ## Implementation Rules
 
-Keep runtime dependency-free, Node 18 compatible and ESM. Prefer `node:` imports and synchronous filesystem APIs consistent with existing code. Define command names, usage and summaries in `src/help.js`. Spread those entries into commands in `src/commands.js` (`project: "positional"` for `[path]`). Register flags in `src/options.js`. Help, parsing and dispatch follow automatically. Add focused Bun tests for behavior changes. After CLI changes run `bun run build:fallback`.
+Keep runtime dependency-free, Node 18 compatible and ESM. Prefer `node:` imports and synchronous filesystem APIs consistent with existing code. Define command names, usage, summaries, `project` (`"positional"` for `[path]`) and `options` in `src/help.js`. Spread those entries into commands in `src/commands.js`. Register flags in `src/options.js`. Help, parsing and dispatch follow automatically. Add focused Bun tests for behavior changes. After CLI changes run `bun run build:fallback`.
 
 ## No MCP Server
 
@@ -67,7 +67,7 @@ Before finishing code or skill work run `bun run verify`. It checks the Bun pin 
 
 CI runs `check:metadata`, `check:evals`, `check:links`, `eval:selftest`, `test:coverage` (suite and `check:fallback`), `test:examples` and fallback help under Node. Separate jobs run the validate-schema property test for seeds 1 to 5 and the apply property test for seeds 1 to 5.
 
-CI also checks examples, CLIs and packed installs on Node 18/20/22/24, tests macOS and Windows in four shards each, and runs pinned EPUBCheck. Without `EPUBCHECK_JAR` or `INKLECATE` respective tests skip.
+CI also checks examples, CLIs and packed installs on Node 18/20/22/24, tests macOS and Windows in four shards each, runs pinned EPUBCheck and renders print contents with WeasyPrint and `pdftotext` (`print-render`). Without `EPUBCHECK_JAR`, `INKLECATE` or both print tools respective tests skip.
 
 ## Git And Commits
 

@@ -2,16 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { kebabCase } from "../src/markdown.js";
 import { buildBook, createEntity, createStoryProject, reindexProject, renameEntity, scanProject, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, NODE_ON_PATH, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, messages, NODE_ON_PATH, readArchiveText, reusableFixture, writeMarkdown } from "./helpers.js";
 
 describe("kebabCase transliterates Cyrillic and Greek", () => {
   test("Russian, Ukrainian, Belarusian, Serbian, Macedonian, and Bulgarian letters", () => {

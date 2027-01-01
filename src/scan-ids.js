@@ -4,7 +4,6 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { kebabCase } from "./markdown.js";
-import { isBookNumber } from "./series.js";
 import { warn } from "./findings.js";
 import { projectError, usageError } from "./exit-codes.js";
 
@@ -147,7 +146,14 @@ export function parseDecimalInteger(value) {
   return Number.isSafeInteger(number) ? number : null;
 }
 
-// 0 (a prequel) and decimals (a 1.5 novella) are valid publication numbers.
+// Publication order. 0 is a prequel published after book 1 (often a reader
+// magnet) and a decimal such as 1.5 is a between-books novella, as retailer
+// series fields allow.
+export function isBookNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+// A typed book number, as isBookNumber reads it.
 export function requireBookNumber(value) {
   const text = typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
   const number = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) : NaN;

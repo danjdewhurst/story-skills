@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { computeWordCounts, createEntity, createStoryProject, reindexProject, renameEntity, validateProject } from "../src/story.js";
-import { CHMOD_IGNORED, makeTempDir, memoryIo, messages, reusableFixture } from "./helpers.js";
+import { appendProse, CHMOD_IGNORED, invoke, makeTempDir, messages, reusableFixture } from "./helpers.js";
 
 // A new, empty project whose story id is bugs.
 const blank = reusableFixture("story-reindex-", (dir) => path.basename(createStoryProject({ cwd: dir, title: "Bugs", force: false }).root));
@@ -19,20 +18,10 @@ function editFile(file, edit) {
 
 const EXAMPLES = path.join(import.meta.dir, "..", "examples");
 
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
-
 function copyExample(name) {
   const root = path.join(makeTempDir(), name);
   fs.cpSync(path.join(EXAMPLES, name), root, { recursive: true });
   return root;
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 describe("#65 reindex keeps registry frontmatter it does not own", () => {

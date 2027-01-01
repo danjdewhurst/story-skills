@@ -50,11 +50,11 @@ import { wordBuild } from "./build.js";
 import { paragraphSimilarity, wordBag } from "./compare.js";
 import { HARD_BREAK, paragraphMarkdown, printable } from "./docx.js";
 import { EXIT_CODES, exitCodeFor, projectError, usageError } from "./exit-codes.js";
-import { readTextFile, writeFile, withUndoLog } from "./files.js";
+import { assertWritable, readTextFile, writeFile, withUndoLog } from "./files.js";
 import { warn } from "./findings.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { uncarriedMarkup, breaksParagraph, chapterProse, footnoteDefinitionLines, commentCuts, commentRanges, flattenHeadings, isSceneBreak, proseStart, splitFences, splitFootnotes, trimBlankLines, withoutFenceMarkers } from "./markdown.js";
-import { assertWritable, undoCommand } from "./mutate-writes.js";
+import { undoCommand } from "./mutate-writes.js";
 import { TRANSIENT, displayText, documentReview, footnoteTexts, groups, inline, readReturnedFile, span } from "./notes.js";
 import { DEFAULT_PAPER, docxEntries, shunnDocxEntries, wordParagraphs } from "./packaging.js";
 import { shellWord } from "./report.js";
@@ -1629,7 +1629,7 @@ function mergeEvents({ project, current, base, sent, events, moves, chapterMap, 
       }
       return { outcome: "blocked", reason: event.gap.refuse ?? "missing", bucket: 2, info: sentInfo(event, sentFile(sentChapter)) };
     }
-    const resolved = { context, ...(event.type === "change" ? resolveChange(context, event, hasBase) : event.type === "cut" ? resolveCut(context, event, hasBase) : resolveInsert(context, event, hasBase, authorAdded)) };
+    const resolved = { context, ...(event.type === "change" ? resolveChange(context, event) : event.type === "cut" ? resolveCut(context, event, hasBase) : resolveInsert(context, event, hasBase, authorAdded)) };
     // A section that does not line up writes nothing.
     return event.gap.refuse === "section" && resolved.outcome !== "done" ? { ...resolved, outcome: "blocked", reason: "section", ops: [] } : resolved;
   };
@@ -2102,7 +2102,7 @@ function chapterContext({ project, current, sent, index, sentChapters, hasBase, 
       if (entry.current !== undefined && !openings.has(chapter)) openings.set(chapter, at);
     });
   }
-  const source = chapterSource(project, chapter, current.manuscript.chapters[index]);
+  const source = chapterSource(chapter, current.manuscript.chapters[index]);
   const runs = hasBase ? addedRuns(status, currentItems) : null;
   const sentPosition = (event) => (offsets.has(event.chapter) ? offsets.get(event.chapter) + event.index : null);
   // The positions of the paragraphs as sent each added paragraph is placed
@@ -2329,7 +2329,7 @@ function plannedKey({ key, code, quote }) {
 // code. `mapped` is false when the blocks do not print exactly the
 // chapter's paragraphs: then nothing in it is rewritten. `codes` and
 // `quotes` say which paragraphs are code and which block quotes.
-function chapterSource(project, chapter, { body: builtBody, images }) {
+function chapterSource(chapter, { body: builtBody, images }) {
   const raw = readTextFile(chapter.file);
   const { body } = parseFrontmatter(raw, chapter.file);
   const bodyStart = raw.length - body.length;

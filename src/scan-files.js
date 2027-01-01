@@ -47,6 +47,15 @@ export function markdownFiles(root, { maxFiles = MAX_SCAN_FILES, only } = {}, de
   return files;
 }
 
+// The story.md frontmatter of the project at `root`, or null without one.
+export function readBookFrontmatter(root) {
+  const storyPath = path.join(root, "story.md");
+  if (!fs.existsSync(storyPath)) {
+    return null;
+  }
+  return parseFrontmatter(readTextFile(storyPath), storyPath).data;
+}
+
 export const MAX_SCAN_FILE_BYTES = 5 * 1024 * 1024;
 
 export const MAX_SCAN_FILES = 5000;

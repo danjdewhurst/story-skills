@@ -1,11 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { wordCount } from "../src/markdown.js";
 import { truncateWords } from "../src/build.js";
 import { createEntity, createStoryProject, synopsisBook } from "../src/story.js";
-import { expectLinearGrowth, expectLinearTime, makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { expectLinearGrowth, expectLinearTime, invoke, makeTempDir, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const longValley = reusableFixture("story-skills-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "The Long Valley", force: false });
@@ -34,12 +33,6 @@ function wordy(word, repeats) {
 
 function countWords(text) {
   return wordCount(text);
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 const STANDARD_ARC = `## Setup

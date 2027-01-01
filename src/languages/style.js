@@ -1,4 +1,5 @@
 import { nfc } from "../unicode.js";
+import { mappingEntries } from "../values.js";
 import { deepFreeze } from "./index.js";
 import { lowerCase } from "./locale.js";
 
@@ -56,16 +57,6 @@ export const STYLE_LISTS = {
 
 export const STYLE_LIST_FIELDS = ["replace-words", "add-words"];
 
-// The `key: value` pairs of a `- key: value` list, or [] when the field is
-// not a list. Items that are not entries are left to validate.
-export function styleListEntries(value) {
-  return Array.isArray(value) ? value.filter(isEntry).flatMap((entry) => Object.entries(entry)) : [];
-}
-
-function isEntry(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 // The words an entry's value gives: comma-separated text, a flow list
 // ([sintió, "vio"]), or [] for none. Null for a value of another type,
 // which validate reports.
@@ -87,7 +78,7 @@ export function styleWords(value) {
 // without them keeps the shared, cached pack. Entries naming no list, or
 // with a value that is not text, are skipped; validate reports them.
 export function withStyleLists(pack, styleData) {
-  const changes = STYLE_LIST_FIELDS.flatMap((field) => styleListEntries(styleData?.[field])
+  const changes = STYLE_LIST_FIELDS.flatMap((field) => mappingEntries(styleData?.[field])
     .filter(([key, value]) => Object.prototype.hasOwnProperty.call(STYLE_LISTS, key) && styleWords(value) !== null)
     .map(([key, value]) => ({ replace: field === "replace-words", key, words: styleWords(value) })));
   if (changes.length === 0) {

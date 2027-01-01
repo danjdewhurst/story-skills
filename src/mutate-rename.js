@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { FRONTMATTER_PATTERN, replaceFrontmatter } from "./frontmatter.js";
 import {
+  assertWritable,
   assertSafeProjectPath,
   projectPath,
   RENAME_MARKER,
@@ -41,7 +42,6 @@ import {
   flag,
   removeMovedFile,
   writeReferencePlan,
-  assertWritable,
   commitWrites
 } from "./mutate-writes.js";
 import {

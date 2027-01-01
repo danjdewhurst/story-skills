@@ -3,7 +3,6 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { recordChanges, removeFile, writeFile } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { previewChanges } from "../src/preview.js";
@@ -11,7 +10,7 @@ import { scanProject } from "../src/scan.js";
 import { createEntity, validateProject } from "../src/story.js";
 import { MAX_SERIES_BOOKS } from "../src/series.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { CHMOD_IGNORED, SYMLINKS_SUPPORTED, otherLivePid, makeTempDir, memoryIo, reusableFixture, treeDiff as diff, treeSnapshot as snapshot, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, SYMLINKS_SUPPORTED, otherLivePid, makeTempDir, reusableFixture, treeDiff as diff, treeSnapshot as snapshot, writeMarkdown, invoke } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
@@ -67,12 +66,6 @@ const completeBook = reusableFixture("story-dry-run-book-", (parent) => {
 
 function newBook() {
   return path.join(completeBook().copy, "the-unraveled-thread");
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function invokeJson(cwd, argv) {

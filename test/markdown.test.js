@@ -29,7 +29,7 @@ import {
   quotedFenceLines
 } from "../src/markdown.js";
 import { buildBook, computeWordCounts, createEntity, createStoryProject, exportManuscript, validateProject } from "../src/story.js";
-import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, startTimer, expectLinearTime, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { backtickRuns, expectComparableTime, expectLinearGrowthFresh, startTimer, expectLinearTime, messages, reusableFixture, writeMarkdown, appendProse } from "./helpers.js";
 
 const emptyStory = reusableFixture("story-skills-", (cwd) => path.basename(createStoryProject({ cwd, title: "Bugs" }).root));
 
@@ -48,10 +48,6 @@ const chapterStory = reusableFixture("story-skills-", (cwd) => {
 function chapterProject() {
   const { copy, value } = chapterStory();
   return path.join(copy, value);
-}
-
-function appendProse(root, file, prose) {
-  fs.appendFileSync(path.join(root, file), `\n${prose}\n`);
 }
 
 function writeChapter(root, body, number = 1) {

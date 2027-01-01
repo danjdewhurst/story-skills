@@ -18,8 +18,9 @@
 
 import path from "node:path";
 import { CUSTOM_CODE_PREFIX, customFinding, err, warn } from "./findings.js";
-import { KEBAB_NAME, isMapping, knownKeysOnce, matchesAll, quoted, readFilterSpec } from "./list.js";
+import { KEBAB_NAME, knownKeysOnce, matchesAll, quoted, readFilterSpec } from "./list.js";
 import { oneLine } from "./unicode.js";
+import { isMapping } from "./values.js";
 
 // The keys a check takes.
 const CHECK_KEYS = ["id", "kind", "where", "level", "message"];

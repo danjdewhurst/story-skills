@@ -20,14 +20,14 @@ import {
   areSiblingBooks,
   canonicalPath,
   discoverSeriesBooks,
-  isBookNumber,
   linksInclude,
-  readBookFrontmatter,
   seriesId,
   seriesLinkPath,
   seriesLinks,
   withSeriesBacklink
 } from "./series.js";
+import { readBookFrontmatter } from "./scan-files.js";
+import { isBookNumber } from "./scan-ids.js";
 import { projectError, refusedError, usageError } from "./exit-codes.js";
 import { assertNoInterruptedChange } from "./undo.js";
 import {

@@ -4,10 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkProjectSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { computeProgress, formatPercent, formatProgress, historyWeeks, localDate } from "../src/progress.js";
 import { createStoryProject, formatProjectReport, projectProgress, projectReport, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown, messages, whileWriting } from "./helpers.js";
+import { makeTempDir, reusableFixture, writeMarkdown, messages, whileWriting, invoke, sweepProject } from "./helpers.js";
 
 const wholeProject = reusableFixture("story-progress-", (cwd) => createStoryProject({ cwd, title: "Progress Story", force: false }));
 
@@ -30,20 +29,9 @@ function writeChapter(root, number, words, extra) {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft\n${extra}`, `## Chapter Text\n\n${"word ".repeat(words)}\n`);
 }
 
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
-}
-
-// progress.js sits in a circular import with scan.js. Each entry point loads in
-// its own process, since a module graph loads once: progress.js first must not
-// read PROGRESS_FILE before its module has run.
+// progress.js once sat in a circular import with scan.js and failed when it
+// loaded first. It loads in its own process, since a module graph loads once.
+// test/import-cycles.test.js keeps src/ free of cycles.
 test("progress.js loads first, without a circular-import error (#735)", () => {
   const url = pathToFileURL(path.join(import.meta.dirname, "..", "src", "progress.js")).href;
   const result = spawnSync(process.execPath, ["--eval", `await import(${JSON.stringify(url)});`], { encoding: "utf8" });

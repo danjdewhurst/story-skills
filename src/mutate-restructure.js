@@ -3,7 +3,7 @@ import { scenePath } from "./finding-ids.js";
 import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
-import { lstatIfExists, readTextFile, recordChanges, writeFile } from "./files.js";
+import { assertWritable, lstatIfExists, readTextFile, recordChanges, writeFile } from "./files.js";
 import {
   breaksParagraph,
   chapterProse,
@@ -17,7 +17,7 @@ import { EXEMPTIONS_FILE } from "./exemptions.js";
 import { refusedError, usageError } from "./exit-codes.js";
 import { scanProject, readMarkdown, canonicalChapterId, existingStyleData, requireKebabId, relative, STYLE_SHEET_FILE } from "./scan.js";
 import { linearChapterChronology } from "./chronology.js";
-import { assertWritable, commitMoves, writeReferencePlan } from "./mutate-writes.js";
+import { commitMoves, writeReferencePlan } from "./mutate-writes.js";
 import {
   adoptedReferenceWarnings,
   followMovedExemptions,

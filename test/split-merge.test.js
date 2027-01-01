@@ -1,7 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { writeFile } from "../src/files.js";
 import { restructureWrites } from "../src/mutate.js";
@@ -13,15 +12,9 @@ import {
   splitChapter,
   validateLinks
 } from "../src/story.js";
-import { makeTempDir, memoryIo, READONLY_IGNORED, REPEATS_LINUX_CI, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, READONLY_IGNORED, REPEATS_LINUX_CI, reusableFixture, whileWriting, writeMarkdown } from "./helpers.js";
 
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function read(root, ...parts) {
   return fs.readFileSync(path.join(root, ...parts), "utf8");

@@ -3,13 +3,12 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { MAX_READ_BYTES } from "../src/files.js";
 import { LOCK_FILE } from "../src/lock.js";
 import { createEntity, createStoryProject } from "../src/story.js";
 import { MAX_MANIFEST_BYTES, listSnapshots, nextSnapshotId, planRestore, restoreSnapshot, snapshotId, snapshotProject } from "../src/snapshots.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { CHMOD_IGNORED, git, makeTempDir, memoryIo, reusableFixture, treeSnapshot, whileWriting, writeMarkdown } from "./helpers.js";
+import { CHMOD_IGNORED, git, invoke, makeTempDir, reusableFixture, treeSnapshot, whileWriting, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -52,12 +51,6 @@ function caseless(root) {
     }
     return identity(found);
   };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 function writeChapter(root, number, body) {

@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { projectImpact } from "../src/impact.js";
 import { splitChapter } from "../src/mutate-split.js";
 import { COMMANDS } from "../src/commands.js";
@@ -11,7 +10,7 @@ import { LOCK_FILE } from "../src/lock.js";
 import { EXIT_CODES } from "../src/exit-codes.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
 import { createStoryProject, reindexProject } from "../src/story.js";
-import { memoryIo, reusableFixture, treeSnapshot, writeMarkdown } from "./helpers.js";
+import { invoke, reusableFixture, treeSnapshot, writeMarkdown } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -47,12 +46,6 @@ const book = reusableFixture("story-impact-", (dir) => {
 function copyBook() {
   const { copy, value } = book();
   return path.join(copy, value);
-}
-
-function invoke(root, argv) {
-  const io = memoryIo(root);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 // A --json run: one envelope that matches the result schema, ok exactly

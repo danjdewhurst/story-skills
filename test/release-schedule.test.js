@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { RESULT_SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { runCli } from "../src/cli.js";
 import { formatNextRelease, releaseSchedule } from "../src/release-schedule.js";
 import { projectActions } from "../src/report.js";
 import { createStoryProject, projectProgress, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, messages, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, messages, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const copySerial = reusableFixture("story-serial-", (cwd) => {
   const { root } = createStoryProject({ cwd, title: "Serial Story", force: false });
@@ -28,12 +27,6 @@ function serialProject(storyFields = "release-every: 7\nrelease-start: 2026-09-0
 
 function writeChapter(root, number, words, extra) {
   writeMarkdown(path.join(root, "chapters", `chapter-0${number}.md`), `title: Chapter ${number}\nnumber: ${number}\nstatus: draft\n${extra}`, `## Chapter Text\n\n${"word ".repeat(words)}\n`);
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));

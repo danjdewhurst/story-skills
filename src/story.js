@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkContinuity, continuityCoverage, idText, parseStoryDate } from "./continuity.js";
+import { checkContinuity, continuityCoverage } from "./continuity.js";
+import { parseStoryDate } from "./story-dates.js";
+import { idText } from "./values.js";
 import { chapterChronology, knowledgeAudience } from "./chronology.js";
 import { PROGRESSION_KINDS, entityStateAt } from "./progressions.js";
 import { characterAgeOn, formatAge } from "./ages.js";
@@ -15,7 +17,7 @@ import {
 import { buildContext, DEFAULT_CONTEXT_BUDGET, DEFAULT_CONTEXT_SCENES } from "./context.js";
 import { isPathInside, lstatIfExists, makeDirectories, projectPath, readTextFile, writeFile } from "./files.js";
 import { isTruthy } from "./options.js";
-import { chapterProse, characterCount, titleCaseSlug, trimBlankLines, dialogueParagraphs, footnoteLabel, splitFootnoteDefinitions, wordCount } from "./markdown.js";
+import { chapterProse, titleCaseSlug, trimBlankLines, dialogueParagraphs, footnoteLabel, splitFootnoteDefinitions, wordCount } from "./markdown.js";
 import { buildTimeline } from "./timeline.js";
 import { buildClueMatrix } from "./clues.js";
 import { buildGrid, chapterIndex } from "./grid.js";
@@ -59,7 +61,6 @@ import {
   STYLE_SHEET_FILE,
   scanProject,
   assertProjectParses,
-  styleSheet,
   entityConfig,
   normalizeKind,
   parseDecimalInteger,
@@ -93,8 +94,6 @@ import {
 
 export {
   STORY_SCHEMA_VERSION,
-  STYLE_DIALECTS,
-  STYLE_SHEET_FILE,
   existingStoryLanguage,
   existingStyleData,
   existingStoryData,

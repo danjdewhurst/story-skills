@@ -1,8 +1,5 @@
 import path from "node:path";
-// validate.js imports this module, and commands.js imports story.js, which
-// imports validate.js, so this import is circular. COMMANDS is only read
-// inside functions, after every module has finished loading.
-import { COMMANDS } from "./commands.js";
+import { COMMAND_HELP } from "./help.js";
 import { dismissByExemptions, readExemptionLog } from "./exemptions.js";
 import { readTextFile } from "./files.js";
 import { FINDING_CODES, PROJECTLESS_CODES, RETIRED_CODES, err, isCustomCode, severityCodes } from "./findings.js";
@@ -106,6 +103,16 @@ export function readCliConfig(root) {
   return { ...parseCliConfig(data), exemptions: readExemptionLog(root) };
 }
 
+// The severity overrides and exemptions story.md sets, as story check
+// applies them. Invalid cli-defaults or severity are a validate error, so
+// the check still runs, with the exemptions alone, and reports them. check
+// --since reads the settings the project had through this too, so an entry
+// that was wrong then does not stop a check of the project now.
+export function projectOverrides(root) {
+  const config = readCliConfig(root);
+  return findingOverrides(config.errors.length === 0 ? config : { severity: {}, exemptions: config.exemptions });
+}
+
 export function validateCliConfig(data, errors) {
   errors.push(...parseCliConfig(data).errors.map((message) => err("invalid-cli-config", message, "story.md")));
 }
@@ -126,9 +133,9 @@ function parseDefaults(raw, errors) {
       continue;
     }
     const name = item.command.trim();
-    const command = COMMANDS.find((entry) => entry.name === name);
+    const command = Object.hasOwn(COMMAND_HELP, name) ? COMMAND_HELP[name] : undefined;
     if (command === undefined) {
-      errors.push(`${label} names unknown command ${name}${suggestion(name, COMMANDS.map((entry) => entry.name))}`);
+      errors.push(`${label} names unknown command ${name}${suggestion(name, Object.keys(COMMAND_HELP))}`);
       continue;
     }
     if (command.project === "none") {
@@ -143,7 +150,7 @@ function parseDefaults(raw, errors) {
       errors.push(`${label} repeats command ${name}: put all its defaults in one entry`);
       continue;
     }
-    defaults[name] = parseCommandDefaults(command, item, label, errors);
+    defaults[name] = parseCommandDefaults(name, command.options, item, label, errors);
     // The prose and similarity thresholds, progress --weeks, and the
     // submissions and next --days are checked here too, so story validate
     // catches a bad one before a CI run of the command does.
@@ -168,8 +175,7 @@ function isOutsidePath(value) {
     || path.posix.normalize(text.replace(/\\/g, "/")).split("/")[0] === ".." || /\p{Cc}/u.test(text);
 }
 
-function parseCommandDefaults(command, item, label, errors) {
-  const accepted = command.options ?? [];
+function parseCommandDefaults(name, accepted, item, label, errors) {
   const values = {};
   for (const [key, value] of Object.entries(item)) {
     if (key === "command") {
@@ -183,10 +189,10 @@ function parseCommandDefaults(command, item, label, errors) {
     } else if (key === "path") {
       errors.push(`${label} sets path: the project is the folder story.md is in`);
     } else if (!accepted.includes(key)) {
-      errors.push(`${label} sets ${key}, which story ${command.name} does not accept${suggestion(key, accepted)}`);
-    } else if ((TARGETED_FLAGS[command.name] ?? []).includes(key)) {
+      errors.push(`${label} sets ${key}, which story ${name} does not accept${suggestion(key, accepted)}`);
+    } else if ((TARGETED_FLAGS[name] ?? []).includes(key)) {
       errors.push(`${label} sets ${key}, which names one target and cannot be a default`);
-    } else if ((ONE_RUN_FLAGS[command.name] ?? []).includes(key)) {
+    } else if ((ONE_RUN_FLAGS[name] ?? []).includes(key)) {
       errors.push(`${label} sets ${key}, which belongs to one run: pass --${key} on the command line`);
     } else if (key === "pdf-engine" && !isPdfEngineName(value)) {
       // A path or command here would let a cloned project pick a program

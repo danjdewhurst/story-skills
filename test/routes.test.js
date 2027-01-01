@@ -13,7 +13,7 @@ import {
   validateLinks,
   validateProject
 } from "../src/story.js";
-import { expectLinearGrowthFresh, reusableFixture, startTimer, writeMarkdown, messages } from "./helpers.js";
+import { expectLinearGrowthFresh, reusableFixture, startTimer, writeMarkdown, messages, pad } from "./helpers.js";
 
 function writeLocation(root, id, routes) {
   writeMarkdown(path.join(root, "worldbuilding", "locations", `${id}.md`), `
@@ -56,10 +56,6 @@ status: draft
 function routeProject() {
   const { copy, value } = routeBook();
   return path.join(copy, value);
-}
-
-function pad(number) {
-  return String(number).padStart(2, "0");
 }
 
 function writeBaseChapter(root, number, fields = "", status = "draft") {

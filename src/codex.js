@@ -15,7 +15,7 @@ import { buildGrid } from "./grid.js";
 import { buildTimeline, povLength } from "./timeline.js";
 import { computeProgress, cleanSessions } from "./progress.js";
 import { chapterText, findMentions, listedIds, mentionNames } from "./mentions.js";
-import { idText } from "./continuity.js";
+import { idText } from "./values.js";
 import { chapterChronology } from "./chronology.js";
 import { sortProgressions, progressionEntry } from "./progressions.js";
 import { escapeHtml, htmlRoot } from "./html.js";
@@ -70,7 +70,7 @@ export function codexPages(project, { spoilers = false } = {}) {
   };
   site.chapterById = new Map(site.chapters.map((chapter) => [chapter.id, chapter]));
   site.appearances = appearances(project, site);
-  site.references = references(project, site);
+  site.references = references(site);
 
   const pages = [
     { path: "index.html", html: indexPage(site) },
@@ -134,7 +134,7 @@ function appearances(project, site) {
 
 // Backlinks: for each entity, the entity pages that name it in a linked
 // field, so a location page lists the characters who frequent it.
-function references(project, site) {
+function references(site) {
   const backlinks = new Map();
   const add = (kind, id, fromKind, fromId) => {
     if (!site.entities.get(kind)?.has(id) || (kind === fromKind && id === fromId)) {

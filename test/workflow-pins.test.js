@@ -3,16 +3,9 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runCli } from "../src/cli.js";
 import { VERSION } from "../src/version.js";
 import { cliUpdateHint, compareVersions, parseVersion } from "../src/workflows.js";
-import { makeTempDir, memoryIo, reusableFixture } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, reusableFixture } from "./helpers.js";
 
 // A repository (marked by a .git folder) with a story project in book/.
 const pinnedRepo = reusableFixture("story-pins-", (repo) => {

@@ -2,7 +2,7 @@
 // paths, cover, deadline and release dates, the release cadence, and the
 // daily and length targets; and the images in chapter and matter prose,
 // which are checked as the cover is.
-import { storyDateError } from "./continuity.js";
+import { storyDateError } from "./story-dates.js";
 import { footnoteLabel, kebabCase } from "./markdown.js";
 import { COUNT_UNITS, formRangeWarning, formRanges } from "./forms.js";
 import { WEEKDAYS, weekdayName } from "./progress.js";

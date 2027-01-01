@@ -1,18 +1,20 @@
 import { stillOnPath } from "./branch-state.js";
 import { fieldLine } from "./frontmatter.js";
-import path from "node:path";
-import { DEFAULT_HOURS_PER_DAY, MAX_HOURS_PER_DAY, calendarShaped, dayHours, dayLengthKnown, parseCalendarDate } from "./calendar.js";
+import { DEFAULT_HOURS_PER_DAY, MAX_HOURS_PER_DAY, dayHours, dayLengthKnown } from "./calendar.js";
 import { dismissByExemptions } from "./exemptions.js";
 import { CONTINUITY_ERROR_CODES, err, isCustomCode, warn } from "./findings.js";
 import { customCheckFindings } from "./custom-checks.js";
-import { projectPath } from "./files.js";
 import { kebabCase } from "./markdown.js";
-import { chapterChronology, deathWindow } from "./chronology.js";
+import { chapterChronology, deathWindow, happensAfter } from "./chronology.js";
 import { characterLifeline, progressionDeathAt, progressionDeathFrom, progressionStatusAt, statusProgressions } from "./deaths.js";
 import { auditMentions } from "./mentions.js";
-import { happensAfter } from "./progressions.js";
-import { distanceResolver, foldMode, hoursNeeded } from "./geography.js";
+import { distanceResolver, hoursNeeded } from "./geography.js";
 import { readBorn } from "./ages.js";
+import { relative } from "./scan-files.js";
+import { dayMinute, lastClockTime, parseClockTime, parseStoryDate } from "./story-dates.js";
+import { foldText, idText } from "./values.js";
+
+export { parseClockDate, parseClockTime, parseStoryDate, storyDateError, storyTimeError } from "./story-dates.js";
 
 const CHEKHOV_CHAPTER_GAP = 3;
 // A mystery's central question is often the book, so the same three-chapter
@@ -1076,18 +1078,6 @@ function compareSince(left, right, after) {
   return after(left, right) ? 1 : after(right, left) ? -1 : 0;
 }
 
-// Hand-written ids such as `47` or `true` parse as numbers or booleans; they
-// name the same entity as the string id.
-export function idText(value) {
-  if (typeof value === "string") {
-    return value;
-  }
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return "";
-}
-
 function posthumousAppearance(project, record, character) {
   const file = relative(project, record.file);
   const finding = err("posthumous-appearance", `${file} lists ${character.id}, who died in ${character.diedIn}; move posthumous appearances to mentions`, file, chapterOf(record));
@@ -1124,10 +1114,6 @@ function requireMapping(entry, entryLabel, file, errors) {
     return false;
   }
   return true;
-}
-
-function relative(project, file) {
-  return projectPath(project.root, file);
 }
 
 // The chapter a chapter or scene record is in, for a finding's `chapter`: a
@@ -1269,18 +1255,6 @@ function stateChangeTargets(change, artifact) {
 // moment the story has reached, and scene travel-hours asserts a minimum
 // time since that moment. Named times are windows (see sceneWindow), as in
 // the route check, so only what is impossible on every reading is reported.
-// The minutes below are for a 24-hour day; a story calendar's longer or
-// shorter day (its `hours-per-day`) scales them, so each named time keeps
-// its share of the day.
-const TIME_RANKS = new Map([
-  ["dawn", 300],
-  ["morning", 420],
-  ["midday", 720],
-  ["afternoon", 900],
-  ["evening", 1140],
-  ["night", 1380]
-]);
-
 function checkClock(project, errors, warnings) {
   // A broken calendar is a validate error; every date it cannot read, and
   // every time a day of unknown length might hold, is not reported again
@@ -1511,16 +1485,6 @@ function sceneWindow(days, time, hours = DEFAULT_HOURS_PER_DAY) {
   return { earliest: days * dayMinutes + from, latest: days * dayMinutes + to, exact: exact !== undefined };
 }
 
-// A minute of a 24-hour day, moved to the same share of an `hours`-hour day.
-function dayMinute(minute, hours) {
-  return Math.round(minute * hours / DEFAULT_HOURS_PER_DAY);
-}
-
-// The last minute of an `hours`-hour day: 23:59 for 24.
-function lastClockTime(hours) {
-  return `${String(hours - 1).padStart(2, "0")}:59`;
-}
-
 // The characters at a scene's location: its cast and its POV. A scene with
 // no pov of its own is told by its chapter's POV, as story timeline shows
 // it. A POV listed in mentions narrates without being there (see
@@ -1685,7 +1649,7 @@ function checkDistanceTravel(project, hoursPerDay, warnings) {
     if (found === undefined) {
       continue;
     }
-    const named = scene.travelMode === "" ? undefined : modes.get(foldMode(scene.travelMode));
+    const named = scene.travelMode === "" ? undefined : modes.get(foldText(scene.travelMode));
     let best = null;
     for (const mode of named ? [named] : geography.modes) {
       const needed = hoursNeeded(found.distance, mode, hoursPerDay);
@@ -1817,112 +1781,4 @@ function shortestRoutesFrom(graph, from) {
 
 function formatHours(hours, round = Math.round) {
   return `${round(Math.round(hours * 1e6) / 1e5) / 10}h`;
-}
-
-const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
-
-// The one check of a story date. `deadline`, `publication-date`, and
-// progress sessions must be a real YYYY-MM-DD day. A chapter or scene `date`
-// passes `freeText`: a value shaped like YYYY-MM-DD must still be a real day
-// (2024-13-45 and 2023-02-29 are errors), but other text is left to story
-// continuity, which warns about it as malformed-date. A chapter or scene
-// date also passes the story.md `calendar`, when the book has one: then a
-// value that starts with a digit or a weekday must be a day of that
-// calendar, and other text is free text as before.
-export function storyDateError(value, { freeText = false, calendar = null } = {}) {
-  if (value === undefined || value === null || String(value).trim() === "") {
-    return "";
-  }
-  if (calendar) {
-    if (calendar.invalid) {
-      return freeText ? "" : "date cannot be read until the story.md calendar is fixed (see story validate)";
-    }
-    if (freeText && !calendarShaped(value, calendar)) {
-      return "";
-    }
-    const parsed = parseCalendarDate(value, calendar);
-    return parsed.problem ? `date ${String(value).trim()} is not a day of the story calendar: ${parsed.problem}` : "";
-  }
-  if (freeText && !DATE_SHAPE.test(String(value).trim())) {
-    return "";
-  }
-  if (!parseClockDate(String(value))) {
-    return `date must be a real YYYY-MM-DD calendar day, got ${value}`;
-  }
-  return "";
-}
-
-// A chapter or scene date as `{ text, days }`, read under the story.md
-// calendar when the book has one and as YYYY-MM-DD otherwise, or undefined
-// when it is not a date. An invalid calendar reads no dates.
-export function parseStoryDate(value, calendar = null) {
-  if (!calendar) {
-    return parseClockDate(value);
-  }
-  if (calendar.invalid) {
-    return undefined;
-  }
-  const parsed = parseCalendarDate(value, calendar);
-  return parsed.problem ? undefined : parsed;
-}
-
-// A chapter or scene `time`, read on the story.md calendar's day when the
-// book has one. While its `hours-per-day` cannot be read, an `HH:MM` time
-// cannot be checked, so only a named time passes.
-export function storyTimeError(value, { calendar = null } = {}) {
-  if (value === undefined || value === null || String(value).trim() === "") {
-    return "";
-  }
-  const text = String(value);
-  if (!dayLengthKnown(calendar) && parseClockTime(text, MAX_HOURS_PER_DAY) !== undefined && !TIME_RANKS.has(text.trim().toLowerCase())) {
-    return "time cannot be read until the story.md calendar's hours-per-day is fixed (see story validate)";
-  }
-  const hours = dayHours(calendar);
-  if (parseClockTime(text, hours) === undefined) {
-    const clock = hours === DEFAULT_HOURS_PER_DAY ? "HH:MM" : `HH:MM from 00:00 to ${lastClockTime(hours)} (the story calendar's ${hours}-hour day)`;
-    return `time must be ${clock} or a named part of day (dawn, morning, midday, afternoon, evening, night), got ${value}`;
-  }
-  return "";
-}
-
-export function parseClockDate(value) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  if (!match) {
-    return undefined;
-  }
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  // Date.UTC maps years 0-99 to 1900-1999, so set the full year explicitly.
-  const date = new Date(Date.UTC(2000, month - 1, day));
-  date.setUTCFullYear(year, month - 1, day);
-  const days = date.getTime() / 86400000;
-  const roundtrip = new Date(days * 86400000);
-  if (roundtrip.getUTCFullYear() !== year || roundtrip.getUTCMonth() !== month - 1 || roundtrip.getUTCDate() !== day) {
-    return undefined;
-  }
-  return { text: value.trim(), days };
-}
-
-// The minute of the day a `time` names, on a day of `dayLength` hours (the
-// story calendar's `hours-per-day`), or undefined when it names none.
-export function parseClockTime(value, dayLength = DEFAULT_HOURS_PER_DAY) {
-  const text = value.trim().toLowerCase();
-  if (text === "") {
-    return undefined;
-  }
-  const named = TIME_RANKS.get(text);
-  if (named !== undefined) {
-    return dayMinute(named, dayLength);
-  }
-  const match = /^(\d{2}):(\d{2})$/.exec(text);
-  if (!match) {
-    return undefined;
-  }
-  const hours = Number(match[1]);
-  const minutes = Number(match[2]);
-  if (hours >= dayLength || minutes > 59) {
-    return undefined;
-  }
-  return hours * 60 + minutes;
 }

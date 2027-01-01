@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { buildBook, createEntity, createStoryProject } from "../src/story.js";
-import { makeTempDir, memoryIo, readArchiveText, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, readArchiveText, sweepProject, writeMarkdown } from "./helpers.js";
 
 function shunnProject() {
   const cwd = makeTempDir();
@@ -30,12 +29,6 @@ word-count: 0
   return { root, cwd };
 }
 
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
-
 function storyWithFields(title = "Open Builds", storyFields = "") {
   const cwd = makeTempDir();
   const created = createStoryProject({ cwd, title, force: false });
@@ -52,11 +45,6 @@ number: ${number}
 ${/^status:/m.test(frontmatter) ? "" : "status: draft"}
 ${frontmatter}
 `, `## Chapter Text\n\n${body}\n`);
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("shunn manuscript format", () => {

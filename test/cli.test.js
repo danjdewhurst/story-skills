@@ -2,19 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { handleOutputError, isTruthy, parseArgs, runCli } from "../src/cli.js";
+import { handleOutputError, isTruthy, parseArgs } from "../src/cli.js";
 import { COMMAND_HELP, HELP } from "../src/help.js";
 import { COMMANDS } from "../src/commands.js";
 import { withOpenDocuments } from "../src/files.js";
 import { parseFrontmatter } from "../src/frontmatter.js";
 import { KIND_ALIASES, buildEntity, scanProject } from "../src/scan.js";
-import { makeTempDir, memoryIo, NODE_ON_PATH, writeMarkdown } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { invoke, makeTempDir, NODE_ON_PATH, writeMarkdown } from "./helpers.js";
 
 // Every file under root with its text, to show a command changed nothing.
 function snapshotFiles(root) {
@@ -756,7 +750,7 @@ payoff: ""
     for (const file of ["package.json", "bin/story.js", "src/version.js", "src/output-error.js", "src/files.js", "src/exit-codes.js"]) {
       fs.copyFileSync(path.join(repo, file), path.join(root, file));
     }
-    expect(Object.values(COMMAND_HELP)).toEqual(COMMANDS.map(({ name, usage, summary }) => ({ name, usage, summary })));
+    expect(Object.values(COMMAND_HELP)).toEqual(COMMANDS.map(({ name, usage, summary, project, options }) => ({ name, usage, summary, project, options })));
     // One process runs bin/story.js three times: a version probe with only
     // the files above, help with the files it needs, then a command whose
     // module is missing, which must end the process.

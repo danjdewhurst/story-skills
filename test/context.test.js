@@ -2,13 +2,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { buildContext, characterStateAt, estimateTokens, formatContext } from "../src/context.js";
 import { chapterChronology } from "../src/chronology.js";
 import { readMarkdown } from "../src/scan-files.js";
 import { createStoryProject, draftingContext, scanProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, writeMarkdown } from "./helpers.js";
 
 const RESULT_SCHEMA = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 
@@ -23,12 +22,6 @@ function invokeJson(cwd, argv) {
 }
 
 const EXAMPLES = path.join(import.meta.dir, "..", "examples");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 // Four chapters. Everything set up in chapter 3 or 4 carries a SPOILER marker,
 // so a test drafting chapter 2 can assert none of it leaks.

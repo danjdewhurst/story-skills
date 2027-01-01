@@ -1,16 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { formRangeWarning } from "../src/forms.js";
 import { createStoryProject, formatProjectReport, projectReport, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown, messages } from "./helpers.js";
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
+import { makeTempDir, writeMarkdown, messages, invoke } from "./helpers.js";
 
 function editStory(root, from, to) {
   const storyPath = path.join(root, "story.md");

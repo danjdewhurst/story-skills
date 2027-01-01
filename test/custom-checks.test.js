@@ -1,20 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { checkContinuity } from "../src/continuity.js";
 import { usableChecks } from "../src/custom-checks.js";
 import { createStoryProject, projectCheck, projectReport, removeEntity, renameEntity, scanProject, validateProject } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, checkProjectSchema, validateAgainstSchema } from "../scripts/check-schema.js";
-import { memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, reusableFixture, writeMarkdown } from "./helpers.js";
 
 const resultSchema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function writeChapter(root, number, frontmatter = "") {
   const id = `chapter-${String(number).padStart(2, "0")}`;

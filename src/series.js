@@ -2,14 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { chapterChronology } from "./chronology.js";
 import { readBorn } from "./ages.js";
-import { idText } from "./continuity.js";
+import { idText } from "./values.js";
 import { characterLifeline, revivedBy } from "./deaths.js";
 import { err, warn } from "./findings.js";
 import { languagePack } from "./languages/index.js";
 import { compareText } from "./languages/locale.js";
 import { nfc } from "./unicode.js";
 import { parseFrontmatter, replaceFrontmatter } from "./frontmatter.js";
-import { portablePath, projectPath, readTextFile } from "./files.js";
+import { readBookFrontmatter } from "./scan-files.js";
+import { isBookNumber } from "./scan-ids.js";
+import { isPathInside, portablePath, projectPath, readTextFile } from "./files.js";
+
+export { readBookFrontmatter };
 
 // Each pair is a series link field and the field the linked book must use to
 // point back. `follows` names books set earlier in the story's chronology;
@@ -29,13 +33,6 @@ const SHARED_CANON = [
   ["artifacts", "Artifacts", "name"],
   ["glossaryTerms", "Glossary terms", "term"]
 ];
-
-// Publication order. 0 is a prequel published after book 1 (often a reader
-// magnet) and a decimal such as 1.5 is a between-books novella, as retailer
-// series fields allow.
-export function isBookNumber(value) {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
 
 // The retail series name: `series-title` when set, else the series id.
 export function seriesDisplayName(data) {
@@ -79,14 +76,6 @@ export function areSiblingBooks(left, right) {
 export function linksInclude(links, root) {
   const key = canonicalPath(root);
   return links.some((link) => link === root || canonicalPath(link) === key);
-}
-
-export function readBookFrontmatter(root) {
-  const storyPath = path.join(root, "story.md");
-  if (!fs.existsSync(storyPath)) {
-    return null;
-  }
-  return parseFrontmatter(readTextFile(storyPath), storyPath).data;
 }
 
 export function validateSeriesLinks(projectRoot, data, errors) {
@@ -349,11 +338,6 @@ export function discoverSeriesBooks(startRoot, scan) {
   const errors = [];
   const { books, complete } = discoverBooks(startRoot, scan, errors);
   return { books, complete, errors };
-}
-
-function isPathInside(root, target) {
-  const relativePath = path.relative(root, target);
-  return !path.isAbsolute(relativePath) && (relativePath === "" || !relativePath.split(path.sep).includes(".."));
 }
 
 function chronologicalOrder(books, errors) {

@@ -1,5 +1,6 @@
 import { escaped, FOOTNOTE_DEFINITION, inlineBlocks, isHeadingLine, isSceneBreakLine, softBreak, splitWords, withoutFencedCode } from "./markdown.js";
 import { openingWords } from "./html.js";
+import { formatNumber } from "./plural.js";
 import { formatPercent } from "./progress.js";
 
 // Compares two versions of a manuscript chapter by chapter. Chapters match by
@@ -448,8 +449,4 @@ export function formatLabelMapping(mapping, label) {
 
 function signed(value) {
   return `${value > 0 ? "+" : value < 0 ? "-" : "±"}${formatNumber(Math.abs(value))}`;
-}
-
-export function formatNumber(value) {
-  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }

@@ -1,7 +1,7 @@
 import { warn } from "./findings.js";
 import { checkList, checkSet, languagePack, skippedChecks, skippedLines } from "./languages/index.js";
 import { compareText, lowerCase, matchingCase, matchingText } from "./languages/locale.js";
-import { splitWords } from "./markdown.js";
+import { escapeRegExp, splitWords } from "./markdown.js";
 import { givenName } from "./names.js";
 import { plural } from "./plural.js";
 import { EXCLAMATION_MARKS, QUESTION_MARKS, anyOf, charClass, punctuation } from "./punctuation.js";
@@ -36,7 +36,7 @@ function voiceRules(pack) {
 
 // An abbreviated title or initial before the next part of a name.
 export function tagTitle(pack) {
-  const titles = (checkList(pack, "titleAbbreviations") ?? []).map(escape);
+  const titles = (checkList(pack, "titleAbbreviations") ?? []).map(escapeRegExp);
   return `(?:${titles.join("|") || NEVER}|\\p{Lu})\\.(?=\\s+\\p{Lu})`;
 }
 
@@ -46,7 +46,7 @@ function buildVoiceRules(pack) {
   const suffixes = checkList(pack, "contractionSuffixes");
   const contractedIs = checkList(pack, "contractedIs");
   const elisions = checkList(pack, "elisions") ?? [];
-  const apostrophe = (word) => escape(word).replace(/'/g, "['’]");
+  const apostrophe = (word) => escapeRegExp(word).replace(/'/g, "['’]");
   const marks = punctuation(pack);
   const closers = `[${charClass(marks.closers)})*_]*$`;
   const rules = {
@@ -300,7 +300,7 @@ function speakerPatterns(characters, pack, rules) {
       for (const alias of stringList(character.aliases)) {
         names.add(nfc(alias));
       }
-      const alternatives = [...names].sort((left, right) => right.length - left.length).map((name) => escape(name).replace(/['’]/g, "['’]")).join("|");
+      const alternatives = [...names].sort((left, right) => right.length - left.length).map((name) => escapeRegExp(name).replace(/['’]/g, "['’]")).join("|");
       if (alternatives === "") {
         return null;
       }
@@ -781,17 +781,13 @@ function similarVoices(left, right) {
 // matchingText.
 function phrasePattern(phrase, pack) {
   const trimmed = nfc(String(phrase).trim());
-  return new RegExp(wholeWords(escape(matchingCase(trimmed, pack)).replace(/['’]/g, "['’]"), trimmed), "giu");
+  return new RegExp(wholeWords(escapeRegExp(matchingCase(trimmed, pack)).replace(/['’]/g, "['’]"), trimmed), "giu");
 }
 
 // A word-list entry as a pattern: an apostrophe matches a straight or
 // curly one, and a space any run of spaces.
 function listWord(word) {
-  return escape(word).replace(/'/g, "['’]").replace(/ /g, "\\s+");
-}
-
-function escape(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return escapeRegExp(word).replace(/'/g, "['’]").replace(/ /g, "\\s+");
 }
 
 function stringList(value) {

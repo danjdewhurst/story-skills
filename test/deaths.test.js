@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { chapterChronology } from "../src/chronology.js";
 import { characterLifeline, revivedBy } from "../src/deaths.js";
 import { parseFrontmatter, replaceFrontmatter } from "../src/frontmatter.js";
 import { checkProjectContinuity, createStoryProject, diagramProject, scanProject, seriesReport, validateProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, writeMarkdown } from "./helpers.js";
 
 // A book with `count` drafted chapters. `chapters` maps a chapter number to
 // extra frontmatter (a cast, a date).
@@ -215,12 +214,6 @@ describe("characterLifeline", () => {
 });
 
 describe("story series with deaths recorded as progressions", () => {
-  function invoke(cwd, argv) {
-    const io = memoryIo(cwd);
-    const code = runCli(argv, io);
-    return { code, out: io.output(), err: io.error() };
-  }
-
   test("a progression death in book one is canon in book two", () => {
     const cwd = makeTempDir();
     const one = book(cwd, "One", { characters: { mara: `status: alive\n${progression(["chapter-04", "deceased"])}` } });

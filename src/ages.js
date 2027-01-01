@@ -5,7 +5,7 @@ import { calendarYearDay, parseCalendarDate, parseCalendarYear } from "./calenda
 // or a year alone (`1990`, or `270 AE`). It is read as the span of days the
 // birth may fall on, `{ text, first, last }`: one day for a full date, the
 // whole year for a year alone. Day numbers count as chapter dates do (see
-// parseStoryDate in continuity.js), so an age compares with any dated
+// parseStoryDate in story-dates.js), so an age compares with any dated
 // chapter or scene.
 //
 // This module reads no other check, so continuity.js, context.js, and the
@@ -14,7 +14,7 @@ import { calendarYearDay, parseCalendarDate, parseCalendarYear } from "./calenda
 const DAY_MS = 86400000;
 
 // The day number of a real YYYY-MM-DD day, or undefined. The same count as
-// parseClockDate in continuity.js: days since 1970-01-01.
+// parseClockDate in story-dates.js: days since 1970-01-01.
 function gregorianDays(year, month, day) {
   const date = new Date(Date.UTC(2000, month - 1, day));
   // Date.UTC maps years 0-99 to 1900-1999, so set the full year explicitly.

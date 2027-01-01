@@ -16,7 +16,7 @@ import {
   scanProject,
   validateProject
 } from "../src/story.js";
-import { REPEATS_LINUX_CI, makeTempDir, messages, writeMarkdown } from "./helpers.js";
+import { REPEATS_LINUX_CI, makeTempDir, messages, writeMarkdown, pad } from "./helpers.js";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const id = (number) => `chapter-${String(number).padStart(2, "0")}`;
@@ -140,10 +140,6 @@ function plainAfter(chronology, later, earlier) {
 }
 
 const PROGRESSION_RULES = { lists: new Set(), enums: new Map() };
-
-function pad(number) {
-  return String(number).padStart(2, "0");
-}
 
 function writeBaseChapter(root, number, fields = "", status = "draft") {
   writeMarkdown(path.join(root, "chapters", `chapter-${pad(number)}.md`), `

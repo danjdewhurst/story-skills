@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { createStoryProject } from "../src/story.js";
-import { makeTempDir, memoryIo, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, writeMarkdown } from "./helpers.js";
 
 function knowledgeProject() {
   const cwd = makeTempDir();
@@ -16,12 +15,6 @@ role: protagonist
 status: alive
 `, "# Mara\n");
   return { root, cwd };
-}
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
 }
 
 describe("knowledge CLI errors", () => {

@@ -1,20 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { runCli } from "../src/cli.js";
 import { err, warn } from "../src/findings.js";
 import { createStoryProject, uniqueCheckFindings } from "../src/story.js";
 import { RESULT_SCHEMA_PATH, validateAgainstSchema } from "../scripts/check-schema.js";
-import { makeTempDir, memoryIo, reusableFixture, writeMarkdown } from "./helpers.js";
+import { invoke, makeTempDir, reusableFixture, sweepProject, writeMarkdown } from "./helpers.js";
 
 const schema = JSON.parse(fs.readFileSync(RESULT_SCHEMA_PATH, "utf8"));
 const examplesRoot = path.resolve(import.meta.dir, "..", "examples");
-
-function invoke(cwd, argv) {
-  const io = memoryIo(cwd);
-  const code = runCli(argv, io);
-  return { code, out: io.output(), err: io.error() };
-}
 
 function invokeJson(cwd, argv) {
   const result = invoke(cwd, argv);
@@ -48,11 +41,6 @@ function project(fields = {}) {
 // The finding lines of a text run (error:, warning:, and dismissed:).
 function findingLines(text) {
   return text.split("\n").filter((line) => /^(error|warning|dismissed): /.test(line));
-}
-
-function sweepProject(title = "Sweep") {
-  const cwd = makeTempDir();
-  return createStoryProject({ cwd, title }).root;
 }
 
 describe("story check", () => {

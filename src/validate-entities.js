@@ -2,18 +2,18 @@ import { validatePasses } from "./passes.js";
 // Per-kind checks for story validate: each entity file's frontmatter
 // fields, and its values against the lists the schema allows.
 import path from "node:path";
-import { idText } from "./continuity.js";
+import { foldText, idText, mappingEntries } from "./values.js";
 import { chapterChronology } from "./chronology.js";
 import { bornProblem } from "./ages.js";
 import { characterLifeline, diesAgainIn } from "./deaths.js";
 import { validateProgressions } from "./progressions.js";
 import { FRONTMATTER_KEYS } from "./frontmatter-keys.js";
-import { foldMode, locationCoordinates } from "./geography.js";
+import { locationCoordinates } from "./geography.js";
 import { copyrightPageTodos, isCopyrightMatter, isPlaceholder, publishingMeta, validateNames } from "./publishing.js";
 import { SCENE_SETTINGS } from "./fountain.js";
 import { CHAPTER_HOOKS, SCENE_OUTCOMES } from "./pacing.js";
 import { plural } from "./plural.js";
-import { STYLE_LISTS, STYLE_LIST_FIELDS, styleListEntries, styleWords } from "./languages/style.js";
+import { STYLE_LISTS, STYLE_LIST_FIELDS, styleWords } from "./languages/style.js";
 import { lowerCase } from "./languages/locale.js";
 import { graphemeCount, nfc } from "./unicode.js";
 import { err, warn } from "./findings.js";
@@ -517,7 +517,7 @@ function validateTravelMode(project, data, label, errors, warnings) {
     return;
   }
   const modes = project.geography?.modes ?? [];
-  if (modes.length > 0 && !modes.some((entry) => entry.key === foldMode(mode))) {
+  if (modes.length > 0 && !modes.some((entry) => entry.key === foldText(mode))) {
     warnings.push(warn("unknown-travel-mode", `${label} travel-mode ${mode.trim()} is not a travel mode (story.md travel-modes lists ${modes.map((entry) => entry.mode).join(", ")}), so the distance check uses the fastest one`, label));
   }
 }
@@ -712,7 +712,7 @@ function validateStyleLists(data, field, label, errors, warnings) {
     errors.push(err("field-not-list", `${label} frontmatter field ${field} must be a list of list: words entries, such as - filter-words: sintió, vio`, label));
     return;
   }
-  for (const [key, words] of styleListEntries(value)) {
+  for (const [key, words] of mappingEntries(value)) {
     if (!Object.prototype.hasOwnProperty.call(STYLE_LISTS, key)) {
       warnings.push(warn("unknown-word-list", `${label} ${field} entry ${key} is not a word list; the checks ignore it (see docs/project-format.md#word-lists)`, label));
     } else if (styleWords(words) === null) {
